@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { apiClient, ApiError } from "@services/api"
-import { PluginService, novaInstallReason } from "./PluginService"
+import { PluginService, desktopActionReason } from "./PluginService"
 import type { JianduSetupReport, NovaAppSetupReport } from "./types"
 
 const service = new PluginService()
@@ -59,7 +59,7 @@ describe("Jiandu setup authority", () => {
     const value = report(ready)
     get.mockResolvedValue(value)
     expect(await service.getJianduSetup()).toEqual(value)
-    expect(get).toHaveBeenCalledExactlyOnceWith("plugins/jiandu/setup")
+    expect(get).toHaveBeenCalledExactlyOnceWith("plugins/jiandu/setup", { cache: "no-store" })
   })
   it("accepts absolute Windows paths from a Windows Bamboo host", async () => {
     const value = report(true)
@@ -107,6 +107,65 @@ describe("Jiandu setup authority", () => {
     const post = vi.spyOn(apiClient, "postOnce").mockResolvedValue({ id: "jiandu", status: "installed" })
     await expect(service.installOfficialJiandu("0.9.0")).resolves.toBeUndefined()
     expect(post).toHaveBeenCalledExactlyOnceWith("plugins/official/jiandu/install", { version: "0.9.0" }, { logicalTimeoutMs: 180_000 })
+  })
+})
+
+const desktopReport = (installed: boolean): JianduSetupReport => {
+  const path = "/Applications/Jiandu.app"
+  return {
+    ...report(), host: { os: "macos", arch: "aarch64", libc: null, supported: true, reason: null },
+    release: null, install: { available: false, reason: "artifact_unavailable" },
+    desktop: {
+      artifact: { artifact_id: "desktop-0.10.2", version: "0.10.2", url: "https://fixture.invalid/Jiandu.zip",
+        sha256: "f".repeat(64), signing: "ad_hoc", install_mode: "local_ad_hoc", development: true },
+      app: installed ? { state: "installed", path, version: "0.9.9", signing: "ad_hoc", development: true }
+        : { state: "missing", path },
+      install: { available: !installed, reason: installed ? "app_not_missing" : null },
+      update: { available: installed, reason: installed ? null : "app_not_installed" },
+    },
+  }
+}
+
+describe("Jiandu desktop app authority", () => {
+  it.each(["install", "update"] as const)("sends only the reviewed %s payload without requiring an npm release", async action => {
+    get.mockResolvedValue(desktopReport(action === "update"))
+    const post = vi.spyOn(apiClient, "postOnce").mockResolvedValue(undefined)
+    const setup = await service.getJianduSetup()
+    await service.changeJianduApp(setup, action)
+    expect(post).toHaveBeenCalledExactlyOnceWith(`plugins/jiandu/app/${action}`,
+      { artifact_id: "desktop-0.10.2", ...(action === "update" ? { app_version: "0.9.9" } : {}) },
+      { logicalTimeoutMs: 180_000 })
+    await expect(service.changeJianduApp(setup, action === "install" ? "update" : "install")).rejects.toThrow("could not be verified")
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ["unsupported host", r => { r.host.os = "linux" }],
+    ["unknown architecture", r => { r.host.arch = "armv7" }],
+    ["disabled host", r => { r.host.supported = false }],
+    ["contradictory reason", r => { r.desktop!.update.reason = "app_running" }],
+    ["simultaneous actions", r => { r.desktop!.install = { available: true, reason: null } }],
+    ["unknown installation", r => { r.desktop!.app = null }],
+    ["wrong path", r => { r.desktop!.app!.path = "Jiandu.app" }],
+    ["unsigned installation", r => { delete r.desktop!.app!.signing }],
+    ["non-development build", r => { r.desktop!.app!.development = false }],
+    ["equal version", r => { r.desktop!.app!.version = "0.10.2" }],
+    ["downgrade", r => { r.desktop!.app!.version = "0.11.0" }],
+    ["invalid current version", r => { r.desktop!.app!.version = "0.01.1" }],
+    ["malformed target", r => { r.desktop!.artifact!.version = "latest" }],
+    ["missing artifact", r => { r.desktop!.artifact = null }],
+    ["invalid checksum", r => { r.desktop!.artifact!.sha256 = "unknown" }],
+  ] satisfies [string, (r: JianduSetupReport) => void][])("rejects %s", async (_name, change) => {
+    const value = desktopReport(true)
+    change(value)
+    get.mockResolvedValue(value)
+    await expect(service.getJianduSetup()).rejects.toThrow("could not be verified")
+  })
+
+  it("does not infer desktop install authority from integration setup on older hosts", async () => {
+    const post = vi.spyOn(apiClient, "postOnce")
+    await expect(service.changeJianduApp(report(), "install")).rejects.toThrow("could not be verified")
+    expect(post).not.toHaveBeenCalled()
   })
 })
 
@@ -297,7 +356,7 @@ describe("official Nova install rejection reasons", () => {
   const rejected = (body?: string) => new ApiError("Conflict", 409, "Conflict", body)
 
   it("reads the finite reason from the preserved error body", () => {
-    expect(novaInstallReason(rejected(JSON.stringify({
+    expect(desktopActionReason(rejected(JSON.stringify({
       error: { type: "official_nova_unavailable", reason: "archive_checksum_mismatch" },
     })))).toBe("archive_checksum_mismatch")
   })
@@ -313,12 +372,12 @@ describe("official Nova install rejection reasons", () => {
     ["prose reason", JSON.stringify({ error: { reason: "Nova.app failed to install!" } })],
     ["over-long reason", JSON.stringify({ error: { reason: "a".repeat(65) } })],
   ])("falls back to null for %s", (_label, body) => {
-    expect(novaInstallReason(rejected(body))).toBeNull()
+    expect(desktopActionReason(rejected(body))).toBeNull()
   })
 
   it("ignores non-HTTP failures that carry no server reason", () => {
-    expect(novaInstallReason(new Error("network exploded"))).toBeNull()
-    expect(novaInstallReason(undefined)).toBeNull()
+    expect(desktopActionReason(new Error("network exploded"))).toBeNull()
+    expect(desktopActionReason(undefined)).toBeNull()
   })
 })
 
