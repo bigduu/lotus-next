@@ -25,7 +25,9 @@ type ShutdownPipe = {
 }
 // A process-group kill can interrupt the engine's final writes. Only the host's
 // positive acknowledgement after its child exits authorizes an app replacement.
-export function shutdownHost(child: ShutdownPipe, timeout = 20000) {
+// The engine allows up to 35 s for Chromium to checkpoint and release
+// the mounted profile. Wait through that window plus supervisor cleanup.
+export function shutdownHost(child: ShutdownPipe, timeout = 45000) {
   return new Promise<boolean>((resolve) => {
     const timer = setTimeout(() => resolve(false), timeout)
     const done = (ok: boolean) => {
