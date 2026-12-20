@@ -19,17 +19,9 @@ function cell(value: unknown): value is Cell {
 }
 
 /** Interpret only the bounded, data-only v1 format. Reject the whole block on ambiguity. */
-export function parseComparison(source: string): Comparison | null {
-  if (source.length > 32_768) return null
-  let input: unknown
-  try {
-    input = JSON.parse(source)
-  } catch {
-    return null
-  }
-  if (!input || typeof input !== "object" || Array.isArray(input) ||
-      Object.keys(input).some(key => !fields.has(key))) return null
-  const { version, title, columns, rows, filter, bars } = input as Record<string, unknown>
+export function readComparison(input: Record<string, unknown>): Comparison | null {
+  if (Object.keys(input).some(key => !fields.has(key))) return null
+  const { version, title, columns, rows, filter, bars } = input
   if (version !== 1 || !label(title, 120) ||
       !Array.isArray(columns) || columns.length < 2 || columns.length > 8 ||
       !columns.every(name => label(name, 48)) || new Set(columns).size !== columns.length ||

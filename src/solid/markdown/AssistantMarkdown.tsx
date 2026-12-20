@@ -7,7 +7,8 @@ import { markdownTheme } from "@/lib/markdown/theme"
 import { createRevealPlugin } from "@/lib/markdown/proseReveal"
 import { cn } from "../../lib/utils"
 import { ComparisonBlock } from "./ComparisonBlock"
-import { parseComparison } from "./comparison"
+import { parseAnswerLayout } from "./answerLayout"
+import { TaskAnswer } from "./TaskAnswer"
 import { CodeBlock } from "./CodeBlock"
 import { InlineImage } from "./InlineImage"
 import { MermaidBlock } from "./MermaidBlock"
@@ -287,17 +288,19 @@ function CodeElement(props: ElementProps) {
   const sourceText = () => contentText(source() ?? props.node())
   const code = () => sourceText().replace(/\n$/, "")
   const incomplete = () => props.node().properties["data-incomplete"] === true
-  const closedComparison = createMemo(() =>
+  const closedLayout = createMemo(() =>
     tag() === "lotus-ui" && props.node().properties["data-closed-fence"] === true ? code() : null)
-  const comparison = createMemo(() => {
-    const source = closedComparison()
-    return source ? parseComparison(source) : null
+  const layout = createMemo(() => {
+    const source = closedLayout()
+    return source ? parseAnswerLayout(source) : null
   })
   return (
     <Show when={tag().toLowerCase() === "mermaid"}
       fallback={
-        <Show when={comparison()} keyed fallback={<CodeBlock code={code()} language={tag()} incomplete={incomplete()} />}>
-          {(data) => <ComparisonBlock data={data} source={code()} text={props.actions.text}
+        <Show when={layout()} keyed fallback={<CodeBlock code={code()} language={tag()} incomplete={incomplete()} />}>
+          {answer => answer.version === 2
+            ? <TaskAnswer blocks={answer.blocks} source={code()} text={props.actions.text} />
+            : <ComparisonBlock data={answer.data} source={code()} text={props.actions.text}
             line={props.node().position?.start.line} messageId={props.actions.messageId} streaming={props.actions.streaming} />}
         </Show>
       }>
