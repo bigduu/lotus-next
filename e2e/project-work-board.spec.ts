@@ -139,7 +139,7 @@ for (const colorScheme of ["light", "dark"] as const) {
           last_check_ms: at - 2000, next_check_ms: at + 28_000, incident: {
             id, reason: "evidence_unknown", phase: stale ? "blocked" : "open", attempts: 0, last_diagnosis_at_ms: null,
             accounting_pending: false, blocked_reason: stale ? { budget: "daily" } : null,
-            escalation: { operation: { kind: "escalation", incident: id }, reason: "uncertain", deliveries: 1, queued: true, next_delivery_ms: at },
+            escalation: { operation: { kind: "escalation", incident: id }, reason: stale ? "budget_blocked" : "uncertain", deliveries: 1, queued: true, next_delivery_ms: at },
           },
         },
       } })
@@ -257,6 +257,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect(runtimeReads).toBe(1)
     await expect(checkpointState).toHaveText("已保存检查点")
     await expect(patrol.getByText("已排入 Supervisor 收件箱", { exact: true })).toBeVisible()
+    await expect(patrol.getByText("诊断结论不确定", { exact: true })).toBeVisible()
     await expect(patrol.locator("time").first()).toHaveAttribute("datetime", new Date(at - 2000).toISOString())
     await expect(patrol).not.toContainText("恢复成功")
     await info.attach(`project-work-patrol-queued-${colorScheme}`, { body: await patrol.screenshot(), contentType: "image/png" })
@@ -270,6 +271,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(checkpointState).toHaveText("检查点已过期")
     await expect(patrol).toContainText("以下字段显示历史记录")
     await expect(patrol.getByText("每日 Token 预算不足", { exact: true })).toBeVisible()
+    await expect(patrol.getByText("预算限制导致无法诊断", { exact: true })).toBeVisible()
+    await expect(patrol).not.toContainText("诊断结论不确定")
     await info.attach(`project-work-patrol-stale-${colorScheme}`, { body: await patrol.screenshot(), contentType: "image/png" })
     await info.attach(`project-work-runtime-progress-and-wait-${colorScheme}`, { body: await runtime.screenshot(), contentType: "image/png" })
     await pane.getByRole("button", { name: "刷新", exact: true }).click()
@@ -281,6 +284,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(patrol.locator("time")).toHaveCount(0)
     await expect(patrol).not.toContainText("每日 Token 预算不足")
     await expect(patrol).not.toContainText("已排入 Supervisor 收件箱")
+    await expect(patrol).not.toContainText("预算限制导致无法诊断")
     questionSnapshot = true
     await pane.getByRole("button", { name: "刷新", exact: true }).click()
     await expect(fact("等待原因")).toHaveText("等待用户输入")

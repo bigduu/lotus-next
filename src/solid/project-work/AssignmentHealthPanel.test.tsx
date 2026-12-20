@@ -230,6 +230,48 @@ it("updates the saved block reason when the display language changes", async () 
   }
 })
 
+it.each([
+  ["reconcile_receipt", "Result needs verification"],
+  ["deterministic_anomaly", "Reproducible error"],
+  ["replan", "Plan needs revision"],
+  ["resource_conflict", "Resource conflict"],
+  ["acceptance_dispute", "Disagreement over acceptance"],
+  ["uncertain", "Diagnosis inconclusive"],
+  ["persistent_anomaly", "Persistent issue"],
+  ["diagnostic_timeout", "Diagnosis timed out"],
+  ["diagnostic_unavailable", "Diagnosis unavailable"],
+  ["budget_blocked", "Budget prevents diagnosis"],
+  ["invalid_diagnostic", "Invalid diagnosis"],
+  ["future_reason", "future_reason"],
+])("explains the saved escalation reason %s until the next checkpoint clears it", (reason, label) => {
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint({ escalation: {
+    reason, deliveries: 1, queued: true, nextDelivery: now,
+  } }) } })
+  expect(content("assignment-patrol")).toContain(label)
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint() } })
+  expect(content("assignment-patrol")).not.toContain(label)
+})
+
+it("translates a historical escalation reason when the language changes", async () => {
+  update({ patrolStatus: { status: "stale", checkpoint: checkpoint({ escalation: {
+    reason: "uncertain", deliveries: 0, queued: false, nextDelivery: now,
+  } }) } })
+  for (const [locale, label, heading] of [
+    ["zh-CN", "诊断结论不确定", "升级原因"],
+    ["zh-TW", "診斷結論不確定", "升級原因"],
+    ["fr-FR", "Diagnostic non concluant", "Motif de l’escalade"],
+    ["ja-JP", "診断結果が不確か", "エスカレーションの理由"],
+    ["hi-IN", "निदान अनिर्णायक है", "मामला आगे भेजने का कारण"],
+  ] as const) {
+    await changeLocale(locale, { persist: false })
+    flush()
+    expect(content("assignment-patrol")).toContain(label)
+    expect(content("assignment-patrol")).toContain(heading)
+    expect(content("assignment-patrol")).toContain(uiText("patrol_status_escalation_unconfirmed"))
+    expect(content("assignment-patrol")).toContain(uiText("patrol_status_historical_hint"))
+  }
+})
+
 it("keeps saved Patrol phase independent of heartbeat and observed effective progress", () => {
   update({ patrolStatus: { status: "available", checkpoint: checkpoint({ escalation: {
     reason: "uncertain", deliveries: 1, queued: true, nextDelivery: now,
