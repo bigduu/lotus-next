@@ -1,5 +1,5 @@
 import { render } from "@solidjs/web"
-import { createSignal, flush } from "solid-js"
+import { createSignal, flush, For } from "solid-js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { themeStore } from "@shared/store/themeState"
 import { markdownTheme } from "@/lib/markdown/theme"
@@ -490,4 +490,38 @@ describe("interactive comparison answers", () => {
     expect(view.container.querySelector("section")).toBeNull()
     expect(view.container.querySelector("pre")?.textContent).toContain('"bars":["Lines"]')
   })
+})
+
+it("hands off a streaming comparison once to its saved row within the same viewport", async () => {
+  const { ComparisonHandoff, createComparisonHandoff } = await import("./comparisonState")
+  const messages = [{ id: "user", role: "user" as const, content: "Compare", createdAt: "" }]
+  const handoff = createComparisonHandoff(() => ({ currentSessionId: "session", messages }))
+  const source = '```lotus-ui\n{"version":1,"title":"Review","columns":["File","Risk","Count"],"rows":[["a","Low",1],["b","High",2]],"filter":"Risk","bars":"Count"}\n```'
+  const [id, setId] = createSignal("live")
+  const container = document.createElement("div")
+  document.body.append(container)
+  const dispose = render(() =>
+    <ComparisonHandoff value={handoff}>
+      <For each={[id()]}>{(row) =>
+        <AssistantMarkdown messageId={row} isStreaming={row === "live"}>{source}</AssistantMarkdown>
+      }</For>
+    </ComparisonHandoff>, container)
+  mounted.push(() => { dispose(); container.remove() })
+  await settle()
+  const select = container.querySelector("select")!
+  select.value = "1"
+  select.dispatchEvent(new Event("change", { bubbles: true }))
+  container.querySelectorAll("button")[1].click()
+  await settle()
+  messages.push({ ...messages[0], id: "saved" })
+  setId("saved")
+  await settle()
+  expect(container.querySelector("select")).not.toBe(select)
+  expect(container.querySelector("select")?.value).toBe("1")
+  expect(container.querySelectorAll("tbody tr")).toHaveLength(1)
+  expect(container.querySelector("tbody")?.textContent).toContain("High")
+  messages[1] = { ...messages[0], id: "retry" }
+  setId("retry")
+  await settle()
+  expect(container.querySelector("select")?.value).toBe("-1")
 })

@@ -1,25 +1,40 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, ChartBar, Table2 } from "@lucide/solid"
-import { createMemo, createSignal, For, Show } from "solid-js"
+import { createMemo, createSignal, For, Show, untrack, useContext } from "solid-js"
+import { ComparisonHandoff } from "./comparisonState"
 import type { MarkdownText } from "./text"
 import { compareCells, type Comparison } from "./comparison"
 
-export function ComparisonBlock(props: { data: Comparison; source: string; text: MarkdownText }) {
+export function ComparisonBlock(props: {
+  data: Comparison; source: string; text: MarkdownText
+  line?: number; messageId?: string; streaming?: boolean
+}) {
   // The parent keys this instance by its immutable, closed fence.
   const data = props.data
   const options = [...new Set(data.rows.map(row => String(row[data.filter])))]
   const maximum = data.bars < 0 ? 0 : Math.max(...data.rows.map(row => Number(row[data.bars])))
-  const [chart, setChart] = createSignal(data.bars >= 0)
-  const [selected, setSelected] = createSignal(-1)
-  const [sort, setSort] = createSignal({ index: -1, descending: false })
+  const handoff = useContext(ComparisonHandoff)
+  const transfer = untrack(() => props.messageId && props.line
+    ? handoff?.(props.messageId, !!props.streaming, props.line, props.source) : undefined)
+  const initial = transfer?.initial ?? {
+    chart: data.bars >= 0, selected: -1, sort: { index: -1, descending: false },
+  }
+  const [view, setView] = createSignal(initial)
+  const chart = () => view().chart
+  const selected = () => view().selected
+  const sort = () => view().sort
+  const change = (patch: Partial<ReturnType<typeof view>>) => {
+    const next = setView(previous => ({ ...previous, ...patch }))
+    transfer?.save?.(next)
+  }
   const visible = createMemo(() => {
     const result = data.rows.filter(row => selected() < 0 || String(row[data.filter]) === options[selected()])
     const { index, descending } = sort()
     if (index >= 0) result.sort((a, b) => compareCells(a[index], b[index]) * (descending ? -1 : 1))
     return result
   })
-  const changeSort = (index: number) => setSort(previous => ({
-    index, descending: previous.index === index && !previous.descending,
-  }))
+  const changeSort = (index: number) => change({
+    sort: { index, descending: sort().index === index && !sort().descending },
+  })
 
   return <section data-lotus-comparison="" aria-label={data.title}
     class="not-prose my-3 min-w-0 overflow-hidden rounded-xl border bg-background text-sm leading-5 text-foreground">
@@ -28,7 +43,7 @@ export function ComparisonBlock(props: { data: Comparison; source: string; text:
       <Show when={data.bars >= 0}>
         <div class="flex gap-1 rounded-lg bg-muted p-1">
           <For each={[true, false]}>{(bars) =>
-            <button type="button" aria-pressed={chart() === bars ? "true" : "false"} onClick={() => setChart(bars)}
+            <button type="button" aria-pressed={chart() === bars ? "true" : "false"} onClick={() => change({ chart: bars })}
               class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm">
               <Show when={bars} fallback={<Table2 class="size-4" aria-hidden="true" />}>
                 <ChartBar class="size-4" aria-hidden="true" />
@@ -44,10 +59,10 @@ export function ComparisonBlock(props: { data: Comparison; source: string; text:
         <label class="flex min-w-0 max-w-full flex-wrap items-center gap-2">
           {data.columns[data.filter]}
           <select class="min-w-0 max-w-full rounded-md border bg-background px-2 py-1.5 text-foreground"
-            onChange={event => setSelected(Number(event.currentTarget.value))}>
+            onChange={event => change({ selected: Number(event.currentTarget.value) })}>
             <option value="-1">{props.text("comparison_all")}</option>
             <For each={options}>{(option, index) =>
-              <option value={index()}>{option || props.text("comparison_blank")}</option>
+              <option value={index()} defaultSelected={initial.selected === index()}>{option || props.text("comparison_blank")}</option>
             }</For>
           </select>
         </label>

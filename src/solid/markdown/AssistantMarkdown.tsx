@@ -21,6 +21,7 @@ import "../ui/result-tile.css"
 
 export interface AssistantMarkdownProps {
   children: string
+  messageId?: string
   class?: string
   isStreaming?: boolean
   linkCards?: boolean
@@ -36,6 +37,8 @@ export interface AssistantMarkdownProps {
 }
 
 type MarkdownActions = {
+  messageId?: string
+  streaming?: boolean
   openLink?: (url: string) => void
   previewImage?: (src: string) => void
   readImage?: (path: string) => Promise<string>
@@ -294,7 +297,8 @@ function CodeElement(props: ElementProps) {
     <Show when={tag().toLowerCase() === "mermaid"}
       fallback={
         <Show when={comparison()} keyed fallback={<CodeBlock code={code()} language={tag()} incomplete={incomplete()} />}>
-          {(data) => <ComparisonBlock data={data} source={code()} text={props.actions.text} />}
+          {(data) => <ComparisonBlock data={data} source={code()} text={props.actions.text}
+            line={props.node().position?.start.line} messageId={props.actions.messageId} streaming={props.actions.streaming} />}
         </Show>
       }>
       <Show when={!incomplete()} fallback={
@@ -364,6 +368,8 @@ export function MarkdownProse(props: AssistantMarkdownProps) {
   })
 
   const actions: MarkdownActions = {
+    get messageId() { return props.messageId },
+    get streaming() { return props.isStreaming },
     get openLink() { return props.onOpenLink },
     get previewImage() { return props.onPreviewImage },
     get readImage() { return props.readImage },
