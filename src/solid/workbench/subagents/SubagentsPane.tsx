@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
-import { ChevronDown, ChevronLeft, RefreshCw } from "@lucide/solid"
+import { Check, ChevronDown, ChevronLeft, RefreshCw, Search } from "@lucide/solid"
 
 import { cn } from "@/lib/utils"
 import type { WorkbenchSubagents } from "@/lib/workbenchState"
@@ -53,22 +53,35 @@ function SubagentPicker(props: {
         <span class="truncate">{actorTitle(props.child, text)}</span>
         <ChevronDown />
       </PopoverTrigger>
-      <PopoverContent class="w-80 max-w-[calc(100vw-2rem)] p-0" aria-label={text("switch_subagent")}>
-        <Command label={text("search_subagents")}>
-          <CommandInput value={query()} onValueChange={setQuery} placeholder={text("search_subagents")}
-            class="border-b px-3 py-2" />
-          <CommandList class="max-h-[min(20rem,50dvh)] p-1">
-            <CommandEmpty class="p-2 text-sm text-muted-foreground">{text("no_matching_subagents")}</CommandEmpty>
+      <PopoverContent aria-label={text("switch_subagent")}
+        class="flex max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl p-0 shadow-xl"
+        style={{
+          width: "max(20rem, var(--kb-popper-anchor-width, 0px))",
+          "max-height": "min(21rem, var(--kb-popper-content-available-height, 100dvh))",
+        }}>
+        <Command label={text("search_subagents")} defaultValue={props.child.actorId} class="min-h-0">
+          <div class="flex shrink-0 items-center gap-2 border-b px-3">
+            <Search aria-hidden="true" class="size-4 shrink-0 text-muted-foreground" />
+            <CommandInput value={query()} onValueChange={setQuery} placeholder={text("search_subagents")}
+              class="h-9 min-w-0" />
+          </div>
+          <CommandList label={text("switch_subagent")} class="min-h-0 overscroll-y-contain p-1">
+            <CommandEmpty class="p-2 text-xs text-muted-foreground">{text("no_matching_subagents")}</CommandEmpty>
             <For each={children()} keyed={(node) => node.actorId}>{(node) => {
               const title = () => actorTitle(node(), text)
               const path = () => parentPath(node(), props.topology, text)
               const status = () => actorLifecycleLabel(node(), text)
               return (
                 <CommandItem value={node().actorId} keywords={[title(), path(), status()]}
-                  class="flex-col items-start rounded-md px-2 py-1.5"
+                  class="gap-2 rounded-lg px-2.5 py-1.5"
                   onSelect={() => { props.onSelect(node().actorId); setOpen(false) }}>
-                  <span class="w-full [overflow-wrap:anywhere]">{title()}</span>
-                  <span class="w-full text-xs text-muted-foreground [overflow-wrap:anywhere]">{status()} · {path()}</span>
+                  <span class="min-w-0 flex-1 wrap-anywhere">
+                    <span class="block text-sm font-medium">{title()}</span>
+                    <span class="block text-xs text-muted-foreground">{status()} · {path()}</span>
+                  </span>
+                  <Show when={node().actorId === props.child.actorId}>
+                    <Check aria-hidden="true" class="size-4 shrink-0 text-primary" />
+                  </Show>
                 </CommandItem>
               )
             }}</For>
