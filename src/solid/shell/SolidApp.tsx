@@ -740,7 +740,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     props.ownerAccess && chatPageVisible() && !supervisorWorkEnabled() && !managerWorkProjectId() &&
     !composerUsesSemanticIngress() && !ticketScope() && !rootAuthority.unsafe && !composerRunning() &&
     !guidanceQueue.busy && !guidanceQueue.hasUnconfirmed && !activityUnconfirmed(),
-    () => reportMessageNotice({ text: text("task_request_sent"), error: false, ifVacant: true }))
+    status => reportMessageNotice({ text: text(`task_request_${status}`), error: false, ifVacant: true }))
   const taskReview = createTaskPermissionReview({ chat, workspace: displayWorkspace }, dagSession)
   const taskList = createSessionTaskDag(dagSession, () => chat.currentChat?.isRunning === true || (chat.sending && chat.streaming !== null))
   const taskSelections = new Map<string, { id: string; related: boolean }>()
