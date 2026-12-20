@@ -41,8 +41,11 @@ async function start(
         body: {
           host_incarnation: magpie?.host ?? "fixture",
           provider_revision: magpie?.revision ?? (magpie?.model === "alpha" ? 1 : 2),
-          available: true, gateway: "http://127.0.0.1:18400", native_protocols: ["chat"],
-          model: magpie?.model, handoff_digest: (magpie?.model === "alpha" ? "a" : "b").repeat(64),
+          available: true,
+          gateway: "http://127.0.0.1:18400",
+          native_protocols: ["chat"],
+          model: magpie?.model,
+          handoff_digest: (magpie?.model === "alpha" ? "a" : "b").repeat(64),
           follow_supported: true,
           following: magpie?.following ?? true,
           follow_pending: magpie?.pending ?? false,
@@ -212,36 +215,40 @@ for (const hasDraft of [false, true])
   })
 
 for (const cycle of ["wake", "foreground"])
-  test("Magpie reconciles a detached binding on " + cycle, async () => {
-    const magpie = { model: "alpha", following: true }
-    const app = await start(1180, true, false, "default", false, false, magpie)
-    const reads = (url: string) => app.requests().filter((r) => r.url === url).length
-    const handoff = api + "bamboo/settings/magpie/handoff"
-    // Wait for the initial follow to reconcile, including its provider catalog read.
-    await app.waitUntil(() => reads(base + "/v1/bamboo/provider-catalog") === 2)
-    expect(reads(handoff)).toBe(1)
-    expect(app.texts().join("").includes("alpha")).toBe(true)
-    const before = reads(route)
-    let simulated = true
-    try {
-      if (cycle === "foreground") await app.setLifecycle("background")
-      magpie.model = "beta"
-      magpie.following = false
-      if (cycle === "foreground") await app.setLifecycle("active")
-      else await app.wake()
-    } catch (error) {
-      // Device targets have no synthetic lifecycle. Verify the same detach on their next poll.
-      if ((error as { code?: string }).code !== "ERR_NSH_TEST_UNSUPPORTED") throw error
-      simulated = false
-      magpie.model = "beta"
-      magpie.following = false
-    }
-    await app.waitUntil(() => reads(handoff) >= 2, { timeout: simulated ? 1500 : 12000 })
-    await app.waitUntil(() => app.texts().join("").includes("beta"), { timeout: 1500 })
-    expect(reads(handoff)).toBe(2)
-    expect(reads(route)).toBe(before + 1)
-    expect(app.requests().some((r) => r.method === "POST")).toBe(false)
-  }, 25000)
+  test(
+    "Magpie reconciles a detached binding on " + cycle,
+    async () => {
+      const magpie = { model: "alpha", following: true }
+      const app = await start(1180, true, false, "default", false, false, magpie)
+      const reads = (url: string) => app.requests().filter((r) => r.url === url).length
+      const handoff = api + "bamboo/settings/magpie/handoff"
+      // Wait for the initial follow to reconcile, including its provider catalog read.
+      await app.waitUntil(() => reads(base + "/v1/bamboo/provider-catalog") === 2)
+      expect(reads(handoff)).toBe(1)
+      expect(app.texts().join("").includes("alpha")).toBe(true)
+      const before = reads(route)
+      let simulated = true
+      try {
+        if (cycle === "foreground") await app.setLifecycle("background")
+        magpie.model = "beta"
+        magpie.following = false
+        if (cycle === "foreground") await app.setLifecycle("active")
+        else await app.wake()
+      } catch (error) {
+        // Device targets have no synthetic lifecycle. Verify the same detach on their next poll.
+        if ((error as { code?: string }).code !== "ERR_NSH_TEST_UNSUPPORTED") throw error
+        simulated = false
+        magpie.model = "beta"
+        magpie.following = false
+      }
+      await app.waitUntil(() => reads(handoff) >= 2, { timeout: simulated ? 1500 : 12000 })
+      await app.waitUntil(() => app.texts().join("").includes("beta"), { timeout: 1500 })
+      expect(reads(handoff)).toBe(2)
+      expect(reads(route)).toBe(before + 1)
+      expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+    },
+    25000,
+  )
 
 test("Magpie rechecks an unchanged binding after reconnecting to the same origin", async () => {
   // The initial execution defaults still advertise alpha. The binding readback supplies beta.
@@ -263,52 +270,56 @@ test("Magpie rechecks an unchanged binding after reconnecting to the same origin
 })
 
 for (const disconnect of [true, false])
-  test("Magpie accepts a newer follow after " + (disconnect ? "disconnect" : "saving only"), async () => {
-    const magpie = { model: "alpha", following: disconnect, revision: 1, host: "fixture", pending: false }
-    const app = await start(1180, true, false, "default", false, false, magpie)
-    const reads = () => app.requests().filter((r) => r.url === api + "bamboo/settings/magpie/handoff").length
-    async function poll() {
-      const before = reads()
-      try {
-        await app.wake()
-      } catch (error) {
-        // On device targets the regular foreground poll replaces the simulated wake.
-        if ((error as { code?: string }).code !== "ERR_NSH_TEST_UNSUPPORTED") throw error
+  test(
+    "Magpie accepts a newer follow after " + (disconnect ? "disconnect" : "saving only"),
+    async () => {
+      const magpie = { model: "alpha", following: disconnect, revision: 1, host: "fixture", pending: false }
+      const app = await start(1180, true, false, "default", false, false, magpie)
+      const reads = () => app.requests().filter((r) => r.url === api + "bamboo/settings/magpie/handoff").length
+      async function poll() {
+        const before = reads()
+        try {
+          await app.wake()
+        } catch (error) {
+          // On device targets the regular foreground poll replaces the simulated wake.
+          if ((error as { code?: string }).code !== "ERR_NSH_TEST_UNSUPPORTED") throw error
+        }
+        await app.waitUntil(() => reads() > before, { timeout: 12000 })
+        await app.waitUntil(() => app.enabled("id:magpie-review"))
       }
-      await app.waitUntil(() => reads() > before, { timeout: 12000 })
-      await app.waitUntil(() => app.enabled("id:magpie-review"))
-    }
-    await app.press("id:show-settings")
-    await app.press("id:tab-providers")
-    if (!disconnect) {
-      await app.waitFor("id:magpie-review")
-      await app.press("id:magpie-review")
-    }
-    const action = disconnect ? "id:magpie-disconnect" : "id:magpie-apply"
-    await app.waitFor(action)
-    await app.press(action)
-    await app.press("id:confirm")
-    const receipt = disconnect ? "Magpie 不再是新会话的默认供应商。" : "Magpie 供应商已保存，聊天默认供应商未更改。"
-    await app.waitFor("text:" + receipt)
-    // A stale poll at the receipt revision cannot restore the previous follow.
-    magpie.revision = 2
-    magpie.following = true
-    await poll()
-    expect(app.shows("text:" + receipt)).toBe(true)
-    expect(app.shows("id:magpie-disconnect")).toBe(false)
-    magpie.model = "beta"
-    magpie.revision = disconnect ? 3 : 1
-    if (!disconnect) {
-      magpie.host = "restarted"
-      magpie.pending = true
-    }
-    await poll()
-    await app.waitFor("text:模型：beta", { timeout: 1500 })
-    expect(app.shows("id:magpie-disconnect")).toBe(true)
-    expect(app.shows("text:" + receipt)).toBe(false)
-    expect(app.texts().join("").includes("正在检查 Magpie")).toBe(!disconnect)
-    expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
-  }, 30000)
+      await app.press("id:show-settings")
+      await app.press("id:tab-providers")
+      if (!disconnect) {
+        await app.waitFor("id:magpie-review")
+        await app.press("id:magpie-review")
+      }
+      const action = disconnect ? "id:magpie-disconnect" : "id:magpie-apply"
+      await app.waitFor(action)
+      await app.press(action)
+      await app.press("id:confirm")
+      const receipt = disconnect ? "Magpie 不再是新会话的默认供应商。" : "Magpie 供应商已保存，聊天默认供应商未更改。"
+      await app.waitFor("text:" + receipt)
+      // A stale poll at the receipt revision cannot restore the previous follow.
+      magpie.revision = 2
+      magpie.following = true
+      await poll()
+      expect(app.shows("text:" + receipt)).toBe(true)
+      expect(app.shows("id:magpie-disconnect")).toBe(false)
+      magpie.model = "beta"
+      magpie.revision = disconnect ? 3 : 1
+      if (!disconnect) {
+        magpie.host = "restarted"
+        magpie.pending = true
+      }
+      await poll()
+      await app.waitFor("text:模型：beta", { timeout: 1500 })
+      expect(app.shows("id:magpie-disconnect")).toBe(true)
+      expect(app.shows("text:" + receipt)).toBe(false)
+      expect(app.texts().join("").includes("正在检查 Magpie")).toBe(!disconnect)
+      expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
+    },
+    30000,
+  )
 
 test("Magpie refreshes a clean provider form and new chat from the confirmed Host binding without writing", async () => {
   const magpie = { model: "alpha" }
@@ -748,4 +759,21 @@ test("unchecking remember on an authenticated loopback host removes its saved ad
   expect("lotus.backend" in app.storage()).toBe(false)
   expect(JSON.stringify(app.storage()).includes(base)).toBe(false)
   expect(JSON.stringify(app.storage()).includes("verified-test")).toBe(false)
+})
+
+test("an English connection check rejects a remote origin before sending anything", async () => {
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1100,
+    height: 820,
+    storage: { "lotus.preferences.v1": JSON.stringify({ locale: "en-US" }) },
+  })
+  await app.waitFor("text:Connect to Bamboo")
+  await app.press("id:open-connection")
+  await app.waitFor("id:backend-url")
+  await app.clear("id:backend-url")
+  await app.type("id:backend-url", "https://example.org")
+  await app.press("id:connect")
+  await app.waitFor("text:Enter a local Bamboo server address.")
+  expect(app.requests().length).toBe(0)
 })

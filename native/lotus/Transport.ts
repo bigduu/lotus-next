@@ -1,3 +1,4 @@
+import { localize as l } from "./preferences"
 import type { BrowserBridge } from "./BrowserBridge"
 import { signal } from "nsh"
 import { nativeText } from "./locales/native"
@@ -48,10 +49,29 @@ function engineSignal(origin: string) {
   if (origin !== managedOrigin) {
     const url = new URL(origin)
     if (url.port === "49562" && /^(?:localhost\.?|127(?:\.\d+){3}|\[::1\])$/.test(url.hostname))
-      throw Error("请使用托管服务地址 127.0.0.1:49562")
+      throw Error(
+        l(
+          "请使用托管服务地址 127.0.0.1:49562",
+          "Use the managed address 127.0.0.1:49562.",
+          "請使用託管服務位址 127.0.0.1:49562。",
+          "管理アドレス 127.0.0.1:49562 を使用してください。",
+          "Utilisez l’adresse gérée 127.0.0.1:49562.",
+          "प्रबंधित पता 127.0.0.1:49562 इस्तेमाल करें।",
+        ),
+      )
     return
   }
-  if (lease === null) throw Error("本地引擎尚未就绪")
+  if (lease === null)
+    throw Error(
+      l(
+        "本地引擎尚未就绪",
+        "The local engine is not ready.",
+        "本機引擎尚未就緒。",
+        "ローカルエンジンの準備ができていません。",
+        "Le moteur local n’est pas prêt.",
+        "स्थानीय इंजन अभी तैयार नहीं है।",
+      ),
+    )
   return lease?.signal
 }
 export function guardedFetch(url: string, init: RequestInit) {
@@ -98,7 +118,16 @@ async function inspect(origin: string, headers: AuthHeaders) {
     doc?.server?.product !== "bamboo" ||
     !doc.auth
   )
-    throw Error("请确认 Bamboo 服务地址和版本")
+    throw Error(
+      l(
+        "请确认 Bamboo 服务地址和版本",
+        "Check the Bamboo server address and version.",
+        "請確認 Bamboo 服務位址與版本。",
+        "Bamboo のアドレスとバージョンを確認してください。",
+        "Vérifiez l’adresse et la version du serveur Bamboo.",
+        "Bamboo सर्वर का पता और संस्करण जाँचें।",
+      ),
+    )
   return doc.auth
 }
 
@@ -107,14 +136,42 @@ export async function signIn(origin: string, options: SignIn) {
   let auth: AuthHeaders = {}
   if (options.remote && initial.policy === "open") throw Error(nativeText("remoteAuthRequired"))
   if (options.secret) {
-    if (initial.policy !== "credential_required") throw Error("服务未启用访问验证，请清空凭据后重试")
+    if (initial.policy !== "credential_required")
+      throw Error(
+        l(
+          "服务未启用访问验证，请清空凭据后重试",
+          "This server does not use authentication. Clear the credentials and retry.",
+          "服務未啟用驗證，請清除憑證後重試。",
+          "認証が無効です。認証情報を消去して再試行してください。",
+          "Ce serveur ne demande pas d’authentification. Effacez les identifiants et réessayez.",
+          "इस सर्वर पर प्रमाणीकरण बंद है। लॉगिन जानकारी हटाकर फिर कोशिश करें।",
+        ),
+      )
     if (options.method === "device") {
       if (initial.device_auth_enabled !== true || !/^[!-~]+$/.test(options.secret))
-        throw Error("请检查设备令牌与服务配置")
+        throw Error(
+          l(
+            "请检查设备令牌与服务配置",
+            "Check the device token and server settings.",
+            "請檢查裝置權杖與服務設定。",
+            "デバイストークンとサーバー設定を確認してください。",
+            "Vérifiez le jeton de l’appareil et la configuration du serveur.",
+            "डिवाइस टोकन और सर्वर सेटिंग जाँचें।",
+          ),
+        )
       auth = { Authorization: "Bearer " + options.secret }
     } else {
       if (initial.password_enabled !== true || initial.verify_path !== "/api/v1/bamboo/access/verify")
-        throw Error("该服务未启用密码验证")
+        throw Error(
+          l(
+            "该服务未启用密码验证",
+            "Password authentication is disabled on this server.",
+            "此服務未啟用密碼驗證。",
+            "このサーバーではパスワード認証が無効です。",
+            "L’authentification par mot de passe est désactivée sur ce serveur.",
+            "इस सर्वर पर पासवर्ड प्रमाणीकरण बंद है।",
+          ),
+        )
       const r = await guardedFetch(origin + "/api/v1/bamboo/access/verify", {
         method: "POST",
         credentials: "omit",
@@ -127,7 +184,17 @@ export async function signIn(origin: string, options: SignIn) {
         .getSetCookie()
         .map((v) => v.split(";")[0])
         .find((v) => /^bamboo_access_verified=[^\s;,]+$/.test(v))
-      if (!r.ok || (await r.json())?.success !== true || !cookie) throw Error("Bamboo 未确认访问密码，请重新验证")
+      if (!r.ok || (await r.json())?.success !== true || !cookie)
+        throw Error(
+          l(
+            "Bamboo 未确认访问密码，请重新验证",
+            "Bamboo could not verify the password. Authenticate again.",
+            "Bamboo 未確認存取密碼，請重新驗證。",
+            "パスワードを確認できません。もう一度認証してください。",
+            "Bamboo n’a pas pu vérifier le mot de passe. Authentifiez-vous à nouveau.",
+            "Bamboo पासवर्ड की पुष्टि नहीं कर सका। फिर से प्रमाणीकरण करें।",
+          ),
+        )
       auth = { Cookie: cookie }
     }
   }
@@ -136,7 +203,16 @@ export async function signIn(origin: string, options: SignIn) {
     !(verified.policy === "credential_required" && verified.request_state === "authenticated") &&
     !(verified.request_state === "local_bypass" && !options.remote)
   )
-    throw Error("请使用 Bamboo 访问密码或设备令牌登录")
+    throw Error(
+      l(
+        "请使用 Bamboo 访问密码或设备令牌登录",
+        "Sign in with a Bamboo password or device token.",
+        "請使用 Bamboo 存取密碼或裝置權杖登入。",
+        "Bamboo パスワードまたはデバイストークンでログインしてください。",
+        "Connectez-vous avec un mot de passe Bamboo ou un jeton d’appareil.",
+        "Bamboo पासवर्ड या डिवाइस टोकन से साइन इन करें।",
+      ),
+    )
   const previous = sessions.get(origin)
   sessions.set(origin, auth)
   return () => {
@@ -156,7 +232,17 @@ export type StreamSocket = {
   close: () => void
 }
 export function streamSocket(origin: string, url: string): StreamSocket {
-  if (url !== origin.replace(/^http/, "ws") + "/v2/stream") throw Error("连接地址不匹配")
+  if (url !== origin.replace(/^http/, "ws") + "/v2/stream")
+    throw Error(
+      l(
+        "连接地址不匹配",
+        "The connection address does not match.",
+        "連線位址不符。",
+        "接続先アドレスが一致しません。",
+        "L’adresse de connexion ne correspond pas.",
+        "कनेक्शन का पता मेल नहीं खाता।",
+      ),
+    )
   const epoch = engineSignal(origin)
   const auth = sessions.get(origin)
   if (!auth || !Object.keys(auth).length) {

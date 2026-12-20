@@ -61,8 +61,28 @@ export interface TaskItem {
 export function backendOrigin(address: string, remote = false) {
   const origin = createRuntimeEndpointSet(address).origin
   const local = ["127.0.0.1", "localhost"].includes(new URL(origin).hostname)
-  if (!local && !remote) throw new Error("请输入本机 Bamboo 的服务地址")
-  if (!local && !origin.startsWith("https://")) throw new Error("远程 Bamboo 必须使用 HTTPS")
+  if (!local && !remote)
+    throw new Error(
+      l(
+        "请输入本机 Bamboo 的服务地址",
+        "Enter a local Bamboo server address.",
+        "請輸入本機 Bamboo 服務位址。",
+        "この端末の Bamboo サーバーのアドレスを入力してください。",
+        "Saisissez l’adresse du serveur Bamboo local.",
+        "स्थानीय Bamboo सर्वर का पता डालें।",
+      ),
+    )
+  if (!local && !origin.startsWith("https://"))
+    throw new Error(
+      l(
+        "远程 Bamboo 必须使用 HTTPS",
+        "Remote Bamboo servers require HTTPS.",
+        "遠端 Bamboo 必須使用 HTTPS。",
+        "リモートの Bamboo には HTTPS が必要です。",
+        "Les serveurs Bamboo distants nécessitent HTTPS.",
+        "दूरस्थ Bamboo सर्वर के लिए HTTPS ज़रूरी है।",
+      ),
+    )
   return origin
 }
 export async function sessions(
@@ -71,7 +91,17 @@ export async function sessions(
 ): Promise<{ items: SessionItem[]; total: number; supportsStateFirst: boolean; features: string[] }> {
   const response = await request(base + "/api/v1/sessions?kind=root&limit=60&offset=" + offset)
   const value = await response.json()
-  if (!Array.isArray(value.sessions) || !Number.isSafeInteger(value.total)) throw new Error("无法读取会话列表")
+  if (!Array.isArray(value.sessions) || !Number.isSafeInteger(value.total))
+    throw new Error(
+      l(
+        "无法读取会话列表",
+        "Unable to load sessions.",
+        "無法讀取工作階段清單。",
+        "セッション一覧を取得できません。",
+        "Impossible de charger les sessions.",
+        "सत्र लोड नहीं हो सके।",
+      ),
+    )
   return {
     items: value.sessions.filter((item: SessionItem) => typeof item.id === "string" && item.id),
     total: value.total,
@@ -91,7 +121,17 @@ export async function defaults(base: string): Promise<{ model?: PickerModelRef; 
 export { readHistory as history } from "./ConversationHistory"
 export async function tasks(target: Connection): Promise<TaskItem[]> {
   const result = await (await request(target.base + "/api/v1/task/" + encodeURIComponent(target.session))).json()
-  if (result.session_id !== target.session || !Array.isArray(result.items)) throw new Error("无法确认会话待办")
+  if (result.session_id !== target.session || !Array.isArray(result.items))
+    throw new Error(
+      l(
+        "无法确认会话待办",
+        "Could not verify the session tasks.",
+        "無法確認工作階段待辦。",
+        "セッションのタスクを確認できません。",
+        "Impossible de vérifier les tâches de la session.",
+        "सत्र के कार्यों की पुष्टि नहीं हुई।",
+      ),
+    )
   const seen = new Set<string>()
   return result.items.map((item: TaskItem) => {
     if (
@@ -106,7 +146,16 @@ export async function tasks(target: Connection): Promise<TaskItem[]> {
       (item.depends_on != null &&
         (!Array.isArray(item.depends_on) || item.depends_on.some((id) => typeof id !== "string")))
     )
-      throw Error("无效的会话待办")
+      throw Error(
+        l(
+          "无效的会话待办",
+          "Invalid session task.",
+          "工作階段待辦無效。",
+          "無効なセッションタスクです。",
+          "Tâche de session non valide.",
+          "सत्र का कार्य अमान्य है।",
+        ),
+      )
     seen.add(item.id)
     return {
       id: item.id,
@@ -200,7 +249,16 @@ export async function submit(
     (receipt.message_id != null && receipt.message_id !== id) ||
     !["started", "already_running", "completed", "accepted", "queued", "start_failed"].includes(receipt.status)
   ) {
-    throw new Error("无法确认消息归属")
+    throw new Error(
+      l(
+        "无法确认消息归属",
+        "Could not verify the message’s session.",
+        "無法確認訊息所屬的工作階段。",
+        "メッセージの所属先を確認できません。",
+        "Impossible de vérifier la session du message.",
+        "संदेश के सत्र की पुष्टि नहीं हुई।",
+      ),
+    )
   }
   return {
     local: false,
@@ -233,7 +291,16 @@ export async function stop(target: Connection, run: string) {
     await request(sessionURL(target) + "/runs/stop", { method: "POST", headers: { "Bamboo-Run-Id": run } })
   ).json()
   if (!result.success || result.session_id !== target.session || result.run_id !== run)
-    throw new Error("服务尚未确认停止")
+    throw new Error(
+      l(
+        "服务尚未确认停止",
+        "The server has not confirmed the stop request.",
+        "服務尚未確認停止。",
+        "サーバーから停止の確認がありません。",
+        "Le serveur n’a pas confirmé l’arrêt.",
+        "सर्वर ने रुकने की पुष्टि नहीं की है।",
+      ),
+    )
 }
 
 interface StreamHandlers {
