@@ -17,6 +17,7 @@ const temporaryDirectories = []
 const featureEntries = [
   ["src/solid/project-work/ProjectWorkBoard.tsx", "ProjectWorkBoard"],
   ["src/solid/workbench/ReviewPane.tsx", "ReviewPane"],
+  ["src/solid/shell/ProjectManagerModal.tsx", "ProjectManagerModal"],
   ["src/solid/workbench/browser/BrowserPane.tsx", "BrowserPane"],
   ["src/solid/composer/ComposerEditor.tsx", "ComposerEditor"],
   ["src/solid/settings/SettingsPage.tsx", "SettingsPage"],
@@ -247,6 +248,7 @@ describe("ordinary-chat production bundle budget", () => {
     "src/solid/project-work/ProjectWorkBoard.tsx",
     "src/solid/settings/SettingsPage.tsx",
     "src/solid/workbench/ReviewPane.tsx",
+    "src/solid/shell/ProjectManagerModal.tsx",
     "src/solid/workbench/browser/BrowserPane.tsx",
     "src/services/plugin/PluginService.ts",
     "src/services/metrics/MetricsService.ts",
