@@ -1,9 +1,25 @@
-import type { InstalledPluginView, JianduSetupReport, PluginSourceNpm } from "@services/plugin/types"
+import type { InstalledPluginView, JianduSetupReport, PluginSourceNpm, PluginSourceSpec } from "../../services/plugin/types"
+
+// Stable releases before 0.3.8 exposed a CLI only under @bigduu/nova.
+// Earlier Bamboo hosts still advertise those versions under a separate name.
+function novaPackage(version: string) {
+  const order = compareStableTarget(version, "0.3.8")
+  if (order === null) return null
+  return order > 0 ? "@bigduu/nova-plugin" : "@bigduu/nova"
+}
 
 // A missing or unverifiable target must never replay an installed version.
 export function officialSource(id: "nova" | "jiandu", version?: string | null): PluginSourceNpm | null {
   if (!version || !/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(version)) return null
-  return { type: "npm", package: `@bigduu/${id}-plugin`, version }
+  const pkg = id === "jiandu" ? "@bigduu/jiandu-plugin" : novaPackage(version)
+  return pkg ? { type: "npm", package: pkg, version } : null
+}
+
+export function officialNpmTarget(source: PluginSourceSpec) {
+  if (source.type !== "npm") return null
+  const { version } = source
+  if (source.package === "@bigduu/jiandu-plugin") return { id: "jiandu", version }
+  return novaPackage(version) === source.package ? { id: "nova", version } : null
 }
 
 // Discovery only returns stable releases. Build metadata has no precedence,
@@ -42,7 +58,7 @@ export function jianduReleaseLabel(release: JianduSetupReport["release"] | undef
 // Match only the exact official release, leaving custom sources untouched.
 export function isOfficialSource({ id, source, version }: InstalledPluginView) {
   if (id !== "nova" && id !== "jiandu") return false
-  if (source.type === "npm") return source.package === `@bigduu/${id}-plugin`
+  if (source.type === "npm") return officialNpmTarget(source)?.id === id
   const repo = id === "nova" ? "Nova" : "Jiandu"
   return source.type === "url" && /^\d+\.\d+\.\d+$/.test(version) &&
     source.url === `https://github.com/bigduu/${repo}/releases/download/v${version}/${id}-plugin-v${version}.tar.gz`

@@ -475,6 +475,51 @@ test("manual plugin install uses a pinned source once and verifies uninstall", a
   expect(app.requests().filter((r) => r.method === "POST" || r.method === "DELETE").length).toBe(2)
 })
 
+test("Nova uses the same package for new installs and verified legacy updates", async () => {
+  for (const update of [false, true]) {
+    const network = routes()
+    const source = { type: "npm", package: "@bigduu/nova", version: "0.3.8" }
+    const legacy = { type: "npm", package: "@bigduu/nova-plugin", version: "0.3.7" }
+    const record = (s: typeof source) => ({ id: "nova", version: s.version, status: "installed", source: s })
+    let installed = update ? legacy : null
+    network[api + "plugins"] = () => ({ body: { plugins: installed ? [record(installed)] : [] } })
+    network[api + "plugins/official/nova/release"] = { body: { id: "nova", version: source.version } }
+    network[api + "plugins/nova/app"] = () => ({
+      body: {
+        plugin_id: "nova",
+        host: { os: "linux", arch: "x86_64", supported: false, reason: "unsupported_host" },
+        connector: { state: installed ? "verified" : "missing", version: installed?.version ?? null, reason: null },
+        capability: { supported: false, reason: "unsupported_host" },
+        install: { available: false, reason: "unsupported_host" },
+        app: null,
+        artifact: null,
+        desktop_server_id: null,
+        desktop_readiness: "not_tested",
+        manual_guidance: "Check on the host",
+      },
+    })
+    network["POST " + api + (update ? "plugins/nova/update" : "plugins/install")] = (r) => {
+      expect(JSON.parse(r.body!)).toEqual({ source })
+      installed = source
+      return { body: record(source) }
+    }
+    const app = await start(network)
+    await app.press("id:tab-plugins")
+    if (update) {
+      await app.waitFor("id:catalog-card-0")
+      await app.press("id:catalog-card-0")
+    }
+    await app.waitFor("id:catalog-setup-nova")
+    await app.press("id:catalog-setup-nova")
+    const action = update ? "id:catalog-nova-update" : "id:catalog-nova-install"
+    await app.waitFor(action)
+    await app.press(action)
+    await app.press("id:confirm")
+    await app.waitFor(update ? "text:Nova 已更新并通过检查。" : "text:Nova 已安装并通过检查。")
+    expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
+  }
+})
+
 test("Jiandu refuses a publisher change between review and confirmation", async () => {
   const network = routes()
   let reads = 0

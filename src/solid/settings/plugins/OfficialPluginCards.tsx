@@ -1,7 +1,7 @@
 import { Database, ExternalLink, Link2, Monitor, PackageCheck } from "@lucide/solid"
 import { createUiText } from "../../shell/uiText"
 import { isOfficialSource, pluginName } from "@/lib/settings/officialPlugins"
-import type { InstalledPluginView } from "@services/plugin"
+import type { InstalledPluginView, PluginSourceNpm } from "@services/plugin"
 import { Badge } from "../../ui/badge"
 import { Button } from "../../ui/button"
 import type { JSX } from "@solidjs/web"
@@ -61,7 +61,7 @@ function AppCard(props: {
 
 export function OfficialPluginCards(props: {
   nova?: InstalledPluginView
-  novaVersion?: string | null
+  novaSource?: PluginSourceNpm | null
   installing: boolean
   disabled: boolean
   onInstallNova: () => void
@@ -78,9 +78,9 @@ export function OfficialPluginCards(props: {
         {props.novaVerified ? props.novaSetup : <>
           {props.novaSetup ?? <p class="text-xs leading-relaxed text-muted-foreground">{uiText("plugin_nova_setup_macos")}</p>}
           <div class="mt-auto flex flex-wrap items-center justify-between gap-3 pt-3">
-            {props.novaVersion ? <a class="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-              href={`https://www.npmjs.com/package/@bigduu/nova-plugin/v/${props.novaVersion}`} target="_blank" rel="noreferrer">npm · v{props.novaVersion}<ExternalLink class="size-3" /></a> : <span class="text-xs text-muted-foreground">{uiText(props.novaVersion === null ? "plugin_release_unknown" : "loading_4927a53b")}</span>}
-            <Button size="sm" onClick={props.onInstallNova} disabled={props.disabled || !props.novaVersion}>
+            {props.novaSource ? <a class="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+              href={`https://www.npmjs.com/package/${props.novaSource.package}/v/${props.novaSource.version}`} target="_blank" rel="noreferrer">npm · v{props.novaSource.version}<ExternalLink class="size-3" /></a> : <span class="text-xs text-muted-foreground">{uiText(props.novaSource === null ? "plugin_release_unknown" : "loading_4927a53b")}</span>}
+            <Button size="sm" onClick={props.onInstallNova} disabled={props.disabled || !props.novaSource}>
               <Link2 class="size-4" />{props.installing ? uiText("installing_19658d9f") : uiText("plugin_install_nova")}
             </Button>
           </div>
