@@ -116,7 +116,8 @@ test("enabled MCP without connection history can reconnect and reports only veri
   await selectSettingsCategory(settings, "mcp", "MCP")
   const row = (name: string) => settings.getByRole("listitem").filter({ has: page.getByText(name, { exact: true }) })
   const target = row(idle.name)
-  await expect(target.getByRole("switch")).toBeChecked()
+  const serverEnabled = target.getByRole("switch", { name: "停用", exact: true })
+  await expect(serverEnabled).toBeChecked()
   await expect(target).toContainText("已启用 · 未连接")
   await expect(row("off")).toContainText("已禁用")
   await expect(row("off").getByRole("button", { name: "重新连接" })).toHaveCount(0)
@@ -128,15 +129,15 @@ test("enabled MCP without connection history can reconnect and reports only veri
   await expect(reconnect).toHaveAccessibleDescription(idle.name)
   await reconnect.click()
   await expect(target).toContainText("连接中")
-  await expect(target.getByRole("switch")).toBeDisabled()
+  await expect(serverEnabled).toBeDisabled()
   await expect.poll(() => writes).toEqual(["POST"])
   finish()
   await expect(target).toContainText("已连接 · 1 工具")
-  await expect(target.getByRole("switch")).toBeEnabled()
+  await expect(serverEnabled).toBeEnabled()
   expect(writes).toEqual(["POST"])
 })
 
-test("Skill over MCP selects one server and keeps its choice when paused", async ({ page, baseURL, isMobile }) => {
+test("Skill over MCP selects one server and keeps its choice when paused", async ({ page, baseURL, isMobile }, testInfo) => {
   const entryUrl = new URL("/", baseURL).href
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
@@ -168,6 +169,9 @@ test("Skill over MCP selects one server and keeps its choice when paused", async
   await expect(docs).toBeDisabled()
   await expect(docs).toBeChecked()
   await expect(settings.getByText("已选中，开启总开关后生效")).toBeVisible()
+  await testInfo.attach("Skill over MCP paused with saved selection", {
+    body: await page.screenshot(), contentType: "image/png",
+  })
   expect(mode).toEqual({ enabled: false, servers: ["docs"] })
   await master.click()
   await expect(docs).toBeEnabled()

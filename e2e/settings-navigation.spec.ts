@@ -118,6 +118,9 @@ test("real-lane Settings helpers navigate the built page and responsive categori
   await settings.getByRole("button", { name: "取消", exact: true }).click();
   await selectSettingsCategory(settings, "mcp", "MCP");
   await expect(settings.getByRole("heading", { name: "MCP", exact: true })).toBeVisible();
+  const skillMode = settings.getByRole("switch", { name: "Skill over MCP", exact: true });
+  await expect(skillMode).toBeVisible();
+  await expect(skillMode).not.toBeChecked();
   await expect(settings.getByRole("button", { name: "导入 JSON", exact: true })).toBeEnabled();
   await selectSettingsCategory(settings, "general", "通用");
   await expect(settings.getByRole("heading", { name: "通用", exact: true })).toBeVisible();
