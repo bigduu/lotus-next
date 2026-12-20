@@ -635,3 +635,28 @@ it("fences workspace file lookups to each open and retries after a failed read",
   expect(list.mock.calls).toEqual([["/previous"], ["/current"], ["/retry"], ["/retry"]])
   expect(pane.commands.files).toEqual([active])
 })
+
+describe("visual answer draft", () => {
+  it("expands the menu action locally and leaves the resulting draft editable", async () => {
+    const view = await mount({ newChat: true })
+    await view.write("/vis")
+    view.commands.pickVisual()
+    await settleChat()
+    expect(view.draft().content.trim()).toBe(uiText("visual_answer_prompt"))
+    expect(view.commands.slashQuery).toBeNull()
+    expect(agentClient.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it("retains the request, ignores stale drafts and passes the expanded text through on resubmit", async () => {
+    const view = await mount()
+    await view.write("/visual original")
+    const stale = view.draft()
+    await view.write("/visual compare\nA and B")
+    expect(view.commands.handleSubmit(stale)).toBe("handled")
+    expect(view.draft().content).toBe("/visual compare\nA and B")
+    expect(await view.submit()).toBe("handled")
+    expect(view.draft().content).toBe(uiText("visual_answer_prompt") + "\ncompare\nA and B")
+    expect(await view.submit()).toBe("pass")
+    expect(agentClient.sendMessage).not.toHaveBeenCalled()
+  })
+})

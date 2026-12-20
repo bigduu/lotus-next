@@ -13,25 +13,92 @@ const setup = (ready = false) => ({
 })
 const plugin = { id: "jiandu", name: "Jiandu Memory Connector", version: "0.9.0", status: "installed", source: { type: "npm", package: "@bigduu/jiandu-plugin", version: "0.9.0" }, registered: {} }
 async function openPlugins(page: Page) {
-  const settings = page.getByRole("button", { name: "系统设置", exact: true })
+  const settings = page.getByRole("button", { name: /^(?:系统设置|System Settings)$/ })
   const bounds = await settings.boundingBox()
-  if (!bounds || bounds.x < 0 || bounds.x + bounds.width > (page.viewportSize()?.width ?? Infinity)) await page.getByRole("button", { name: "菜单", exact: true }).click()
+  if (!bounds || bounds.x < 0 || bounds.x + bounds.width > (page.viewportSize()?.width ?? Infinity)) await page.getByRole("button", { name: /^(?:菜单|Menu)$/ }).click()
   await settings.click()
   const categories = page.locator("#settings-category")
   await categories.waitFor({ state: "attached" })
   if (await categories.isVisible()) await categories.selectOption("plugins")
-  else await page.getByRole("button", { name: "应用管理", exact: true }).click()
+  else await page.getByRole("button", { name: /^(?:应用管理|Apps)$/ }).click()
 }
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
-    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+    if (!localStorage.getItem("lotus_ui_locale_v1")) localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
     localStorage.setItem("copilot_ui_theme_v1", "light")
     Object.defineProperty(navigator, "clipboard", { value: { writeText: async (value: string) => {
       (globalThis as unknown as { fixtureCopied: string }).fixtureCopied = value
     } } })
   })
 })
+
+for (const locale of ["zh-CN", "en-US"]) {
+  for (const action of ["install", "update"] as const) {
+    test(`Jiandu.app ${action} stays separate from Bamboo integration (${locale})`, async ({ page }, info) => {
+      await page.addInitScript(value => localStorage.setItem("lotus_ui_locale_v1", value), locale)
+      if (info.project.name === "phone-chromium") await page.setViewportSize({ width: 320, height: 740 })
+      const observation = await installArtifactRuntime(page, standaloneScenario)
+      const update = action === "update"
+      const path = "/Applications/Jiandu.app"
+      let changed = false
+      let reads = 0
+      const posts: { path: string; body: unknown; reads: number }[] = []
+      const current = (): JianduSetupReport => ({
+        ...setup(update), plugin_id: "jiandu",
+        host: { os: "macos", arch: "aarch64", supported: true, reason: null, libc: null },
+        installed: { state: update ? "ready" : "missing", version: update ? plugin.version : null, reason: null },
+        external_client: update ? { command: "/fixture/bin/jiandu", args: ["--data-dir", "/fixture/Memory"] } : null,
+        desktop: {
+          artifact: { artifact_id: "jiandu-0.10.2", version: "0.10.2", url: "https://fixture.invalid/Jiandu.zip",
+            sha256: "f".repeat(64), signing: "ad_hoc", install_mode: "local_ad_hoc", development: true },
+          app: changed || update ? { state: "installed", path, version: changed ? "0.10.2" : "0.10.1", signing: "ad_hoc", development: true }
+            : { state: "missing", path },
+          install: { available: !update && !changed, reason: update || changed ? "app_not_missing" : null },
+          update: { available: update && !changed, reason: changed ? "app_not_older" : update ? null : "app_not_installed" },
+        },
+      })
+      await page.route("**/api/v1/plugins**", async route => {
+        const pathname = new URL(route.request().url()).pathname
+        if (pathname.endsWith("/jiandu/setup")) {
+          reads++
+          return route.fulfill({ json: current() })
+        }
+        if (pathname.endsWith("/official/jiandu/release")) return route.fulfill({ json: { id: "jiandu", version: plugin.version } })
+        if (route.request().method() === "GET") return route.fulfill({ json: { plugins: update ? [plugin] : [] } })
+        posts.push({ path: pathname, body: route.request().postDataJSON(), reads })
+        changed = true
+        return route.fulfill({ status: 500, json: { error: "Fixture response lost" } })
+      })
+      await page.goto(standaloneScenario.entryUrl)
+      await openPlugins(page)
+      const discover = page.getByRole("article", { name: "Jiandu", exact: true })
+      if (update) await discover.getByRole("button", { name: /管理 Jiandu|Manage Jiandu/ }).click()
+      const card = update ? page.getByRole("listitem", { name: "Jiandu", exact: true }) : discover
+      const button = card.getByRole("button", { name: update ? /^(更新|Update) Jiandu\.app$/ : /^(安装|Install) Jiandu\.app$/ })
+      await expect(button).toBeEnabled()
+      await expect(card).toContainText(update ? "v0.10.1 → v0.10.2" : "v0.10.2")
+      await expect(card).toContainText("0.9.0")
+      await button.scrollIntoViewIfNeeded()
+      expect(await button.evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
+        el.getBoundingClientRect().right <= el.parentElement!.getBoundingClientRect().right + 1)).toBe(true)
+      await info.attach(`jiandu-app-${action}-${locale}-${info.project.name}`, {
+        body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",
+      })
+      expect(posts).toEqual([])
+      const initial = reads
+      await button.click()
+      await expect(button).toHaveCount(0)
+      await expect(card.getByRole("heading").filter({ hasText: "Jiandu.app" })).toContainText("v0.10.2")
+      await expect(page.getByRole("alert")).toHaveCount(0)
+      expect(posts).toHaveLength(1)
+      expect(posts[0].reads).toBeGreaterThan(initial)
+      expect(posts[0].path).toBe(`/api/v1/plugins/jiandu/app/${action}`)
+      expect(posts[0].body).toEqual({ artifact_id: "jiandu-0.10.2", ...(update ? { app_version: "0.10.1" } : {}) })
+      expect(observation.pageErrors).toEqual([])
+    })
+  }
+}
 
 const publisherKey = "bba9d0e5553401125f939bc3d844e891706d579a611fea9215545771d5306676"
 const adoptionSetup = (): JianduSetupReport => ({
