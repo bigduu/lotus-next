@@ -871,6 +871,7 @@ const integrationFixture = () => {
     ["e2e/support/realBambooRuntime.ts", `export const REAL_BAMBOO_REVISION = "${historicalBamboo}";`],
     ["scripts/published-real-bamboo-acceptance.test.mjs", `const expectedBambooRevision = "${historicalBamboo}"`],
   ])
+  const reviewed = sha256(JSON.stringify([source.sourceTree, ...sourceFiles.values()]))
   const api = `https://api.github.com/repos/bigduu/lotus-next/actions/runs/${record.originalRun.id}`
   const metadataUrl = "https://registry.npmjs.org/@bigduu%2flotus-next/2026.10.12"
   const attestationUrl = "https://registry.npmjs.org/-/npm/v1/attestations/@bigduu%2flotus-next@2026.10.12"
@@ -900,6 +901,8 @@ const integrationFixture = () => {
     }
     expect(command).toBe("git")
     expect(options.cwd).toBe(controllerDirectory)
+    expect(args[0]).toBe("--no-replace-objects")
+    args = args.slice(1)
     const key = args.join(" ")
     if (Object.hasOwn(sample.gitOverrides, key)) return sample.gitOverrides[key]
     if (args[0] === "fetch") return ""
@@ -909,6 +912,10 @@ const integrationFixture = () => {
     if (key === `rev-parse ${source.sourceSha}^{tree}` || key === `rev-parse ${source.productMergeSha}^{tree}`) return source.sourceTree
     if (args[0] === "show") {
       const [revision, file] = args[1].split(":")
+      if (file === ".github/release-workflows.json") {
+        expect(revision).toBe(environment.GITHUB_SHA)
+        return JSON.stringify({ historical: { [source.sourceSha]: reviewed } })
+      }
       expect(revision).toBe(source.sourceSha)
       expect(sourceFiles.has(file)).toBe(true)
       return sourceFiles.get(file)
@@ -923,6 +930,15 @@ const integrationFixture = () => {
 }
 
 describe("fail-closed recovery orchestration", () => {
+  it("rejects an extra publication step despite an unchanged historical pin before any public read", async () => {
+    const sample = integrationFixture()
+    const file = ".github/workflows/publish-npm.yml"
+    sample.sourceFiles.set(file, sample.sourceFiles.get(file) + "\n      - run: echo synthetic")
+    await expect(sample.verify()).rejects.toThrow(/Unreviewed historical/)
+    expect(sample.fetchImpl).not.toHaveBeenCalled()
+    expect(existsSync(sample.environment.RECOVERY_RECEIPT_PATH)).toBe(false)
+  })
+
   it("writes no receipt for an invalid recovery controller", async () => {
     const sample = integrationFixture()
     sample.environment.GITHUB_WORKFLOW_SHA = "b".repeat(40)

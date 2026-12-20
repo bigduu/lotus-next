@@ -214,6 +214,10 @@ describe("real Bamboo feature package transport", () => {
       for (const file of ["feature-bamboo-package.mjs", "feature-acceptance.mjs", "verification-browser.mjs",
         "published-real-bamboo-acceptance.mjs", "artifact-manifest.mjs", "release-source.mjs",
         "release-browser.mjs", "release-acceptance-identity.mjs"]) copyFileSync(path.resolve("scripts", file), path.join(scripts, file))
+      mkdirSync(path.join(repo, ".github/workflows"), { recursive: true })
+      for (const file of [".github/release-workflows.json", ".github/workflows/ci.yml", ".github/workflows/publish-npm.yml"]) {
+        copyFileSync(file, path.join(repo, file))
+      }
       writeFileSync(path.join(repo, ".gitignore"), "dist/\n")
       writeFileSync(path.join(repo, "package.json"), JSON.stringify({ name: "@bigduu/lotus-next", version: "0.0.0", files: ["dist"] }))
       const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim()

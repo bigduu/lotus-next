@@ -1,4 +1,5 @@
-import { cpSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
 import { execFileSync, spawnSync } from "node:child_process"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
@@ -213,7 +214,18 @@ describe("publication trusts normal protected Dev admission", () => {
       /(?<=name: Upload the original test package\n        id: upload\n        uses: )actions\/upload-artifact@[^\n]+/,
       "actions/upload-artifact@v5",
     )
-    expect(verify(fixture(), historical)).toEqual({ sourceTree: "c".repeat(40), bambooCandidate: candidate })
+    expect(() => verify(fixture(), historical)).toThrow(/Unreviewed feature workflow sequence/)
+    const x = fixture()
+    const reviews = { feature: { previous: { uploader: createHash("sha256").update(historical).digest("hex") } } }
+    expect(verifyProtectedDevMerge(x.source, x.pr, x.merged, historical, reviews))
+      .toEqual({ sourceTree: "c".repeat(40), bambooCandidate: candidate })
+  })
+  it("rejects an added step before real Bamboo verification even with the verified gate intact", () => {
+    const marker = "      - name: Verify a real chat round trip"
+    const sibling = "      - name: Stage fixture replacement\n        run: fixture-replace e2e/support/realBambooRuntime.ts\n"
+    const changed = workflow.replace(marker, sibling + marker)
+    expect(changed).not.toBe(workflow)
+    expect(() => verify(fixture(), changed)).toThrow(/Unreviewed feature workflow sequence/)
   })
   it.each([
     ["unmerged PR", x => { x.pr.merged = false }], ["open PR", x => { x.pr.state = "open" }],
@@ -327,6 +339,9 @@ describe("protected Dev publication CLI", { timeout: 30_000 }, () => {
     git(seedRepo, "config", "user.name", "Dev source policy")
     git(seedRepo, "config", "user.email", "dev-source@example.invalid")
     cpSync("scripts/release-source.mjs", join(seedRepo, "scripts/release-source.mjs"))
+    // Product metadata cannot approve the current controller or its own CI.
+    writeFileSync(join(seedRepo, ".github/release-workflows.json"), "{}")
+    cpSync(".github/workflows/publish-npm.yml", join(seedRepo, ".github/workflows/publish-npm.yml"))
     cpSync(".github/workflows/ci.yml", join(seedRepo, ".github/workflows/ci.yml"))
     writeFileSync(join(seedRepo, "package.json"), JSON.stringify({ name: "@bigduu/lotus-next", version: "0.0.0" }))
     git(seedRepo, "add", ".")
@@ -341,7 +356,8 @@ describe("protected Dev publication CLI", { timeout: 30_000 }, () => {
     git(seedRepo, "merge", "--quiet", "--no-ff", "feature", "-m", "Normal Dev merge")
     const source = git(seedRepo, "rev-parse", "HEAD")
     const tree = git(seedRepo, "rev-parse", "HEAD^{tree}")
-    git(seedRepo, "commit", "--quiet", "--allow-empty", "-m", "Later trusted controller")
+    cpSync(".github/release-workflows.json", join(seedRepo, ".github/release-workflows.json"))
+    git(seedRepo, "commit", "--quiet", "-am", "Later trusted controller")
     const controller = git(seedRepo, "rev-parse", "HEAD")
     history = { base, head, source, tree, controller }
   })
@@ -355,7 +371,20 @@ describe("protected Dev publication CLI", { timeout: 30_000 }, () => {
     try {
       cpSync(seedRepo, repo, { recursive: true })
       mkdirSync(bin)
-      const { base, head, source, tree, controller } = history
+      const { base, head, source, tree } = history
+      let controller = history.controller
+      const extraStep = change === "before authority" || change === "after clean check"
+      if (extraStep) {
+        const publisher = join(repo, ".github/workflows/publish-npm.yml")
+        const marker = change === "before authority"
+          ? "      - name: Resolve the reviewed immutable release candidate"
+          : "      - name: Build and verify the final package tree"
+        const target = change === "before authority" ? "scripts/release-source.mjs" : "e2e/support/realBambooRuntime.ts"
+        const sibling = `      - name: Stage fixture replacement\n        run: fixture-replace ${target}\n`
+        writeFileSync(publisher, readFileSync(publisher, "utf8").replace(marker, sibling + marker))
+        git(repo, "commit", "--quiet", "-am", "Synthetic sibling")
+        controller = git(repo, "rev-parse", "HEAD")
+      }
       if (change?.startsWith("shallow ")) {
         // Model checkout@v7's shallow boundary at the accepted merge: Git's
         // history display hides its parents even though the commit object has them.
@@ -364,7 +393,7 @@ describe("protected Dev publication CLI", { timeout: 30_000 }, () => {
       }
       const owner = versionTagOwner({ LOTUS_NEXT_RELEASE_VERSION: "2026.10.30", EXPECTED_SOURCE_SHA_INPUT: source,
         GITHUB_RUN_ID: "99", GITHUB_WORKFLOW_SHA: controller })
-      const reserve = ["new tag", "lost ref response", "registry published", "registry unknown"].includes(change)
+      const reserve = extraStep || ["new tag", "lost ref response", "registry published", "registry unknown"].includes(change)
       if (!reserve) git(repo, "tag", "-a", "lotus-next-v2026.10.30", source, "-m", JSON.stringify(owner))
       git(repo, "remote", "add", "origin", repo)
       const pr = { number: 450, state: "closed", merged: true, merged_at: "2020-01-01T00:00:00Z", merge_commit_sha: source,
@@ -423,6 +452,7 @@ process.stdout.write(JSON.stringify(routes[route]));\n`, { mode: 0o755 })
       writeFileSync(join(root, "registry.mjs"), `import {appendFileSync} from 'node:fs';
 globalThis.fetch=async(url,options)=>{if(url!=='https://registry.npmjs.org/@bigduu%2flotus-next/2026.10.30'||options.redirect!=='error')throw Error('Unexpected registry request');appendFileSync(process.env.SOURCE_API_LOG,'npm vacancy\\n');return {status:Number(process.env.SOURCE_REGISTRY_STATUS),body:{cancel:async()=>{}}}};\n`)
       const output = join(root, "receipt.json"), calls = join(root, "api.log")
+      writeFileSync(calls, "")
       const result = spawnSync(process.execPath, ["--import", join(root, "registry.mjs"), join(repo, "scripts/release-source.mjs"), ...(reserve ? ["reserve"] : [])], { cwd: repo, encoding: "utf8", timeout: 10000,
         env: { ...process.env, PATH: bin + delimiter + process.env.PATH, GITHUB_REPOSITORY: "bigduu/lotus-next",
           GITHUB_REF: "refs/heads/dev", GITHUB_REF_PROTECTED: "true", GITHUB_EVENT_NAME: "workflow_dispatch",
@@ -437,9 +467,18 @@ globalThis.fetch=async(url,options)=>{if(url!=='https://registry.npmjs.org/@bigd
           SOURCE_API_LOG: calls, SOURCE_API_ROUTES: JSON.stringify(routes) } })
       if (result.error) throw result.error
       return { ...result, source, controller, tree, receipt: result.status === 0 ? JSON.parse(readFileSync(output, "utf8")) : null,
-        calls: readFileSync(calls, "utf8").trim().split("\n") }
+        wroteReceipt: existsSync(output), wroteOutputs: existsSync(join(root, "outputs")),
+        calls: readFileSync(calls, "utf8").trim().split("\n").filter(Boolean) }
     } finally { rmSync(root, { recursive: true, force: true }) }
   }
+  it.each(["before authority", "after clean check"])("rejects an unreviewed publisher sibling %s before any side effect", change => {
+    const result = runSource(change)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("Review the complete publication workflow")
+    expect(result.calls).toEqual([])
+    expect(result.wroteReceipt).toBe(false)
+    expect(result.wroteOutputs).toBe(false)
+  })
   it("admits an unchanged old source when all original feature run/artifact records are unavailable", () => {
     const result = runSource()
     expect(result.status, result.stderr).toBe(0)

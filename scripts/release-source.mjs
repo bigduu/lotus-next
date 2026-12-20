@@ -2,13 +2,30 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs"
-import { resolve } from "node:path"
+import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const sha = /^[0-9a-f]{40}$/
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const workflowPath = ".github/workflows/publish-npm.yml"
 const repository = "bigduu/lotus-next"
+
+// The protected controller owns these approvals. Candidate files are data.
+// Compare whole workflows, including all sibling steps, without interpreting
+// shell or YAML. Keep the existing semantic checks independent of approval.
+export const workflowReviewPath = ".github/release-workflows.json"
+const checkoutReviews = () => JSON.parse(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "..", workflowReviewPath), "utf8"))
+const blob = (revision, file) => execFileSync("git", ["--no-replace-objects", "show", `${revision}:${file}`], { encoding: "utf8" })
+const digest = value => createHash("sha256").update(value).digest("hex")
+
+export const verifyControllerRevision = revision => {
+  assert.match(revision, sha)
+  const reviews = JSON.parse(blob(revision, workflowReviewPath))
+  assert.equal(digest(blob(revision, workflowPath)), reviews.publisher, "Review the complete publication workflow before dispatch")
+  assert.equal(digest(blob(revision, ".github/workflows/ci.yml")), reviews.feature.current,
+    "Review the complete feature workflow before admission")
+  return reviews
+}
 
 export function featureReleaseNpmTag(version, bambooCandidate) {
   assert.match(version, versionPattern)
@@ -131,7 +148,7 @@ export const verifyDevProtection = branch => {
 
 // Current releases trust normal protected Dev admission. This checks the
 // immutable source/merge and complete gate wiring, not expired CI execution.
-export const verifyProtectedDevMerge = (sourceSha, pr, merged, sourceWorkflow) => {
+export const verifyProtectedDevMerge = (sourceSha, pr, merged, sourceWorkflow, reviews = checkoutReviews()) => {
   assert.match(sourceSha, sha)
   assert.equal(pr.state, "closed"); assert.equal(pr.merged, true)
   assert.equal(pr.base?.ref, "dev"); assert.equal(pr.base.repo.full_name, repository); assert.match(pr.base.sha, sha)
@@ -264,6 +281,8 @@ export const verifyProtectedDevMerge = (sourceSha, pr, merged, sourceWorkflow) =
       verifyWorkflowEnvironment(surface, 8, surfaceEnv)
     }
   }
+  const approved = [reviews.feature.current, ...Object.values(reviews.feature.previous)]
+  assert.ok(approved.includes(digest(sourceWorkflow)), "Unreviewed feature workflow sequence")
   return { sourceTree: merged.tree.sha, ...(bambooCandidate ? { bambooCandidate } : {}) }
 }
 
@@ -380,7 +399,7 @@ export const verifyDevAcceptance = (sourceSha, pr, run, jobs, receipt, merged, t
   return { sourceTree: source.testedTree, testedSnapshot: source.testedSnapshot, featureRunAttempt: receipt.acceptanceRunAttempt }
 }
 
-const acceptanceWorkflow = (candidate) => execFileSync("git", ["show", `${candidate.sourceSha}:.github/workflows/ci.yml`], { encoding: "utf8" })
+const acceptanceWorkflow = (candidate) => blob(candidate.sourceSha, ".github/workflows/ci.yml")
 
 export const verifyAcceptanceEvidence = (candidate, run, jobs, pullRequest, sourceWorkflow = acceptanceWorkflow(candidate)) => {
   assert.equal(run.id, candidate.acceptanceRunId)
@@ -611,7 +630,7 @@ const verifyDynamicBackendWiring = (publication) => {
   assert.equal(workflowValue(sourceEnvironment, "SOURCE_RECEIPT_PATH", 10), "${{ runner.temp }}/release-source-receipt.json")
 }
 
-export const verifyCandidateBackendPins = (candidate, files) => {
+const verifyBackendPinWiring = (candidate, files) => {
   const workflowPin = (source) => {
     const assignments = [...source.matchAll(/^[ \t]*BAMBOO_E2E_REVISION:[ \t]*(.*)$/gm)]
     assert.equal(assignments.length, 1, "Candidate workflow requires one backend source binding")
@@ -630,6 +649,15 @@ export const verifyCandidateBackendPins = (candidate, files) => {
   assert.ok(files.acceptanceTest.includes(`"${candidate.bambooSha}"`))
 }
 
+export const verifyCandidateBackendPins = (candidate, files, reviews = checkoutReviews()) => {
+  verifyBackendPinWiring(candidate, files)
+  // One approval per immutable source, including the literal-pin generation.
+  // A matching marker alone cannot authorize a different implementation.
+  const controls = [candidate.sourceTree, files.ci, files.publication, files.runtime, files.acceptanceTest]
+  assert.equal(digest(JSON.stringify(controls)), reviews.historical[candidate.sourceSha],
+    "Unreviewed historical publication controls")
+}
+
 export const legacySource = async () => {
   const environment = process.env
   assert.equal(environment.GITHUB_REPOSITORY, repository)
@@ -637,7 +665,7 @@ export const legacySource = async () => {
   assert.equal(environment.GITHUB_WORKFLOW_REF, `${repository}/${workflowPath}@${environment.GITHUB_REF}`)
   assert.match(environment.GITHUB_SHA, sha)
   assert.equal(environment.EXPECTED_WORKFLOW_SHA, environment.GITHUB_SHA)
-  const git = (args) => execFileSync("git", args, { encoding: "utf8" }).trim()
+  const git = (args) => execFileSync("git", ["--no-replace-objects", ...args], { encoding: "utf8" }).trim()
   assert.equal(git(["rev-parse", "HEAD^{commit}"]), environment.GITHUB_SHA)
   assert.equal(git(["status", "--porcelain", "--untracked-files=all"]), "")
   const recordBytes = readFileSync(".github/release-candidates.json")
@@ -656,17 +684,17 @@ export const legacySource = async () => {
   assert.equal(git(["rev-parse", "FETCH_HEAD^{commit}"]), candidate.sourceSha)
   assert.equal(git(["rev-parse", `${candidate.sourceSha}^{tree}`]), candidate.sourceTree)
   git(["fetch", "--no-tags", "origin", candidate.productMergeSha])
-  const sourceWorkflow = git(["show", `${candidate.sourceSha}:.github/workflows/ci.yml`])
+  const sourceWorkflow = blob(candidate.sourceSha, ".github/workflows/ci.yml")
   const acceptance = verifyCommittedAcceptance(candidate, readFileSync(`.github/release-acceptance/${environment.LOTUS_NEXT_RELEASE_VERSION}.json`), sourceWorkflow)
   verifyProductMerge(candidate,
     git(["rev-parse", `${candidate.productMergeSha}^{tree}`]),
     git(["show", "-s", "--format=%P", candidate.productMergeSha]).split(" "), acceptance.pullRequest)
   verifyCandidateBackendPins(candidate, {
     ci: sourceWorkflow,
-    publication: git(["show", `${candidate.sourceSha}:.github/workflows/publish-npm.yml`]),
-    runtime: git(["show", `${candidate.sourceSha}:e2e/support/realBambooRuntime.ts`]),
-    acceptanceTest: git(["show", `${candidate.sourceSha}:scripts/published-real-bamboo-acceptance.test.mjs`]),
-  })
+    publication: blob(candidate.sourceSha, workflowPath),
+    runtime: blob(candidate.sourceSha, "e2e/support/realBambooRuntime.ts"),
+    acceptanceTest: blob(candidate.sourceSha, "scripts/published-real-bamboo-acceptance.test.mjs"),
+  }, JSON.parse(blob(environment.GITHUB_SHA, workflowReviewPath)))
   const receipt = {
     schemaVersion: 1, repository,
     version: environment.LOTUS_NEXT_RELEASE_VERSION,
@@ -804,6 +832,7 @@ const main = async () => {
     }
   }
   assert.equal(git("rev-parse", "HEAD"), env.GITHUB_SHA); assert.equal(git("status", "--porcelain", "--untracked-files=all"), "")
+  const reviews = verifyControllerRevision(env.GITHUB_SHA)
   // Reject another run before any reservation, registry query or product work;
   // this identity does not depend on the lifetime of Actions run history.
   const initialTag = readOwnedVersionTag(owner, read)
@@ -812,7 +841,7 @@ const main = async () => {
   const pr = api(`pulls/${prId}`)
   assert.equal(pr.number, prId)
   git("fetch", "--no-tags", "origin", sourceSha)
-  const sourceWorkflow = git("show", `${sourceSha}:.github/workflows/ci.yml`)
+  const sourceWorkflow = blob(sourceSha, ".github/workflows/ci.yml")
   const product = JSON.parse(git("show", `${sourceSha}:package.json`))
   assert.equal(product.name, "@bigduu/lotus-next"); assert.equal(product.version, "0.0.0")
   const merged = api(`git/commits/${sourceSha}`)
@@ -822,7 +851,7 @@ const main = async () => {
   const headers = git("cat-file", "-p", sourceSha).split("\n\n", 1)[0]
   const parents = [...headers.matchAll(/^parent ([0-9a-f]{40})$/gm)].map(match => match[1])
   assert.deepEqual(parents, merged.parents.map(parent => parent.sha))
-  const facts = verifyProtectedDevMerge(sourceSha, pr, merged, sourceWorkflow)
+  const facts = verifyProtectedDevMerge(sourceSha, pr, merged, sourceWorkflow, reviews)
   const refresh = () => {
     const current = api("branches/dev"); verifyDevProtection(current)
     for (const revision of new Set([env.GITHUB_SHA, sourceSha])) {

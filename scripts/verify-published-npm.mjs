@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 import { gunzipSync } from "node:zlib"
 import { acceptedIdentityFromArtifact, assertAcceptedIdentity, verifyFinalPackAgainstAccepted } from "./release-acceptance-identity.mjs"
-import { resolveReleaseRequest, verifyCandidateBackendPins, verifyCommittedAcceptance, verifySourceReceipt } from "./release-source.mjs"
+import { resolveReleaseRequest, verifyCandidateBackendPins, verifyCommittedAcceptance, verifySourceReceipt, workflowReviewPath } from "./release-source.mjs"
 
 const repository = "bigduu/lotus-next"
 const version = "2026.10.12"
@@ -362,7 +362,10 @@ const readPublicJson = async (url, fetchImpl) => {
 }
 
 export const verifyPublishedNpm = async ({ environment = process.env, cwd = process.cwd(), fetchImpl = fetch, exec = execFileSync, now = () => new Date() } = {}) => {
-  const git = (args) => exec("git", args, { cwd, encoding: "utf8", timeout: 60000 }).trim()
+  const git = (args) => {
+    const value = exec("git", ["--no-replace-objects", ...args], { cwd, encoding: "utf8", timeout: 60000 })
+    return args[0] === "show" ? value : value.trim()
+  }
   verifyRecoveryContext(environment, git)
   assert.ok(isAbsolute(environment.RUNNER_TEMP))
   const output = resolve(environment.RECOVERY_RECEIPT_PATH)
@@ -383,7 +386,7 @@ export const verifyPublishedNpm = async ({ environment = process.env, cwd = proc
   verifyCandidateBackendPins(candidate, {
     ci: git(["show", `${sourceSha}:.github/workflows/ci.yml`]), publication: git(["show", `${sourceSha}:${publishPath}`]),
     runtime: git(["show", `${sourceSha}:e2e/support/realBambooRuntime.ts`]), acceptanceTest: git(["show", `${sourceSha}:scripts/published-real-bamboo-acceptance.test.mjs`]),
-  })
+  }, JSON.parse(git(["show", `${environment.GITHUB_SHA}:${workflowReviewPath}`])))
   const api = `https://api.github.com/repos/${repository}/actions/runs/${runId}`
   const [run, attempt, jobs, artifacts] = await Promise.all([api, `${api}/attempts/1`, `${api}/attempts/1/jobs?per_page=100`, `${api}/artifacts?per_page=100`].map((url) => readPublicJson(url, fetchImpl)))
   const originalPublication = verifyOriginalPublication(record, run.value, attempt.value, jobs.value, artifacts.value, now())
