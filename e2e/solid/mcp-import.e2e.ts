@@ -135,3 +135,42 @@ test("enabled MCP without connection history can reconnect and reports only veri
   await expect(target.getByRole("switch")).toBeEnabled()
   expect(writes).toEqual(["POST"])
 })
+
+test("Skill over MCP selects one server and keeps its choice when paused", async ({ page, baseURL, isMobile }) => {
+  const entryUrl = new URL("/", baseURL).href
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+  })
+  await installArtifactRuntime(page, {
+    ...standaloneScenario, entryUrl, origin: new URL(entryUrl).origin,
+  }, [], { serveStaticFromLocalServer: true })
+  await page.route("**/api/v1/mcp/servers", (route) => route.fulfill({ json: { servers: [server("docs", true), server("git", true)] } }))
+  const mode = { enabled: false, servers: [] as string[] }
+  await page.route("**/api/v1/bamboo/config/sections/tools-skills", (route) => {
+    if (route.request().method() === "PATCH") Object.assign(mode, route.request().postDataJSON().changes.skills.skill_over_mcp)
+    return route.fulfill({ json: { status: "healthy", data: { skills: { skill_over_mcp: mode } } } })
+  })
+  await page.goto(entryUrl)
+  if (isMobile) await page.getByRole("button", { name: "菜单", exact: true }).click()
+  await page.getByRole("button", { name: "系统设置", exact: true }).click()
+  const settings = settingsSurface(page)
+  await selectSettingsCategory(settings, "mcp", "MCP")
+  const master = settings.getByRole("switch", { name: "Skill over MCP" })
+  const docs = settings.getByRole("switch", { name: "通过 Skill 调用 · docs" })
+  await expect(master).toHaveAccessibleDescription(/节省 Token.*首次调用可能更慢.*保留各服务器的选择/)
+  await expect(docs).toBeDisabled()
+  await master.click()
+  await docs.click()
+  await expect(docs).toBeChecked()
+  await expect(settings.getByRole("switch", { name: "通过 Skill 调用 · git" })).not.toBeChecked()
+  await master.click()
+  await expect(docs).toBeDisabled()
+  await expect(docs).toBeChecked()
+  await expect(settings.getByText("已选中，开启总开关后生效")).toBeVisible()
+  expect(mode).toEqual({ enabled: false, servers: ["docs"] })
+  await master.click()
+  await expect(docs).toBeEnabled()
+  await expect(docs).toBeChecked()
+  await expect(settings.getByText("已选中，开启总开关后生效")).toHaveCount(0)
+})

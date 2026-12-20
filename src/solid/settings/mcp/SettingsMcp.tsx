@@ -12,6 +12,7 @@ import { Switch } from "../../ui/switch"
 import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogTitle } from "../../ui/responsive-dialog"
 import { McpImportDialog, type McpImportCompletion } from "./McpImportDialog"
 import { McpServerFormDialog, type McpFormMode } from "./McpServerFormDialog"
+import { createSkillOverMcp } from "./skillOverMcp"
 import { McpToolList } from "./McpToolList"
 
 const POLL_MS = 10_000
@@ -102,6 +103,8 @@ function confirmedMutation(id: string, result: McpActionResponse) {
 }
 
 export function SettingsMcp() {
+  const skills = createSkillOverMcp()
+  const skillHelpId = createUniqueId()
   const text = createUiText()
   const [inventory, setInventory] = createSignal<Inventory>({ servers: [], confirmed: false, revision: 0 })
   const [loading, setLoading] = createSignal(true)
@@ -331,6 +334,23 @@ export function SettingsMcp() {
             onClick={() => setForm({ mode: "create", initial: null })}><Plus class="size-4" />{text("add_0006d696")}</Button>
         </div>
       </div>
+      <Show when={skills.mode()}>{(mode) =>
+        <div class="flex items-center justify-between gap-4 rounded-lg border bg-muted/30 p-3">
+          <div>
+            <p class="text-sm font-medium">Skill over MCP</p>
+            <p id={skillHelpId} class="mt-1 text-xs text-muted-foreground">{text("mcp_skill_help")}</p>
+          </div>
+          <Switch checked={mode().enabled} aria-label="Skill over MCP" aria-describedby={skillHelpId}
+            disabled={skills.busy() || skills.failed() || writing()}
+            onCheckedChange={(value) => { void skills.update(value) }} />
+        </div>
+      }</Show>
+      <Show when={skills.failed()}>
+        <div class="flex items-center justify-between gap-2 text-xs text-destructive" role="alert">
+          {text("mcp_skill_error")}
+          <Button size="sm" variant="ghost" onClick={() => { void skills.refresh() }}>{text("refresh_mcp_list_7e60055b")}</Button>
+        </div>
+      </Show>
       <Show when={error()}>
         <div class="rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs break-all text-destructive" role="alert">{error()}</div>
       </Show>
@@ -393,6 +413,20 @@ export function SettingsMcp() {
                         </button>
                       </div>
                     </div>
+                    <Show when={skills.mode()}>{(mode) =>
+                      <div class="mt-2 flex items-center justify-between gap-2 border-t pt-2 text-xs text-muted-foreground">
+                        <span>
+                          {text("mcp_skill_use")}
+                          <Show when={!mode().enabled && mode().servers.includes(server().id)}>
+                            <span class="block">{text("mcp_skill_paused")}</span>
+                          </Show>
+                        </span>
+                        <Switch checked={mode().servers.includes(server().id)}
+                          aria-label={text("mcp_skill_use") + " · " + server().id}
+                          disabled={!mode().enabled || skills.busy() || skills.failed() || controlsLocked()}
+                          onCheckedChange={(value) => { void skills.update(value, server().id) }} />
+                      </div>
+                    }</Show>
                     <Show when={canReconnect(server()) || hint()}>
                       <div class="mt-2 flex flex-wrap items-center justify-end gap-2">
                         <Show when={hint()}>{(key) => <p class="min-w-0 flex-1 basis-48 text-xs text-destructive">{text(key())}</p>}</Show>
