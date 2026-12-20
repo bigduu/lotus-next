@@ -24,6 +24,23 @@ in progress and starts over. Resolve every review conversation first — `dev`
 requires conversation resolution, so even a review note that would not otherwise
 block holds the merge until its thread is resolved.
 
+## Review workflow changes
+
+Feature Source checks the PR merge snapshot before writing its receipt. The
+publisher checks the protected `dev` controller again before claiming a tag.
+Both compare the entire ordered workflows with the [reviewed digests](../.github/release-workflows.json).
+The protected review covers the verifier, its policy and the code run by each
+approved step. A product selected for publication cannot supply that policy.
+
+When changing either workflow, review all steps and their order, including
+changes to action pins. Run `shasum -a 256 .github/workflows/{publish-npm,ci}.yml`
+on the exact files and update `publisher` or `feature.current` in the same PR.
+Keep the prior CI digest under `feature.previous` with its source commit prefix
+if that product remains eligible. Only the current pair can control publication.
+The frozen `historical` entries bind each accepted source SHA to the SHA-256 of
+the JSON array of its tree ID and original CI, publisher, runtime and acceptance
+test text, including final newlines. Preserve those entries across upgrades.
+
 ## Publish an approved release
 
 Freeze `release/<accepted-Dev-SHA>` and dispatch the [npm publisher](../.github/workflows/publish-npm.yml)

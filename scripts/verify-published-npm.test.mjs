@@ -468,7 +468,10 @@ const contextGit = (environment, overrides = {}) => (args) => {
   if (command === "rev-parse HEAD^{commit}") return environment.GITHUB_SHA
   if (command === "status --porcelain --untracked-files=all") return ""
   if (command === "ls-remote --exit-code origin refs/heads/main") return `${environment.GITHUB_SHA}\trefs/heads/main`
-  if (args[0] === "diff") return "scripts/verify-published-npm.mjs\n.github/workflows/verify-published-npm.yml"
+  if (args[0] === "diff") return [
+    ".github/release-recoveries/2026.10.12.json", ".github/workflows/verify-published-npm.yml",
+    "scripts/verify-published-npm.mjs", "scripts/verify-published-npm.test.mjs",
+  ].join("\n")
   throw new Error(`Unexpected test Git operation: ${command}`)
 }
 
@@ -507,6 +510,7 @@ describe("recovery controller authority", () => {
     "src/app/App.tsx",
     ".github/workflows/publish-npm.yml",
     ".github/release-candidates.json",
+    ".github/release-workflows.json",
     "scripts/release-source.mjs",
     "scripts/artifact-manifest.mjs",
     "scripts/release-acceptance-identity.mjs",
@@ -871,6 +875,7 @@ const integrationFixture = () => {
     ["e2e/support/realBambooRuntime.ts", `export const REAL_BAMBOO_REVISION = "${historicalBamboo}";`],
     ["scripts/published-real-bamboo-acceptance.test.mjs", `const expectedBambooRevision = "${historicalBamboo}"`],
   ])
+  const reviewed = sha256(JSON.stringify([source.sourceTree, ...sourceFiles.values()]))
   const api = `https://api.github.com/repos/bigduu/lotus-next/actions/runs/${record.originalRun.id}`
   const metadataUrl = "https://registry.npmjs.org/@bigduu%2flotus-next/2026.10.12"
   const attestationUrl = "https://registry.npmjs.org/-/npm/v1/attestations/@bigduu%2flotus-next@2026.10.12"
@@ -900,6 +905,8 @@ const integrationFixture = () => {
     }
     expect(command).toBe("git")
     expect(options.cwd).toBe(controllerDirectory)
+    expect(args[0]).toBe("--no-replace-objects")
+    args = args.slice(1)
     const key = args.join(" ")
     if (Object.hasOwn(sample.gitOverrides, key)) return sample.gitOverrides[key]
     if (args[0] === "fetch") return ""
@@ -918,11 +925,31 @@ const integrationFixture = () => {
     }
     return contextGit(environment)(args)
   })
-  sample.verify = () => verifyPublishedNpm({ environment, cwd: controllerDirectory, fetchImpl: sample.fetchImpl, exec: sample.exec, now: () => original.now })
+  // The synthetic Git results above have their own digest, fixed before edits.
+  sample.verify = ({ useFrozenPolicy = false } = {}) => verifyPublishedNpm({
+    environment, cwd: controllerDirectory, fetchImpl: sample.fetchImpl, exec: sample.exec,
+    now: () => original.now, ...(useFrozenPolicy ? {} : { expectedControls: reviewed }),
+  })
   return sample
 }
 
 describe("fail-closed recovery orchestration", () => {
+  it("keeps the production recovery digest separate from synthetic pin fixtures", async () => {
+    const sample = integrationFixture()
+    await expect(sample.verify({ useFrozenPolicy: true })).rejects.toThrow(/Unreviewed historical recovery controls/)
+    expect(sample.fetchImpl).not.toHaveBeenCalled()
+    expect(existsSync(sample.environment.RECOVERY_RECEIPT_PATH)).toBe(false)
+  })
+
+  it("rejects an extra publication step despite an unchanged historical pin before any public read", async () => {
+    const sample = integrationFixture()
+    const file = ".github/workflows/publish-npm.yml"
+    sample.sourceFiles.set(file, sample.sourceFiles.get(file) + "\n      - run: echo synthetic")
+    await expect(sample.verify()).rejects.toThrow(/Unreviewed historical/)
+    expect(sample.fetchImpl).not.toHaveBeenCalled()
+    expect(existsSync(sample.environment.RECOVERY_RECEIPT_PATH)).toBe(false)
+  })
+
   it("writes no receipt for an invalid recovery controller", async () => {
     const sample = integrationFixture()
     sample.environment.GITHUB_WORKFLOW_SHA = "b".repeat(40)

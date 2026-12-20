@@ -92,6 +92,15 @@ describe("frozen reviewed PR-head merge provenance", () => {
   })
 })
 
+// These parser cases exercise synthetic wiring without any real release
+// identity. Give each case its own fixture approval to test the pin rules
+// independently. Sequence tests below freeze the approval before mutation.
+const fixtureReview = (source, files) => {
+  const inputs = [source.sourceTree, files.ci, files.publication, files.runtime, files.acceptanceTest]
+  return { historical: { [source.sourceSha]: createHash("sha256").update(JSON.stringify(inputs)).digest("hex") } }
+}
+const verifyWiring = (source, files) => verifyCandidateBackendPins(source, files, fixtureReview(source, files))
+
 describe("candidate Bamboo source bindings", () => {
   const runtime = readFileSync("e2e/support/realBambooRuntime.ts", "utf8")
   const bambooSha = runtime.match(/export const REAL_BAMBOO_REVISION = "([0-9a-f]{40})";/)[1]
@@ -108,26 +117,53 @@ describe("candidate Bamboo source bindings", () => {
   const currentCandidate = { ...candidate, bambooSha }
   const dynamicBinding = "${{ needs.preflight.outputs.bamboo_sha }}"
 
+  it.each(["receipt", "literal"])("requires the complete reviewed %s candidate before consuming its pins", kind => {
+    const original = kind === "literal" ? { ...files, publication: replaceBinding(files.publication, bambooSha) } : files
+    const reviewed = fixtureReview(currentCandidate, original)
+    const verify = (input) => verifyCandidateBackendPins(currentCandidate, input, reviewed)
+    expect(() => verify(original)).not.toThrow()
+    // Inert text fixtures only. Both siblings leave the original source step,
+    // backend pin, checkout and gate declarations intact.
+    for (const [step, target] of [
+      ["Resolve the reviewed immutable release candidate", "scripts/release-source.mjs"],
+      ["Build and verify the final package tree", "e2e/support/realBambooRuntime.ts"],
+    ]) {
+      const marker = `      - name: ${step}`
+      const sibling = `      - name: Stage fixture replacement\n        run: fixture-replace ${target}\n`
+      const altered = { ...original, publication: original.publication.replace(marker, sibling + marker) }
+      expect(altered.publication).not.toBe(original.publication)
+      expect(() => verifyWiring(currentCandidate, altered)).not.toThrow()
+      expect(() => verify(altered)).toThrow(/Unreviewed historical/)
+    }
+    for (const name of ["ci", "runtime", "acceptanceTest"]) {
+      expect(() => verify({ ...original, [name]: original[name] + "\n# changed" })).toThrow(/Unreviewed historical/)
+    }
+    expect(() => verifyCandidateBackendPins({ ...currentCandidate, sourceTree: workflowSha }, original, reviewed))
+      .toThrow(/Unreviewed historical/)
+    expect(() => verifyCandidateBackendPins({ ...currentCandidate, sourceSha: workflowSha }, original, reviewed))
+      .toThrow(/Unreviewed historical/)
+  })
+
   it("preserves the historical CI fixture while binding the synthetic input to the current runtime", () => {
     expect(shardedWorkflow).toContain("BAMBOO_E2E_REVISION: d6325a732c7669f94962f604e4ce98966e374d73")
     expect(files.ci).toContain(`BAMBOO_E2E_REVISION: ${bambooSha}`)
     expect(readFileSync("scripts/fixtures/ci-sharded-main-v1.yml", "utf8")).toBe(shardedWorkflow)
   })
 
-  it("accepts the actual receipt-bound publication workflow with its paired source pins", () => {
-    expect(() => verifyCandidateBackendPins(currentCandidate, files)).not.toThrow()
+  it("preserves historical receipt-bound publication wiring with its paired source pins", () => {
+    expect(() => verifyWiring(currentCandidate, files)).not.toThrow()
     const publication = files.publication.replace(
       "uses: actions/checkout@v7",
       "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
     )
-    expect(() => verifyCandidateBackendPins(currentCandidate, { ...files, publication })).not.toThrow()
+    expect(() => verifyWiring(currentCandidate, { ...files, publication })).not.toThrow()
   })
   it("retains the historical publication graph with its Node verification dependency", () => {
     const publication = files.publication
       .replace("  real-bamboo:\n", "  verify:\n    name: Node verification\n    runs-on: ubuntu-latest\n    steps: []\n\n  real-bamboo:\n")
       .replace("    needs: [preflight]\n", "    needs: [preflight, verify]\n")
       .replace("      - preflight\n      - real-bamboo\n", "      - preflight\n      - verify\n      - real-bamboo\n")
-    expect(() => verifyCandidateBackendPins(currentCandidate, { ...files, publication })).not.toThrow()
+    expect(() => verifyWiring(currentCandidate, { ...files, publication })).not.toThrow()
   })
   it.each([
     ["an extra job", (source) => source.replace("  real-bamboo:\n", "  extra:\n    steps: []\n  real-bamboo:\n")],
@@ -140,12 +176,12 @@ describe("candidate Bamboo source bindings", () => {
     ["duplicate publication dependency", (source) => source.replace("      - real-bamboo\n", "      - real-bamboo\n      - real-bamboo\n")],
     ["an unknown publication dependency", (source) => source.replace("      - real-bamboo\n", "      - real-bamboo\n      - other\n")],
   ])("rejects a publication graph with %s", (_name, alter) => {
-    expect(() => verifyCandidateBackendPins(currentCandidate, { ...files, publication: alter(files.publication) })).toThrow()
+    expect(() => verifyWiring(currentCandidate, { ...files, publication: alter(files.publication) })).toThrow()
   })
   it("retains historical candidates whose publication workflow pins the accepted SHA literally", () => {
     const historical = Object.fromEntries(Object.entries(files).map(([key, source]) => [key, source.replaceAll(bambooSha, candidate.bambooSha)]))
     historical.publication = replaceBinding(historical.publication, candidate.bambooSha)
-    expect(() => verifyCandidateBackendPins(candidate, historical)).not.toThrow()
+    expect(() => verifyWiring(candidate, historical)).not.toThrow()
   })
   it("runs preflight against immutable candidate files and writes their Bamboo authority into the receipt and outputs", () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "lotus-source-preflight-")))
@@ -180,6 +216,7 @@ describe("candidate Bamboo source bindings", () => {
       }
       const acceptanceBytes = JSON.stringify(acceptance)
       const accepted = { ...currentCandidate, sourceSha, sourceTree, tagObjectSha, productMergeSha, acceptanceReceiptSha256: createHash("sha256").update(acceptanceBytes).digest("hex") }
+      write(".github/release-workflows.json", JSON.stringify(fixtureReview(accepted, files)))
       write(".github/release-candidates.json", JSON.stringify({ schemaVersion: 1, candidates: { [request.version]: accepted } }))
       write(`.github/release-acceptance/${request.version}.json`, acceptanceBytes)
       // Publication controls can advance independently; their local CI pin must
@@ -205,14 +242,14 @@ describe("candidate Bamboo source bindings", () => {
     }
   })
   it.each(["ci", "publication", "runtime", "acceptanceTest"])("rejects a missing %s source binding", (file) => {
-    expect(() => verifyCandidateBackendPins(currentCandidate, { ...files, [file]: "" })).toThrow()
+    expect(() => verifyWiring(currentCandidate, { ...files, [file]: "" })).toThrow()
   })
   it.each(["ci", "publication", "runtime", "acceptanceTest"])("rejects a mismatched %s pin despite the other matching bindings", (file) => {
     const source = file === "publication" ? replaceBinding(files[file], workflowSha) : files[file].replaceAll(bambooSha, workflowSha)
-    expect(() => verifyCandidateBackendPins(currentCandidate, { ...files, [file]: source })).toThrow()
+    expect(() => verifyWiring(currentCandidate, { ...files, [file]: source })).toThrow()
   })
   it("requires CI to pin the literal accepted revision even when publication uses the preflight output", () => {
-    expect(() => verifyCandidateBackendPins(currentCandidate, { ...files, ci: replaceBinding(files.ci, dynamicBinding) })).toThrow()
+    expect(() => verifyWiring(currentCandidate, { ...files, ci: replaceBinding(files.ci, dynamicBinding) })).toThrow()
   })
   it.each([
     ["dispatch input", (source) => source.replace("steps.source.outputs.bamboo_sha", "inputs.bamboo_sha")],
@@ -228,7 +265,7 @@ describe("candidate Bamboo source bindings", () => {
     ["commented source invocation", (source) => source.replace("        run: node scripts/release-source.mjs", "        # run: node scripts/release-source.mjs\n        run: echo bamboo_sha=main")],
     ["invocation in another step", (source) => source.replace("        run: node scripts/release-source.mjs", "      - name: Unrelated step\n        run: node scripts/release-source.mjs")],
   ])("rejects a dynamic binding wired to %s", (_name, alter) => {
-    expect(() => verifyCandidateBackendPins(currentCandidate, { ...files, publication: alter(files.publication) })).toThrow()
+    expect(() => verifyWiring(currentCandidate, { ...files, publication: alter(files.publication) })).toThrow()
   })
   it.each([
     ["single-quoted duplicate", (source) => source.replace("    outputs:\n", "    outputs:\n      'bamboo_sha': main\n")],
@@ -239,7 +276,7 @@ describe("candidate Bamboo source bindings", () => {
     ["extra output", (source) => source.replace("    outputs:\n", "    outputs:\n      other: main\n")],
     ["nested output", (source) => source.replace("      source_tree: ${{ steps.source.outputs.source_tree }}", "      source_tree:\n        override: main")],
   ])("rejects preflight outputs with %s", (_name, alter) => {
-    expect(() => verifyCandidateBackendPins(currentCandidate, { ...files, publication: alter(files.publication) })).toThrow()
+    expect(() => verifyWiring(currentCandidate, { ...files, publication: alter(files.publication) })).toThrow()
   })
   it.each(["preflight", "real-bamboo"].flatMap((job) => [
     [job, "single-quoted equivalent", `  '${job}': {}`],
@@ -248,7 +285,7 @@ describe("candidate Bamboo source bindings", () => {
     [job, "plain duplicate", `  ${job}: {}`],
   ]))("rejects %s job name with %s", (_job, _name, extra) => {
     const publication = files.publication.replace("jobs:\n", `jobs:\n${extra}\n`)
-    expect(() => verifyCandidateBackendPins(currentCandidate, { ...files, publication })).toThrow()
+    expect(() => verifyWiring(currentCandidate, { ...files, publication })).toThrow()
   })
   it.each([
     ["moving checkout ref", (source) => source.replace("ref: ${{ env.BAMBOO_E2E_REVISION }}", "ref: main")],
@@ -260,7 +297,7 @@ describe("candidate Bamboo source bindings", () => {
     ["different checkout destination", (source) => source.replace("          path: .e2e-bamboo", "          path: other-backend")],
     ["duplicate checkout destination", (source) => source.replace("          path: .e2e-bamboo", "          path: .e2e-bamboo\n          path: other-backend")],
   ])("rejects a dynamic binding consumed by %s", (_name, alter) => {
-    expect(() => verifyCandidateBackendPins(currentCandidate, { ...files, publication: alter(files.publication) })).toThrow()
+    expect(() => verifyWiring(currentCandidate, { ...files, publication: alter(files.publication) })).toThrow()
   })
   it.each([
     ["flow-style step env", "      - name: Check out the paired Bamboo revision\n        env: { BAMBOO_E2E_REVISION: main }"],
@@ -271,17 +308,17 @@ describe("candidate Bamboo source bindings", () => {
     ["merged step env", "      - name: Check out the paired Bamboo revision\n        <<: { env: { BAMBOO_E2E_REVISION: main } }"],
   ])("rejects a paired checkout with %s", (_name, header) => {
     const publication = files.publication.replace("      - name: Check out the paired Bamboo revision", header)
-    expect(() => verifyCandidateBackendPins(currentCandidate, { ...files, publication })).toThrow()
+    expect(() => verifyWiring(currentCandidate, { ...files, publication })).toThrow()
   })
   it.each([
     ["duplicate flow-style with", (source) => source.replace("          path: .e2e-bamboo", "          path: .e2e-bamboo\n        with: { ref: main }")],
     ["quoted ref override", (source) => source.replace("          ref: ${{ env.BAMBOO_E2E_REVISION }}", "          ref: ${{ env.BAMBOO_E2E_REVISION }}\n          'ref': main")],
   ])("rejects a paired checkout with %s", (_name, alter) => {
-    expect(() => verifyCandidateBackendPins(currentCandidate, { ...files, publication: alter(files.publication) })).toThrow()
+    expect(() => verifyWiring(currentCandidate, { ...files, publication: alter(files.publication) })).toThrow()
   })
   it("allows commented environment examples without treating them as checkout declarations", () => {
     const publication = files.publication.replace("      - name: Check out the paired Bamboo revision", "      - name: Check out the paired Bamboo revision\n        # env: { BAMBOO_E2E_REVISION: main }")
-    expect(() => verifyCandidateBackendPins(currentCandidate, { ...files, publication })).not.toThrow()
+    expect(() => verifyWiring(currentCandidate, { ...files, publication })).not.toThrow()
   })
   it.each([
     ["working directory", "        working-directory: shim"],
@@ -292,11 +329,11 @@ describe("candidate Bamboo source bindings", () => {
     ["continue on error", "        continue-on-error: true"],
   ])("rejects a source authority step with %s", (_name, extra) => {
     const publication = files.publication.replace("        id: source", `        id: source\n${extra}`)
-    expect(() => verifyCandidateBackendPins(currentCandidate, { ...files, publication })).toThrow()
+    expect(() => verifyWiring(currentCandidate, { ...files, publication })).toThrow()
   })
   it.each(["SOURCE_REF_INPUT", "EXPECTED_SOURCE_SHA_INPUT", "EXPECTED_WORKFLOW_SHA", "SOURCE_RECEIPT_PATH"])("rejects altered source authority input %s", (key) => {
     const publication = files.publication.replace(new RegExp(`^          ${key}:.*$`, "m"), `          ${key}: main`)
-    expect(() => verifyCandidateBackendPins(currentCandidate, { ...files, publication })).toThrow()
+    expect(() => verifyWiring(currentCandidate, { ...files, publication })).toThrow()
   })
   it.each([
     ["workflow block", (source) => `defaults:\n  run:\n    working-directory: shim\n${source}`],
@@ -308,7 +345,7 @@ describe("candidate Bamboo source bindings", () => {
     ["preflight quoted", (source) => source.replace("  preflight:", "  preflight:\n    'defaults': { run: { working-directory: shim } }")],
     ["preflight merge", (source) => source.replace("  preflight:", "  preflight:\n    <<: { defaults: { run: { working-directory: shim } } }")],
   ])("rejects inherited source execution overrides in %s", (_name, alter) => {
-    expect(() => verifyCandidateBackendPins(currentCandidate, { ...files, publication: alter(files.publication) })).toThrow()
+    expect(() => verifyWiring(currentCandidate, { ...files, publication: alter(files.publication) })).toThrow()
   })
   it.each([
     ["preflight block", (source) => source.replace("  preflight:", "  preflight:\n    env:\n      NODE_OPTIONS: --require ./shim.cjs")],
@@ -327,14 +364,14 @@ describe("candidate Bamboo source bindings", () => {
     ["workflow merge", (source) => `<<: { env: { NODE_OPTIONS: --require ./shim.cjs } }\n${source}`],
     ["workflow duplicate", (source) => `env: { NODE_OPTIONS: --require ./shim.cjs }\n${source}`],
   ])("rejects inherited source environments in %s", (_name, alter) => {
-    expect(() => verifyCandidateBackendPins(currentCandidate, { ...files, publication: alter(files.publication) })).toThrow()
+    expect(() => verifyWiring(currentCandidate, { ...files, publication: alter(files.publication) })).toThrow()
   })
   it.each([
     "LOTUS_NEXT_RELEASE_VERSION", "LOTUS_NEXT_SOURCE_DIRTY", "LOTUS_NEXT_EXPECTED_SOURCE_DIRTY", "DEFAULT_BRANCH",
     "NPM_CONFIG_AUDIT", "NPM_CONFIG_FUND", "NPM_CONFIG_PROGRESS",
   ])("rejects altered workflow environment input %s", (key) => {
     const publication = files.publication.replace(new RegExp(`^  ${key}:.*$`, "m"), `  ${key}: --require ./shim.cjs`)
-    expect(() => verifyCandidateBackendPins(currentCandidate, { ...files, publication })).toThrow()
+    expect(() => verifyWiring(currentCandidate, { ...files, publication })).toThrow()
   })
   const alterRealBamboo = (alter) => {
     const start = files.publication.indexOf("  real-bamboo:\n")
@@ -352,14 +389,14 @@ describe("candidate Bamboo source bindings", () => {
     ["merged mapping", (source) => source.replace("    env:", "    <<: { env: { NODE_OPTIONS: --require ./shim.cjs } }\n    env:")],
     ["duplicate mapping", (source) => source.replace("    env:", "    env: { NODE_OPTIONS: --require ./shim.cjs }\n    env:")],
   ])("rejects real-Bamboo inherited environment with %s", (_name, alter) => {
-    expect(() => verifyCandidateBackendPins(currentCandidate, { ...files, publication: alterRealBamboo(alter) })).toThrow()
+    expect(() => verifyWiring(currentCandidate, { ...files, publication: alterRealBamboo(alter) })).toThrow()
   })
   it.each([
     "LOTUS_NEXT_SOURCE_REVISION", "LOTUS_NEXT_EXPECTED_SOURCE_REVISION", "PUBLICATION_WORKFLOW_SHA",
     "ACCEPTED_SOURCE_TREE", "BAMBOO_E2E_REVISION", "LOTUS_NEXT_ACCEPTANCE_SOURCE_DIR",
   ])("rejects altered real-Bamboo environment input %s", (key) => {
     const publication = alterRealBamboo((source) => source.replace(new RegExp(`^      ${key}:.*$`, "m"), `      ${key}: main`))
-    expect(() => verifyCandidateBackendPins(currentCandidate, { ...files, publication })).toThrow()
+    expect(() => verifyWiring(currentCandidate, { ...files, publication })).toThrow()
   })
   const jobExecutionOverrides = [
     ["block container", "    container:\n      image: node:24\n      env:\n        NODE_OPTIONS: --require ./shim.cjs"],
@@ -371,14 +408,14 @@ describe("candidate Bamboo source bindings", () => {
   ]
   it.each(["preflight", "real-bamboo"].flatMap((job) => jobExecutionOverrides.map(([name, extra]) => [job, name, extra])))("rejects %s job execution wrapper %s", (job, _name, extra) => {
     const publication = files.publication.replace(`  ${job}:\n`, `  ${job}:\n${extra}\n`)
-    expect(() => verifyCandidateBackendPins(currentCandidate, { ...files, publication })).toThrow()
+    expect(() => verifyWiring(currentCandidate, { ...files, publication })).toThrow()
   })
   it.each([
     "${{ inputs.bamboo_sha }}", "${{ env.BAMBOO_E2E_REVISION }}",
     "${{ needs.verify.outputs.bamboo_sha }}", "${{ needs.preflight.outputs.source_sha }}",
     "${{ needs.preflight.outputs.bamboo_sha || 'main' }}", dynamicBinding + "suffix", "main",
   ])("rejects publication backend authority %s", (value) => {
-    expect(() => verifyCandidateBackendPins(currentCandidate, { ...files, publication: replaceBinding(files.publication, value) })).toThrow()
+    expect(() => verifyWiring(currentCandidate, { ...files, publication: replaceBinding(files.publication, value) })).toThrow()
   })
   it.each(["ci", "publication"])("rejects commented or ambiguous %s assignments", (file) => {
     const original = files[file]
@@ -386,7 +423,7 @@ describe("candidate Bamboo source bindings", () => {
     const duplicate = original + `\n      BAMBOO_E2E_REVISION: ${workflowSha}\n`
     const suffixed = replaceBinding(original, (file === "ci" ? bambooSha : dynamicBinding) + "suffix")
     for (const source of [commented, duplicate, suffixed]) {
-      expect(() => verifyCandidateBackendPins(currentCandidate, { ...files, [file]: source })).toThrow()
+      expect(() => verifyWiring(currentCandidate, { ...files, [file]: source })).toThrow()
     }
   })
 })
