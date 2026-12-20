@@ -195,6 +195,41 @@ it("does not infer process termination from a missing active-assignment referenc
   expect(content("assignment-history")).toContain(copy.stoppedConfirmed)
 })
 
+it.each([
+  ["budget/work", "Insufficient token budget for this work item"],
+  ["budget/daily", "Insufficient daily token budget"],
+  ["budget/total", "Insufficient total token budget"],
+  ["budget/unavailable", "Token budget unavailable"],
+  ["provider", "Diagnostic provider unavailable"],
+  ["input", "Invalid diagnostic data"],
+  ["session_timeout", "Diagnostic session timed out"],
+  ["unknown_usage", "Diagnostic token usage unknown"],
+  ["attempt_limit", "Diagnostic attempt limit reached"],
+  ["budget/future", "budget/future"],
+  ["future_block", "future_block"],
+])("describes the saved patrol block %s and clears it on refresh", (blockedReason, label) => {
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint({ phase: "blocked", blockedReason }) } })
+  expect(content("assignment-patrol")).toContain(label)
+  update({ patrolStatus: { status: "busy" } })
+  expect(content("assignment-patrol")).not.toContain(label)
+})
+
+it("updates the saved block reason when the display language changes", async () => {
+  update({ patrolStatus: { status: "stale", checkpoint: checkpoint({ phase: "blocked", blockedReason: "budget/daily" }) } })
+  for (const [locale, label] of [
+    ["zh-CN", "每日 Token 预算不足"],
+    ["zh-TW", "每日 Token 預算不足"],
+    ["fr-FR", "Budget quotidien de jetons insuffisant"],
+    ["ja-JP", "1 日のトークン予算が不足しています"],
+    ["hi-IN", "दैनिक टोकन बजट अपर्याप्त है"],
+  ] as const) {
+    await changeLocale(locale, { persist: false })
+    flush()
+    expect(content("assignment-patrol")).toContain(label)
+    expect(content("assignment-patrol")).toContain(uiText("patrol_status_historical_hint"))
+  }
+})
+
 it("keeps saved Patrol phase independent of heartbeat and observed effective progress", () => {
   update({ patrolStatus: { status: "available", checkpoint: checkpoint({ escalation: {
     reason: "uncertain", deliveries: 1, queued: true, nextDelivery: now,

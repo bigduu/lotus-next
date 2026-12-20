@@ -19,6 +19,18 @@ const reasons = {
   execution_unknown: "patrol_status_execution_unknown", evidence_unknown: "patrol_status_evidence_unknown",
 } as const
 
+const blockReasons = new Map(Object.entries({
+  "budget/work": "patrol_block_budget_work",
+  "budget/daily": "patrol_block_budget_daily",
+  "budget/total": "patrol_block_budget_total",
+  "budget/unavailable": "patrol_block_budget_unavailable",
+  "provider": "patrol_block_provider",
+  "input": "patrol_block_input",
+  "session_timeout": "patrol_block_session_timeout",
+  "unknown_usage": "patrol_block_unknown_usage",
+  "attempt_limit": "patrol_block_attempt_limit",
+} as const))
+
 export function PatrolStatusSummary(props: { read: PatrolStatusRead; locale?: string }) {
   const uiText = createUiText()
   const checkpoint = () => "checkpoint" in props.read ? props.read.checkpoint : undefined
@@ -31,6 +43,8 @@ export function PatrolStatusSummary(props: { read: PatrolStatusRead; locale?: st
     const sample = checkpoint()
     const incident = sample?.incident
     const escalation = incident?.escalation
+    const block = incident?.blockedReason
+    const blockLabel = block && blockReasons.get(block)
     return sample ? [
       ["patrol_status_last_check", time(sample.lastCheck)],
       ["patrol_status_next_check", time(sample.nextCheck)],
@@ -42,7 +56,7 @@ export function PatrolStatusSummary(props: { read: PatrolStatusRead; locale?: st
         ["assignment_health_diagnosis_attempts", incident.attempts],
         ["patrol_status_last_diagnosis", time(incident.lastDiagnosis)],
       ] as const : []),
-      ...(incident?.blockedReason ? [["patrol_status_block_reason", <code>{incident.blockedReason}</code>]] as const : []),
+      ...(block ? [["patrol_status_block_reason", blockLabel ? uiText(blockLabel) : <code>{block}</code>]] as const : []),
       ...(escalation ? [
         ["assignment_health_escalation", uiText(escalation.queued ? "patrol_status_escalation_queued" : "patrol_status_escalation_unconfirmed")],
         ["patrol_status_escalation_reason", <code>{escalation.reason}</code>],
