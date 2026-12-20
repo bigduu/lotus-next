@@ -513,15 +513,51 @@ describe("official plugin center", () => {
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("安装结果尚未确认")
   })
 
-  it("uses the server pin for Nova and shows a compact npm receipt", async () => {
-    novaAppSetup = { ...missingNovaPlugin(), npm_version: "0.4.0" }
+  it.each([
+    ["0.3.7", "@bigduu/nova-plugin"],
+    ["0.3.8", "@bigduu/nova"],
+    ["0.3.10", "@bigduu/nova"],
+    ["0.4.0", "@bigduu/nova"],
+  ])("uses the matching Nova package for Bamboo's %s target and displays its receipt", async (version, pkg) => {
+    novaAppSetup = missingNovaPlugin()
+    vi.spyOn(apiClient, "getOnce").mockResolvedValue({ id: "nova", version })
+    const source = { type: "npm" as const, package: pkg, version }
+    post.mockImplementationOnce(async () => {
+      inventory = [{ ...nova(), version, source }]
+      return inventory[0]
+    })
     await mount()
     expect(document.querySelector('article[aria-label="Nova"] a')?.getAttribute("href")).toBe("https://github.com/bigduu/Nova/releases")
-    expect(document.querySelector('a[href*="npmjs.com/package/@bigduu/nova-plugin/v/0.4.0"]')).not.toBeNull()
+    expect(document.querySelector(`a[href="https://www.npmjs.com/package/${pkg}/v/${version}"]`)).not.toBeNull()
     await click("接入 Nova")
-    expect(post).toHaveBeenCalledWith("plugins/install", { source: { type: "npm", package: "@bigduu/nova-plugin", version: "0.4.0" } })
+    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/install", { source })
     await installed()
-    expect(document.body.textContent).toContain("npm · @bigduu/nova-plugin@0.3.2")
+    expect(document.body.textContent).toContain(`npm · ${pkg}@${version}`)
+    expect(button("更新").disabled).toBe(true)
+  })
+
+  it("moves legacy Nova installs to the unified package and waits for the updated receipt", async () => {
+    inventory = [nova()]
+    vi.spyOn(apiClient, "getOnce").mockResolvedValue({ id: "nova", version: "0.3.8" })
+    post.mockImplementationOnce(async () => {
+      // A matching version with a stale pre-migration source is insufficient.
+      inventory = [{ ...nova(), version: "0.3.8" }]
+      return inventory[0]
+    })
+    await mount(); await installed(); await click("更新")
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.querySelector("input")?.value).toBe("@bigduu/nova@0.3.8")
+    await clickElement([...dialog.querySelectorAll<HTMLButtonElement>("button")].at(-1)!)
+    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/nova/update", {
+      source: { type: "npm", package: "@bigduu/nova", version: "0.3.8" },
+    })
+    expect(dialog.textContent).toContain("未确认 nova v0.3.8")
+  })
+
+  it("does not mark a CLI-only Nova package as an official connector", async () => {
+    inventory = [{ ...nova(), name: "Legacy CLI", source: { ...fixtureSource, package: "@bigduu/nova" } }]
+    await mount()
+    expect(document.querySelector('article[aria-label="Legacy CLI"]')).not.toBeNull()
   })
 
   it.each(["0.3.2-beta.1", "0.3.2-rc.2+build.4", "0.3.1+build.1"])("offers stable updates to %s", async (version) => {

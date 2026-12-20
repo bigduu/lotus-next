@@ -29,7 +29,7 @@ import { MiniLMPanel } from "./MiniLMPanel"
 import { DesktopReleases, OfficialPluginCards } from "./OfficialPluginCards"
 import { NovaSetupPanel, novaUpdateReasonKey, type NovaSetupError } from "./NovaSetupPanel"
 import { PluginRuntime } from "./PluginRuntime"
-import { compareStableTarget, isOfficialSource, jianduReleaseLabel, pluginName, officialSource, officialUpdate } from "@/lib/settings/officialPlugins"
+import { compareStableTarget, isOfficialSource, jianduReleaseLabel, pluginName, officialNpmTarget, officialSource, officialUpdate } from "@/lib/settings/officialPlugins"
 import { JianduSetupPanel, type JianduSetupError } from "./JianduSetupPanel"
 import { JianduDesktopPanel, jianduDesktopReason, type JianduDesktopAction } from "./JianduDesktopPanel"
 import { PublisherTrustPanel } from "./PublisherTrustPanel"
@@ -100,6 +100,12 @@ type ReconciliationIntent =
   | { type: "nova-app-install"; artifactId: string; version: string }
   | { type: "nova-app-update"; artifactId: string; version: string; path: string; sha256: string }
   | { type: "toggle"; id: string; enabled: boolean }
+
+function matchesInstall(plugin: InstalledPluginView, target: Extract<ReconciliationIntent, { type: "install" }>) {
+  if (plugin.id !== target.id || plugin.version !== target.version || plugin.status !== "installed") return false
+  if (plugin.id !== "nova") return true
+  return isOfficialSource(plugin) && (plugin.source.type !== "npm" || plugin.source.version === target.version)
+}
 
 export function SettingsPlugins() {
   const uiText = createUiText()
@@ -177,7 +183,7 @@ export function SettingsPlugins() {
     setNovaSetupError(novaApp.status === "fulfilled" ? null : isApiError(novaApp.reason) && novaApp.reason.status === 404 ? "legacy" : "unknown")
     const intent = reconciliationIntent
     if (
-      (intent?.type === "install" && list.status === "fulfilled" && list.value.some((plugin) => plugin.id === intent.id && plugin.version === intent.version && plugin.status === "installed")) ||
+      (intent?.type === "install" && list.status === "fulfilled" && list.value.some((plugin) => matchesInstall(plugin, intent))) ||
       (intent?.type === "delete" && list.status === "fulfilled" && !list.value.some((plugin) => plugin.id === intent.id)) ||
       (intent?.type === "jiandu-app" && setup.status === "fulfilled" &&
         setup.value.desktop?.artifact?.artifact_id === intent.artifactId &&
@@ -248,7 +254,7 @@ export function SettingsPlugins() {
     }
   }
 
-  const novaSource = () => officialSource("nova", targets().nova)
+  const novaSource = createMemo(() => targets().nova === undefined ? undefined : officialSource("nova", targets().nova))
   const availableVersion = (plugin: InstalledPluginView) => plugin.id === "nova" ? targets().nova : targets().jiandu
   const updateSource = (plugin: InstalledPluginView) => officialUpdate(plugin, availableVersion(plugin))
   const updateStatus = (plugin: InstalledPluginView) => {
@@ -271,7 +277,7 @@ export function SettingsPlugins() {
       if (mounted) setActionError(uiText("plugin_install_failed"))
     } finally {
       const list = await finishOperation()
-      if (mounted && list) setActionError(list.some((plugin) => plugin.id === "nova" && plugin.version === source.version && plugin.status === "installed") ? null : uiText("plugin_install_failed"))
+      if (mounted && list) setActionError(reconciliationIntent ? uiText("plugin_install_failed") : null)
     }
   }
 
@@ -474,8 +480,7 @@ export function SettingsPlugins() {
   const submitForm = async (source: PluginSourceSpec) => {
     const selectedForm = form()
     if (!selectedForm || !beginOperation("manual")) throw new Error(uiText("plugin_inventory_unconfirmed"))
-    const target = source.type === "npm" && /^@bigduu\/(nova|jiandu)-plugin$/.test(source.package)
-      ? { id: source.package === "@bigduu/nova-plugin" ? "nova" : "jiandu", version: source.version } : null
+    const target = officialNpmTarget(source)
     const verifyChange = target && (selectedForm.mode === "install" || selectedForm.pluginId === target.id &&
       plugins().some((p) => p.id === target.id && p.version !== target.version))
     if (target && verifyChange) reconciliationIntent = { type: "install", ...target }
@@ -603,7 +608,7 @@ export function SettingsPlugins() {
           <MiniLMPanel />
         </TabsContent>
         <TabsContent value="discover" class="pt-2">
-          <OfficialPluginCards novaVersion={targets().nova} nova={confirmed() ? nova() : undefined} jiandu={confirmed() ? jianduPlugin() : undefined}
+          <OfficialPluginCards novaSource={novaSource()} nova={confirmed() ? nova() : undefined} jiandu={confirmed() ? jianduPlugin() : undefined}
             installing={operation() === "nova-install"} disabled={!confirmed() || operation() !== null}
             onInstallNova={() => void installNova()} onManage={managePlugin}
             novaVerified={novaSetup()?.connector.state === "verified"}
