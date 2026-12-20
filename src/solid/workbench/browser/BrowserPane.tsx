@@ -367,7 +367,7 @@ export function BrowserPaneView(props: BrowserPaneViewProps) {
       />
   )
   const profileControls = (session: string) => (
-    <details class="w-full shrink-0 border-b p-2 text-sm" open={browser().profilePhase === "closed" ? true : undefined}>
+    <details class="w-full shrink-0 p-2 text-sm" open={browser().profilePhase === "closed" ? true : undefined}>
       <summary class="cursor-pointer text-muted-foreground">{uiText("browser_profile_label")}</summary>
       <div class="pt-2">{profileSelector(session)}</div>
     </details>
@@ -403,7 +403,7 @@ export function BrowserPaneView(props: BrowserPaneViewProps) {
           if (event.currentTarget.open) setMenu("profile")
           else if (menu() === "profile") setMenu(null)
         }}>
-        <summary class="flex h-8 cursor-pointer list-none items-center justify-center gap-1 rounded-full bg-muted px-2 text-xs font-medium hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
+        <summary class="flex h-8 cursor-pointer list-none items-center justify-center gap-1 rounded-md px-2 text-xs font-medium hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
           aria-label={uiText("browser_profile_label")} title={uiText("browser_profile_label")}>
           <CircleUserRound class="size-4" /><span class="hidden @sm:inline">{profileBadge()}</span>
         </summary>
@@ -459,7 +459,7 @@ export function BrowserPaneView(props: BrowserPaneViewProps) {
     return (
       <section class="relative flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-4 p-6" aria-label={uiText("built_in_browser_42d6809d")} data-browser-empty="true">
         {profileControls(session)}
-        <div class="flex size-10 items-center justify-center rounded-xl bg-muted text-muted-foreground"><Globe2 aria-hidden="true" /></div>
+        <div class="flex size-10 items-center justify-center text-muted-foreground"><Globe2 aria-hidden="true" /></div>
         <div class="text-center">
           <h2 class="text-base font-medium">{browser().state?.tabs?.length ? uiText("open_a_new_page_1da8769a") : uiText("no_pages_open_yet_456d7ba7")}</h2>
           <p class="mt-1 text-sm text-muted-foreground">{browser().state?.tabs?.length ? uiText("browser_create_tab") : uiText("browser_create_first_tab")}</p>
@@ -551,8 +551,8 @@ export function BrowserPaneView(props: BrowserPaneViewProps) {
         />
 
         {browser().dom && !dialogBlocked() ? (
-          <div class="absolute inset-0 z-10 flex min-h-0 flex-col rounded-lg border bg-card shadow-lg" aria-label={uiText("dom_snapshot_63cc6abc")}>
-            <div class="flex shrink-0 items-center gap-2 border-b px-3 py-2 text-xs">
+          <div class="absolute inset-0 z-10 flex min-h-0 flex-col bg-background" aria-label={uiText("dom_snapshot_63cc6abc")}>
+            <div class="flex shrink-0 items-center gap-2 bg-muted/40 px-3 py-2 text-xs">
               <span class="min-w-0 flex-1 truncate" title={browser().dom?.url}>DOM · {browser().dom?.title || browser().dom?.url}</span>
               <Button size="icon" variant="ghost" aria-label={uiText("close_dom_snapshot_6a788b13")} onClick={browser().clearDom}><X /></Button>
             </div>

@@ -70,7 +70,7 @@ export function JianduSetupPanel(props: {
         folder: props.report.external_client?.args[1] ?? "",
       })}</p> : null}
       <p class="text-xs leading-relaxed text-muted-foreground">{uiText("plugin_jiandu_same_host")}</p>
-      <pre aria-label={uiText("plugin_jiandu_config")} class="whitespace-pre-wrap break-all rounded-lg border bg-muted/30 p-3 text-xs">{readiness().configuration}</pre>
+      <pre aria-label={uiText("plugin_jiandu_config")} class="whitespace-pre-wrap break-all rounded-lg bg-muted/30 p-3 text-xs">{readiness().configuration}</pre>
     </> : null}
     {props.copyError ? <p role="alert" class="text-xs text-destructive">{props.copyError}</p> : null}
     <div class="mt-auto flex flex-wrap items-center justify-end gap-2">

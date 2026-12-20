@@ -33,7 +33,7 @@ export function ProviderConnectionStatus(props: { wait: ConnectionWait }) {
 
   return (
     <div role="status" data-provider-connection-status=""
-      class="flex w-fit max-w-full items-center gap-3 rounded-xl border border-border/70 bg-card px-3 py-2.5">
+      class="flex w-fit max-w-full items-center gap-3 px-3 py-2.5">
       <span class={cn("grid size-8 shrink-0 place-items-center rounded-lg",
         state() === "unconfirmed" ? "bg-muted text-muted-foreground" : "bg-amber-500/10 text-amber-700 dark:text-amber-300")} aria-hidden="true">
         <Show when={state() !== "unconfirmed"} fallback={<CloudOff class="size-4" />}>

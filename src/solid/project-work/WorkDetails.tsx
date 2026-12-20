@@ -28,12 +28,12 @@ export function ContextRevision(props: { context: Pick<ProjectContext, "project_
 function ContextDetails(props: { context: ProjectContext | null; label: string; name: string }) {
   const text = createUiText()
   return <>
-    <dt class="font-medium">{props.label}</dt>
+    <dt class="mt-2 font-medium">{props.label}</dt>
     <dd data-testid={`project-work-context-${props.name}`}>
       <ContextRevision context={props.context} />
       <Show when={props.context}>{(context) => (
         <><span class="block">{text("project_work_contract_revision", { revision: context().contract_revision })}</span>
-          <span class="block break-all">{context().workspace_binding.path}</span></>
+          <span class="mt-1 block break-all text-xs text-muted-foreground">{context().workspace_binding.path}</span></>
       )}</Show>
     </dd>
   </>
@@ -134,9 +134,9 @@ export function WorkDetails(props: {
     && !ticket().archived && !ticket().blocked && !ticket().active_assignment && !ticket().current_submission
 
   return (
-    <section aria-label={ticket().contract.title} class="min-w-0 rounded-xl border bg-background p-4 text-sm" data-testid="project-work-details">
+    <section aria-label={ticket().contract.title} class="min-w-0 text-sm" data-testid="project-work-details">
       <div class="flex items-start justify-between gap-3">
-        <h3 class="min-w-0 break-words font-semibold">{ticket().contract.title}</h3>
+        <h3 class="min-w-0 break-words text-base font-semibold">{ticket().contract.title}</h3>
         <Button size="sm" variant="ghost" onClick={props.onClose}>{text("project_work_close_details")}</Button>
       </div>
       <h4 class="mt-3 font-medium">{text("project_work_contract")}</h4>
@@ -156,7 +156,7 @@ export function WorkDetails(props: {
           <><dt>{text("project_work_repos")}</dt><dd class="break-all">{workspace().repo}<br />{workspace().branch}<br />{workspace().worktree}</dd></>
         )}</Show>
       </dl>
-      <div class="mt-4">
+      <div class="my-6">
         <AssignmentHealthPanel workId={ticket().id} generation={ticket().generation} authorityEpoch={scope().snapshot.authority_epoch}
           currentAssignmentId={ticket().active_assignment} attempts={attempts()}
           patrolStatus={readTargets()?.patrol ? patrolStatus() : { status: "unknown" }}
@@ -179,8 +179,8 @@ export function WorkDetails(props: {
                 attempt.id === item.assignment_id && attempt.work_id === item.work_id && attempt.generation === item.generation
                 && attempt.contract_revision === item.contract_revision && attempt.awaiting_request === item.id))))}>
             {(item) => (
-              <details class="mt-2 break-words rounded-lg border p-2">
-                <summary class="cursor-pointer font-medium">
+              <details class="mt-3 break-words">
+                <summary class="cursor-pointer py-1 font-medium">
                   {text(item.kind.kind === "approval" ? "project_work_approval" : "project_work_question")} · {item.id}
                 </summary>
                 <p class="my-1 whitespace-pre-wrap">{item.prompt}</p>

@@ -48,7 +48,7 @@ function ProjectEditModal(props: ProjectEditDialogProps) {
         dismissable={!blocked()}>
         <Show when={form.confirmRemove()} fallback={
           <>
-            <div class="border-b p-4">
+            <div class="px-4 pt-4">
               <ResponsiveDialogTitle>{text("edit_project_577feeef")}</ResponsiveDialogTitle>
               <ResponsiveDialogDescription class="mt-1">
                 {text("bamboo_persists_names_and_source_directories_in_its_pro_20919dcd")}
@@ -72,7 +72,7 @@ function ProjectEditModal(props: ProjectEditDialogProps) {
                 <p role="alert" class="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">{form.error()}</p>
               </Show>
             </div>
-            <div class="flex items-center justify-between gap-3 border-t px-4 py-3">
+            <div class="flex items-center justify-between gap-3 px-4 pb-4 pt-1">
               <Show when={form.project()}>{(project) => (
                 project().status === "archived" ? (
                   <Button variant="outline" disabled={blocked()} onClick={() => void form.removeOrRestore()}>
@@ -118,7 +118,7 @@ function ProjectEditModal(props: ProjectEditDialogProps) {
   )
 }
 
-const pathInputClass = "h-8 min-w-0 flex-1 border-0 bg-transparent shadow-none focus-visible:ring-0"
+const pathInputClass = "h-8 min-w-0 flex-1 bg-muted/50 border-transparent px-2 shadow-none"
 
 function SourceDirectories(props: { form: ReturnType<typeof createProjectEdit>; blocked: boolean }) {
   const text = createUiText()
@@ -129,8 +129,8 @@ function SourceDirectories(props: { form: ReturnType<typeof createProjectEdit>; 
         <div class="text-sm font-medium">{text("source_directories_28af332c")}</div>
         <p class="mt-0.5 text-xs text-muted-foreground">{text("the_primary_directory_is_the_default_workspace_for_new__2518446f")}</p>
       </div>
-      <div class="overflow-hidden rounded-lg border">
-        <div class="flex items-center gap-2 border-b px-3 py-2.5">
+      <div class="space-y-2">
+        <div class="flex items-center gap-2">
           <Folder class="size-4 shrink-0 text-muted-foreground" />
           <Input aria-label={text("primary_project_directory_0852e851")} class={pathInputClass}
             value={form().primaryPath()} onInput={(event) => form().setPrimaryPath(event.currentTarget.value)} disabled={props.blocked}
@@ -144,7 +144,7 @@ function SourceDirectories(props: { form: ReturnType<typeof createProjectEdit>; 
           </Show>
         </div>
         <For each={form().bindings()} keyed={(binding) => binding.path}>{(binding) => (
-          <div class="flex items-center gap-2 border-b px-3 py-2.5 last:border-0">
+          <div class="flex items-center gap-2">
             <Folder class="size-4 shrink-0 text-muted-foreground" />
             <span class="min-w-0 flex-1 truncate text-sm" title={binding().path}>{binding().path}</span>
             <Button size="icon" variant="ghost" class="size-8 text-muted-foreground hover:text-destructive" disabled={props.blocked}
@@ -153,7 +153,7 @@ function SourceDirectories(props: { form: ReturnType<typeof createProjectEdit>; 
             </Button>
           </div>
         )}</For>
-        <div class="flex items-center gap-2 px-3 py-2.5">
+        <div class="flex items-center gap-2">
           <FolderPlus class="size-4 shrink-0 text-muted-foreground" />
           <Input aria-label={text("add_source_directory_398c49c7")} class={pathInputClass} value={form().newPath()}
             onInput={(event) => form().setNewPath(event.currentTarget.value)} disabled={props.blocked}

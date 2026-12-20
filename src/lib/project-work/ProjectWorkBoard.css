@@ -48,9 +48,7 @@
 }
 
 .project-work-status {
-  padding: 0.125rem 0.375rem;
-  border-radius: 0.25rem;
-  background: color-mix(in oklab, currentColor 11%, transparent);
+  font-weight: 500;
   font-size: 0.6875rem;
   line-height: 1.2;
 }

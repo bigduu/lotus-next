@@ -152,12 +152,12 @@ export function SettingsRetry() {
 
   return <Show when={!loading()} fallback={<Skeleton class="h-64 w-full rounded-lg" />}>
     <Show when={draft()} fallback={
-      <section class="space-y-2 rounded-lg border p-3">
+      <section class="space-y-2 py-3">
         <p role="alert" class="text-xs text-destructive">{error()}</p>
         <Button size="sm" variant="secondary" disabled={busy()} onClick={() => void reload()}>{text("retry_b8784c8d")}</Button>
       </section>
     }>{(current) =>
-      <section class="space-y-4 rounded-lg border p-3" data-settings-retry="">
+      <section class="space-y-4 py-3" data-settings-retry="">
         <div class="space-y-1">
           <h3 class="text-sm font-medium">{text("retry_title")}</h3>
           <p class="text-xs text-muted-foreground">{text("retry_description")}</p>

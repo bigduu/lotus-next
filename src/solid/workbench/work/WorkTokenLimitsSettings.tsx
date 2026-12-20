@@ -34,7 +34,7 @@ function BudgetUsage(props: { value: NonNullable<WorkTokenBudget["accounting"]> 
     return Number.isFinite(date.getTime())
       ? new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeZone: "UTC" }).format(date) : null
   }
-  return <section data-testid="work-token-budget-usage" class="space-y-2 rounded-lg border p-3 text-sm">
+  return <section data-testid="work-token-budget-usage" class="space-y-2 text-sm">
     <h3 class="font-medium">{text("work_token_usage_heading")}</h3>
     <Show when={day()}>{(date) => <p class="text-xs text-muted-foreground">{text("work_token_usage_day", { date: date() })}</p>}</Show>
     <dl class="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -204,7 +204,7 @@ function LimitsForm(props: SettingsProps) {
         <p class="text-xs text-muted-foreground">{text("work_token_limits_explicit")}</p>
         <For each={workIds()}>{(id) => {
           const charged = () => current().accounting?.work_charged[id]
-          return <div class="rounded-md border px-2 py-1.5">
+          return <div class="space-y-1">
             <label class="flex items-center justify-between gap-3 text-sm">
               <span class="min-w-0 break-words">{text("work_token_limits_item", { title: titles().get(id) ?? id })}</span>
               <input class={input + " max-w-36"} inputmode="numeric" value={work().get(id) ?? ""} onInput={(event) => {
@@ -238,7 +238,7 @@ export function WorkTokenLimitsSettings(props: SettingsProps) {
   return <ResponsiveDialog open={open()} onOpenChange={setOpen}>
     <ResponsiveDialogTrigger type="button" class="text-xs underline">{text("work_token_limits_title")}</ResponsiveDialogTrigger>
     <ResponsiveDialogContent tabIndex={-1} class="sm:max-w-xl">
-      <div class="shrink-0 border-b px-4 py-3 pr-12 sm:px-5">
+      <div class="shrink-0 px-4 pt-3 pr-12 sm:px-5">
         <ResponsiveDialogTitle>{text("work_token_limits_title")}</ResponsiveDialogTitle>
         <ResponsiveDialogDescription class="mt-1 text-xs">{text("work_token_limits_description")}</ResponsiveDialogDescription>
       </div>

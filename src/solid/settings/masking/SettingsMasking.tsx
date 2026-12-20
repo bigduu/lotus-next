@@ -91,8 +91,8 @@ export function SettingsMasking() {
   return (
     <div class="space-y-3">
       <p class="text-xs leading-relaxed text-muted-foreground">{text("matches_are_masked_before_being_sent_to_models_or_logs__c8a6d58b")}</p>
-      <form class="space-y-2 rounded-lg border p-3" onSubmit={(event) => { event.preventDefault(); void add() }}>
-        <div class="text-xs font-medium text-muted-foreground">{text("add_rule_83009fcf")}</div>
+      <form class="space-y-2 py-3" onSubmit={(event) => { event.preventDefault(); void add() }}>
+        <div class="text-sm font-semibold">{text("add_rule_83009fcf")}</div>
         <div class="flex gap-2">
           <Input class="flex-1" aria-label={text("content_pattern_to_mask_d870245d")} placeholder={text("content_pattern_to_mask_d870245d")}
             disabled={saving()} value={pattern()} onInput={(event) => setPattern(event.currentTarget.value)} />
@@ -113,13 +113,13 @@ export function SettingsMasking() {
           </Show>
         </div>
       </Show>
-      <section class="rounded-lg border p-3">
-        <div class="mb-2 text-xs font-medium text-muted-foreground">{text("masking_rules_5f1fa4a9")}{entries().length})</div>
+      <section class="py-3">
+        <div class="mb-2 text-sm font-semibold">{text("masking_rules_5f1fa4a9")}{entries().length})</div>
         <Show when={!loading()} fallback={<p role="status" class="text-xs text-muted-foreground">{text("loading_4927a53b")}</p>}>
           <Show when={entries().length > 0} fallback={<p class="text-xs text-muted-foreground">{text("none_yet_b336a174")}</p>}>
             <ul class="space-y-1.5">
               <For each={entries()} keyed={false}>{(entry, index) => (
-                <li class="flex items-center gap-2 rounded-md bg-muted/40 px-2.5 py-1.5">
+                <li class="flex items-center gap-2 py-1.5">
                   <Switch checked={entry().enabled} disabled={saving() || !confirmed()} aria-label={text("enable_rule_d23ee517")}
                     onCheckedChange={(enabled) => { void save(entries().map((item, position) => position === index ? { ...item, enabled } : item)) }} />
                   <span class="min-w-0 flex-1 truncate font-mono text-xs">{entry().pattern}</span>
@@ -135,8 +135,8 @@ export function SettingsMasking() {
           </Show>
         </Show>
       </section>
-      <section class="space-y-2 rounded-lg border p-3">
-        <div class="text-xs font-medium text-muted-foreground">{text("preview_13d61fea")}</div>
+      <section class="space-y-2 py-3">
+        <div class="text-sm font-semibold">{text("preview_13d61fea")}</div>
         <Textarea class="min-h-16 resize-y rounded-md border px-2.5 py-1.5 text-sm"
           aria-label={text("enter_text_to_preview_masking_48b25eea")} placeholder={text("enter_text_to_preview_masking_48b25eea")}
           value={sample()} onInput={(event) => setSample(event.currentTarget.value)} />

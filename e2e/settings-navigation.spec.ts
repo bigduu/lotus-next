@@ -89,10 +89,15 @@ test("real-lane Settings helpers navigate the built page and responsive categori
   const title = header.getByRole("heading", { name: "系统设置", exact: true });
   const back = header.getByRole("button", { name: "返回聊天", exact: true });
   await expect(title).toHaveCSS("font-size", (page.viewportSize()?.width ?? 0) >= 640 ? "18px" : "16px");
-  await expect(header).toHaveCSS("height", "65px");
+  await expect(header).toHaveCSS("height", "64px");
+  await expect(header).toHaveCSS("border-bottom-width", "0px");
   const backBounds = (await back.boundingBox())!;
   expect((await title.boundingBox())!.x).toBeGreaterThan(backBounds.x + backBounds.width);
   await expect(settings.getByRole("heading", { name: "默认模型", exact: true })).toBeVisible();
+  const preferences = settings.locator(".settings-preferences").first();
+  await expect(preferences).toHaveCSS("border-top-width", "0px");
+  await expect(preferences).toHaveCSS("box-shadow", "none");
+  await expect(settings.locator(".settings-row + .settings-row").first()).toHaveCSS("border-top-width", "0px");
   const categoryOptions = await settings.locator("#settings-category option").evaluateAll((options) =>
     options.map((option) => option.getAttribute("value")));
   expect(new Set(categoryOptions).size).toBe(categoryOptions.length);
@@ -107,6 +112,7 @@ test("real-lane Settings helpers navigate the built page and responsive categori
   await selectSettingsCategory(settings, "providers", "提供方");
   await expect(settings.getByRole("heading", { name: "提供方", exact: true })).toBeVisible();
   await expect(settings.getByRole("combobox", { name: "对话(必填)模型", exact: true })).toHaveValue("fixture-model");
+  await expect(settings.locator(".provider-defaults")).toHaveCSS("box-shadow", "none");
   await settings.getByRole("button", { name: "新增", exact: true }).click();
   const providerType = settings.getByRole("combobox", { name: "提供方类型", exact: true });
   await providerType.click();

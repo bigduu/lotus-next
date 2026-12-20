@@ -1294,14 +1294,13 @@ export function Sidebar(props: Props) {
           <Show when={supervisorError()}>
             <p role="alert" class="px-2 pb-2 text-sm text-destructive">{supervisorError()}</p>
           </Show>
-          <div class="my-1 flex min-w-0 items-center rounded-xl border bg-background shadow-xs">
+          <div class="my-1 flex min-w-0 items-center rounded-xl bg-background">
             <Button id="sidebar-new-session" variant="ghost" class="min-w-0 flex-1 justify-start rounded-l-xl" onClick={() => {
               props.onNewChat()
               props.onClose()
             }}>
               <SquarePen class="size-4 text-primary" /><span class="truncate">{text("new_session_58e21b87")}</span>
             </Button>
-            <span aria-hidden="true" class="h-4 border-l" />
             <DropdownMenu>
               <DropdownMenuTrigger as={Button} type="button" variant="ghost" size="icon" class="rounded-r-xl text-muted-foreground"
                 ref={(element: HTMLButtonElement) => { newActionsTrigger = element }}
@@ -1354,7 +1353,7 @@ export function Sidebar(props: Props) {
               <button type="button" title={text("search_sessions_or_actions_b2a0f9e8")}
                 aria-label={text("search_sessions_or_actions_b2a0f9e8")} aria-keyshortcuts="Meta+k Control+k"
                 onClick={(event) => props.onOpenPalette?.(event.currentTarget)}
-                class="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md border px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-accent">
+                class="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-accent">
                 <kbd class="font-sans">{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>
               </button>
             </Show>
@@ -1495,7 +1494,7 @@ export function Sidebar(props: Props) {
             </Disclosure>
           </Show>
         </div>
-        <div class="border-t px-3 py-2">
+        <div class="px-3 py-2">
           <div class="flex items-center gap-1">
             <Button variant="ghost" class="min-w-0 flex-1 justify-start gap-2" onClick={(event) => { props.onOpenSettings(event.currentTarget); props.onClose() }}>
               <Cog class="size-4" /><span class="truncate">{text("system_settings_68ea5dd4")}</span>

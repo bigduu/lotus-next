@@ -119,8 +119,8 @@ export function BackgroundCommandDialog(props: {
               {text(unconfirmed() ? label.unconfirmed : "background_command_observation_loading")}
             </p>
           }>{(current) => (
-            <div class={cn("min-w-0 rounded-xl border px-3 py-2.5",
-              current().status === "failed" ? "border-destructive/20 bg-destructive/5" : "border-border/70 bg-muted/40")}>
+            <div class={cn("min-w-0 rounded-lg py-2.5",
+              current().status === "failed" && "bg-destructive/5 px-3")}>
               <div role="status" class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm [overflow-wrap:anywhere]">
                 <span class={cn("inline-flex min-w-0 items-center gap-1.5 font-semibold",
                   current().status === "failed" && "text-destructive")}>
@@ -144,14 +144,14 @@ export function BackgroundCommandDialog(props: {
               <p class="text-xs font-medium text-muted-foreground">{text("background_command_invocation")}</p>
               <pre tabindex={0} aria-label={text("background_command_invocation")}
                 data-background-command-invocation=""
-                class="max-h-[24dvh] min-w-0 overflow-auto overscroll-contain whitespace-pre-wrap rounded-xl border border-border/70 bg-muted/60 px-3 py-2.5 text-xs leading-relaxed outline-offset-2 [overflow-wrap:anywhere]">{details().command}</pre>
+                class="max-h-[24dvh] min-w-0 overflow-auto overscroll-contain whitespace-pre-wrap rounded-lg bg-muted/60 px-3 py-2.5 text-xs leading-relaxed outline-offset-2 [overflow-wrap:anywhere]">{details().command}</pre>
               <Show when={details().summary.kind === "script" && !details().script}>
                 <p class="text-xs text-muted-foreground">{text("background_command_script_unrecorded")}</p>
               </Show>
             </div>
           )}</Show>
           <Show when={invocation()?.script}>{(script) => (
-            <details class="group min-w-0 rounded-xl border border-border/70">
+            <details class="group min-w-0">
               <summary class="flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
                 <ChevronRight class="file-disclosure size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                 {text("background_command_script_source")}
@@ -173,13 +173,13 @@ export function BackgroundCommandDialog(props: {
             <div class="grid min-w-0 gap-2">
               <p class="text-xs font-medium text-muted-foreground">{text("background_command_observation_output")}</p>
               <Show when={current().output} fallback={
-                <p class="rounded-xl border border-border/70 px-3 py-2.5 text-sm text-muted-foreground">
+                <p class="py-2.5 text-sm text-muted-foreground">
                   {text("background_command_observation_no_output")}
                 </p>
               }>{(output) => (
                 <pre tabindex={0} aria-label={text("background_command_observation_output")}
                   data-background-command-output=""
-                  class="max-h-[40dvh] min-w-0 overflow-auto overscroll-contain whitespace-pre-wrap rounded-xl border border-border/70 bg-muted/60 px-3 py-2.5 text-xs leading-relaxed outline-offset-2 [overflow-wrap:anywhere]">{output()}</pre>
+                  class="max-h-[40dvh] min-w-0 overflow-auto overscroll-contain whitespace-pre-wrap rounded-lg bg-muted/60 px-3 py-2.5 text-xs leading-relaxed outline-offset-2 [overflow-wrap:anywhere]">{output()}</pre>
               )}</Show>
               <Show when={current().outputTruncated}>
                 <p class="text-xs text-muted-foreground">{text("background_command_observation_truncated")}</p>
@@ -187,7 +187,7 @@ export function BackgroundCommandDialog(props: {
             </div>
           )}</Show>
           <Show when={snapshot()}>
-            <dl class="grid min-w-0 gap-1.5 border-t border-border/70 pt-3 text-xs text-muted-foreground">
+            <dl class="grid min-w-0 gap-1.5 pt-3 text-xs text-muted-foreground">
               <For each={timestamps()}>{(entry) => (
                 <Show when={entry.at}>{(at) => (
                   <div class="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">

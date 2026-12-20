@@ -168,7 +168,7 @@ export function DiscussionManagementDialog(props: {
         <div class="space-y-2 overflow-y-auto" style={{ "max-height": "50dvh" }}>
           <Show when={!archived().length && !error()}><p class="text-sm">{text(busy() ? "discussion_loading" : "discussion_manage_empty")}</p></Show>
           <For each={archived()} keyed={item => item.group_id}>{item =>
-            <section class="space-y-2 rounded-md border p-2">
+            <section class="space-y-2 py-2">
               <h3 class="break-words text-sm font-medium">{item().title}</h3>
               <p class="break-all text-xs text-muted-foreground">{item().member.name} · {item().group_id}</p>
               <div class="flex flex-wrap gap-1">

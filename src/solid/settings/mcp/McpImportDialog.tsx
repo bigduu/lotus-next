@@ -186,7 +186,7 @@ export function McpImportDialog(props: {
       <ResponsiveDialogContent class="sm:max-w-2xl" dismissable={!busy()} showCloseButton={false}
         onCloseAutoFocus={(event: Event) => { event.preventDefault() }}
         onOpenAutoFocus={(event: Event) => { event.preventDefault(); focusCancel() }}>
-        <div class="border-b px-4 py-3.5">
+        <div class="px-4 pt-4 pb-1">
           <ResponsiveDialogTitle>{text("import_mcp_json_a41b0e8e")}</ResponsiveDialogTitle>
           <ResponsiveDialogDescription class="mt-2 text-xs">
             {text("only_mcpservers_is_imported_configuration_stays_in_this_c3c8c01c")}
@@ -230,7 +230,7 @@ export function McpImportDialog(props: {
               ? "merge_replaces_the_entire_server_entry_for_each_matchin_ebcee6ab"
               : "replace_uses_the_imported_set_and_deletes_absent_ids_th_8eb5cdd1")}</p>
             <Show when={parsedValue()}>
-              {(parsed) => <section aria-label={text("import_preview_7f1a08e3")} class="space-y-2 rounded-md border p-3 text-xs">
+              {(parsed) => <section aria-label={text("import_preview_7f1a08e3")} class="space-y-2 py-3 text-xs">
                 <h3 class="font-medium">{text("import_preview_7f1a08e3")}</h3>
                 <p>{text("expected_additions_9843ee0c")} {preview().added.length} {text("entire_entries_updated_5a95ad9f")} {preview().updated.length} {text("deleted_7dad13b3")} {preview().removed.length}</p>
                 <ul class="max-h-36 space-y-1 overflow-y-auto">
@@ -260,7 +260,7 @@ export function McpImportDialog(props: {
               <p role="alert" class="text-xs text-destructive">{text("the_current_server_list_is_unconfirmed_refresh_before_i_926117a1")}</p>
             </Show>
           </>}>
-            {(result) => <section role="status" aria-label={text("import_result_e4039a16")} class="space-y-2 rounded-md border p-3 text-sm">
+            {(result) => <section role="status" aria-label={text("import_result_e4039a16")} class="space-y-2 py-3 text-sm">
               <h3 class="font-medium">{text(result().reconciled ? "import_confirmed_44067475" : "import_completed_72695f79")}</h3>
               <p>{text("add_0006d696")} {result().result.added} {text("updated_b1b3836b")} {result().result.updated} {text("deleted_7dad13b3")} {result().result.removed}</p>
               <p class="break-all text-xs">{text("server_ids_4ab9d03b")}{uiList(result().result.server_ids)}</p>
@@ -272,13 +272,13 @@ export function McpImportDialog(props: {
             </section>}
           </Show>
           <Show when={uncertain()} fallback={<Show when={error()}><p role="alert" class="text-xs text-destructive">{error()}</p></Show>}>
-            <section role="status" class="space-y-1 rounded-md border p-3 text-xs">
+            <section role="status" class="space-y-1 py-3 text-xs">
               <h3 class="font-medium">{text("cannot_confirm_right_now_89a7e9d4")}</h3>
               <p class="text-muted-foreground">{error()} {text("check_again_or_close_this_dialog_and_inspect_the_server_e32df514")}</p>
             </section>
           </Show>
         </div>
-        <div class="flex flex-wrap justify-end gap-2 border-t p-3">
+        <div class="flex flex-wrap justify-end gap-2 p-3">
           <Show when={uncertain() && reconcileIntent()}>
             <Button size="sm" variant="ghost" disabled={busy()} onClick={() => void retryReconcile()}>{text("check_again_a925d402")}</Button>
           </Show>

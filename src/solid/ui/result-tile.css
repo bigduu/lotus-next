@@ -23,8 +23,6 @@
   gap: .75rem;
   padding: .625rem .875rem .625rem .625rem;
   border-radius: .875rem;
-  border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--card) 48%, var(--background));
   cursor: pointer;
   color: var(--foreground);
   text-decoration: none;
@@ -37,24 +35,21 @@
   max-width: 22rem;
   padding: .5rem .75rem;
   gap: .5rem;
-  background: transparent;
 }
-.assistant-streamdown a.result-tile .result-icon { width: 1.5rem; height: 1.5rem; background: transparent; }
+.assistant-streamdown a.result-tile .result-icon { width: 1.5rem; height: 1.5rem; }
 .assistant-streamdown .result-tile .result-copy { display: flex; align-items: center; gap: .625rem; }
 .assistant-streamdown .result-tile .result-detail { min-width: 0; flex-shrink: 0; max-width: 52%; user-select: none; }
 [data-result=link] .result-detail .truncate { direction: rtl; text-align: left; }
 .result-tile[data-result=file] .result-icon {
-  background: color-mix(in srgb, var(--activity-shine) 10%, var(--background));
   color: color-mix(in srgb, var(--activity-tone), #5295f4 65%);
 }
 .result-tile .result-icon {
   display: grid;
   place-items: center;
   flex: none;
-  width: 2.25rem;
-  height: 2.25rem;
+  width: 2rem;
+  height: 2rem;
   border-radius: .625rem;
-  background: var(--muted);
   color: var(--muted-foreground);
   overflow: hidden;
 }
@@ -101,10 +96,8 @@
 [data-conversation-focus] :is(.turn-results, .assistant-streamdown) .result-tile {
   padding: .5rem;
   gap: .5rem;
-  border-color: transparent;
-  background: transparent;
 }
-[data-conversation-focus] .result-tile .result-icon { width: 1.5rem; height: 1.5rem; background: transparent; }
+[data-conversation-focus] .result-tile .result-icon { width: 1.5rem; height: 1.5rem; }
 [data-conversation-focus] .turn-results .result-detail { display: none; }
 @media (pointer: coarse) {
   .assistant-streamdown a.result-tile, .turn-results button { min-height: 2.75rem; }

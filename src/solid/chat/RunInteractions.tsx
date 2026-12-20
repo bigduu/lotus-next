@@ -207,7 +207,7 @@ function ChildApprovalCard(props: { request: PendingApproval; chat: Chat; text: 
           <p role="alert" class="mt-3 text-sm text-destructive">{props.chat.approvalError}</p>
         </Show>
       </>}>
-      <div class="mt-3 space-y-1 rounded-lg border p-3 text-sm">
+      <div class="mt-3 space-y-1 py-2 text-sm">
         <Show when={props.request.toolName}>
           <div><span class="text-muted-foreground">{props.text("tool_3e990ad5")}</span> {props.request.toolName}</div>
         </Show>

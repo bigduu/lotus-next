@@ -59,7 +59,7 @@ export function MiniLMPanel(props: { onReadyChange?: (ready: boolean) => void })
   const downloading = () => model()?.status === "downloading"
   const retry = () => model()?.status === "invalid" || model()?.status === "failed"
   return (
-    <article class="space-y-3 rounded-lg border bg-card p-3">
+    <article class="space-y-3 py-3">
       <div class="flex flex-wrap items-center gap-2">
         <Database class="size-4 shrink-0 text-muted-foreground" />
         <h4 class="text-sm font-medium">{text("model_minilm_title")}</h4>

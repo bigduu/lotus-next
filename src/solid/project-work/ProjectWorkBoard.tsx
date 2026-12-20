@@ -341,13 +341,13 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
       <For each={items()} keyed={(row) => row.ticket.id}>{(row) => (
         <button type="button" aria-pressed={selectedId() === row().ticket.id ? "true" : "false"}
           onClick={() => openDetails(row().ticket.id)}
-          class="min-w-0 w-full rounded-md border bg-background p-2.5 text-start outline-none hover:border-muted-foreground/40 hover:bg-background/75"
+          class="min-w-0 w-full rounded-md p-2.5 text-start hover:bg-accent focus-visible:bg-accent"
           data-testid={`project-work-${row().ticket.id}`}>
           <span class="flex items-start justify-between gap-1.5">
             <span class="line-clamp-3 min-w-0 text-[13px] leading-snug font-semibold wrap-anywhere" title={row().ticket.contract.title}>{row().ticket.contract.title}</span>
             <ChevronRight class="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           </span>
-          <span class="mt-1.5 flex flex-wrap items-center gap-1">
+          <span class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
             <span class="project-work-status" data-state={row().ticket.state}>{workStatus(row())}</span>
             <Show when={actionLabel(row())}>{label => <span class="project-work-status" data-ticket-action>{label()}</span>}</Show>
             <Show when={row().ticket.paused}><span class="project-work-status" data-state="paused">{text("project_work_paused")}</span></Show>
@@ -397,7 +397,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
           }}><RefreshCw class="size-3.5" aria-hidden="true" />{text("refresh_aee88743")}</Button>
       </div>
       <Show when={workPlanning.otherAttempt()}>{(attempt) => (
-        <div class="mb-3 space-y-1 rounded-md border px-3 py-2 text-sm">
+        <div class="mb-4 space-y-1 text-sm">
           <p class="break-words font-medium">{attempt().title}</p>
           <WorkRequestFeedback status={attempt().status} copy={editorCopy()}
             onReconcile={attempt().status.phase === "outcome_unknown" && workPlanning.canReconcile() ? reconcilePlanning : undefined} />
@@ -485,7 +485,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
               <For each={stageNames}>{(stage) => {
                 const items = createMemo(() => rows().filter((row) => row.stage === stage))
                 return (
-                  <section aria-label={stageLabel(stage)} data-stage={stage} class="min-w-0 rounded-lg bg-muted/70 p-1.5">
+                  <section aria-label={stageLabel(stage)} data-stage={stage} class="min-w-0 rounded-lg bg-muted/50 p-1.5">
                     <h3 class="flex min-h-8 min-w-0 items-center gap-1.5 px-1.5 pb-1 text-xs font-semibold">
                       <Dynamic component={stages[stage].icon} class="project-work-stage-icon size-3.5 shrink-0" aria-hidden="true" />
                       <span class="min-w-0 flex-1">{stageLabel(stage)}</span>
@@ -523,7 +523,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
       </div>
       <Show when={board.busy()}><p role="status" class="mt-3 text-sm">{text("project_work_loading")}</p></Show>
       <Show when={!!detailKey()}>
-        <div class="min-w-0 space-y-3" data-project-work-task-detail="" role="group" aria-label={selected()!.ticket.contract.title}
+        <div class="min-w-0 space-y-6 pt-2" data-project-work-task-detail="" role="group" aria-label={selected()!.ticket.contract.title}
           tabindex={-1} onKeyDown={(event) => {
           if (event.key === "Escape" && !event.defaultPrevented && !isCommandComposing(event)) {
             event.preventDefault()

@@ -38,8 +38,8 @@ export function ComparisonBlock(props: {
   })
 
   return <section data-lotus-comparison="" aria-label={data.title}
-    class="not-prose my-3 min-w-0 overflow-hidden rounded-xl border bg-background text-sm leading-5 text-foreground">
-    <div class="flex flex-wrap items-center justify-between gap-2 px-4 pt-3">
+    class="not-prose my-3 min-w-0 text-sm leading-5 text-foreground">
+    <div class="flex flex-wrap items-center justify-between gap-2 pt-3">
       <span class="min-w-0 font-semibold">{data.title}</span>
       <Show when={data.bars >= 0}>
         <div class="flex gap-1 rounded-lg bg-muted p-1">
@@ -55,7 +55,7 @@ export function ComparisonBlock(props: {
         </div>
       </Show>
     </div>
-    <div class="flex flex-wrap items-center gap-2 px-4 py-3 text-xs text-muted-foreground">
+    <div class="flex flex-wrap items-center gap-2 py-3 text-xs text-muted-foreground">
       <Show when={data.filter >= 0}>
         <label class="flex min-w-0 max-w-full flex-wrap items-center gap-2">
           {data.columns[data.filter]}
@@ -115,7 +115,7 @@ export function ComparisonBlock(props: {
         </div>
       </Show>
     </div>
-    <details class="px-4 py-2 text-xs text-muted-foreground">
+    <details class="py-2 text-xs text-muted-foreground">
       <summary class="cursor-pointer">{props.text("comparison_source")}</summary>
       <pre class="mt-2 max-h-64 overflow-auto whitespace-pre-wrap font-mono">{props.source}</pre>
     </details>

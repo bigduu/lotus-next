@@ -306,9 +306,9 @@ function CodeElement(props: ElementProps) {
       }>
       <Show when={!incomplete()} fallback={
         <div aria-label={props.actions.text("mermaid_diagram_is_still_streaming_317ebd6c")}
-          class="my-4 min-w-0 rounded-xl border bg-sidebar p-2" data-mermaid-state="incomplete" role="status">
+          class="my-4 min-w-0 rounded-xl bg-sidebar p-2" data-mermaid-state="incomplete" role="status">
           <div class="px-1 pb-2 font-mono text-xs text-muted-foreground">{tag()}</div>
-          <pre class="overflow-x-auto whitespace-pre-wrap rounded-md bg-background p-3 font-mono text-xs [overflow-wrap:anywhere]">
+          <pre class="overflow-x-auto whitespace-pre-wrap p-3 font-mono text-xs [overflow-wrap:anywhere]">
             {code()}
           </pre>
         </div>
