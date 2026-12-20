@@ -1,3 +1,4 @@
+import { isBamboo } from "./Product"
 import { shell } from "./locales/shell"
 import { Icon, IconButton, Menu, Modal, TextField } from "../lotus-kit"
 import { text as tr, localize as l } from "./preferences"
@@ -16,6 +17,10 @@ export function Navigation(props: { chat: Conversation; width?: number; close: (
     supervisorMenu = signal(false),
     newMenu = signal(false)
 
+  const width = () => props.width ?? 289
+  // Keep the four 32px actions intact. At the minimum width the wordmark
+  // takes the place of the decorative icon.
+  const headerSpacing = () => (width() < 272 ? "px-2" : width() < 296 ? "gap-1 px-3" : "gap-2 px-3.5")
   const blocked = () => !c.base() || c.busy() || c.connecting()
   const project = () =>
     c.info()?.projectId || c.projectId() || c.list().find((s) => s.id === c.selected())?.project_id || ""
@@ -58,11 +63,20 @@ export function Navigation(props: { chat: Conversation; width?: number; close: (
     <View
       testID="navigation"
       class="h-full border-r border-border"
-      style={{ width: props.width ?? 289, backgroundColor: token("sidebar") }}
+      style={{ width: width(), backgroundColor: token("sidebar") }}
     >
-      <View class="h-[52px] flex-row items-center gap-2 px-3.5">
-        <Icon name="brand" size={28} color={token("foreground")} />
-        <Text class="flex-1 text-base font-semibold text-foreground">Bodhi</Text>
+      <View class={"h-[52px] flex-row items-center " + headerSpacing()}>
+        <View class="min-w-0 flex-1 flex-row items-center gap-2">
+          <If when={width() >= 248}>
+            <Icon name="brand" size={28} color={token("foreground")} />
+          </If>
+          <Text
+            testID="navigation-brand"
+            class={"min-w-0 flex-1 truncate font-semibold text-foreground " + (width() < 248 ? "text-sm" : "text-base")}
+          >
+            {isBamboo() ? "Bamboo" : "Bodhi"}
+          </Text>
+        </View>
         <IconButton
           id="projects"
           label={tr("manage_projects_302f96cf")}

@@ -1,4 +1,4 @@
-import { nativeText } from "./locales/native"
+import type { RuntimeKind } from "./locales/runtime"
 import { exportShare, inventoryRows, loadInventory, type Inventory, type ExportOptions } from "./RuntimeExportService"
 import { advancedSource, type Advanced, type AdvancedSource } from "./RuntimeAdvanced"
 import { channelPath, readChannels } from "./RuntimeChannels"
@@ -65,7 +65,8 @@ export type Line = {
   id: string
   name: string
   detail: string
-  kind: string
+  kind: RuntimeKind
+  hasValue?: boolean
   checked?: boolean
   pick?: boolean
   numeric?: number | null
@@ -206,7 +207,7 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
       optional<{ data: Record<string, Channel> }>(channelPath),
     ])
     const rows: Line[] = (Object.keys(preferences) as (keyof Preferences)[]).map((id) => ({
-      kind: "通知事件",
+      kind: "event",
       name: preferences[id],
       id,
       checked: prefs[id],
@@ -220,7 +221,7 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
       const channel = channels?.data?.[id]
       if (channel)
         rows.push({
-          kind: "通知渠道",
+          kind: "channel",
           id,
           name,
           detail:
@@ -251,11 +252,12 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
     for (const entry of v.entries) if (entry.description != null) descriptions.set(entry.name, entry.description)
     return {
       revision: revision(v.revision),
-      rows: v.entries.map(({ name, secret, has_value }) => ({
+      rows: v.entries.map<Line>(({ name, secret, has_value }) => ({
         id: name,
         name,
-        kind: secret ? "密钥" : "普通变量",
-        detail: has_value ? "已设置" : "未设置",
+        kind: secret ? "secret" : "plain",
+        hasValue: has_value,
+        detail: "",
       })),
     }
   }
@@ -265,10 +267,10 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
       data: Fabric
     }>(sections + "cluster-fabric")
     const data = readFabric(raw)
-    const rows = data.nodes.map(({ id, label, enabled, state, placement, trust_level, deploy }) => ({
+    const rows = data.nodes.map<Line>(({ id, label, enabled, state, placement, trust_level, deploy }) => ({
       id,
       name: label || id,
-      kind: placement.type === "local" ? nativeText("localNodes") : nativeText("sshNodes"),
+      kind: placement.type === "local" ? "localNode" : "sshNode",
       detail: [
         id,
         enabled ? text("enabled_f4f0ead1") : text("disabled_a8c3698b"),
@@ -286,7 +288,7 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
         ...(data.clusters || []).map(({ name, node_ids, description }) => ({
           id: "cluster:" + name,
           name,
-          kind: text("clusters_5318ca46"),
+          kind: "cluster" as const,
           detail: [
             description,
             node_ids?.map((id) => rows.find((row) => row.id === id)?.name ?? id).join("、") ||
@@ -317,42 +319,44 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
       {
         id: "context",
         name: "上下文管理策略",
-        kind: "上下文",
+        kind: "context",
         detail:
           context?.trigger_usage_ratio != null ? "触发比例 " + Math.round(context.trigger_usage_ratio * 100) + "%" : "",
       },
-      { id: "summary", name: "异步消息摘要", kind: "上下文", detail: flag(c.features?.async_message_summary) },
+      { id: "summary", name: "异步消息摘要", kind: "context", detail: flag(c.features?.async_message_summary) },
       {
         id: "image",
         name: "图片回退",
-        kind: "工具",
+        kind: "tool",
         checked: fallback?.enabled,
         detail: fallback?.mode === "placeholder" ? "使用占位符" : flag(fallback?.enabled),
       },
       {
         id: "dream",
         name: "定期整理记忆",
-        kind: "记忆",
+        kind: "memory",
         checked: memory?.auto_dream_enabled ?? true,
         detail: "后台自动整理会话记忆",
       },
       {
         id: "auto_dream_interval_secs",
         name: "整理间隔（秒）",
-        kind: "记忆",
+        kind: "memory",
         numeric: memory?.auto_dream_interval_secs ?? null,
         detail: memory?.auto_dream_interval_secs ? count(memory.auto_dream_interval_secs) : "默认 1,800",
       },
       ...Object.entries(subagentFields).map(([id, name]) => {
         const numeric = c.subagents?.[id as keyof typeof subagentFields] ?? null
-        return { id, name, numeric, kind: "子代理", detail: numeric === null ? "默认" : count(numeric) }
+        return { id, name, numeric, kind: "subagent" as const, detail: numeric === null ? "默认" : count(numeric) }
       }),
       ...Object.entries(streamFields).flatMap(([id, name]) => {
         const numeric = c.stream_timeout?.[id as keyof typeof streamFields]
-        return typeof numeric === "number" ? [{ id, name, numeric, kind: "流式响应", detail: count(numeric) }] : []
+        return typeof numeric === "number"
+          ? [{ id, name, numeric, kind: "stream" as const, detail: count(numeric) }]
+          : []
       }),
-      { id: "http", name: "HTTP 代理", kind: "网络", detail: c.http_proxy ? "已配置" : "未配置" },
-      { id: "https", name: "HTTPS 代理", kind: "网络", detail: c.https_proxy ? "已配置" : "未配置" },
+      { id: "http", name: "HTTP 代理", kind: "network", detail: c.http_proxy ? "已配置" : "未配置" },
+      { id: "https", name: "HTTPS 代理", kind: "network", detail: c.https_proxy ? "已配置" : "未配置" },
     ]
     return {
       rows,
@@ -435,7 +439,7 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
     if (chat)
       rows.push({
         id: "chat",
-        kind: "概览",
+        kind: "overview",
         name: "聊天",
         detail:
           "输入 " +
@@ -450,7 +454,7 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
       rows.push({
         id: "model:" + m.model,
         name: m.model,
-        kind: "模型",
+        kind: "model",
         detail:
           count(m.tokens?.total_tokens) +
           " tokens · " +
@@ -465,14 +469,14 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
       rows.push({
         id: "day:" + m.date,
         name: m.date,
-        kind: "每日趋势",
+        kind: "day",
         detail: count(m.total_tokens) + " tokens · 聊天 " + count(m.chat_tokens) + " · 转发 " + count(m.forward_tokens),
       })
     if (usage) {
       rows.push({
         id: "usage",
         name: "工具调用",
-        kind: "概览",
+        kind: "overview",
         detail:
           "内置 " +
           count(usage.core_tool_calls) +
@@ -481,19 +485,18 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
           " · MCP " +
           count(usage.mcp_calls),
       })
-      const rank = (kind: string, name: string, amount: number) =>
+      const rank = (kind: RuntimeKind, name: string, amount: number) =>
         rows.push({ id: kind + ":" + rows.length, name, kind, detail: count(amount) + " 次" })
-      for (const item of usage.top_core_tools ?? []) rank("内置工具", item.name, item.count)
-      for (const item of usage.top_skills ?? []) rank("技能调用", item.skill_id, item.count)
-      for (const item of usage.top_mcp_servers ?? []) rank("MCP 服务", item.server_id, item.count)
-      for (const item of usage.top_mcp_tools ?? [])
-        rank("MCP 工具", item.server_id + " · " + item.tool_name, item.count)
+      for (const item of usage.top_core_tools ?? []) rank("coreTool", item.name, item.count)
+      for (const item of usage.top_skills ?? []) rank("skill", item.skill_id, item.count)
+      for (const item of usage.top_mcp_servers ?? []) rank("mcpServer", item.server_id, item.count)
+      for (const item of usage.top_mcp_tools ?? []) rank("mcpTool", item.server_id + " · " + item.tool_name, item.count)
     }
     const endpoint = (name: string) => (/^\/[a-zA-Z0-9_./-]+$/.test(name) ? name : "其他转发端点")
     for (const record of endpoints ?? [])
       rows.push({
         id: "endpoint:" + rows.length,
-        kind: "转发端点",
+        kind: "endpoint",
         name: endpoint(record.endpoint),
         detail:
           count(record.requests) +
@@ -506,7 +509,7 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
     for (const record of requests ?? [])
       rows.push({
         id: "forward:" + rows.length,
-        kind: "转发请求",
+        kind: "request",
         name: record.model + " · " + endpoint(record.endpoint),
         detail:
           record.started_at +
@@ -521,7 +524,7 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
     for (const record of memories ?? [])
       rows.push({
         id: "memory:" + rows.length,
-        kind: "记忆趋势",
+        kind: "memoryTrend",
         name: record.label,
         detail:
           "新增 " +
@@ -536,7 +539,7 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
       rows.push({
         id: "s:" + s.session_id,
         name: s.model + " · " + statusLabel(s.status),
-        kind: "会话",
+        kind: "session",
         detail:
           s.session_id +
           " · " +

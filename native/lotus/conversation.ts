@@ -103,6 +103,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     sibling = other
   }
   const automation = signal<AutomationActions | null>(null)
+  const browserAttached = signal(false)
   const browserRequest = signal<{ base: string; session: string; url: string; id: string } | null>(null)
   const workFocus = signal("")
   const workReference = signal<WorkReference | undefined>(undefined)
@@ -334,7 +335,17 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
         void refreshList()
       }
       if (value.lastRunStatus === "error") notice.set("快速对话运行出错，请检查模型后再试")
-      if (value.lastRunStatus === "cancelled") notice.set("已停止生成")
+      if (value.lastRunStatus === "cancelled")
+        notice.set(
+          l(
+            "已停止生成",
+            "Generation stopped.",
+            "已停止產生。",
+            "生成を停止しました。",
+            "Génération arrêtée.",
+            "जवाब बनना रुक गया।",
+          ),
+        )
       return
     }
     if (!loopback(ref.base) || !isLocalTextChatId(ref.session)) {
@@ -513,6 +524,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       // Invalidate the previous generation's admission and release its busy state together.
       sessionBusy.set(false)
       searchJump.set(null)
+      browserAttached.set(false)
       browserRequest.set(null)
       workFocus.set("")
       contextOpen.set(false)
@@ -594,8 +606,28 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
         if (control.type === "terminal") {
           running.set(false)
           runId.set(null)
-          if (control.reason === "error") notice.set("运行出错，请查看会话后重试")
-          if (control.reason === "cancelled") notice.set("已停止生成")
+          if (control.reason === "error")
+            notice.set(
+              l(
+                "运行出错，请查看会话后重试",
+                "Run failed. Check the session and retry.",
+                "執行失敗，請檢查工作階段後重試。",
+                "実行に失敗しました。セッションを確認して再試行してください。",
+                "Échec de l’exécution. Vérifiez la session et réessayez.",
+                "कार्य विफल हुआ। सत्र जाँचकर फिर कोशिश करें।",
+              ),
+            )
+          if (control.reason === "cancelled")
+            notice.set(
+              l(
+                "已停止生成",
+                "Generation stopped.",
+                "已停止產生。",
+                "生成を停止しました。",
+                "Génération arrêtée.",
+                "जवाब बनना रुक गया।",
+              ),
+            )
         }
         if (control.type !== "gap") {
           void refreshHistory(g)
@@ -705,7 +737,16 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     if (busy() || connecting() || peerLocked()) return
     // A credential change always starts from a detached pair of panes.
     if (auth && base()) {
-      notice.set("请先断开当前连接再重新验证")
+      notice.set(
+        l(
+          "请先断开当前连接再重新验证",
+          "Disconnect before signing in again.",
+          "請先中斷目前連線再重新驗證。",
+          "いったん接続を切ってから再認証してください。",
+          "Déconnectez-vous avant de vous authentifier à nouveau.",
+          "फिर से साइन इन करने से पहले कनेक्शन बंद करें।",
+        ),
+      )
       return
     }
     let origin: string
@@ -824,7 +865,17 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       const catalog = await readGroups({ base: origin, session: "" })
       if (sameService(service) && seq === defaultsRead) groups.set(catalog)
     } catch {
-      if (sameService(service) && seq === defaultsRead) notice.set("无法刷新模型目录，请重新连接 Bamboo")
+      if (sameService(service) && seq === defaultsRead)
+        notice.set(
+          l(
+            "无法刷新模型目录，请重新连接 Bamboo",
+            "Could not refresh the model catalog. Reconnect to Bamboo.",
+            "無法重新整理模型目錄，請重新連線至 Bamboo。",
+            "モデル一覧を更新できません。Bamboo に再接続してください。",
+            "Impossible d’actualiser les modèles. Reconnectez-vous à Bamboo.",
+            "मॉडल सूची रीफ़्रेश नहीं हुई। Bamboo से फिर कनेक्ट करें।",
+          ),
+        )
     }
   }
   function invalidateRouting() {
@@ -849,7 +900,16 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
         magpieReview.set(null)
         applyPermissionDefault("default")
       }
-      throw Error("无法确认设置权限，请重新连接")
+      throw Error(
+        l(
+          "无法确认设置权限，请重新连接",
+          "Could not verify settings access. Reconnect to Bamboo.",
+          "無法確認設定權限，請重新連線。",
+          "設定権限を確認できません。再接続してください。",
+          "Accès aux paramètres non confirmé. Reconnectez-vous.",
+          "सेटिंग की अनुमति की पुष्टि नहीं हुई। फिर कनेक्ट करें।",
+        ),
+      )
     }
     const [defaults, profile] = await Promise.all([
       api.defaults(origin).catch(() => null),
@@ -858,9 +918,29 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     if (!sameService(revision)) return
     applyPermissionDefault(defaults?.permission ?? "default")
     if (profile) await refreshDefaults(profile)
-    if (!defaults || !profile) throw Error("已更新配置，无法刷新全部默认值，请重新连接")
+    if (!defaults || !profile)
+      throw Error(
+        l(
+          "已更新配置，无法刷新全部默认值，请重新连接",
+          "Settings updated. Reconnect to refresh all defaults.",
+          "設定已更新，請重新連線以更新所有預設值。",
+          "設定を更新しました。再接続して既定値を更新してください。",
+          "Paramètres mis à jour. Reconnectez-vous pour actualiser les valeurs par défaut.",
+          "सेटिंग बदल गई है। सभी डिफ़ॉल्ट रीफ़्रेश करने के लिए फिर कनेक्ट करें।",
+        ),
+      )
     if (sameService(revision)) {
-      if (routingStale() && !groups().length) throw Error("无法确认导入后的模型，请重新连接")
+      if (routingStale() && !groups().length)
+        throw Error(
+          l(
+            "无法确认导入后的模型，请重新连接",
+            "Could not verify imported models. Reconnect to Bamboo.",
+            "無法確認匯入後的模型，請重新連線。",
+            "インポートしたモデルを確認できません。再接続してください。",
+            "Impossible de vérifier les modèles importés. Reconnectez-vous.",
+            "आयात किए गए मॉडल की पुष्टि नहीं हुई। फिर कनेक्ट करें।",
+          ),
+        )
       restoreRouting()
       refreshCurrent()
     }
@@ -1111,7 +1191,16 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       if (!id) throw new Error("没有可确认的活动运行")
       await api.stop(ref, id)
       if (valid(g)) {
-        notice.set("已请求停止")
+        notice.set(
+          l(
+            "已请求停止",
+            "Stop requested.",
+            "已要求停止。",
+            "停止を要求しました。",
+            "Arrêt demandé.",
+            "रोकने का अनुरोध भेजा गया।",
+          ),
+        )
         void refreshHistory(g)
         void refreshInfo(g, true)
       }
@@ -1283,6 +1372,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     invalidateRouting,
     restoreRouting,
     searchJump,
+    browserAttached,
     browserRequest,
     workFocus,
     openWork,

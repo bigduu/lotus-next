@@ -1,99 +1,201 @@
-import { appInfo, effect, signal, Text, View, untracked } from "nsh"
+import { cleanup, signal, Text, View } from "nsh"
 import { spawn } from "process"
 import { Button } from "../lotus-kit"
 import type { Conversation } from "./conversation"
-import { localize as l } from "./preferences"
-
+import { desktopText as t, type DesktopTextKey } from "./locales/desktopText"
+import { browserBridge } from "./BrowserBridge"
+import { isBamboo, managed } from "./Product"
 import { admitEngine, revokeEngine, managedOrigin as origin } from "./Transport"
-export const managed = () => appInfo().id === "com.bamboo.bodhi.native"
+
+export { managed }
+
+function ready(line: string) {
+  const legacy = /^lotus-ready-v1 (\d+\.\d+\.\d+)$/.exec(line)
+  if (legacy) return { version: legacy[1], browser: undefined }
+  const next = /^lotus-ready-v2 (\d+\.\d+\.\d+) ([0-9a-f]{64}) (\/tmp\/bamboo-[0-9a-f]{32}\/browser\.sock)$/.exec(line)
+  if (next) return { version: next[1], browser: browserBridge(next[2], next[3]) }
+}
 export function readyVersion(line: string) {
-  const match = /^lotus-ready-v1 (\d+\.\d+\.\d+)$/.exec(line)
-  return match?.[1]
+  return ready(line)?.version
+}
+
+type ShutdownPipe = {
+  write: (command: string) => void
+  onExit: (listener: (code: number | null) => void) => void
+}
+// A process-group kill can interrupt the engine's final writes. Only the host's
+// positive acknowledgement after its child exits authorizes an app replacement.
+// The engine allows up to 35 s for Chromium to checkpoint and release
+// the mounted profile. Wait through that window plus supervisor cleanup.
+export function shutdownHost(child: ShutdownPipe, timeout = 45000) {
+  return new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => resolve(false), timeout)
+    const done = (ok: boolean) => {
+      clearTimeout(timer)
+      resolve(ok)
+    }
+    try {
+      let sent = false
+      child.onExit((code) => done(sent && code === 0))
+      child.write("shutdown\n")
+      sent = true
+    } catch {
+      done(false)
+    }
+  })
 }
 
 export function startDesktop(c: Conversation) {
-  const attempt = signal(0),
-    status = signal<"starting" | "failed" | "ready" | "disconnected">("starting")
-  const problem = signal("")
-  if (managed())
-    effect(() => {
-      attempt()
+  const status = signal<"starting" | "failed" | "ready" | "disconnected" | "stopping">("starting")
+  const problem = signal<DesktopTextKey | null>(null)
+  const control = signal(false)
+  let child: ReturnType<typeof spawn> | undefined
+  let stopped = false,
+    disposed = false,
+    locked = false,
+    stopping = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  function fail(key: DesktopTextKey) {
+    revokeEngine()
+    problem.set(key)
+    status.set("failed")
+  }
+  function start() {
+    if (disposed || child || locked || stopping) return
+    revokeEngine()
+    stopped = false
+    status.set("starting")
+    problem.set(null)
+    let host: ReturnType<typeof spawn>
+    const bamboo = isBamboo()
+    try {
+      host = spawn("asset:/@bodhi/host", ["serve"], bamboo ? { lines: true, stdin: "pipe" } : { lines: true })
+      child = host
+    } catch {
+      fail("engineMissing")
+      return
+    }
+    let reported = false,
+      rejected = false
+    const active = () => !disposed && child === host && !stopping && !rejected
+    const reject = () => {
+      if (!active()) return
+      rejected = true
+      control.set(false)
       revokeEngine()
-      let alive = true,
-        reported = false
-      const fail = (message: string) => {
-        if (!alive) return
-        revokeEngine()
-        problem.set(message)
-        status.set("failed")
+      host.kill()
+    }
+    timer = setTimeout(reject, 45000)
+    host.on("exit", ({ code }) => {
+      if (child !== host) return
+      clearTimeout(timer)
+      child = undefined
+      control.set(false)
+      revokeEngine()
+      if (disposed) return
+      if (stopping) {
+        stopped = code === 0
+        stopping = false
+        if (locked) return
       }
-      status.set("starting")
-      problem.set("")
-      const child = (() => {
-        try {
-          return spawn("asset:/@bodhi/host", ["serve"], { lines: true })
-        } catch {
-          fail(l("本地组件缺失，请检查安装包。", "Local engine missing. Check the installation."))
-        }
-      })()
-      if (!child) return
-      const timeout = setTimeout(() => {
-        if (alive && !reported) child.kill()
-      }, 45000)
-      child.on("exit", (result) => {
-        clearTimeout(timeout)
-        if (!alive) return
-        fail(
-          result.code === 75
-            ? l("此数据目录已在使用中。", "This profile is in use.")
-            : result.code === 76
-              ? l("本地端口 49562 正在使用，未接管其他服务。", "Port 49562 is in use. No service was adopted.")
-              : result.code === 65
-                ? l("本地引擎校验失败。", "Local engine verification failed.")
-                : l("本地引擎已停止。", "The local engine stopped."),
-        )
-        alive = false
-      })
-      child.on("stdout", (line) => {
-        const version = readyVersion(line)
-        if (!version || !alive || reported) return
-        reported = true
-        clearTimeout(timeout)
-        void (async () => {
-          for (let retry = 0; retry < 25 && alive; retry++) {
-            try {
-              const result = await fetch(origin + "/readyz", {
-                redirect: "error",
-                signal: AbortSignal.timeout(1400),
-                cache: "no-store",
-              })
-              const body = await result.json()
-              if (!alive) return
-              if (result.ok && body.status === "ok" && body.version === version) {
-                admitEngine()
-                if (!c.base() || c.base() === origin) {
-                  c.address.set(origin)
-                  await c.connect(origin, c.selected() || undefined)
-                }
-                if (alive) status.set(c.base() ? "ready" : "disconnected")
+      fail(
+        code === 75
+          ? "engineBusy"
+          : code === 76
+            ? "portBusy"
+            : code === 65 || rejected
+              ? "verificationFailed"
+              : "engineStopped",
+      )
+    })
+    host.on("stdout", (line) => {
+      if (!active()) return
+      const hello = ready(line)
+      if (!hello || reported) {
+        reject()
+        return
+      }
+      reported = true
+      const browser = bamboo ? hello.browser : undefined
+      void (async () => {
+        for (let retry = 0; retry < 25 && active(); retry++) {
+          let healthy = false
+          try {
+            const result = await fetch(origin + "/readyz", {
+              redirect: "error",
+              credentials: "omit",
+              signal: AbortSignal.timeout(1400),
+              cache: "no-store",
+            })
+            const body = await result.json()
+            healthy = result.ok && body.status === "ok" && body.version === hello.version
+          } catch {
+            // A bind notice may precede readiness.
+          }
+          if (!active()) return
+          if (healthy) {
+            clearTimeout(timer)
+            admitEngine(browser)
+            control.set(!!browser)
+            if (!c.base() || c.base() === origin) {
+              c.address.set(origin)
+              try {
+                await c.connect(origin, c.selected() || undefined)
+              } catch {
+                if (active()) status.set("disconnected")
                 return
               }
-            } catch {
-              /* A bind notice may precede readiness. */
             }
-            await new Promise<void>((resolve) => setTimeout(resolve, 250))
+            if (active()) status.set(c.base() ? "ready" : "disconnected")
+            return
           }
-          if (alive) child.kill()
-        })()
-      })
-      return () => {
-        alive = false
-        revokeEngine()
-        clearTimeout(timeout)
-        child.kill()
-      }
+          await new Promise<void>((resolve) => setTimeout(resolve, 250))
+        }
+        reject()
+      })()
     })
-  return { status, problem, restart: () => untracked(() => attempt.update((n) => n + 1)) }
+  }
+
+  async function stop() {
+    if (locked || stopping) return false
+    if (stopped && !child) {
+      locked = true
+      return true
+    }
+    if (!child || !control()) return false
+    locked = true
+    stopping = true
+    control.set(false)
+    status.set("stopping")
+    revokeEngine()
+    const host = child
+    return (
+      (await shutdownHost({
+        write: (command) => host.write(command),
+        onExit: (done) => host.on("exit", (result) => done(result.code ?? null)),
+      })) &&
+      !disposed &&
+      stopped &&
+      !child
+    )
+  }
+  // After a failed installation the old app is still running. Reconnecting
+  // requires a new, explicitly launched host and a fresh readiness handshake.
+  function release() {
+    locked = false
+    if (!child && !disposed) fail("engineStopped")
+  }
+  if (managed()) {
+    start()
+    cleanup(() => {
+      disposed = true
+      clearTimeout(timer)
+      revokeEngine()
+      if (!stopping) child?.kill()
+    })
+  }
+  return { status, problem, restart: start, stop, release, control }
 }
 
 export function EngineNotice(p: { chat: Conversation; service: ReturnType<typeof startDesktop> }) {
@@ -101,19 +203,20 @@ export function EngineNotice(p: { chat: Conversation; service: ReturnType<typeof
     c = p.chat
   const retry = () => (s.status() === "failed" ? s.restart() : void c.connect(origin))
   return (
-    <If when={managed() && (!c.base() || (c.base() === origin && s.status() === "failed"))}>
+    <If
+      when={managed() && (!c.base() || (c.base() === origin && (s.status() === "failed" || s.status() === "stopping")))}
+    >
       <View class="flex-row items-center justify-center gap-3 border-b border-border bg-card px-4 py-2">
         <Text class="shrink text-sm text-muted-foreground">
-          {s.problem() ||
-            (s.status() === "starting"
-              ? l("正在启动本地 Bamboo…", "Starting local Bamboo…")
-              : l("本地服务已启动", "Local service ready"))}
+          {t(
+            s.problem() ?? (s.status() === "starting" ? "starting" : s.status() === "stopping" ? "stopping" : "ready"),
+          )}
         </Text>
-        <If when={s.status() !== "starting"}>
+        <If when={s.status() !== "starting" && s.status() !== "stopping"}>
           <Button
             compact
             id="local-service-retry"
-            label={s.status() === "failed" ? l("重试启动", "Restart") : l("连接", "Connect")}
+            label={t(s.status() === "failed" ? "restart" : "connect")}
             disabled={c.busy() || c.connecting() || c.peerLocked()}
             onPress={retry}
           />

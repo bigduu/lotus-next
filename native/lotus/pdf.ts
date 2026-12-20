@@ -1,3 +1,4 @@
+import { product } from "./Product"
 import { OffscreenCanvas } from "nsh"
 import { inflateSync, deflateSync } from "zlib"
 
@@ -31,7 +32,7 @@ export function pageImage(png: Uint8Array) {
   )
     throw Error("无法读取原生画布")
   const blocks: Uint8Array[] = []
-  for (let pos = 8; pos + 12 <= png.length; ) {
+  for (let pos = 8; pos + 12 <= png.length;) {
     const len = view.getUint32(pos)
     if (view.getUint32(pos + 4) === 0x49444154) blocks.push(png.subarray(pos + 8, pos + 8 + len))
     pos += len + 12
@@ -140,7 +141,7 @@ export async function conversationPdf(
     ctx.fillText(title, 40, 46, width - 80)
     ctx.fillStyle = "#767b84"
     ctx.font = "10px sans-serif"
-    ctx.fillText("Lotus     /     " + (images.length + 1), 40, height - 30)
+    ctx.fillText(product() + "     /     " + (images.length + 1), 40, height - 30)
     let y = 87
     for (const row of lines) {
       ctx.font = row.label ? "bold 11px sans-serif" : "12px sans-serif"

@@ -1,3 +1,6 @@
+import { nativeText } from "./locales/native"
+import { startUpdates, type DesktopUpdates } from "./DesktopUpdates"
+import { UpdateNotice } from "./UpdateCard"
 import { installRenderers } from "./MediaRenderer"
 import { EngineNotice, managed, startDesktop } from "./DesktopEngine"
 import { ResizeHandle, Button, Icon, IconButton, SelectField } from "../lotus-kit"
@@ -26,6 +29,7 @@ function App() {
   const preferences = panelPreferences(),
     split = signal(false)
   const secondary = createConversation(true)
+  const updates = startUpdates(service, c, secondary)
   c.mirror(secondary)
   c.shareList(secondary)
   secondary.shareList(c)
@@ -45,9 +49,19 @@ function App() {
           else={
             <If
               when={c.panel() === "settings" || c.panel() === "connection" || c.panel() === "providers"}
-              else={<Chat chat={c} secondary={secondary} split={split} preferences={preferences} service={service} />}
+              else={
+                <Chat
+                  chat={c}
+                  secondary={secondary}
+                  split={split}
+                  preferences={preferences}
+                  service={service}
+                  updates={updates}
+                />
+              }
             >
               <Settings
+                updates={updates}
                 secondary={secondary}
                 chat={c}
                 initial={c.panel() === "connection" ? "system" : c.panel() === "providers" ? "providers" : "general"}
@@ -78,18 +92,25 @@ function SecondPane(p: { primary: Conversation; chat: Conversation; close: () =>
         <View class="min-w-0 flex-1">
           <SelectField
             id="second-session"
-            label={l("分屏对话", "Split chat")}
+            label={l("分屏对话", "Split chat", "分割對話", "分割チャット", "Discussion en écran partagé", "विभाजित चैट")}
             searchable
             value={c.selected() || "_draft"}
             options={[
               { value: "_draft", label: tr("discussion_new_session") },
-              ...c
-                .list()
-                .map((s) => ({
-                  value: s.id,
-                  label: s.title || l("未命名会话", "Untitled session"),
-                  disabled: s.id === p.primary.selected(),
-                })),
+              ...c.list().map((s) => ({
+                value: s.id,
+                label:
+                  s.title ||
+                  l(
+                    "未命名会话",
+                    "Untitled session",
+                    "未命名工作階段",
+                    "無題のセッション",
+                    "Session sans titre",
+                    "बिना नाम का सत्र",
+                  ),
+                disabled: s.id === p.primary.selected(),
+              })),
             ]}
             onChange={(v) => c.select(v === "_draft" ? "" : v)}
             disabled={c.connecting() || c.busy()}
@@ -104,12 +125,31 @@ function SecondPane(p: { primary: Conversation; chat: Conversation; close: () =>
         />
         <IconButton
           id="second-inspector"
-          label={l("打开分屏工作台", "Open split workbench")}
+          label={l(
+            "打开分屏工作台",
+            "Open split workbench",
+            "開啟分割工作台",
+            "分割ワークベンチを開く",
+            "Ouvrir le panneau partagé",
+            "विभाजित कार्यस्थान खोलें",
+          )}
           disabled={c.localText() || !c.selected() || c.selected() === p.primary.selected()}
           icon="right"
           onPress={() => c.inspect()}
         />
-        <IconButton id="close-split" label={l("收起分屏", "Close split view")} icon="close" onPress={p.close} />
+        <IconButton
+          id="close-split"
+          label={l(
+            "收起分屏",
+            "Close split view",
+            "收合分割畫面",
+            "分割表示を閉じる",
+            "Fermer l’écran partagé",
+            "विभाजित दृश्य बंद करें",
+          )}
+          icon="close"
+          onPress={p.close}
+        />
       </View>
       <If
         when={!c.base()}
@@ -119,7 +159,14 @@ function SecondPane(p: { primary: Conversation; chat: Conversation; close: () =>
             else={
               <View class="flex-1 items-center justify-center">
                 <Text class="text-sm text-muted-foreground">
-                  {l("请从上方选择另一个会话", "Choose another session above")}
+                  {l(
+                    "请从上方选择另一个会话",
+                    "Choose another session above",
+                    "請從上方選擇另一個工作階段。",
+                    "上で別のセッションを選択してください。",
+                    "Sélectionnez une autre session ci-dessus.",
+                    "ऊपर दूसरा सत्र चुनें।",
+                  )}
                 </Text>
               </View>
             }
@@ -142,7 +189,9 @@ function SecondPane(p: { primary: Conversation; chat: Conversation; close: () =>
         }
       >
         <Text class="p-4 text-sm text-muted-foreground">
-          {c.connecting() ? l("正在连接…", "Connecting…") : c.notice()}
+          {c.connecting()
+            ? l("正在连接…", "Connecting…", "正在連線…", "接続中…", "Connexion…", "कनेक्ट हो रहा है…")
+            : c.notice()}
         </Text>
       </If>
       <If when={c.panel() === "session" && !!c.selected() && c.selected() !== p.primary.selected()}>
@@ -158,6 +207,7 @@ function Chat(props: {
   secondary: Conversation
   split: ReturnType<typeof signal<boolean>>
   service: ReturnType<typeof startDesktop>
+  updates?: DesktopUpdates
   preferences: ReturnType<typeof panelPreferences>
 }) {
   const c = props.chat,
@@ -209,7 +259,14 @@ function Chat(props: {
         <Navigation chat={c} close={closeNav} collapse={toggle} width={left()} />
         <ResizeHandle
           id="nav-resize"
-          label={l("调整会话栏宽度", "Resize sidebar")}
+          label={l(
+            "调整会话栏宽度",
+            "Resize sidebar",
+            "調整工作階段欄寬度",
+            "サイドバーの幅を調整",
+            "Redimensionner la barre latérale",
+            "साइडबार की चौड़ाई बदलें",
+          )}
           width={left()}
           edge="right"
           initial={289}
@@ -226,7 +283,19 @@ function Chat(props: {
           }
         >
           <If when={!docked()}>
-            <IconButton id="toggle-nav" label={l("打开侧栏", "Open sidebar")} icon="panel" onPress={toggle} />
+            <IconButton
+              id="toggle-nav"
+              label={l(
+                "打开侧栏",
+                "Open sidebar",
+                "開啟側欄",
+                "サイドバーを開く",
+                "Ouvrir la barre latérale",
+                "साइडबार खोलें",
+              )}
+              icon="panel"
+              onPress={toggle}
+            />
           </If>
           <Text
             testID="chat-title"
@@ -238,7 +307,16 @@ function Chat(props: {
           >
             {c.info()?.title ||
               c.list().find((s) => s.id === c.selected())?.title ||
-              (c.localText() ? l("新建本机快速对话", "New local quick chat") : tr("new_session_c57c30bc"))}
+              (c.localText()
+                ? l(
+                    "新建本机快速对话",
+                    "New local quick chat",
+                    "新增本機快速對話",
+                    "ローカルのクイックチャットを開始",
+                    "Nouvelle discussion rapide locale",
+                    "नई स्थानीय त्वरित चैट",
+                  )
+                : tr("new_session_c57c30bc"))}
           </Text>
           <If when={!welcome() && desktop() && !!c.base() && !c.localText() && c.panel() !== "session" && !split()}>
             <WorkspaceHeader chat={c} />
@@ -280,6 +358,9 @@ function Chat(props: {
           />
         </View>
         <EngineNotice chat={c} service={props.service} />
+        <If when={!!props.updates}>
+          <UpdateNotice updates={props.updates!} review={() => c.openPanel("settings")} />
+        </If>
         <SetupNotices chat={c} />
         <If
           when={Boolean(c.selected())}
@@ -302,14 +383,21 @@ function Chat(props: {
                 {welcome()
                   ? tr("start_a_new_task_625aa91a")
                   : c.base()
-                    ? l("有什么可以帮你？", "How can I help?")
-                    : l("连接 Bamboo", "Connect to Bamboo")}
+                    ? l(
+                        "有什么可以帮你？",
+                        "How can I help?",
+                        "有什麼可以幫你？",
+                        "何をお手伝いしましょうか？",
+                        "Comment puis-je vous aider ?",
+                        "मैं आपकी क्या मदद कर सकता हूँ?",
+                      )
+                    : nativeText("connectBamboo")}
               </Text>
               <If when={!c.base()}>
                 <Button
                   variant="primary"
                   id="open-connection"
-                  label={l("设置服务地址", "Set server address")}
+                  label={nativeText("setAddress")}
                   onPress={() => c.panel.set("connection")}
                 />
               </If>
@@ -320,7 +408,16 @@ function Chat(props: {
         </If>
         <If when={Boolean(c.notice() || c.streamNotice() || c.info()?.waiting)}>
           <Text testID="chat-notice" class="px-5 text-sm text-muted-foreground">
-            {c.notice() || c.streamNotice() || l("会话等待处理交互请求", "This session needs your input")}
+            {c.notice() ||
+              c.streamNotice() ||
+              l(
+                "会话等待处理交互请求",
+                "This session needs your input",
+                "工作階段正在等待你的回應",
+                "セッションが入力を待っています",
+                "Cette session attend votre réponse",
+                "सत्र को आपकी प्रतिक्रिया चाहिए",
+              )}
           </Text>
         </If>
         <If when={welcome()}>
@@ -339,7 +436,14 @@ function Chat(props: {
       <If when={c.panel() === "session" && canDock()}>
         <ResizeHandle
           id="tools-resize"
-          label={l("调整工作台宽度", "Resize workbench")}
+          label={l(
+            "调整工作台宽度",
+            "Resize workbench",
+            "調整工作台寬度",
+            "ワークベンチの幅を調整",
+            "Redimensionner le panneau",
+            "कार्यस्थान की चौड़ाई बदलें",
+          )}
           width={paneWidth()}
           edge="left"
           initial={preferred()}
@@ -371,7 +475,14 @@ function Chat(props: {
         <View class="absolute inset-0 flex-row">
           <View
             role="button"
-            accessibilityLabel={l("关闭会话栏", "Close sidebar")}
+            accessibilityLabel={l(
+              "关闭会话栏",
+              "Close sidebar",
+              "關閉工作階段欄",
+              "サイドバーを閉じる",
+              "Fermer la barre latérale",
+              "साइडबार बंद करें",
+            )}
             onPress={closeNav}
             class="absolute inset-0 bg-black/25"
           />

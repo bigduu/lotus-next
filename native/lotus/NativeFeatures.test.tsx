@@ -324,6 +324,12 @@ for (const [width, height] of [
     await app.waitUntil(() => app.enabled("id:browser-enter"))
     const surface = app.layout("id:browser-surface")!
     const enter = app.layout("id:browser-enter")!
+    const viewport = app.layout("id:browser-viewport")!
+    expect(viewport.y).toBe(80)
+    expect(viewport.height).toBe(812 - 80 - 44)
+    expect(viewport.width).toBe(app.layout("id:right-panel")!.width - 1)
+    expect(app.shows("id:browser-dom")).toBe(false)
+    expect(app.shows("id:open-tools")).toBe(false)
     for (const frame of [surface, enter]) {
       expect(frame.hidden || frame.clipped).toBe(false)
       expect(frame.width > 0 && frame.height > 0 && frame.x >= 0 && frame.y >= 0).toBe(true)
@@ -1120,14 +1126,17 @@ test("browser reads DOM again only for the same epoch and active tab", async () 
   await app.press("id:more-chat")
   await app.press("id:chat-menu-browser")
   await app.press("id:browser-clean")
+  await app.waitFor("id:browser-more")
+  await app.press("id:browser-more")
   await app.waitUntil(() => app.enabled("id:browser-dom"))
   await app.press("id:browser-dom")
   await app.waitFor("text:Current snapshot")
   await app.press("id:close-dom")
   epoch = 4
+  await app.press("id:browser-more")
   await app.press("id:browser-dom")
   await app.waitUntil(
-    () => app.requests().filter((r) => r.url === endpoint + "/dom").length === 2 && app.enabled("id:browser-dom"),
+    () => app.requests().filter((r) => r.url === endpoint + "/dom").length === 2 && app.enabled("id:browser-reload"),
   )
   expect(app.texts().join().includes("Stale snapshot")).toBe(false)
 })
@@ -1168,12 +1177,14 @@ test("an idle first browser frame is checked once and fitting the host is an exp
   await app.press("id:more-chat")
   await app.press("id:chat-menu-browser")
   await app.press("id:browser-clean")
-  await app.waitUntil(() => app.enabled("id:browser-fit"))
+  await app.waitUntil(() => app.enabled("id:browser-enter"))
   await app.waitUntil(() => count("/screenshot").length === 1)
   await app.wait(700)
   expect(count("/screenshot").length).toBe(1)
   expect(count("/viewport").length).toBe(0)
   expect(app.enabled("id:browser-enter")).toBe(true)
+  await app.press("id:browser-more")
+  await app.waitUntil(() => app.enabled("id:browser-fit"))
   await app.press("id:browser-fit")
   await app.waitUntil(() => count("/viewport").length === 1)
   const request = JSON.parse(count("/viewport")[0].body!)
@@ -1278,6 +1289,195 @@ test("only the host can resize its attached native browser view", async () => {
   await app.press("id:chat-menu-browser")
   await app.press("id:browser-clean")
   await app.waitUntil(() => app.enabled("id:browser-enter"))
+  await app.press("id:browser-more")
+  await app.waitFor("id:browser-fit")
   expect(app.enabled("id:browser-fit")).toBe(false)
   expect(app.requests().some((r) => r.url === endpoint + "/viewport")).toBe(false)
+})
+
+test("a narrow browser keeps real tabs separate from the workbench and reattaches without reopening", async () => {
+  const endpoint = api + "browser/sessions/one"
+  const key = JSON.stringify(["lotus.workbench.v1", false, base, "one"])
+  const blank = { tab_id: "blank", url: "about:blank", title: "", active: false }
+  const site = {
+    tab_id: "site",
+    url: "https://example.test/very/long/address",
+    title: "An example title ".repeat(6),
+    active: true,
+  }
+  let page = {
+    active_tab_id: site.tab_id,
+    url: site.url,
+    title: site.title,
+    tabs: [blank, site],
+    page_epoch: 3,
+    frame_seq: 0,
+    viewport: { width: 360, height: 720 },
+    profile_mode: "clean",
+    storage_shared: false,
+    can_go_back: true,
+    can_go_forward: false,
+  }
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 812,
+    storage: {
+      "lotus.backend": base,
+      ["lotus.session." + base]: "one",
+      "lotus.layout.v1": JSON.stringify({ right: 340 }),
+      [key]: JSON.stringify({ active: "browser", tabs: ["details", "files", "browser"], expanded: false, open: true }),
+    },
+    network: {
+      ...stub(),
+      ["PUT " + endpoint]: { body: page },
+      ["DELETE " + endpoint]: { status: 204 },
+      [endpoint]: () => ({ body: page }),
+      [endpoint + "/frame?after=0&wait_ms=1500"]: { status: 204 },
+      ["POST " + endpoint + "/tabs/activate"]: () => {
+        page = {
+          ...page,
+          active_tab_id: blank.tab_id,
+          url: blank.url,
+          title: "",
+          page_epoch: 4,
+          tabs: [
+            { ...blank, active: true },
+            { ...site, active: false },
+          ],
+        }
+        return { body: page }
+      },
+    },
+  })
+  await app.waitFor("id:browser-clean")
+  expect(app.shows("id:workbench-tab")).toBe(true)
+  expect(app.shows("id:close-panel")).toBe(true)
+  expect(app.requests().filter((r) => r.url.startsWith(endpoint)).length).toBe(0)
+  await app.press("id:browser-clean")
+  await app.waitFor("id:browser-url")
+  const panel = app.layout("id:right-panel")!
+  expect(panel.width).toBe(340)
+  for (const id of [
+    "workbench-tab",
+    "new-web-tab",
+    "maximize-panel",
+    "close-panel",
+    "browser-back",
+    "browser-forward",
+    "browser-reload",
+    "browser-url",
+    "browser-go",
+    "browser-profile",
+    "browser-more",
+    "browser-type",
+    "browser-write",
+    "browser-enter",
+  ]) {
+    const item = app.layout("id:" + id)!
+    expect(
+      item.width > 0 &&
+        !item.hidden &&
+        !item.clipped &&
+        item.x >= panel.x &&
+        item.x + item.width <= panel.x + panel.width,
+    ).toBe(true)
+  }
+  expect(app.layout("id:browser-url")!.width >= 80).toBe(true)
+  expect(app.shows("id:web-tab-blank")).toBe(true)
+  await app.press("id:workbench-tab")
+  await app.waitFor("id:open-tools-close-files")
+  await app.drag("id:open-tools-files", "id:open-tools-browser")
+  await app.waitUntil(() => JSON.parse(app.storage()[key]).tabs[2] === "files")
+  await app.press("id:open-tools-close-files")
+  await app.waitUntil(() => JSON.parse(app.storage()[key]).tabs.length === 2)
+  expect(JSON.parse(app.storage()[key]).tabs).toEqual(["details", "browser"])
+  expect(app.shows("id:workbench-options-files")).toBe(true)
+  await app.press("id:open-tools-details")
+  await app.waitFor("id:open-tools-browser")
+  await app.press("id:open-tools-browser")
+  await app.waitFor("id:browser-url")
+  expect(app.value("id:browser-url")).toBe(site.url)
+  await app.press("id:maximize-panel")
+  await app.waitUntil(() => app.layout("id:right-panel")?.width === 1180 && app.shows("id:web-tab-blank"))
+  await app.type("id:browser-url", "unsent draft")
+  await app.press("id:web-tab-blank")
+  await app.waitUntil(() => app.value("id:browser-url") === blank.url)
+  expect(JSON.parse(app.requests().find((r) => r.url === endpoint + "/tabs/activate")!.body!)).toEqual({
+    tab_id: blank.tab_id,
+    expected_epoch: 3,
+  })
+  await app.press("id:maximize-panel")
+  await app.waitUntil(() => app.layout("id:right-panel")?.width === 340 && app.value("id:browser-url") === blank.url)
+  expect(app.requests().filter((r) => r.url === endpoint && r.method === "PUT").length).toBe(1)
+  await app.press("id:browser-more")
+  await app.waitFor("id:browser-screenshot")
+  await app.press("id:browser-close")
+  await app.waitFor("id:cancel")
+  await app.press("id:cancel")
+  expect(app.requests().some((r) => r.method === "DELETE")).toBe(false)
+  await app.press("id:browser-more")
+  await app.press("id:browser-close")
+  await app.waitFor("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("id:browser-clean")
+  expect(app.requests().filter((r) => r.url === endpoint && r.method === "DELETE").length).toBe(1)
+  expect(app.shows("id:browser-url")).toBe(false)
+})
+
+test("the managed browser fits its first verified frame once and never loops on the same size", async () => {
+  const endpoint = "http://127.0.0.1:49562/api/v1/browser/sessions/one"
+  const response = {
+    body: {
+      title: "Gallery",
+      url: "https://example.test/",
+      active_tab_id: "main",
+      page_epoch: 17,
+      frame_seq: 1,
+      viewport: { width: 1000, height: 720 },
+      profile_mode: "clean",
+      storage_shared: false,
+    },
+  }
+  const app = await open("./ManagedBrowserFixture.tsx", {
+    platform: "macos",
+    width: 480,
+    height: 940,
+    network: {
+      ["PUT " + endpoint]: response,
+      [endpoint]: response,
+      [endpoint + "/frame?after=0&wait_ms=1500"]: {
+        headers: {
+          "content-type": "image/jpeg",
+          "X-Viewport-Width": "1000",
+          "X-Viewport-Height": "720",
+          "X-Frame-Seq": "1",
+          "X-Page-Epoch": "17",
+          "X-Tab-Id": "main",
+        },
+        body: "frame",
+      },
+      [endpoint + "/frame?after=1&wait_ms=1500"]: { status: 204 },
+      [endpoint + "/screenshot"]: { status: 403 },
+      // Even if the engine keeps its old size, a reply must not start a retry loop.
+      ["POST " + endpoint + "/viewport"]: response,
+    },
+  })
+  await app.press("id:browser-clean")
+  await app.waitUntil(() => app.enabled("id:browser-enter"))
+  const sizes = () => app.requests().filter((r) => r.url === endpoint + "/viewport")
+  await app.waitUntil(() => sizes().length > 0, { timeout: 2500 })
+  const box = app.layout("id:browser-viewport")!
+  expect(JSON.parse(sizes()[0].body!)).toEqual({ expected_epoch: 17, width: box.width, height: box.height })
+  await app.wait(700)
+  expect(sizes().length).toBe(1)
+  await app.type("id:browser-type", "Draft")
+  await app.press("id:resize")
+  await app.wait(450)
+  expect(app.layout("id:browser-viewport")!.height).toBeLessThan(box.height)
+  expect(sizes().length).toBe(1)
+  expect(app.value("id:browser-type")).toBe("Draft")
+  await app.clear("id:browser-type")
+  await app.waitUntil(() => sizes().length === 2)
+  expect(JSON.parse(sizes()[1].body!).height).toBe(app.layout("id:browser-viewport")!.height)
 })

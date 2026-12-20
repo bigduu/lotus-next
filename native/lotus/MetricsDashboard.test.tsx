@@ -201,3 +201,16 @@ test("a stale compression report from a different date range is not used", async
   await app.waitFor("text:数据源未就绪，请检查连接及后端支持。")
   expect(app.count("id:metric-sweep")).toBe(0)
 })
+
+test("metrics categories stay bound to the session row when translated", async () => {
+  const app = await start()
+  await app.press("id:english")
+  await app.waitFor("id:metric-session-0")
+  await app.press("id:runtime-filter")
+  await app.press("text:Session")
+  await app.waitFor("id:session-detail-s:s1")
+  expect(app.shows("id:metric-dashboard")).toBe(false)
+  await app.press("id:session-detail-s:s1")
+  await app.waitUntil(() => app.requests().some((r) => r.url === metric + "sessions/s1"))
+  expect(app.requests().every((r) => r.method === "GET")).toBe(true)
+})

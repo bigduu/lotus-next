@@ -4,6 +4,7 @@ export { Button, IconButton, type ButtonProps, type IconButtonProps } from "./Bu
 export { Checkbox, type CheckboxProps } from "./Checkbox"
 export { Segments, type SegmentsProps } from "./Segments"
 export { SelectField, type SelectOption, type SelectFieldProps } from "./SelectField"
+export { ProgressBar, type ProgressBarProps } from "./ProgressBar"
 export { TrendChart, type TrendChartProps, type TrendPoint, type TrendSeries } from "./TrendChart"
 export { hint } from "./Hint"
 export { Floating, type FloatingProps } from "./Floating"
