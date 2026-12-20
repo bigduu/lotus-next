@@ -504,6 +504,7 @@ test("Nova uses the same package for new installs and verified legacy updates", 
       return { body: record(source) }
     }
     const app = await start(network)
+    if (update) await app.press("id:catalog-english")
     await app.press("id:tab-plugins")
     if (update) {
       await app.waitFor("id:catalog-card-0")
@@ -513,9 +514,13 @@ test("Nova uses the same package for new installs and verified legacy updates", 
     await app.press("id:catalog-setup-nova")
     const action = update ? "id:catalog-nova-update" : "id:catalog-nova-install"
     await app.waitFor(action)
+    await app.waitFor(update ? "text:Update Nova" : "text:安装 Nova")
+    if (update) await app.waitFor("text:Nova verified")
     await app.press(action)
+    await app.waitFor("id:confirm")
+    expect(app.texts().join().includes(update ? "update Nova using the official @bigduu/nova@0.3.8" : "安装官方软件包 @bigduu/nova@0.3.8")).toBe(true)
     await app.press("id:confirm")
-    await app.waitFor(update ? "text:Nova 已更新并通过检查。" : "text:Nova 已安装并通过检查。")
+    await app.waitFor(update ? "text:Nova updated and verified." : "text:Nova 已安装并通过检查。")
     expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
   }
 })

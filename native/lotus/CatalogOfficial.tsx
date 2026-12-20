@@ -117,11 +117,13 @@ export async function officialActions(ctx: Context, id: string): Promise<Report>
     const version = install ? await release(base, id) : await release(base, id).catch(() => null)
     const source = officialSource("nova", version)
     if (source && (install || (installed && compareStableTarget(installed, source.version) === 1))) {
-      const verb = install ? "安装" : "更新"
       add(
         install ? "install" : "update",
-        verb + " Nova",
-        "将通过 Bamboo " + verb + "官方 " + source.package + "@" + source.version + " 并注册桌面连接服务。",
+        catalog(install ? "installNova" : "updateNova"),
+        catalog(install ? "installNovaReview" : "updateNovaReview").replace(
+          "{{package}}",
+          source.package + "@" + source.version,
+        ),
         async (active) => {
           if (!install) await fresh(ctx, active)
           const current = await nova(base)
@@ -130,7 +132,7 @@ export async function officialActions(ctx: Context, id: string): Promise<Report>
           ensure(reply.id === id && reply.version === version && active(), unconfirmed)
           const after = await nova(base)
           ensure(after.connector.state === "verified" && after.connector.version === version, unconfirmed)
-          return "Nova 已" + verb + "并通过检查。"
+          return catalog(install ? "novaInstalled" : "novaUpdated")
         },
       )
     }
@@ -193,8 +195,8 @@ export async function officialActions(ctx: Context, id: string): Promise<Report>
     actions,
     message:
       setup.connector.state === "verified"
-        ? "Nova 已验证" + (setup.app?.state === "installed" ? " · 应用已安装" : "")
-        : "Nova 桌面连接尚未验证。",
+        ? catalog(setup.app?.state === "installed" ? "novaVerifiedWithApp" : "novaVerified")
+        : catalog("novaUnverified"),
   }
 }
 export function OfficialControls(props: {
