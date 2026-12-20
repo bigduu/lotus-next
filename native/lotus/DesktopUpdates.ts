@@ -120,6 +120,15 @@ export function updateController(source: Source | null, host: Host, blocked: () 
 }
 export type DesktopUpdates = ReturnType<typeof updateController>
 
+// NSH keeps a quit request pending until the app quits or explicitly
+// cancels it. A failed install must leave the next quit request reachable.
+export function acceptQuit(quitting: boolean, phase: UpdatePhase, cancel: () => void) {
+  if (quitting) return false
+  if (phase !== "installing") return true
+  cancel()
+  return false
+}
+
 export function startUpdates(host: ReturnType<typeof startDesktop>, chat: Conversation, peer: Conversation) {
   if (!isBamboo()) return
   let quitting = false
@@ -153,7 +162,7 @@ export function startUpdates(host: ReturnType<typeof startDesktop>, chat: Conver
   const daily = setInterval(() => void updates.check(), 24 * 60 * 60 * 1000)
   Application.setQuitRequestOptions({ system: true })
   const stop = Application.on("quitRequest", async () => {
-    if (quitting || updates.phase() === "installing") return
+    if (!acceptQuit(quitting, updates.phase(), () => Application.cancelQuitRequest())) return
     quitting = true
     if (host.control()) await host.stop()
     Application.quit()

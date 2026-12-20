@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test"
 import type { BrowserState } from "../../src/services/browser/types"
 import { browserBridge, browserTarget } from "./BrowserBridge"
 import { readyVersion, shutdownHost } from "./DesktopEngine"
-import { updateController } from "./DesktopUpdates"
+import { acceptQuit, updateController } from "./DesktopUpdates"
 import { admitEngine, revokeEngine, browserAccess, browserEnabled, managedOrigin } from "./Transport"
 
 const token = "ab".repeat(32),
@@ -233,6 +233,18 @@ function updater() {
     },
   }
 }
+test("an interrupted installation releases the pending quit request before a retry", () => {
+  let cancelled = 0
+  const cancel = () => {
+    cancelled++
+  }
+  expect(acceptQuit(false, "installing", cancel)).toBe(false)
+  expect(acceptQuit(false, "stopFailed", cancel)).toBe(true)
+  expect(acceptQuit(false, "installFailed", cancel)).toBe(true)
+  expect(acceptQuit(true, "installFailed", cancel)).toBe(false)
+  expect(cancelled).toBe(1)
+})
+
 test("updates check without downloading and arm the quit hook only after host acknowledgement", async () => {
   const u = updater(),
     c = u.controller
