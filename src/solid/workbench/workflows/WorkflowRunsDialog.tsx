@@ -45,7 +45,7 @@ export function WorkflowRunsDialog(props: WorkflowRunsDialogProps) {
           event.preventDefault()
           focusDialog()
         }}>
-        <div class="shrink-0 border-b px-5 py-4 pr-12">
+        <div class="shrink-0 px-5 pt-4 pr-12">
           <ResponsiveDialogTitle>{text("workflow_run_title")}</ResponsiveDialogTitle>
           <ResponsiveDialogDescription class="mt-2 break-words">{props.sessionTitle}</ResponsiveDialogDescription>
         </div>

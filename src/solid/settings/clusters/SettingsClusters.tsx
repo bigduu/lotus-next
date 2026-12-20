@@ -69,7 +69,7 @@ function NodeRow(props: { fabric: ClusterFabric; node: FabricNode }) {
     const active = c.operation()
     return active?.kind === "action" && active.id === props.node.id && active.action === action
   }
-  return <li class="space-y-1.5 rounded-lg border p-3">
+  return <li class="space-y-1.5 py-3">
     <div class="flex items-center gap-2">
       <Show when={props.node.placement.type === "ssh"} fallback={<Monitor class="size-3.5 shrink-0 text-muted-foreground" />}>
         <Server class="size-3.5 shrink-0 text-muted-foreground" />
@@ -116,7 +116,7 @@ function ClusterRow(props: { fabric: ClusterFabric; cluster: FabricCluster }) {
     const names = uiList(cluster.node_ids.map((id) => c.nodes().find((node) => node.id === id)?.label ?? id))
     return [count, names, cluster.description].filter(Boolean).join(" · ")
   }
-  return <li class="flex items-center gap-2 rounded-lg border p-3">
+  return <li class="flex items-center gap-2 py-3">
     <div class="min-w-0 flex-1">
       <div class="truncate text-sm font-medium">{props.cluster.name}</div>
       <div class="truncate text-xs text-muted-foreground">{summary()}</div>
@@ -133,9 +133,9 @@ function FabricSection(props: { kind: "node" | "cluster"; fabric: ClusterFabric 
   const count = () => isNode ? c.nodes().length : c.clusters().length
   const empty = () => !count() && !c.loading() && !c.loadError()
 
-  return <section class="space-y-2 rounded-lg border p-3" aria-label={title()}>
+  return <section class="space-y-2 py-3" aria-label={title()}>
     <div class="flex flex-wrap items-center gap-2">
-      <h3 class="flex-1 text-xs font-medium text-muted-foreground">{title()}</h3>
+      <h3 class="flex-1 text-sm font-semibold">{title()}</h3>
       <Show when={isNode}>
         <Button type="button" size="sm" variant="ghost" class="h-7 px-2" aria-label={text("refresh_aee88743")}
           disabled={!!c.operation()} onClick={() => void c.refresh()}>

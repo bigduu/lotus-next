@@ -128,7 +128,7 @@ function CreateDialog(props: { state: Controller; t: Text }) {
         </div>
         <Show when={state.createError()}><p role="alert" class="text-sm text-destructive">{t("errors." + state.createError())}</p></Show>
         <Show when={state.preflight()}>{(preview) =>
-          <section class="rounded-lg border p-3" aria-label={t("create.matchesLabel")}>
+          <section class="py-3" aria-label={t("create.matchesLabel")}>
             <h3 class="text-sm font-medium">{t(preview().matches.items.length ? "create.matches" : "create.noMatches")}</h3>
             <Show when={preview().matches.items.length}>
               <ul class="mt-2 space-y-1 text-sm">
@@ -160,8 +160,8 @@ function ProjectMemories(props: { sessionId: string; api: JianduMemoryApiClient 
 
   return <>
     <Header t={t} enabled={!!view.context() && !view.contextLoading()} onCreate={view.openCreate} />
-    <section class="rounded-lg border p-3" aria-label={t("context.label")}>
-      <div class="text-xs font-medium text-muted-foreground">{t("context.label")}</div>
+    <section class="py-3" aria-label={t("context.label")}>
+      <div class="text-sm font-semibold">{t("context.label")}</div>
       <Show when={!view.contextLoading()} fallback={<p role="status" class="mt-1 text-sm">{t("context.loading")}</p>}>
         <Show when={view.context()} fallback={
           <div class="mt-2 space-y-2">
@@ -200,11 +200,11 @@ function ProjectMemories(props: { sessionId: string; api: JianduMemoryApiClient 
         </div>
       }</Show>
       <Show when={view.items().length > 0} fallback={
-        <Show when={view.page() && !view.listLoading()}><p class="rounded-lg border p-4 text-sm text-muted-foreground">{t("list.empty")}</p></Show>
+        <Show when={view.page() && !view.listLoading()}><p class="py-4 text-sm text-muted-foreground">{t("list.empty")}</p></Show>
       }>
         <ul class="space-y-2" aria-label={t("list.label")}>
           <For each={view.items()} keyed={(item) => item.id}>{(item) =>
-            <li class="space-y-2 rounded-lg border p-3">
+            <li class="space-y-2 py-3">
               <button type="button" class="max-w-full break-words text-left text-sm font-semibold hover:underline"
                 disabled={view.detailLoading() === item().id} onClick={() => void view.openDetail(item())}>{item().title}</button>
               <MemoryBadges item={item()} t={t} showGranularity />
@@ -235,8 +235,8 @@ export function JianduProjectMemories(props: { api?: JianduMemoryApiClient }) {
     <Show when={scope()} keyed fallback={
       <>
         <Header t={t} enabled={false} />
-        <section class="rounded-lg border p-3" aria-label={t("context.label")}>
-          <div class="text-xs font-medium text-muted-foreground">{t("context.label")}</div>
+        <section class="py-3" aria-label={t("context.label")}>
+          <div class="text-sm font-semibold">{t("context.label")}</div>
           <p role="alert" class="mt-2 text-sm text-destructive">{t("errors.context")}</p>
         </section>
       </>

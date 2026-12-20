@@ -113,8 +113,8 @@ export function TailscaleSettings(props: { passwordRevision: number }) {
 
   return (
     <Show when={status() !== null}>
-      <section aria-labelledby={heading} class="space-y-2 rounded-lg border p-3">
-        <h3 id={heading} class="text-xs font-medium text-muted-foreground">{text("tailscale_title")}</h3>
+      <section aria-labelledby={heading} class="space-y-2 py-3">
+        <h3 id={heading} class="text-sm font-semibold">{text("tailscale_title")}</h3>
         <p aria-live="polite" class="text-xs text-muted-foreground">
           {status() ? text(stateText[status()!.state]) : error() ? null : text("loading_4927a53b")}
         </p>

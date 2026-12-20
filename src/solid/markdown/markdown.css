@@ -37,8 +37,6 @@
 
 .assistant-streamdown [data-streamdown="table-wrapper"],
 .assistant-streamdown [data-streamdown="code-block"] {
-  border: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
-  border-radius: var(--radius);
   margin-block: .75rem;
 }
 
@@ -62,12 +60,11 @@
 }
 .assistant-streamdown [data-streamdown="code-block"] {
   overflow: hidden;
-  background: var(--background);
+  border-radius: var(--radius);
+  background: var(--sidebar);
 }
 .assistant-streamdown [data-streamdown="code-block-header"] {
   color: var(--muted-foreground);
-  background: var(--sidebar);
-  border-bottom: 1px solid var(--border);
 }
 
 .assistant-streamdown [data-streamdown="code-block-body"] pre {

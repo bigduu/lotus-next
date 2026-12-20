@@ -34,8 +34,8 @@ const SERIES_CSS =
 function MetricPanel(props: { title: string; status: MetricsSectionStatus; placeholder: JSX.Element; children: JSX.Element }) {
   const uiText = createUiText()
   return (
-    <section class="min-w-0 rounded-lg border p-3" aria-label={props.title}>
-      <h3 class="mb-2 text-xs font-medium text-muted-foreground">{props.title}</h3>
+    <section class="min-w-0 py-3" aria-label={props.title}>
+      <h3 class="mb-2 text-sm font-semibold">{props.title}</h3>
       <Show when={props.status === "stale"}>
         <p class="mb-2 text-xs text-muted-foreground">{uiText("metrics_showing_previous_data")}</p>
       </Show>

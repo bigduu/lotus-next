@@ -52,7 +52,7 @@ export function ProjectWorkPane(props: ProjectWorkPaneProps) {
 
   return (
     <section id="project-work-pane" aria-labelledby="project-work-heading" aria-describedby="project-work-description"
-      class={`flex min-h-0 min-w-0 flex-col bg-muted/30 ${props.docked ? "flex-[5] border-s" : "flex-1"}`}
+      class={`flex min-h-0 min-w-0 flex-col bg-background ${props.docked ? "flex-[5] border-s" : "flex-1"}`}
       onKeyDown={(event) => {
         if (event.key === "Escape" && !event.defaultPrevented && !isCommandComposing(event)) {
           event.preventDefault()
@@ -60,7 +60,7 @@ export function ProjectWorkPane(props: ProjectWorkPaneProps) {
           props.onClose()
         }
       }}>
-      <header class="flex min-h-14 shrink-0 items-center gap-2 border-b px-3 py-2">
+      <header class="flex min-h-14 shrink-0 items-center gap-2 px-3 py-2">
         <Button ref={(element) => { closeButton = element }} type="button" size="icon" variant="ghost"
           class={props.docked ? "order-last" : undefined}
           aria-label={text(props.docked ? "project_work_close_board" : "back_to_chat_5b8ac6b1")} onClick={props.onClose}>

@@ -34,7 +34,7 @@ export function SessionsTable(props: { sessions: SessionMetrics[] }) {
   const { compact, exact, dateTime } = createMetricFormatters()
   return (
     <Show when={props.sessions.length} fallback={<p class="text-xs text-muted-foreground">{uiText("no_session_records_yet_8fae1d55")}</p>}>
-      <div class="max-h-72 overflow-auto rounded-md border">
+      <div class="max-h-72 overflow-auto">
         <table class="w-full min-w-[620px] text-xs">
           <thead class="sticky top-0 z-10 bg-background text-muted-foreground">
             <tr class="[&>th]:px-2 [&>th]:py-1.5 [&>th]:font-medium">

@@ -45,7 +45,7 @@ export function JianduDesktopPanel(props: {
     if (props.desktop.launch_verification && reason === "app_not_older") return "jiandu_app_installed"
     return jianduDesktopReason(reason) ?? (installed() ? "jiandu_app_installed" : "jiandu_app_unavailable")
   }
-  return <section class="space-y-2 rounded-lg border bg-muted/30 p-3 text-xs leading-relaxed text-muted-foreground">
+  return <section class="space-y-2 py-2 text-xs leading-relaxed text-muted-foreground">
     <h4 class="flex flex-wrap items-center gap-2 font-medium text-foreground">
       {uiText("jiandu_app_title")}
       {installed() && props.desktop.app?.version ? <span> v{props.desktop.app.version}</span> : null}

@@ -259,7 +259,7 @@ export function RightWorkbenchSurface(props: WorkbenchSurfaceProps) {
           aria-modal={modal() ? "true" : undefined}
           aria-label={text("workbench_c2730bc7")}
           hidden={!visible()}
-          class={cn("flex min-h-0 min-w-0 flex-col bg-card", props.docked ? "shrink-0 border-l" : "fixed inset-y-0 right-0 z-50 shadow-lg md:border-l")}
+          class={cn("flex min-h-0 min-w-0 flex-col bg-background", props.docked ? "shrink-0" : "fixed inset-y-0 right-0 z-50 shadow-lg md:border-l")}
           style={{
             width: props.docked ? typeof props.width === "string" ? props.width : `${props.width ?? 520}px` : "100%",
             "max-width": props.docked || props.expanded ? undefined : "min(56rem, max(calc(100vw - 3rem), 48rem))",
@@ -317,8 +317,7 @@ function SortableWorkbenchTab(props: {
       data-workbench-tab={props.selected ? "active" : "inactive"}
       data-dragging={props.dragging ? "" : undefined}
       class={cn("group/row flex h-9 min-w-0 flex-none select-none items-center rounded-md text-muted-foreground feedback-motion switch-feedback",
-        props.selected ? "text-foreground" : "hover:bg-accent hover:text-foreground",
-        props.selected && !props.single && "bg-muted")}
+        props.selected ? "text-foreground" : "hover:bg-accent hover:text-foreground")}
       style={{ "max-width": "min(100%, 208px)", opacity: props.dragging ? 0.6 : 1 }}
     >
       <button
@@ -549,10 +548,10 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
   return (
     <Tabs ref={(element: HTMLElement) => { tabsRoot = element }} value={selectedValue()} onValueChange={selectValue} class="min-h-0 flex-1 gap-0">
       <RegisterTabsContext />
-      <div class={cn("workbench-tools flex shrink-0 items-center gap-0.5 border-b border-border/70 px-2",
+      <div class={cn("workbench-tools flex shrink-0 items-center gap-0.5 px-2",
         props.activeTab === "browser"
-          ? "min-h-[38px] bg-muted/60 [&_[data-workbench-tab]]:h-8 [&_[data-workbench-tab=active]]:bg-background [&_[data-workbench-tab=active]]:shadow-xs"
-          : "min-h-14 bg-background")}>
+          ? "min-h-[38px] [&_[data-workbench-tab]]:h-8"
+          : "min-h-14")}>
         <Show when={hasTabs()} fallback={
           <Show when={props.activeTab === "browser"} fallback={<span class="min-w-0 flex-1 px-2 text-sm text-muted-foreground">{text("workbench_c2730bc7")}</span>}>
             <Button size="sm" variant="ghost" class="min-w-0 flex-1 justify-start" onClick={() => props.onTabChange(null)}>
@@ -679,7 +678,7 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
         <Button size="icon" variant="ghost" class="size-8 shrink-0" aria-label={text("collapse_workbench_739b282d")} onClick={props.onClose}><X /></Button>
       </div>
 
-      {/* Keep the tab strip and dock mounted while a card's destination loads. */}
+      {/* Keep the tab strip and dock mounted while the destination loads. */}
       <Show when={visible() && props.openToolTabs.includes("inspector")}>
         <TabsContent value="inspector" class="flex min-h-0 overflow-hidden">
           <Loading fallback={<span role="status" class="sr-only">{text("loading_4927a53b")}</span>}>{props.inspector}</Loading>
@@ -711,14 +710,14 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
         <TabsContent value="launcher" forceMount aria-labelledby={undefined} aria-label={text("workbench_c2730bc7")} class="flex min-h-0 flex-col items-center overflow-auto p-4">
           <div class="mt-1 w-full max-w-xs">
             <h2 class="mb-3 px-1 text-xs font-medium text-muted-foreground">{text("nothing_open_yet_7202c019")}</h2>
-            <div class="grid gap-2" style={{ "grid-template-columns": "repeat(auto-fit, minmax(min(100%, 8rem), 1fr))" }}>
+            <div class="grid gap-1">
               <For each={enabledEntries()}>{(entry) => {
                 const disabled = () => entry.id === "browser" && browserUnavailable()
                 return (
                   <button
                     type="button" disabled={disabled()}
                     title={text(disabled() ? "open_a_session_first_fc83ec3a" : entry.description)}
-                    class="button-interaction flex w-full flex-col items-start gap-2.5 rounded-xl border bg-card p-3.5 text-left break-words outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                    class="button-interaction flex w-full items-center gap-3 rounded-lg px-2 py-3 text-left break-words outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                     onClick={() => openEntry(entry.id)}
                   >
                     <Dynamic component={entry.icon} class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />

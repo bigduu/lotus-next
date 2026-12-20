@@ -125,7 +125,7 @@ export function ContextManagementSettings(props: ConfigProps) {
     <SystemSection title={text("context_management_29dde6e6")}>
       <div role="radiogroup" aria-label={text("context_management_29dde6e6")} class="space-y-2">
         <For each={choices()}>{(option) => (
-          <label class={`flex cursor-pointer items-start gap-3 rounded-md border p-3 ${selected() === option.value ? "border-primary/40 bg-primary/5" : "border-border"}`}>
+          <label class={`flex cursor-pointer items-start gap-3 rounded-md p-3 ${selected() === option.value ? "bg-primary/10" : "hover:bg-accent/50"}`}>
             <input type="radio" name={groupId} value={option.value} checked={selected() === option.value} disabled={action.busy()}
               aria-labelledby={`${groupId}-${option.value}-label`} aria-describedby={`${groupId}-${option.value}-description`}
               class="mt-0.5 size-4 shrink-0" style={{ "accent-color": "var(--primary)" }}
@@ -148,7 +148,7 @@ export function ContextManagementSettings(props: ConfigProps) {
       <p class="text-xs leading-relaxed text-muted-foreground">{text("no_restart_is_needed_changes_apply_to_the_next_run_acti_24de7c6e")}</p>
       <Show when={selected() === "retrieval_window"}>
         <RetrievalWindowSettings draft={retrieval} disabled={action.busy()} onEdit={editContext} />
-        <p class="rounded-md bg-muted px-2 py-1.5 text-xs leading-relaxed text-muted-foreground">{text("sessions_with_existing_summaries_are_not_converted_auto_d1b0f8c0")}</p>
+        <p class="py-1.5 text-xs leading-relaxed text-muted-foreground">{text("sessions_with_existing_summaries_are_not_converted_auto_d1b0f8c0")}</p>
       </Show>
       <SaveSection action={action} disabled={(selected() === persisted() && !asyncSummaryChanged() && !editingRetrieval())
         || (selected() === "retrieval_window" && !retrieval.canSave(persisted() === "retrieval_window"))} onSave={() => { void save() }} />

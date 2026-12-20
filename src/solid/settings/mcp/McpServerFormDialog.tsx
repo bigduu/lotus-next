@@ -150,7 +150,7 @@ export function McpServerFormDialog(props: {
   return (
     <ResponsiveDialog open onOpenChange={(open) => { if (!open) cancel() }}>
       <ResponsiveDialogContent class="sm:max-w-lg" dismissable={!busy()}>
-        <div class="border-b px-4 py-3.5">
+        <div class="px-4 pt-4 pb-1">
           <ResponsiveDialogTitle>{text(props.mode === "edit" ? "edit_mcp_server_d9bc88f2" : "add_mcp_server_f4b0e747")}</ResponsiveDialogTitle>
         </div>
         <fieldset disabled={busy()} class="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
@@ -162,7 +162,7 @@ export function McpServerFormDialog(props: {
             <Input placeholder="Filesystem MCP" value={name()} autocomplete="off"
               onInput={(event) => setName(event.currentTarget.value)} />
           </Field>
-          <div class="flex items-center justify-between rounded-md border bg-muted/30 px-3 py-2">
+          <div class="flex items-center justify-between gap-3 py-2">
             <div>
               <div class="text-sm">{text("enabled_f4f0ead1")}</div>
               <div class="text-xs text-muted-foreground">{text("connect_to_this_server_after_saving_0e2112fa")}</div>
@@ -205,7 +205,7 @@ export function McpServerFormDialog(props: {
               entries={envEntries()} onChange={setEnvEntries} />
           </Show>
         </fieldset>
-        <div class="border-t p-3">
+        <div class="p-3">
           <Show when={error()}><p class="mb-2 text-xs break-all text-destructive" role="alert">{error()}</p></Show>
           <div class="flex justify-end gap-2">
             <Button size="sm" variant="secondary" onClick={cancel} disabled={busy()}>{text("cancel_2cd0f3be")}</Button>

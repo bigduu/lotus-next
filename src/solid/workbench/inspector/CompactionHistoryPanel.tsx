@@ -164,7 +164,7 @@ function HistoryBody(props: Props) {
       <Button variant="outline" size="sm" disabled={loading() || saving() || reviewing.current || (draft() !== null && !failed())} onClick={refreshAfterFailure}>{text("refresh_aee88743")}</Button>
     </div>
     <Show when={unsaved() && draft() === null}>
-      <div class="space-y-1 rounded border p-2">
+      <div class="space-y-1 rounded bg-muted p-2">
         <p>{text("summary_history_unsaved")}</p>
         <p class="max-h-36 overflow-auto whitespace-pre-wrap select-text">{unsaved()}</p>
         <Button variant="outline" size="sm" onClick={() => setUnsaved(null)}>{text("cancel_2cd0f3be")}</Button>
@@ -210,7 +210,7 @@ function HistoryBody(props: Props) {
         }</Show>
         <Show when={!data().events.length}><p>{text("summary_history_empty")}</p></Show>
         <For each={data().events} keyed={event => event.id}>{(event, index) => (
-          <details class="border-t pt-2" open={index() === 0}>
+          <details class="pt-2" open={index() === 0}>
             <summary class="cursor-pointer font-medium">{text(strategies[event().strategy])} · {date(event().created_at)}</summary>
             <div class="my-2 text-muted-foreground">{text("summary_history_stats", {
               count: event().messages, input: event().source_tokens, output: event().summary_tokens, time: event().latency_ms,
@@ -219,7 +219,7 @@ function HistoryBody(props: Props) {
               reveal={props.onRevealSource ? id => props.onRevealSource?.(props.sessionId, id) : undefined} />
             <Show when={event().first} fallback={<p>{text("summary_history_stats_only")}</p>}>
               <For each={event().parts}>{(part, number) => (
-                <div class="my-1 space-y-1 rounded bg-muted p-2">
+                <div class="my-1 space-y-1 py-2">
                   <div>{text("summary_history_part", { number: number() + 1 })} · {text(part.reused ? "summary_history_reused" : "summary_history_generated")} · {part.tokens} tokens</div>
                   <code class="block select-text text-muted-foreground">{part.first} → {part.last}</code>
                   <Show when={index() === 0 && data().capabilities.rebuild}>

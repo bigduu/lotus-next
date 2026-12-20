@@ -38,7 +38,7 @@ export function ForwardRequestsTable(props: { requests: ForwardRequestMetrics[] 
   const { compact, exact, dateTime } = createMetricFormatters()
   return (
     <Show when={props.requests.length} fallback={<p class="text-xs text-muted-foreground">{uiText("no_forward_request_records_in_this_range_0ddae944")}</p>}>
-      <div class="max-h-72 overflow-auto rounded-md border">
+      <div class="max-h-72 overflow-auto">
         <table class="w-full min-w-[720px] text-xs">
           <thead class="sticky top-0 z-10 bg-background text-muted-foreground">
             <tr class="[&>th]:px-2 [&>th]:py-1.5 [&>th]:font-medium">

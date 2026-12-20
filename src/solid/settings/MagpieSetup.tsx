@@ -173,7 +173,7 @@ export function MagpieSetup(props: {
   ) : value.chat_binding === "bound" ? "magpie_applied_default" : "magpie_applied_not_default"
 
   return <Show when={!hidden()}>
-    <section aria-labelledby={heading} class="space-y-2 rounded-lg border p-3">
+    <section aria-labelledby={heading} class="space-y-2 py-3">
       <h3 id={heading} class="text-sm font-semibold">{text("magpie_setup")}</h3>
       <p class="text-xs text-muted-foreground">{text("magpie_setup_description")}</p>
       <Button type="button" size="sm" variant="secondary" disabled={blocked()} onClick={() => void refresh()}>

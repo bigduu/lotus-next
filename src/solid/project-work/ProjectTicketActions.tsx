@@ -101,8 +101,8 @@ export function ProjectTicketActions(props: {
 
   return <div class="grid min-w-0 gap-2 break-words text-sm">
     <Show when={questions().length}>
-      <fieldset class="grid min-w-0 gap-2 rounded-lg border p-3" disabled={locked()}>
-        <legend class="px-1 font-medium">{text("project_clarify")}</legend>
+      <fieldset class="grid min-w-0 gap-2 pt-2" disabled={locked()}>
+        <legend class="font-semibold">{text("project_clarify")}</legend>
         <For each={questions()}>{(question) => <p class="whitespace-pre-wrap">{question}</p>}</For>
         <textarea class="min-w-0 rounded-md border bg-background p-2" aria-label={text("project_clarify")}
           value={resolution()} onInput={e => setResolution(e.currentTarget.value)} />
@@ -114,8 +114,8 @@ export function ProjectTicketActions(props: {
       <Show when={plan()} fallback={
         <Button class="justify-self-start" type="button" disabled={locked()} onClick={() => void prepare()}>{text("project_work_run_native")}</Button>
       }>{(options) => (
-        <fieldset class="grid min-w-0 gap-2 rounded-lg border p-3" disabled={locked()}>
-          <legend class="px-1 font-medium">{text("project_work_run_native")}</legend>
+        <fieldset class="grid min-w-0 gap-2 pt-2" disabled={locked()}>
+          <legend class="font-semibold">{text("project_work_run_native")}</legend>
           <Show when={options().worktrees.length} fallback={<p>{text("project_work_run_no_tree")}</p>}>
             <Show when={options().sections.length}>
               <label class="grid gap-1">{text("project_work_run_section")}

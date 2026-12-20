@@ -66,10 +66,10 @@ export function PatrolStatusSummary(props: { read: PatrolStatusRead; locale?: st
     ] as const : []
   })
 
-  return <div class="mt-4 min-w-0 border-t pt-3" data-testid="assignment-patrol">
+  return <div class="mt-4 min-w-0" data-testid="assignment-patrol">
     <div class="flex flex-wrap items-center gap-2">
       <h5 class="font-medium">{uiText("patrol_status_heading")}</h5>
-      <span class="rounded-md border px-2 py-0.5 text-xs" data-testid="patrol-checkpoint-state">{uiText(states[props.read.status])}</span>
+      <span class="text-xs text-muted-foreground" data-testid="patrol-checkpoint-state">{uiText(states[props.read.status])}</span>
     </div>
     <p class="mt-2 text-xs text-muted-foreground">{uiText("patrol_status_hint")}</p>
     {props.read.status === "stale" ? <p class="mt-2 text-xs">{uiText("patrol_status_historical_hint")}</p> : null}

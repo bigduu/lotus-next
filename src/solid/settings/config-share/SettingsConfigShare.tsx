@@ -50,14 +50,14 @@ function ExportSettings(props: { id: string; share: ConfigShare }) {
   })
   const providerName = (id: string) => providerNames().get(id) ?? text("provider_9e218722")
   const providerTitle = (id: string) => text("share_provider_id", { id })
-  return <section class="space-y-3 rounded-lg border p-3" aria-labelledby={`${id}-export`}>
+  return <section class="space-y-3 py-3" aria-labelledby={`${id}-export`}>
     <h3 id={`${id}-export`} class="font-medium">{text("share_export_title")}</h3>
     <p class="text-xs text-muted-foreground">{text("share_selection_hint")}</p>
     <p class="text-xs text-muted-foreground">{text("share_contract_limits")}</p>
     <Show when={!share.loading()} fallback={<p>{text("share_loading")}</p>}>
       <fieldset disabled={locked() || !inventory()} class="space-y-3">
         <legend class="mb-2 text-sm font-medium">{text("share_providers")}</legend>
-        <For each={providers()}>{(provider) => <div class="space-y-2 rounded border p-2">
+        <For each={providers()}>{(provider) => <div class="space-y-2 py-2">
           <Check label={providerName(provider.id)} title={providerTitle(provider.id)} checked={selection().providers.includes(provider.id)}
             onChange={(checked) => share.chooseProvider(provider.id, checked)} />
           <div class="ml-5 flex flex-wrap gap-4">
@@ -90,7 +90,7 @@ function ExportSettings(props: { id: string; share: ConfigShare }) {
       </fieldset>
       <fieldset disabled={locked() || !inventory()} class="space-y-2">
         <legend class="mb-2 text-sm font-medium">{text("share_env")}</legend>
-        <For each={inventory()?.env}>{(entry) => <div class="flex flex-wrap items-center gap-4 rounded border p-2">
+        <For each={inventory()?.env}>{(entry) => <div class="flex flex-wrap items-center gap-4 py-2">
           <Check label={entry.name} checked={Object.hasOwn(selection().env, entry.name)}
             onChange={(checked) => share.selectEnv(entry.name, checked)} />
           <Check label={text("share_include_value")} checked={Object.hasOwn(selection().env, entry.name) && selection().env[entry.name]}
@@ -130,7 +130,7 @@ function PreviewEntry(props: { row: PreviewRow; share: ConfigShare }) {
   }
   const entryKey = `${row.group}:${row.id}`
   const canRename = row.group !== "scenarios" && row.provider?.rename_allowed !== false
-  return <div class="space-y-2 rounded border p-2">
+  return <div class="space-y-2 py-2">
     <div class="text-sm break-words">
       {row.label}{` · ${text(row.conflict ? "share_conflict" : "share_addition")}`}{row.secret ? ` · ${text("share_hidden_value")}` : ""}
     </div>
@@ -181,7 +181,7 @@ function PreviewEntry(props: { row: PreviewRow; share: ConfigShare }) {
 function ImportSettings(props: { id: string; share: ConfigShare }) {
   const { id, share } = props
   const { text, locked, busy, pending, receipt } = share
-  return <section class="space-y-3 rounded-lg border p-3" aria-labelledby={`${id}-import`}>
+  return <section class="space-y-3 py-3" aria-labelledby={`${id}-import`}>
     <h3 id={`${id}-import`} class="font-medium">{text("share_import_title")}</h3>
     <label for={`${id}-input`} class="block text-sm">{text("share_paste")}</label>
     <textarea id={`${id}-input`} class="w-full rounded border bg-background p-2 font-mono text-xs" rows={4}

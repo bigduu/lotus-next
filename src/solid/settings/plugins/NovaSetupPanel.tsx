@@ -79,7 +79,7 @@ export function NovaSetupPanel(props: {
   }
   const mac = () => props.report?.host.os === "macos"
   const compatible = () => readiness().installed && readiness().app?.connector_compatible
-  return <section class="space-y-2 rounded-lg border bg-muted/30 p-3 text-xs leading-relaxed text-muted-foreground">
+  return <section class="space-y-2 py-2 text-xs leading-relaxed text-muted-foreground">
     <h4 class="flex flex-wrap items-center gap-2 font-medium text-foreground">
       {uiText(mac() ? "plugin_nova_setup_title" : "plugin_nova_desktop")}
       {readiness().installed ? <span> v{readiness().app?.version}</span> : null}

@@ -208,8 +208,8 @@ export function HomeDashboard(props: {
                   <div class="home-grid gap-2">
                     <For each={group().items} keyed={(item) => item.template.id}>{(item) =>
                       <button type="button" onClick={() => pick(item().template)}
-                        class={cn(cardInteraction, "home-template flex items-start gap-3 rounded-xl p-3 text-left")}>
-                        <span aria-hidden="true" class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-background text-primary shadow-xs">
+                        class={cn(cardInteraction, "home-template flex cursor-pointer items-start gap-3 rounded-lg px-2 py-3 text-left")}>
+                        <span aria-hidden="true" class="flex size-6 shrink-0 items-center justify-center text-primary">
                           <Dynamic component={icons[item().template.icon] ?? Plus} class="size-4" />
                         </span>
                         <span class="min-w-0">
@@ -223,7 +223,7 @@ export function HomeDashboard(props: {
               }</For>
 
               <Show when={groups().length === 0}>
-                <div role="status" class={cn(surfaceMotion, "surface-fade rounded-xl border bg-card px-4 py-8 text-center")}>
+                <div role="status" class={cn(surfaceMotion, "surface-fade px-4 py-8 text-center")}>
                   <Search class="mx-auto mb-3 size-5 text-primary" aria-hidden="true" />
                   <p class="text-sm text-muted-foreground">{text("no_matching_templates_0f5e1c5f")}</p>
                   <div class="mt-4 flex flex-wrap justify-center gap-2">

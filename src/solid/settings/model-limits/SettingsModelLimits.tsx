@@ -59,7 +59,7 @@ export function SettingsModelLimits() {
         <Skeleton class="h-64 w-full rounded-lg" />
       </div>
     }>
-      <section class="space-y-2 rounded-lg border p-3">
+      <section class="space-y-2 py-3">
         <p class="text-xs text-destructive" role="alert">{text("could_not_load_model_limits_f49c4361")}{loadError()}</p>
         <Button size="sm" variant="secondary" onClick={() => void load()}>{text("retry_b8784c8d")}</Button>
       </section>
@@ -272,7 +272,7 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
           <p>{text("models_confirmed_through_sending_appear_automatically_u_1e3a1de2")}</p>
           <p>{text("choose_or_type_a_model_pattern_context_and_output_limit_eb2906c4")}</p>
           <Show when={fallback()}>{(defaults) =>
-            <div class="rounded-lg border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+            <div class="py-2 text-xs text-muted-foreground">
               {text("model_limits_compatibility_fallback")}
               {" · "}{text("model_limits_context_limit")} <span class="font-medium text-foreground">{formatTokenCount(defaults().max_context_tokens)}</span>
               {" · "}{text("max_output_d6601037")} <span class="font-medium text-foreground"><Show when={defaults().max_output_tokens} fallback={automatic()}>{(tokens) => formatTokenCount(tokens())}</Show></span>
@@ -430,7 +430,7 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
       }}</For>
     </ul>
     <Show when={!rows().length}>
-      <div class="border-t px-3 py-8 text-center text-xs text-muted-foreground">{text("models_you_have_used_appear_here_after_sending_you_can__d8f967ba")}</div>
+      <div class="px-3 py-8 text-center text-xs text-muted-foreground">{text("models_you_have_used_appear_here_after_sending_you_can__d8f967ba")}</div>
     </Show>
 
 

@@ -192,7 +192,7 @@ export function NewChatWorktreeControl(props: NewChatWorktreeControlProps & {
     class="@container mx-1 mb-2 min-w-0">
     {modes()}
     <Show when={newWorktree() || current()?.error || (current()?.data && !repositories().length)}>
-      <div class="mt-1.5 max-h-[min(35dvh,19rem)] space-y-3 overflow-y-auto overscroll-contain rounded-xl border bg-card p-3">
+      <div class="mt-1.5 max-h-[min(35dvh,19rem)] space-y-3 overflow-y-auto overscroll-contain px-2 py-3">
         {details()}
         <Show when={newWorktree()}><p class="text-xs text-muted-foreground">{uiText("chat_worktree_draft_hint")}</p></Show>
       </div>
