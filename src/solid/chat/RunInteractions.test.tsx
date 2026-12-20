@@ -2,7 +2,7 @@ import { createSignal, flush, For } from "solid-js"
 import { render } from "@solidjs/web"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { createChat, PendingApproval, PendingQuestion } from "./createChat"
-import { createRunInteractionTimeline, RunInteractions } from "./RunInteractions"
+import { createRunInteractionTimeline, createTaskPermissionReview, RunInteractions } from "./RunInteractions"
 
 vi.mock("@lucide/solid", () => {
   const Icon = () => <svg aria-hidden="true" />
@@ -111,6 +111,63 @@ function enterCustom(value: string) {
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
   document.body.replaceChildren()
+})
+
+describe("Host-owned task permission review", () => {
+  it("offers review only to the live root and never substitutes a broader grant or a retry", () => {
+    const [q, setQuestion] = createSignal<PendingQuestion | null>(permission())
+    const [owner, setOwner] = createSignal<string | null>("supervisor")
+    const [blocked, setBlocked] = createSignal(false)
+    const [retry, setRetry] = createSignal(false)
+    const [recorded, setRecorded] = createSignal(false)
+    const answer = vi.fn()
+    const chat = {
+      currentSessionId: "supervisor",
+      currentChat: { id: "supervisor", createdAtExact: "2026-10-07T00:00:00Z", title: "Owner" },
+      get pendingQuestion() { return q() },
+      get questionCanRetry() { return retry() },
+      get executionCompatibility() { return { blocked: blocked() } },
+      get messages() { return recorded() ? [{ role: "assistant", type: "tool_result", permissionHistory: {
+        requestId: "followup/a", generation: "generation/a", decision: "deny_once",
+      } }] : [] },
+      answerQuestion: answer,
+    } as unknown as Chat
+    const host = document.body.appendChild(document.createElement("div"))
+    const dispose = render(() => createTaskPermissionReview({ chat, workspace: () => null }, owner)(), host)
+    cleanups.push(() => { dispose(); host.remove() })
+    const offered = () => {
+      flush()
+      return !!host.querySelector("[data-task-review] button")
+    }
+    expect(offered()).toBe(true)
+    setOwner("different")
+    expect(offered()).toBe(false)
+    setOwner(null)
+    expect(offered()).toBe(false)
+    setOwner("supervisor")
+    setBlocked(true)
+    expect(offered()).toBe(false)
+    setBlocked(false)
+    setRetry(true)
+    expect(offered()).toBe(false)
+    setRetry(false)
+    setRecorded(true)
+    expect(offered()).toBe(false)
+    setRecorded(false)
+    const other = permission()
+    if (other.interaction_kind === "permission") other.permission_request.session_id = "other"
+    setQuestion(other)
+    expect(offered()).toBe(false)
+    setQuestion(clarification())
+    expect(offered()).toBe(false)
+    setQuestion(permission(["allow_session", "allow_global"]))
+    expect(offered()).toBe(false)
+    setQuestion(permission(["deny_once"]))
+    expect(offered()).toBe(true)
+    setQuestion(null)
+    expect(offered()).toBe(false)
+    expect(answer).not.toHaveBeenCalled()
+  })
 })
 
 describe("Run interaction controls", () => {

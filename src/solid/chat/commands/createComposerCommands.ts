@@ -380,9 +380,9 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
     return true
   }
 
-  const insertVisualPrompt = (draft: Draft, request: string) => {
+  const insertVisualPrompt = (draft: Draft, kind: "visual" | "taskview", request: string) => {
     if (!liveDraft(draft)) return
-    const prompt = uiText("visual_answer_prompt") + "\n" + request
+    const prompt = uiText(kind === "taskview" ? "task_view_prompt" : "visual_answer_prompt") + "\n" + request
     if (appStore.getState().setInputContentIfRevision(scope().key, draft.contentRevision, prompt)) focus()
   }
 
@@ -397,8 +397,8 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
     }
     if (!liveDraft(draft)) return "handled"
     setNotice(null)
-    if (command.kind === "visual") {
-      insertVisualPrompt(draft, command.request)
+    if (command.kind === "visual" || command.kind === "taskview") {
+      insertVisualPrompt(draft, command.kind, command.request)
       return "handled"
     }
     if (command.kind === "loop") return executeLoop(draft, command.action)
@@ -475,10 +475,10 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
       return id ? loopUnavailable(id, { action }) : uiText("session_loop_open_session")
     },
     controlLoop,
-    pickVisual() {
+    pickVisual(kind: "visual" | "taskview" = "visual") {
       const query = slashQuery()
       const draft = appStore.getState().getInputState(scope().key)
-      if (query !== null && draft.content === "/" + query) insertVisualPrompt(draft, "")
+      if (query !== null && draft.content === "/" + query) insertVisualPrompt(draft, kind, "")
     },
     pickLoop() {
       const { key, sessionId } = scope()

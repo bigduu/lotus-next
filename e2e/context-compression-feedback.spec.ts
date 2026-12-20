@@ -1185,3 +1185,55 @@ test("summary recovery is scoped to one live attempt and preserves the draft", a
   expect(f.requests.filter(request => request.method !== "GET")).toEqual([])
   expect(actions).toHaveLength(2)
 })
+
+test("a composed task answer follows this session's feed without regenerating its layout", async ({ page }, info) => {
+  test.skip(info.project.name === "tablet-chromium", "covered on desktop and phone")
+  const f = await prepare(page, info)
+  const layout = { version: 2, source: "session.tasks", blocks: [
+    { type: "row", children: [{ type: "metric", field: "blocked" }, { type: "stack", children: [{ type: "progress" }] }] },
+    { type: "breakdown" }, { type: "tasks" },
+  ] }
+  const content = "```lotus-ui\n" + JSON.stringify(layout)
+  f.emit({ type: "token", content })
+  const card = page.locator(".task-view")
+  await expect(page.locator('[data-streamdown="code-block"]')).toContainText("session.tasks")
+  await expect(card).toHaveCount(0)
+  f.emit({ type: "token", content: "\n```" })
+  await expect(card).toContainText(f.copy("task_view_empty"))
+  const items = [
+    { id: "read", status: "completed", description: "Read specs", depends_on: [], notes: "" },
+    { id: "edit", status: "blocked", description: "Apply changes", depends_on: ["read"], notes: "Needs feedback",
+      blockers: [{ kind: "user_input", summary: "Missing approval", waiting_on: "Editor" }] },
+  ]
+  const task_list = { session_id: primary, items, title: "Test plan", created_at: at, updated_at: at }
+  await f.emitChange({ type: "task_list_updated", task_list, version: 1 })
+  await expect(card.locator("progress")).toHaveJSProperty("value", 1)
+  await expect(card.locator("[data-metric=blocked] strong")).toHaveText("1")
+  await card.locator("select").selectOption("blocked")
+  await card.locator(".task-view-item summary").click()
+  await expect(card).toContainText("Needs feedback")
+  await expect(card).toContainText("Missing approval")
+  await expect(card).toContainText("Editor")
+  await expect(card.locator(".task-view-item")).toContainText("Read specs")
+  const change = {
+    type: "task_list_item_progress", item_id: "edit", status: "completed", version: 2, tool_calls_count: 1,
+    item: { ...items[1], status: "completed", notes: "Merged", blockers: [], evidence: [{ kind: "note", summary: "Checks passed" }] },
+  }
+  await f.emitChange({ ...change, session_id: background }, background)
+  await expect(card.locator("[data-metric=blocked] strong")).toHaveText("1")
+  await f.emitChange({ ...change, session_id: primary })
+  await expect(card.locator("progress")).toHaveJSProperty("value", 2)
+  await expect(card.locator("[data-metric=blocked] strong")).toHaveText("0")
+  await expect(card).toContainText(f.copy("task_view_no_match"))
+  await f.emitChange({ type: "task_list_updated", task_list, version: 1 })
+  await expect(card.locator("progress")).toHaveJSProperty("value", 2)
+  await card.locator("select").selectOption("all")
+  await expect(card.locator("[data-task-state=completed]")).toHaveCount(2)
+  await card.locator(".task-view-item summary").click()
+  await expect(card).toContainText("Checks passed")
+  await expect(card).toContainText("Merged")
+  await expect(card).not.toContainText("Missing approval")
+  await expect(card).not.toContainText("Needs feedback")
+  expect(await card.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  expect(f.observation.pageErrors).toEqual([])
+})
