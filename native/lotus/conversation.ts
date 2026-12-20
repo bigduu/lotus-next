@@ -103,6 +103,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     sibling = other
   }
   const automation = signal<AutomationActions | null>(null)
+  const browserAttached = signal(false)
   const browserRequest = signal<{ base: string; session: string; url: string; id: string } | null>(null)
   const workFocus = signal("")
   const workReference = signal<WorkReference | undefined>(undefined)
@@ -513,6 +514,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       // Invalidate the previous generation's admission and release its busy state together.
       sessionBusy.set(false)
       searchJump.set(null)
+      browserAttached.set(false)
       browserRequest.set(null)
       workFocus.set("")
       contextOpen.set(false)
@@ -1283,6 +1285,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     invalidateRouting,
     restoreRouting,
     searchJump,
+    browserAttached,
     browserRequest,
     workFocus,
     openWork,

@@ -1,5 +1,6 @@
 import { product } from "./Product"
 import { browserText } from "./BrowserLabels"
+import { BrowserTabs, BrowserToolbar, type PanelControls } from "./BrowserToolbar"
 import { BrowserManagement } from "./BrowserManagement"
 import { browserTarget } from "./BrowserBridge"
 import { browserAccess, browserEnabled } from "./Transport"
@@ -69,22 +70,36 @@ type Frame = NonNullable<Awaited<ReturnType<typeof browserFrame>>> & { src: stri
 
 // Bamboo owns the browser. Only the current epoch's rendered pixels cross
 // the native view. Never deliver input to a different tab or an old frame.
-export function BrowserPanel(p: { chat: Conversation }) {
+type PanelProps = PanelControls & { chat: Conversation; width: number }
+export function BrowserPanel(p: PanelProps) {
   return (
     <If
       when={browserEnabled(p.chat.base())}
       else={
-        <Card>
-          <Text class={typography.body}>{browserText("noRuntime")}</Text>
-          <Text class={typography.muted}>{browserText("runtimeAdvice")}</Text>
-        </Card>
+        <View class="min-h-0 flex-1">
+          <View class="h-10 flex-row items-center border-b border-border bg-muted px-2">
+            <Text class="min-w-0 flex-1 truncate px-2 text-xs font-medium text-foreground">
+              {tr("browser_e19c3b9e")}
+            </Text>
+            {p.switcher}
+            {p.controls}
+          </View>
+          <Scroll class="min-h-0 flex-1">
+            <View class="p-4">
+              <Card>
+                <Text class={typography.body}>{browserText("noRuntime")}</Text>
+                <Text class={typography.muted}>{browserText("runtimeAdvice")}</Text>
+              </Card>
+            </View>
+          </Scroll>
+        </View>
       }
     >
-      <BrowserSurface chat={p.chat} />
+      <BrowserSurface {...p} />
     </If>
   )
 }
-function BrowserSurface(p: { chat: Conversation }) {
+function BrowserSurface(p: PanelProps) {
   const io = withPanel(p.chat),
     endpoint = io.root + "browser/sessions/" + safeId(io.ref.session)
   const state = signal<BrowserState | null>(null),
@@ -139,6 +154,7 @@ function BrowserSurface(p: { chat: Conversation }) {
   }
   cleanup(clear)
   function apply(next: BrowserState) {
+    if (!io.alive()) return
     requireRecord(
       !!next &&
         typeof next.url === "string" &&
@@ -159,8 +175,10 @@ function BrowserSurface(p: { chat: Conversation }) {
       typing.set("")
     }
     if (old?.pending_dialog?.dialog_id !== next.pending_dialog?.dialog_id) prompt.set(undefined)
+    if (old?.active_tab_id !== next.active_tab_id) editing.set(false)
     if (!editing()) address.set(next.url)
     state.set(next)
+    p.chat.browserAttached.set(true)
   }
   function display(image: Omit<Frame, "src">) {
     const previous = frame()
@@ -276,6 +294,9 @@ function BrowserSurface(p: { chat: Conversation }) {
       apply(current)
       restart()
     })
+  // Maximizing the dock and switching tools remount this surface. Read a
+  // previously attached page again, without creating or changing a profile.
+  if (p.chat.browserAttached() && !p.chat.browserRequest()) void refresh()
   const open = (mode: "clean" | "shared") =>
     io.run(async () => {
       const result = await io
@@ -424,35 +445,65 @@ function BrowserSurface(p: { chat: Conversation }) {
         text: accept && d.type === "prompt" && prompt()?.id === d.dialog_id ? prompt()?.value : undefined,
       })
   }
-  const profile = () => readBrowserProfileReport(state())
+  function fit() {
+    if (!canFit()) return
+    const page = state()!
+    const target = browserViewportForPane(bounds(), page.device_scale_factor === undefined ? undefined : pixelRatio())
+    if (
+      target.width !== page.viewport?.width ||
+      target.height !== page.viewport?.height ||
+      target.device_scale_factor !== page.device_scale_factor
+    )
+      act("viewport", { ...target })
+  }
   return (
-    <View class="min-h-0 flex-1 gap-2">
-      <PaneHeading
-        label={tr("browser_e19c3b9e")}
-        refresh={() => void refresh()}
+    <View class="min-h-0 flex-1">
+      <BrowserTabs
+        page={state()}
+        switcher={p.switcher}
+        controls={p.controls}
         pending={io.pending()}
-        error={io.error() || frameError()}
+        onActivate={(tab_id) => act("tabs/activate", { tab_id })}
+        onClose={(tab_id) => act("tabs/close", { tab_id })}
+        onAdd={() => act("tabs", {})}
       />
       <If when={!state()}>
-        <Card variant="panel">
-          <Text class={typography.body}>{browserText("open")}</Text>
-          <Text class={typography.muted}>{browserText("separation")}</Text>
-          <View class="flex-row gap-2">
-            <Button
-              id="browser-clean"
-              label={l("独立浏览", "Isolated browser", "獨立瀏覽", "独立ブラウザー", "Navigation isolée", "अलग ब्राउज़र")}
-              variant="primary"
-              disabled={io.pending()}
-              onPress={() => void open("clean")}
+        <Scroll class="min-h-0 flex-1">
+          <View class="gap-2 p-4">
+            <PaneHeading
+              label={tr("browser_profile_label")}
+              refresh={() => void refresh()}
+              pending={io.pending()}
+              error={io.error() || frameError()}
             />
-            <Button
-              id="browser-shared"
-              label={tr("browser_profile_shared")}
-              disabled={io.pending()}
-              onPress={() => shared.set(true)}
-            />
+            <Card variant="panel">
+              <Text class={typography.body}>{browserText("open")}</Text>
+              <Text class={typography.muted}>{browserText("separation")}</Text>
+              <View class={p.width < 430 ? "gap-2" : "flex-row flex-wrap gap-2"}>
+                <Button
+                  id="browser-clean"
+                  label={l(
+                    "独立浏览",
+                    "Isolated browser",
+                    "獨立瀏覽",
+                    "独立ブラウザー",
+                    "Navigation isolée",
+                    "अलग ब्राउज़र",
+                  )}
+                  variant="primary"
+                  disabled={io.pending()}
+                  onPress={() => void open("clean")}
+                />
+                <Button
+                  id="browser-shared"
+                  label={tr("browser_profile_shared")}
+                  disabled={io.pending()}
+                  onPress={() => shared.set(true)}
+                />
+              </View>
+            </Card>
           </View>
-        </Card>
+        </Scroll>
         <If when={shared()}>
           <Modal
             title={browserText("shareConfirm")}
@@ -467,16 +518,23 @@ function BrowserSurface(p: { chat: Conversation }) {
         </If>
       </If>
       <If when={!!state()}>
-        <View class="flex-row items-center">
-          <Text class="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-            {(profile().kind === "reported"
-              ? state()?.storage_shared
-                ? tr("browser_shared_badge")
-                : browserText("isolated")
-              : browserText("unknown")) +
-              "   ·   " +
-              (state()?.title || state()?.url)}
-          </Text>
+        <BrowserToolbar
+          page={state()!}
+          width={p.width}
+          address={address()}
+          onChange={(value) => {
+            editing.set(true)
+            address.set(value)
+          }}
+          go={go}
+          history={(direction) => act("history", { direction })}
+          pending={io.pending()}
+          canFit={canFit()}
+          onFit={fit}
+          onRefresh={() => void refresh()}
+          onCapture={(kind) => void capture(kind)}
+          onEnd={() => confirmClose.set(true)}
+        >
           <If when={!!browserAccess(io.ref.base) && ready() && !!browserTarget(io.ref.session, state())}>
             <BrowserManagement
               session={io.ref.session}
@@ -486,71 +544,23 @@ function BrowserSurface(p: { chat: Conversation }) {
               read={(signal) => io.read<BrowserState>(endpoint, { cache: "no-store", signal })}
             />
           </If>
-          <IconButton
-            id="browser-fit"
-            icon="monitor"
-            label={l(
-              "按面板大小调整网页",
-              "Fit the page to this panel",
-              "將網頁調整為面板大小",
-              "パネルに合わせてページを調整",
-              "Adapter la page au panneau",
-              "पेज को पैनल के आकार में ढालें",
-            )}
-            disabled={!canFit()}
-            onPress={() => {
-              if (!canFit()) return
-              const page = state()!
-              const target = browserViewportForPane(
-                bounds(),
-                page.device_scale_factor === undefined ? undefined : pixelRatio(),
-              )
-              if (
-                target.width !== page.viewport?.width ||
-                target.height !== page.viewport?.height ||
-                target.device_scale_factor !== page.device_scale_factor
-              )
-                act("viewport", { ...target })
-            }}
-          />
-          <IconButton
-            id="browser-dom"
-            icon="terminal"
-            label={tr("view_dom_9d10b578")}
-            disabled={io.pending() || !!dialog()}
-            onPress={() => void capture("dom")}
-          />
-          <IconButton
-            id="browser-screenshot"
-            icon="download"
-            label={l(
-              "保存页面截图",
-              "Save screenshot",
-              "儲存網頁截圖",
-              "スクリーンショットを保存",
-              "Enregistrer la capture",
-              "स्क्रीनशॉट सहेजें",
-            )}
-            disabled={io.pending() || !!dialog()}
-            onPress={() => void capture("screenshot")}
-          />
-          <IconButton
-            id="new-web-tab"
-            icon="plus"
-            label={l("新建标签页", "New tab", "新增分頁", "新しいタブ", "Nouvel onglet", "नया टैब")}
-            onPress={() => act("tabs", {})}
-            disabled={io.pending()}
-          />
-          <IconButton
-            id="browser-close"
-            icon="close"
-            label={browserText("closeSession")}
-            onPress={() => confirmClose.set(true)}
-            disabled={io.pending()}
-          />
-        </View>
+        </BrowserToolbar>
+        <If when={!!io.error() || !!frameError()}>
+          <View class="flex-row items-center gap-1 border-b border-border px-2">
+            <Text testID="panel-error" class="min-w-0 flex-1 text-sm text-destructive">
+              {io.error() || frameError()}
+            </Text>
+            <IconButton
+              id="reload-pane"
+              icon="refresh"
+              label={tr("browser_profile_refresh")}
+              onPress={() => void refresh()}
+              disabled={io.pending()}
+            />
+          </View>
+        </If>
         <If when={!!message()}>
-          <Text class={typography.muted}>{message()}</Text>
+          <Text class="px-2 py-1 text-xs text-muted-foreground">{message()}</Text>
         </If>
         <If when={!!dom() && !dialog()}>
           <DialogFrame title="DOM" variant="preview" onDismiss={() => dom.set(null)}>
@@ -571,76 +581,9 @@ function BrowserSurface(p: { chat: Conversation }) {
             </View>
           </DialogFrame>
         </If>
-        <If when={!!state()?.tabs?.length}>
-          <Scroll horizontal class="h-8">
-            <View class="flex-row gap-1">
-              <Each of={state()?.tabs ?? []} key={(t) => t.tab_id}>
-                {(t) => (
-                  <View
-                    class={
-                      t().active
-                        ? "flex-row items-center rounded-lg bg-accent pl-2"
-                        : "flex-row items-center rounded-lg pl-2 hover:bg-accent"
-                    }
-                  >
-                    <View
-                      role="button"
-                      focusable
-                      class="max-w-[128px]"
-                      onPress={() => act("tabs/activate", { tab_id: t().tab_id })}
-                    >
-                      <Text class="truncate text-xs text-foreground">
-                        {t().title || t().url || tr("new_tab_9c5d3416")}
-                      </Text>
-                    </View>
-                    <IconButton
-                      id={"close-tab-" + t().tab_id}
-                      icon="close"
-                      label={l("关闭标签页", "Close tab", "關閉分頁", "タブを閉じる", "Fermer l’onglet", "टैब बंद करें")}
-                      onPress={() => act("tabs/close", { tab_id: t().tab_id })}
-                    />
-                  </View>
-                )}
-              </Each>
-            </View>
-          </Scroll>
-        </If>
-        <View class="flex-row items-center gap-1">
-          <IconButton
-            id="browser-back"
-            label={tr("back_2d1d8c1e")}
-            icon="back"
-            disabled={!state()?.can_go_back}
-            onPress={() => act("history", { direction: "back" })}
-          />
-          <IconButton
-            id="browser-forward"
-            label={tr("forward_d681c6e2")}
-            icon="next"
-            disabled={!state()?.can_go_forward}
-            onPress={() => act("history", { direction: "forward" })}
-          />
-          <IconButton
-            id="browser-reload"
-            label={tr("startup_reload")}
-            icon="refresh"
-            onPress={() => act("history", { direction: "reload" })}
-          />
-          <TextField
-            testID="browser-url"
-            variant="inline"
-            accessibilityLabel={l("地址", "Address", "網址", "アドレス", "Adresse", "पता")}
-            value={address()}
-            onChange={(e) => {
-              editing.set(true)
-              address.set(e.value)
-            }}
-            onSubmit={go}
-          />
-          <IconButton id="browser-go" icon="next" label={tr("open_c771248e")} onPress={go} />
-        </View>
         <View
-          class="min-h-0 flex-1 items-center justify-center overflow-hidden rounded-lg bg-muted"
+          testID="browser-viewport"
+          class="min-h-0 flex-1 items-center justify-center overflow-hidden bg-muted"
           onLayout={(e) => {
             const { width, height } = e.bounds.size
             bounds.set({ width: Math.max(1, Math.floor(width)), height: Math.max(1, Math.floor(height)) })
@@ -682,7 +625,7 @@ function BrowserSurface(p: { chat: Conversation }) {
             </If>
           </View>
         </View>
-        <View class="flex-row items-center gap-1">
+        <View class="h-11 shrink-0 flex-row items-center gap-1 border-t border-border px-1">
           <TextField
             testID="browser-type"
             variant="inline"
@@ -754,6 +697,7 @@ function BrowserSurface(p: { chat: Conversation }) {
               void io.run(async () => {
                 await io.read(endpoint, { method: "DELETE" })
                 clear()
+                if (io.alive()) p.chat.browserAttached.set(false)
                 state.set(null)
               })
             }}

@@ -64,6 +64,7 @@ export interface TabItem {
 export interface TabsProps {
   id: string
   items: TabItem[]
+  orientation?: "horizontal" | "vertical"
   value: string
   onSelect: (id: string) => void
   onClose?: (id: string) => void
@@ -79,64 +80,84 @@ export function moveTab(items: string[], from: string, to: string) {
   return next
 }
 export function Tabs(p: TabsProps) {
+  return (
+    <If
+      when={p.orientation === "vertical"}
+      else={
+        <Scroll horizontal class="h-10 shrink-0">
+          <TabRows {...p} />
+        </Scroll>
+      }
+    >
+      <TabRows {...p} />
+    </If>
+  )
+}
+
+function TabRows(p: TabsProps) {
+  const vertical = () => p.orientation === "vertical"
   const ids = () => p.items.map((t) => t.value)
   const move = (from: string, to: string) => p.onReorder?.(moveTab(ids(), from, to))
   return (
-    <Scroll horizontal class="h-10 shrink-0">
-      <View testID={p.id} class="flex-row items-center gap-1 px-3">
-        <Each of={p.items} key={(t) => t.value}>
-          {(tab, index) => (
+    <View testID={p.id} class={vertical() ? "gap-1" : "flex-row items-center gap-1 px-3"}>
+      <Each of={p.items} key={(t) => t.value}>
+        {(tab, index) => (
+          <View
+            class={
+              p.value === tab().value
+                ? "flex-row items-center rounded-lg bg-accent"
+                : "flex-row items-center rounded-lg hover:bg-muted"
+            }
+            dragValue={p.onReorder ? p.id + "/" + tab().value : null}
+            onDrop={(e) => {
+              if (typeof e.value === "string" && e.value.startsWith(p.id + "/"))
+                move(e.value.slice(p.id.length + 1), tab().value)
+            }}
+          >
             <View
-              class={
-                p.value === tab().value
-                  ? "flex-row items-center rounded-lg bg-accent"
-                  : "flex-row items-center rounded-lg hover:bg-muted"
-              }
-              dragValue={p.onReorder ? p.id + "/" + tab().value : null}
-              onDrop={(e) => {
-                if (typeof e.value === "string" && e.value.startsWith(p.id + "/"))
-                  move(e.value.slice(p.id.length + 1), tab().value)
+              testID={p.id + "-" + tab().value}
+              accessible
+              role="button"
+              focusable
+              accessibilityLabel={tab().label}
+              class={vertical() ? "h-8 min-w-0 flex-1 justify-center px-2" : "h-8 justify-center px-2"}
+              focusVisibleStyle={focusRing()}
+              onKeyDown={(e) => {
+                const next = vertical() ? "ArrowDown" : "ArrowRight"
+                const previous = vertical() ? "ArrowUp" : "ArrowLeft"
+                if (e.key === next || e.key === previous) {
+                  const target = p.items[index() + (e.key === next ? 1 : -1)]
+                  if (target) {
+                    if (e.modifiers.shift) move(tab().value, target.value)
+                    else p.onSelect(target.value)
+                  }
+                }
               }}
+              onPress={() => p.onSelect(tab().value)}
             >
-              <View
-                testID={p.id + "-" + tab().value}
-                accessible
-                role="button"
-                focusable
-                accessibilityLabel={tab().label}
-                class="h-8 justify-center px-2"
-                focusVisibleStyle={focusRing()}
-                onKeyDown={(e) => {
-                  if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
-                    const target = p.items[index() + (e.key === "ArrowRight" ? 1 : -1)]
-                    if (target) {
-                      if (e.modifiers.shift) move(tab().value, target.value)
-                      else p.onSelect(target.value)
-                    }
-                  }
-                }}
-                onPress={() => p.onSelect(tab().value)}
+              <Text
+                class={
+                  vertical()
+                    ? "truncate text-sm text-foreground"
+                    : p.value === tab().value
+                      ? "text-xs font-semibold text-foreground"
+                      : "text-xs text-muted-foreground"
+                }
               >
-                <Text
-                  class={
-                    p.value === tab().value ? "text-xs font-semibold text-foreground" : "text-xs text-muted-foreground"
-                  }
-                >
-                  {tab().label}
-                </Text>
-              </View>
-              <If when={!!p.onClose}>
-                <IconButton
-                  id={p.id + "-close-" + tab().value}
-                  icon="close"
-                  label={"× " + tab().label}
-                  onPress={() => p.onClose?.(tab().value)}
-                />
-              </If>
+                {tab().label}
+              </Text>
             </View>
-          )}
-        </Each>
-      </View>
-    </Scroll>
+            <If when={!!p.onClose}>
+              <IconButton
+                id={p.id + "-close-" + tab().value}
+                icon="close"
+                label={"× " + tab().label}
+                onPress={() => p.onClose?.(tab().value)}
+              />
+            </If>
+          </View>
+        )}
+      </Each>
+    </View>
   )
 }

@@ -54,15 +54,18 @@ export function Button(props: ButtonProps) {
   )
 }
 
-export interface IconButtonProps {
+export type IconButtonProps = {
   id: string
   label: string
   icon: Glyph
-  onPress: () => void
   primary?: boolean
   placement?: "top" | "bottom"
   disabled?: boolean
-}
+} & (
+  | { onPress: () => void; menuOpen?: never }
+  // Menu and Floating own the press. Hide the hint while the popup is visible.
+  | { menuOpen: boolean; onPress?: never }
+)
 
 export function IconButton(props: IconButtonProps) {
   return (
@@ -72,7 +75,11 @@ export function IconButton(props: IconButtonProps) {
       accessible
       focusable
       accessibilityLabel={props.label}
-      tooltip={hint(props.label, props.disabled, props.placement ?? (props.primary ? "top" : "bottom"))}
+      tooltip={hint(
+        props.label,
+        props.disabled || props.menuOpen,
+        props.placement ?? (props.primary ? "top" : "bottom"),
+      )}
       focusVisibleStyle={focusRing()}
       disabled={props.disabled}
       onPress={props.onPress}
