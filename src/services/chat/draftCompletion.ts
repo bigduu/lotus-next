@@ -1,4 +1,4 @@
-import type { Message } from "@shared/types/chat"
+import type { ChatItem, Message } from "@shared/types/chat"
 import { apiClient } from "@services/api"
 
 const MAX_DRAFT_CHARS = 1600
@@ -105,22 +105,27 @@ function completionFor(sessionId: string | null, turns: ReturnType<typeof recent
 /** Keep at most one prediction per recent session, only while this composer is mounted. */
 export function createDraftCompletions() {
   const sessions = new Map<string | null, { context: string; completion: DraftCompletion }>()
+  function discard(id: string | null) {
+    sessions.get(id)?.completion.clear()
+    sessions.delete(id)
+  }
   return {
-    forSession(sessionId: string | null, scope: string, messages: readonly Message[]) {
-      const turns = sessionId ? recentDialogue(messages) : []
-      const context = JSON.stringify([scope, turns])
+    discard,
+    forSession(sessionId: string | null, scope: string, messages: readonly Message[], session?: ChatItem | null) {
       const previous = sessions.get(sessionId)
       sessions.delete(sessionId)
+      const turns = sessionId ? recentDialogue(messages) : []
+      // Deleting an earlier turn or compacting history can change the provider
+      // input without changing either of the visible dialogue turns.
+      const cursor = session?.config.syncCursor
+      const count = session?.historyWindow ? cursor?.messageCount ?? messages.length : messages.length
+      const context = JSON.stringify([scope, count, cursor?.lastMessageId, session?.config.compressionEvents?.at(-1), turns])
       if (previous?.context === context) {
         sessions.set(sessionId, previous)
         return previous.completion
       }
       previous?.completion.clear()
-      if (sessions.size >= MAX_SESSIONS) {
-        const oldest = sessions.keys().next().value!
-        sessions.get(oldest)?.completion.clear()
-        sessions.delete(oldest)
-      }
+      if (sessions.size >= MAX_SESSIONS) discard(sessions.keys().next().value!)
       const completion = completionFor(sessionId, turns)
       sessions.set(sessionId, { context, completion })
       return completion

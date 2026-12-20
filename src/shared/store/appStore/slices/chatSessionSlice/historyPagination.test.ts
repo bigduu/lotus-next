@@ -106,6 +106,25 @@ it("retains a completed older page while the latest page advances during and aft
   expect(chat().historyWindow?.beforeMessageId).toBeNull();
 });
 
+it("retires a deleted unpaged turn and a late pre-delete read before reloading", async () => {
+  const { actions, chat } = harness();
+  const before: HistoryResponse = {
+    session_id: id, is_delta: false, messages: [message("deleted"), message("later"), message("last")],
+  };
+  const pending = deferredHistory();
+  vi.spyOn(agentClient, "getHistory").mockResolvedValueOnce(before).mockImplementationOnce(() => pending.promise);
+  await actions.loadChatHistory(id, { throwOnError: true });
+  expect(chat().historyWindow).toBeUndefined();
+  expect(chat().messages.map(item => item.id)).toEqual(["deleted", "later", "last"]);
+  const stale = expect(actions.loadChatHistory(id, { throwOnError: true })).rejects.toMatchObject({ name: "AbortError" });
+  actions.invalidateHistoryAfterMessageDelete(id, "deleted");
+  expect(chat().messages.map(item => item.id)).toEqual(["later", "last"]);
+  pending.resolve(before);
+  await stale;
+  expect(chat().messages.map(item => item.id)).toEqual(["later", "last"]);
+  expect(chat().historyWindow).toBeUndefined();
+});
+
 it("retires stale reads and replaces a deleted prefix even when a normal refresh wins the race", async () => {
   const { actions, chat, loadEarlier } = harness();
   const removed = { ...message("duplicate"), content: "Deleted original" };

@@ -216,6 +216,49 @@ test("shares a running prediction, respects dismissal and stops when switched of
   expect(observation.pageErrors).toEqual([])
 })
 
+test("deleting an earlier turn invalidates a prediction even before the history reload", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("lotus_draft_completion", "true"))
+  const history = [
+    { id: "old", role: "user", content: "Previous constraint", created_at: at },
+    { id: "old-reply", role: "assistant", content: "Acknowledged.", created_at: at },
+    { id: "recent", role: "user", content: "Review the release", created_at: at },
+    { id: "recent-reply", role: "assistant", content: "Review complete.", created_at: at },
+  ]
+  const { editor, observation } = await openComposer(page, history)
+  const ghost = editor.locator("[data-draft-completion]")
+  const drafts: string[] = []
+  await page.route("**/api/v1/chat/draft-completion", async route => {
+    const { draft } = route.request().postDataJSON()
+    if (draft) drafts.push(draft)
+    await route.fulfill({ json: { suffix: !draft ? null : history.length === 4 ? " the previous constraint" : " the release" } })
+  })
+  await editor.fill("Check")
+  await expect(ghost).toHaveText(" the previous constraint")
+  let reload!: () => void
+  const held = new Promise<void>(resolve => { reload = resolve })
+  await page.route(`**/api/v1/history/${mainId}*`, async route => {
+    await held
+    await route.fallback()
+  })
+  await page.route(`**/api/v1/sessions/${mainId}/messages/old`, async route => {
+    history.shift()
+    await route.fulfill({ status: 204 })
+  })
+  try {
+    await page.locator('[data-message-actions="old"]').getByRole("button", { name: "More message actions" }).click()
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click()
+    await page.getByRole("dialog", { name: "Delete this message?" }).getByRole("button", { name: "Delete message" }).click()
+    await expect(page.locator('[data-message-row="old"]')).toHaveCount(0)
+  } finally {
+    reload()
+  }
+  await expect(page.getByRole("dialog", { name: "Delete this message?" })).toBeHidden()
+  await editor.focus()
+  await expect(ghost).toHaveText(" the release")
+  expect(drafts).toEqual(["Check", "Check"])
+  expect(observation.pageErrors).toEqual([])
+})
+
 async function pasteText(editor: Locator, plain: string, html?: string) {
   await editor.focus()
   await editor.evaluate((element, data) => {

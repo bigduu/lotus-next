@@ -373,12 +373,17 @@ export function ComposerPanel(props: {
     return () => { unsubscribe(); predictions.clear() }
   })
   const completion = createMemo(() => {
-    if (!predict() || running() || props.chat.sending || props.chat.selectionHistoryPending
-      || props.pageVisible === false) return undefined
+    if (!predict()) return undefined
     const session = props.chat.currentChat
+    if (session?.historyWindow?.invalidated) {
+      predictions.discard(session.id)
+      return undefined
+    }
+    if (running() || props.chat.sending || props.chat.selectionHistoryPending
+      || props.pageVisible === false) return undefined
     const lifetime = session ? session.createdAtExact ?? session.createdAt : props.draftEpoch
     const scope = JSON.stringify([draftOrigin() ?? getBackendStorageScope(), lifetime, props.projectId])
-    return predictions.forSession(props.chat.currentSessionId, scope, props.chat.messages)
+    return predictions.forSession(props.chat.currentSessionId, scope, props.chat.messages, session)
   })
 
   const addFiles = async (files: FileList | File[]) => {

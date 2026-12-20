@@ -626,12 +626,14 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
 
   invalidateHistoryAfterMessageDelete: (sessionId, messageId) => {
     const chat = get().chats.find((item) => item.id === sessionId);
-    if (!chat?.historyWindow) return;
+    if (!chat) return;
+    // The deletion has been acknowledged. Even an unpaged transcript must
+    // retire the deleted text and old reads before a slow or failed reload.
     historyReads.get(get)?.delete(sessionId);
     earlierHistoryReads.delete(sessionId);
     retireHistoryPrefixReads(sessionId);
     get().updateSession(sessionId, {
-      historyWindow: { ...chat.historyWindow, invalidated: true },
+      historyWindow: chat.historyWindow && { ...chat.historyWindow, invalidated: true },
       messages: chat.messages.filter((message) => historyMessageId(message) !== messageId),
     }, { skipBackendPatch: true });
   },

@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest"
-import type { Message } from "@shared/types/chat"
+import type { ChatItem, Message } from "@shared/types/chat"
 import { createDraftCompletions } from "./draftCompletion"
 
 const postOnce = vi.hoisted(() => vi.fn())
@@ -28,6 +28,50 @@ it("shares a pending result across visits and keeps identical drafts in other se
   expect(postOnce.mock.calls.map(([, body]) => body)).toEqual([
     { session_id: "a", draft: "Compare" }, { session_id: "b", draft: "Compare" },
   ])
+})
+
+it.each(["ready", "pending"])("retires a %s prediction after an earlier turn is deleted", async state => {
+  const cache = createDraftCompletions()
+  const turns = [{ ...user, id: "old", content: "Earlier constraint" }, user, answer]
+  const before = cache.forSession("a", "host", turns)
+  let finish!: (value: unknown) => void
+  postOnce.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  const pending = before.predict("Check")
+  if (state === "ready") {
+    finish({ suffix: " the earlier constraint" })
+    expect(await pending).toBe(" the earlier constraint")
+  }
+  const after = cache.forSession("a", "host", [user, answer])
+  if (state === "pending") finish({ suffix: " the earlier constraint" })
+  expect(after.select("Check")).toBeUndefined()
+  expect(postOnce.mock.calls[0][2].signal.aborted).toBe(true)
+  if (state === "pending") expect(await pending).toBeNull()
+})
+
+it("keeps a stable page cursor through pagination and retires compacted or invalidated context", async () => {
+  postOnce.mockResolvedValue({ suffix: " the change" })
+  const cache = createDraftCompletions()
+  const session: ChatItem = {
+    id: "a", title: "Chat", createdAt: 1, messages: [user, answer],
+    historyWindow: { startIndex: 1, beforeMessageId: "old", messageIds: ["u", "a"] },
+    config: {
+      systemPromptId: "", baseSystemPrompt: "", lastUsedEnhancedPrompt: null,
+      syncCursor: { messageCount: 3, lastMessageId: "a", hasPendingQuestion: false, pendingQuestionToolCallId: null },
+    },
+  }
+  const get = () => cache.forSession("a", "host", session.messages, session)
+  const first = get()
+  await first.predict("Check")
+  session.messages.unshift({ ...user, id: "old" })
+  expect(get()).toBe(first)
+  session.config.compressionEvents = [{ id: "c", createdAt: "3", messagesCompressed: 1, segmentsRemoved: 1 }]
+  const next = get()
+  expect(next).not.toBe(first)
+  expect(first.select("Check")).toBeUndefined()
+  await next.predict("Check")
+  cache.discard(session.id)
+  expect(next.select("Check")).toBeUndefined()
+  expect(get()).not.toBe(next)
 })
 
 it("discards results on a changed answer, session lifetime, preference reset or eviction", async () => {
