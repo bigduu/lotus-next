@@ -1,6 +1,7 @@
+import { runtimeKind, variableStatus } from "./locales/runtime"
 import { product } from "./Product"
 import { nativeText } from "./locales/native"
-import { text } from "./preferences"
+import { text, localize as l } from "./preferences"
 import { Button, Card, Modal, SelectField, TextField, Toggle } from "../lotus-kit"
 import { MetricsDashboard, MetricRange, MetricSession } from "./MetricsDashboard"
 import { pendingImports } from "./PendingImports"
@@ -46,6 +47,8 @@ interface Props {
   onSaved?: () => Promise<void>
   onDirty?: (changed: boolean) => void
 }
+
+const lineDetail = (row: Line) => (row.hasValue == null ? row.detail : variableStatus(row.hasValue))
 
 const descriptions: Record<string, string> = {
   notifications: "选择 Bamboo 需要提醒你的事件。",
@@ -135,13 +138,50 @@ function LocalNotifications() {
 }
 
 type DialogAction = "add" | "replace" | "remove" | "setting" | "number"
-const dialogTitle = {
-  setting: "确认修改",
-  number: "修改运行参数",
-  add: "添加环境变量",
-  replace: "替换变量值",
-  remove: "删除环境变量",
-}
+const newValue = () =>
+  l("新的变量值", "New variable value", "新的變數值", "新しい変数値", "Nouvelle valeur", "वेरिएबल का नया मान")
+const dialogTitle = () => ({
+  setting: l(
+    "确认修改",
+    "Confirm changes",
+    "確認修改",
+    "変更を確認",
+    "Confirmer les modifications",
+    "बदलाव की पुष्टि करें",
+  ),
+  number: l(
+    "修改运行参数",
+    "Edit runtime value",
+    "修改執行參數",
+    "実行パラメーターを編集",
+    "Modifier le paramètre",
+    "रनटाइम मान बदलें",
+  ),
+  add: l(
+    "添加环境变量",
+    "Add environment variable",
+    "新增環境變數",
+    "環境変数を追加",
+    "Ajouter une variable d’environnement",
+    "एनवायरनमेंट वेरिएबल जोड़ें",
+  ),
+  replace: l(
+    "替换变量值",
+    "Replace variable value",
+    "取代變數值",
+    "変数の値を置き換え",
+    "Remplacer la valeur",
+    "वेरिएबल का मान बदलें",
+  ),
+  remove: l(
+    "删除环境变量",
+    "Delete environment variable",
+    "刪除環境變數",
+    "環境変数を削除",
+    "Supprimer la variable d’environnement",
+    "एनवायरनमेंट वेरिएबल हटाएँ",
+  ),
+})
 
 function Remote(props: Props) {
   const { tab, base } = props
@@ -180,13 +220,16 @@ function Remote(props: Props) {
   const compact = () => windowSize().width < 850
   const options = computed(() => [
     { value: "", label: nativeText("allCategories") },
-    ...Array.from(new Set(snapshot().rows.map((r) => r.kind))).map((kind) => ({ value: kind, label: kind })),
+    ...Array.from(new Set(snapshot().rows.map((r) => r.kind))).map((kind) => ({
+      value: kind,
+      label: runtimeKind(kind),
+    })),
   ])
   const matching = computed(() =>
     snapshot().rows.filter(
       (r) =>
         (!filter() || filter() === r.kind) &&
-        [r.name, r.kind, r.detail].join(" ").toLowerCase().includes(query().trim().toLowerCase()),
+        [r.name, runtimeKind(r.kind), lineDetail(r)].join(" ").toLowerCase().includes(query().trim().toLowerCase()),
     ),
   )
   const showDashboard = () => tab === "metrics" && !filter() && !query().trim()
@@ -208,7 +251,7 @@ function Remote(props: Props) {
     issue.set("")
     active.set(row || null)
     name.set(row?.name || "")
-    secret.set(row?.kind !== "普通变量")
+    secret.set(row?.kind !== "plain")
     value.set(mode === "number" && row?.numeric != null ? String(row.numeric) : "")
     dialog.set(mode)
     if (["number", "setting", "add", "replace"].includes(mode)) props.onDirty?.(true)
@@ -236,17 +279,48 @@ function Remote(props: Props) {
       if (!next.rows.some((r) => r.kind === filter())) filter.set("")
       if (tab === "config-share") picked.set([])
       if (verified && !verified(next)) throw Error()
-      if (write) message.set("更改已保存")
+      if (write)
+        message.set(
+          l(
+            "更改已保存",
+            "Changes saved",
+            "已儲存變更",
+            "変更を保存しました",
+            "Modifications enregistrées",
+            "बदलाव सहेजे गए",
+          ),
+        )
     } catch (e) {
       if (!alive) return
       const error =
         e instanceof SettingError
           ? e.message
           : e instanceof Error && e.message === "conflict"
-            ? "设置已被修改，请刷新后重试"
+            ? l(
+                "设置已被修改，请刷新后重试",
+                "Settings changed. Refresh and retry.",
+                "設定已變更，請重新整理後再試。",
+                "設定が変更されました。更新して再試行してください。",
+                "Les paramètres ont changé. Actualisez puis réessayez.",
+                "सेटिंग बदल गई है। रीफ़्रेश करके पुनः प्रयास करें।",
+              )
             : write
-              ? "未能确认更改，请刷新后核对"
-              : "读取失败，请检查 Bamboo 连接后重试"
+              ? l(
+                  "未能确认更改，请刷新后核对",
+                  "Could not confirm changes. Refresh to check.",
+                  "無法確認變更，請重新整理後核對。",
+                  "変更を確認できません。更新して確認してください。",
+                  "Modification non confirmée. Actualisez pour vérifier.",
+                  "बदलाव की पुष्टि नहीं हुई। रीफ़्रेश करके जाँचें।",
+                )
+              : l(
+                  "读取失败，请检查 Bamboo 连接后重试",
+                  "Could not load settings. Check the Bamboo connection and retry.",
+                  "無法讀取，請檢查 Bamboo 連線後重試。",
+                  "設定を読み込めません。Bamboo の接続を確認してください。",
+                  "Lecture impossible. Vérifiez la connexion à Bamboo et réessayez.",
+                  "सेटिंग लोड नहीं हुई। Bamboo कनेक्शन जाँचें।",
+                )
       if (dialog() && !submitted) issue.set(error)
       else {
         failed.set(true)
@@ -336,7 +410,7 @@ function Remote(props: Props) {
     if (dialog() === "number") {
       const minimum = active()?.id === "auto_dream_interval_secs" ? 60 : 1
       const draft = value().trim()
-      if (!draft && active()?.kind !== "子代理") return "请输入数值"
+      if (!draft && active()?.kind !== "subagent") return "请输入数值"
       if (draft && (!/^\d+$/.test(draft) || !Number.isSafeInteger(Number(draft)) || Number(draft) < minimum))
         return "请填写不小于 " + minimum + " 的整数"
       if ((draft ? Number(draft) : null) === active()?.numeric) return "请修改当前值"
@@ -345,7 +419,15 @@ function Remote(props: Props) {
     if (dialog() === "add" && snapshot().rows.some((r) => r.name === key)) return "变量名已存在，请选择替换"
     if (dialog() === "add" || dialog() === "replace") {
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) return "请输入有效的环境变量名称"
-      if (!value().trim() || /^[*.]+$/.test(value().trim()) || value().includes("\0")) return "请输入新的变量值"
+      if (!value().trim() || /^[*.]+$/.test(value().trim()) || value().includes("\0"))
+        return l(
+          "请输入新的变量值",
+          "Enter a new value.",
+          "請輸入新的變數值。",
+          "新しい変数値を入力してください。",
+          "Saisissez une nouvelle valeur.",
+          "नया मान डालें।",
+        )
     }
     return ""
   }
@@ -379,7 +461,7 @@ function Remote(props: Props) {
         () => service.variable(rev, key, value(), isSecret),
         (s) =>
           s.revision !== rev &&
-          s.rows.some((r) => r.id === key && r.detail === "已设置" && r.kind === (isSecret ? "密钥" : "普通变量")),
+          s.rows.some((r) => r.id === key && r.hasValue === true && r.kind === (isSecret ? "secret" : "plain")),
       )
   }
   return (
@@ -400,7 +482,7 @@ function Remote(props: Props) {
             id="runtime-add"
             compact
             variant="primary"
-            label="添加变量"
+            label={l("添加变量", "Add variable", "新增變數", "変数を追加", "Ajouter une variable", "वेरिएबल जोड़ें")}
             disabled={!canEdit()}
             onPress={() => edit("add")}
           />
@@ -579,14 +661,14 @@ function Remote(props: Props) {
       <Each of={Array.from(new Set(visible().map((r) => r.kind)))} key={(kind) => kind}>
         {(kind) => (
           <Card gap={2}>
-            <Text class="text-xs font-medium text-muted-foreground">{kind()}</Text>
+            <Text class="text-xs font-medium text-muted-foreground">{runtimeKind(kind())}</Text>
             <Each of={visible().filter((r) => r.kind === kind())} key={(r) => r.id}>
               {(row) => (
                 <View class={tab === "clusters" ? "gap-2 py-1.5" : "flex-row items-center gap-2 py-1.5"}>
                   <View class="min-w-0 flex-1 gap-1">
                     <Text class="text-sm font-medium text-foreground">{row().name}</Text>
-                    <If when={row().detail}>
-                      <Text class="text-xs text-muted-foreground">{row().detail}</Text>
+                    <If when={lineDetail(row())}>
+                      <Text class="text-xs text-muted-foreground">{lineDetail(row())}</Text>
                     </If>
                   </View>
                   <If when={tab === "clusters"}>
@@ -607,11 +689,11 @@ function Remote(props: Props) {
                       </If>
                     </View>
                   </If>
-                  <If when={tab === "metrics" && row().kind === "会话"}>
+                  <If when={tab === "metrics" && row().kind === "session"}>
                     <Button
                       compact
                       id={"session-detail-" + row().id}
-                      label="详情"
+                      label={l("详情", "Details", "詳情", "詳細", "Détails", "विवरण")}
                       onPress={() => inspected.set(row().id.slice(2))}
                     />
                   </If>
@@ -650,14 +732,14 @@ function Remote(props: Props) {
                   <If when={tab === "env"}>
                     <Button
                       id={"runtime-edit-" + row().id}
-                      label="替换"
+                      label={l("替换", "Replace", "取代", "置き換え", "Remplacer", "बदलें")}
                       compact
                       disabled={!canEdit()}
                       onPress={() => edit("replace", row())}
                     />
                     <Button
                       id={"runtime-delete-" + row().id}
-                      label="删除"
+                      label={text("delete_2f9daa82")}
                       compact
                       disabled={!canEdit()}
                       onPress={() => edit("remove", row())}
@@ -699,8 +781,8 @@ function Remote(props: Props) {
       </If>
       <If when={dialog()}>
         <Modal
-          title={dialogTitle[dialog()!]}
-          action={dialog() === "remove" ? "删除" : "保存"}
+          title={dialogTitle()[dialog()!]}
+          action={text(dialog() === "remove" ? "delete_2f9daa82" : "save_a3030bf8")}
           danger={dialog() === "remove"}
           disabled={busy() || !!validation()}
           cancel={close}
@@ -718,8 +800,15 @@ function Remote(props: Props) {
               <TextField
                 testID="runtime-name"
                 readonly={busy()}
-                accessibilityLabel="名称"
-                placeholder="变量名，例如 APP_MODE"
+                accessibilityLabel={text("name_d44e9b3d")}
+                placeholder={l(
+                  "变量名，例如 APP_MODE",
+                  "Variable name, e.g. APP_MODE",
+                  "變數名稱，例如 APP_MODE",
+                  "変数名（例：APP_MODE）",
+                  "Nom de la variable, par ex. APP_MODE",
+                  "वेरिएबल का नाम, जैसे APP_MODE",
+                )}
                 value={name()}
                 onChange={(e) => name.set(e.value)}
               />
@@ -738,7 +827,7 @@ function Remote(props: Props) {
                 testID="runtime-number"
                 readonly={busy()}
                 accessibilityLabel={name()}
-                placeholder={active()?.kind === "子代理" ? "留空恢复默认值" : "输入整数"}
+                placeholder={active()?.kind === "subagent" ? "留空恢复默认值" : "输入整数"}
                 value={value()}
                 onChange={(e) => value.set(e.value)}
               />
@@ -747,10 +836,10 @@ function Remote(props: Props) {
               <SelectField
                 id="runtime-kind"
                 disabled={busy()}
-                label="变量类型"
+                label={l("变量类型", "Variable type", "變數類型", "変数の種類", "Type de variable", "वेरिएबल का प्रकार")}
                 options={[
-                  { value: "secret", label: "密钥" },
-                  { value: "plain", label: "普通变量" },
+                  { value: "secret", label: runtimeKind("secret") },
+                  { value: "plain", label: runtimeKind("plain") },
                 ]}
                 value={secret() ? "secret" : "plain"}
                 onChange={(v) => secret.set(v === "secret")}
@@ -760,14 +849,30 @@ function Remote(props: Props) {
               <TextField
                 testID="runtime-value"
                 readonly={busy()}
-                accessibilityLabel="新的变量值"
-                placeholder="新的变量值"
+                accessibilityLabel={newValue()}
+                placeholder={newValue()}
                 masked
                 value={value()}
                 onChange={(e) => value.set(e.value)}
               />
               <Text class="text-xs text-muted-foreground">
-                {secret() ? "密钥只写入当前 Bamboo。" : "普通变量按明文保存，请勿输入凭据。"}
+                {secret()
+                  ? l(
+                      "密钥只写入当前 Bamboo。",
+                      "This secret is sent only to the connected Bamboo host.",
+                      "密鑰只寫入目前的 Bamboo。",
+                      "接続中の Bamboo にのみシークレットを書き込みます。",
+                      "Ce secret est envoyé uniquement au serveur Bamboo connecté.",
+                      "गुप्त कुंजी सिर्फ़ मौजूदा Bamboo होस्ट को भेजी जाती है।",
+                    )
+                  : l(
+                      "普通变量按明文保存，请勿输入凭据。",
+                      "Plain variables are stored as text. Do not enter credentials.",
+                      "一般變數以明文儲存，請勿輸入憑證。",
+                      "通常の変数は平文で保存されます。認証情報は入力しないでください。",
+                      "Les variables ordinaires sont enregistrées en clair. Ne saisissez aucun identifiant.",
+                      "सामान्य वेरिएबल सादे टेक्स्ट में सहेजे जाते हैं। लॉगिन जानकारी न डालें।",
+                    )}
               </Text>
             </If>
             <If when={issue() || validation()}>

@@ -1127,3 +1127,29 @@ test("usage, memory timeline and forwarding counters never include upstream erro
   await app.waitFor("text:本周记忆")
   expect(app.texts().join().includes("never-render")).toBe(false)
 })
+
+test("localized variable filters and read-back keep the selected non-secret type", async () => {
+  let saved = false
+  const app = await openTab("env", {
+    [env]: () => ({ body: { revision: saved ? 11 : 10, entries } }),
+    ["POST " + env]: (request) => {
+      const body = JSON.parse(request.body!)
+      expect(body.secret).toBe(false)
+      expect(body.value).toBe("never-render")
+      saved = true
+      return { body: { revision: 11, entries } }
+    },
+  })
+  await app.waitFor("text:普通变量")
+  await app.press("id:runtime-filter")
+  await app.press("text:普通变量")
+  await app.press("id:english")
+  await app.waitFor("text:Plain variable")
+  expect(app.shows("text:APP_TOKEN")).toBe(false)
+  await app.press("id:runtime-edit-HTTP_PROXY")
+  await app.type("id:runtime-value", "never-render")
+  await app.press("id:confirm")
+  await app.waitFor("text:Changes saved")
+  expect(app.shows("text:Set")).toBe(true)
+  expect(app.texts().join().includes("never-render")).toBe(false)
+})

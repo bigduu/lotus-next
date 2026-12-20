@@ -1,7 +1,9 @@
+import { createPreferences } from "./preferences"
 import { mount, signal, Scroll, Text, View } from "nsh"
 import { RuntimeSettings } from "./RuntimeSettings"
 import { installTheme } from "../lotus-theme"
 function Fixture() {
+  const prefs = createPreferences()
   const tab = signal("system"),
     owner = signal(false),
     stateFirst = signal(false),
@@ -24,6 +26,9 @@ function Fixture() {
           <View testID="owner" onPress={() => owner.set(!owner())}>
             <Text>{dirty() ? "dirty" : "ready"}</Text>
           </View>
+        </View>
+        <View testID="english" onPress={() => prefs.change({ locale: "en-US" })}>
+          <Text>English</Text>
         </View>
         <Text>{"列表刷新 " + maintenance()}</Text>
         <RuntimeSettings

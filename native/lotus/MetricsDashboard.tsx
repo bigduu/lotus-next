@@ -330,7 +330,7 @@ export function MetricsDashboard(p: {
   })
   const endpoints = computed(() =>
     p.rows
-      .filter((r) => r.kind === "转发端点")
+      .filter((r) => r.kind === "endpoint")
       .map((r, i) => ({
         name: r.name,
         value: p.data.endpoints?.[i]?.requests ?? NaN,
@@ -349,8 +349,8 @@ export function MetricsDashboard(p: {
   const mismatches = computed(() =>
     Object.entries(p.data.chat?.sync_mismatch_breakdown ?? {}).map(([k, value]) => ({ name: reason(k), value })),
   )
-  const requests = computed(() => p.rows.filter((r) => r.kind === "转发请求"))
-  const sessions = computed(() => p.rows.filter((r) => r.kind === "会话"))
+  const requests = computed(() => p.rows.filter((r) => r.kind === "request"))
+  const sessions = computed(() => p.rows.filter((r) => r.kind === "session"))
   const more = signal(false)
   return (
     <View class="gap-4" testID="metric-dashboard">
