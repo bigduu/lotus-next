@@ -5,13 +5,24 @@ import { BrowserManagement } from "./BrowserManagement"
 import { browserTarget } from "./BrowserBridge"
 import { browserAccess, browserEnabled } from "./Transport"
 import { localize as l, text as tr } from "./preferences"
-import { Button, Card, DialogFrame, IconButton, Modal, PaneHeading, TextField, typography } from "../lotus-kit"
+import {
+  Button,
+  Card,
+  DialogFrame,
+  IconButton,
+  Modal,
+  PaneHeading,
+  TextField,
+  TextInputSurface,
+  typography,
+} from "../lotus-kit"
 import {
   cleanup,
   computed,
   effect,
   untracked,
-  type ViewRef,
+  Clipboard,
+  type KeyEvent,
   Image,
   lifecycle,
   pixelRatio,
@@ -109,7 +120,7 @@ function BrowserSurface(p: PanelProps) {
   const state = signal<BrowserState | null>(null),
     frame = signal<Frame | null>(null)
   const address = signal(""),
-    typing = signal(""),
+    composing = signal(false),
     bounds = signal({ width: 1, height: 1 }),
     editing = signal(false),
     resizing = signal(false),
@@ -120,8 +131,19 @@ function BrowserSurface(p: PanelProps) {
     frameError = signal("")
   const dom = signal<BrowserDomSnapshot | null>(null),
     message = signal("")
-  let pageView: ViewRef | undefined
-  const queue: { page: BrowserState; value: BrowserInput; done?: () => void }[] = []
+  type Edit = BrowserInput | { kind: "copy" } | { kind: "paste" }
+  const queue: { page: BrowserState; value: Edit; focus: number }[] = []
+  let clipboardTask: AbortController | undefined
+  let focus = 0
+  function leavePage() {
+    focus++
+    clipboardTask?.abort()
+  }
+  // AppKit may deliver the activating shortcut while the window is
+  // inactive. Revoke every pending edit when the app loses activation.
+  effect(() => {
+    if (lifecycle() !== "active") leavePage()
+  })
   let sending = false
   let nextStateRead = 0
   let version = 0,
@@ -148,6 +170,7 @@ function BrowserSurface(p: PanelProps) {
   const clear = () => {
     cancelStill()
     queue.length = 0
+    leavePage()
     dom.set(null)
     message.set("")
     version++
@@ -178,7 +201,7 @@ function BrowserSurface(p: PanelProps) {
       old.device_scale_factor !== next.device_scale_factor
     ) {
       clear()
-      typing.set("")
+      composing.set(false)
     }
     if (old?.pending_dialog?.dialog_id !== next.pending_dialog?.dialog_id) prompt.set(undefined)
     if (old?.active_tab_id !== next.active_tab_id) editing.set(false)
@@ -388,13 +411,19 @@ function BrowserSurface(p: PanelProps) {
     frame()?.epoch === state()?.page_epoch &&
     frame()?.tab === (state()?.active_tab_id ?? "")
   const canFit = () =>
-    ready() && !typing() && !managing() && !confirmClose() && !state()?.native_view_id &&
-    bounds().width >= 160 && bounds().height >= 120
+    ready() &&
+    !composing() &&
+    !managing() &&
+    !confirmClose() &&
+    !state()?.native_view_id &&
+    bounds().width >= 160 &&
+    bounds().height >= 120
   // Only the desktop supervisor can authorize tracking the pane on the
   // bundled engine. A remote or older engine still needs an explicit Fit.
   const paneTarget = computed(() => {
     const tab = state()?.active_tab_id
-    if (!tab || !browserAccess(io.ref.base) || !canFit() || dom() || editing() || lifecycle() === "background") return ""
+    if (!tab || !browserAccess(io.ref.base) || !canFit() || dom() || editing() || lifecycle() === "background")
+      return ""
     const { width, height } = bounds()
     return JSON.stringify([tab, width, height, pixelRatio()])
   })
@@ -412,10 +441,37 @@ function BrowserSurface(p: PanelProps) {
       fit()
     }, 180)
   })
-  const input = (value: BrowserInput, done?: () => void) => {
+  function caret() {
+    const page = state(),
+      point = page?.text_caret
+    if (
+      !page ||
+      !point ||
+      ![point.x, point.y, point.height].every(Number.isFinite) ||
+      point.x < 0 ||
+      point.y < 0 ||
+      point.height <= 0 ||
+      point.x > page.viewport.width ||
+      point.y > page.viewport.height ||
+      point.height > page.viewport.height
+    )
+      return undefined
+    const scale = surface().height / page.viewport.height
+    return { x: (point.x * surface().width) / page.viewport.width, y: point.y * scale, height: point.height * scale }
+  }
+  function keyboard(e: KeyEvent) {
+    const key = e.key.toLowerCase()
+    if (e.modifiers.platform && !e.modifiers.alt && !e.modifiers.control) {
+      if (key === "c" && !e.modifiers.shift) return input({ kind: "copy" })
+      if (key === "v") return input({ kind: "paste" })
+    }
+    const v = keyInput(e)
+    if (v) input(v)
+  }
+  const input = (value: Edit) => {
     const page = state()
     if (!page || dom() || (!ready() && !sending) || queue.length >= 128) return
-    queue.push({ page, value, done })
+    queue.push({ page, value, focus })
     if (sending) return
     sending = true
     void io.run(async () => {
@@ -423,12 +479,54 @@ function BrowserSurface(p: PanelProps) {
         while (io.alive() && queue.length) {
           const item = queue.shift()!
           if (!samePage(item.page, state()) || state()?.pending_dialog) break
+          // Serialize shortcuts with selection and cursor changes, including
+          // a paste immediately following a copy on a slow browser host.
+          let edit = item.value
+          const bridge = browserAccess(io.ref.base)
+          const current = () =>
+            io.alive() &&
+            samePage(item.page, state()) &&
+            item.page.url === state()?.url &&
+            !state()?.pending_dialog &&
+            item.focus === focus &&
+            !dom() &&
+            !managing() &&
+            !confirmClose() &&
+            lifecycle() !== "background"
+          if (edit.kind === "copy") {
+            if (!bridge || !current()) continue
+            const task = new AbortController()
+            clipboardTask = task
+            const result = await bridge(
+              io.ref.session,
+              item.page,
+              { action: "copy" },
+              p.chat.preferences.prefs().locale,
+              task.signal,
+            )
+            if (
+              !task.signal.aborted &&
+              current() &&
+              browserAccess(io.ref.base) === bridge &&
+              result.ok &&
+              "text" in result &&
+              result.text
+            )
+              await Clipboard.writeText(result.text)
+            clipboardTask = undefined
+            continue
+          }
+          if (edit.kind === "paste") {
+            if (!current()) continue
+            const text = await Clipboard.readText()
+            if (!text || !current() || browserAccess(io.ref.base) !== bridge) continue
+            edit = { kind: "type", text }
+          }
           const result = await io.read<BrowserState>(
             endpoint + "/input",
-            jsonBody({ ...item.value, expected_epoch: item.page.page_epoch }),
+            jsonBody({ ...edit, expected_epoch: item.page.page_epoch }),
           )
           apply(result)
-          if (samePage(item.page, result)) item.done?.()
         }
       } finally {
         queue.length = 0
@@ -623,24 +721,18 @@ function BrowserSurface(p: PanelProps) {
             bounds.set({ width: Math.max(1, Math.floor(width)), height: Math.max(1, Math.floor(height)) })
           }}
         >
-          <View
-            testID="browser-surface"
-            class="overflow-hidden"
-            style={{ width: surface().width, height: surface().height }}
-            focusable
-            ref={(node) => {
-              pageView = node
-            }}
-            captureKeys="all"
-            accessibilityLabel={tr("page_keyboard_input_98214c0a")}
-            onPress={(e) => {
-              pageView?.focus()
-              input({ kind: "click", ...xy(e.position.x, e.position.y) })
-            }}
-            onKeyDown={(e) => {
-              const v = keyInput(e)
-              if (v) input(v)
-            }}
+          <TextInputSurface
+            id="browser-surface"
+            label={tr("page_keyboard_input_98214c0a")}
+            width={surface().width}
+            height={surface().height}
+            context={JSON.stringify([state()?.active_tab_id, state()?.page_epoch, state()?.pending_dialog?.dialog_id])}
+            caret={caret()}
+            onLeave={leavePage}
+            onComposing={(active) => composing.set(active)}
+            onPress={(point) => input({ kind: "click", ...xy(point.x, point.y) })}
+            onText={(text) => input({ kind: "type", text })}
+            onKey={keyboard}
             onContextMenu={(e) => input({ kind: "click", button: "right", ...xy(e.position.x, e.position.y) })}
             onAuxClick={(e) => {
               if (e.button === "middle") input({ kind: "click", button: "middle", ...xy(e.position.x, e.position.y) })
@@ -655,35 +747,14 @@ function BrowserSurface(p: PanelProps) {
             }
           >
             <If when={!!frame()} else={<Text class="p-2 text-xs text-muted-foreground">{browserText("waiting")}</Text>}>
-              <Image src={frame()?.src ?? ""} class="h-full w-full" style={{ objectFit: "fill" }} />
+              <Image
+                testID="browser-frame"
+                src={frame()?.src ?? ""}
+                class="h-full w-full"
+                style={{ objectFit: "fill" }}
+              />
             </If>
-          </View>
-        </View>
-        <View class="h-11 shrink-0 flex-row items-center gap-1 border-t border-border px-1">
-          <TextField
-            testID="browser-type"
-            variant="inline"
-            placeholder={browserText("typeText")}
-            value={typing()}
-            disabled={resizing()}
-            onChange={(e) => {
-              if (!resizing()) typing.set(e.value)
-            }}
-          />
-          <Button
-            compact
-            id="browser-write"
-            label={tr("usage_input")}
-            disabled={!ready() || !typing()}
-            onPress={() => input({ kind: "type", text: typing() }, () => typing.set(""))}
-          />
-          <Button
-            compact
-            id="browser-enter"
-            label={browserText("enter")}
-            disabled={!ready()}
-            onPress={() => input({ kind: "key", key: "Enter" })}
-          />
+          </TextInputSurface>
         </View>
         <If when={dialog()?.status === "pending"}>
           <Modal

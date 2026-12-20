@@ -67,3 +67,19 @@
   background: var(--foreground); color: var(--background); padding-inline: .9rem;
 }
 .task-view [data-task-review] button:disabled { opacity: .6; }
+.task-row-actions, .task-request footer, .task-request-fields {
+  display: flex; justify-content: end; flex-wrap: wrap; gap: .5rem;
+}
+.task-row-actions { margin-top: .5rem; }
+.task-request { max-height: 90dvh; overflow: auto; font-size: .875rem; overflow-wrap: anywhere; }
+.task-request-target { border-radius: .6rem; padding: .8rem; background: var(--sidebar); }
+.task-request p, .task-request-target { color: var(--muted-foreground); font-size: .8rem; }
+.task-request strong { color: var(--foreground); font-size: .9rem; }
+.task-request label { display: grid; gap: .35rem; min-width: 0; flex: 1 1 7rem; }
+.task-request :is(textarea,select), .task-request footer button {
+  background: var(--background); color: var(--foreground); border: 1px solid var(--border);
+  border-radius: .45rem; padding: .5rem .7rem; min-width: 0;
+}
+.task-request footer [data-task-submit] { background: var(--foreground); color: var(--background); }
+.task-request footer button:disabled { opacity: .5; }
+.task-request [role=alert] { color: var(--destructive); }

@@ -117,6 +117,7 @@ import { createWorkbenchHistory } from "../workbench/createWorkbenchHistory"
 import { getWorkbenchMaxWidth, MIN_WORKBENCH_WIDTH } from "../ui/resizable-layout"
 import { createWorkbenchWidth } from "../workbench/createWorkbenchWidth"
 import { createWorkbenchBrowserSelection } from "../workbench/createWorkbenchBrowserSelection"
+import { createTaskRequests } from "../chat/taskRequests"
 import { TaskSource } from "../markdown/taskSource"
 import { createSessionTaskDag } from "../workbench/tasks/createSessionTaskDag"
 import { ProjectManagerModal } from "./ProjectManagerModal"
@@ -735,6 +736,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     return !settingsOpen() && session && session.id === actorSessionId() && session.kind !== "child" && !session.parentSessionId
       ? session.id : null
   })
+  const taskRequests = createTaskRequests(chat, dagSession, sessionView, () =>
+    props.ownerAccess && chatPageVisible() && !supervisorWorkEnabled() && !managerWorkProjectId() &&
+    !composerUsesSemanticIngress() && !ticketScope() && !rootAuthority.unsafe && !composerRunning() &&
+    !guidanceQueue.busy && !guidanceQueue.hasUnconfirmed && !activityUnconfirmed(),
+    () => reportMessageNotice({ text: text("task_request_sent"), error: false, ifVacant: true }))
   const taskReview = createTaskPermissionReview({ chat, workspace: displayWorkspace }, dagSession)
   const taskList = createSessionTaskDag(dagSession, () => chat.currentChat?.isRunning === true || (chat.sending && chat.streaming !== null))
   const taskSelections = new Map<string, { id: string; related: boolean }>()
@@ -2220,7 +2226,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             }}>
             <TaskSource value={{
               items: () => session.id && sessionView() === session && dagSession() === session.id ? taskList() : undefined,
-              review: taskReview,
+              review: taskReview, requests: taskRequests,
             }}>
             <ChatViewport chat={chat} guidanceQueue={guidanceQueue} workspace={displayWorkspace()}
               workSummary={actors => <Show when={session.id && chat.currentChat?.id === session.id &&
