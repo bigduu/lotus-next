@@ -4,7 +4,7 @@ import { canAnimateFeedback, motionTiming } from "@shared/theme/motion"
 import type { Attachment } from "@shared/store/appStore/slices/inputStateSlice"
 import { appStore } from "@shared/store/appStore/state"
 import { newSessionPermissionStore } from "@shared/store/newSessionPermissionState"
-import { createDraftCompletionRequest } from "@services/chat/draftCompletion"
+import { createDraftCompletions } from "@services/chat/draftCompletion"
 import { getBackendStorageScope } from "@services/api"
 import { isSessionLoopCommand, supportsAutomaticSessionLoopStatus } from "@services/chat/sessionLoop"
 import { getDraftCompletionEnabled, subscribeDraftCompletionEnabled } from "@shared/store/draftCompletionPreferenceState"
@@ -134,8 +134,9 @@ export function ComposerPanel(props: {
     const saved = recalledDrafts().get(key)
     return saved?.revision === revision ? saved : undefined
   }
+  const draftOrigin = useComposerDraftOrigin()
   const draftRecovery = createComposerDraftRecovery(
-    useComposerDraftOrigin(),
+    draftOrigin,
     () => props.chat.currentSessionId,
     () => props.rootAuthority.isRoot && !props.rootAuthority.unsafe ? props.rootAuthority.authority?.birthToken : undefined,
     () => props.reference ? "work" : props.draftRecoveryMode,
@@ -362,10 +363,23 @@ export function ComposerPanel(props: {
     return true
   }
 
-  onSettled(() => subscribeDraftCompletionEnabled(() => setPredict(getDraftCompletionEnabled())))
-  const completion = createMemo(() => predict() && !running() && !props.chat.sending
-    ? createDraftCompletionRequest(props.chat.currentSessionId, props.chat.messages)
-    : undefined)
+  const predictions = createDraftCompletions()
+  onSettled(() => {
+    const unsubscribe = subscribeDraftCompletionEnabled(() => {
+      const enabled = getDraftCompletionEnabled()
+      if (!enabled) predictions.clear()
+      setPredict(enabled)
+    })
+    return () => { unsubscribe(); predictions.clear() }
+  })
+  const completion = createMemo(() => {
+    if (!predict() || running() || props.chat.sending || props.chat.selectionHistoryPending
+      || props.pageVisible === false) return undefined
+    const session = props.chat.currentChat
+    const lifetime = session ? session.createdAtExact ?? session.createdAt : props.draftEpoch
+    const scope = JSON.stringify([draftOrigin() ?? getBackendStorageScope(), lifetime, props.projectId])
+    return predictions.forSession(props.chat.currentSessionId, scope, props.chat.messages)
+  })
 
   const addFiles = async (files: FileList | File[]) => {
     const identity = draftIdentity()
@@ -783,7 +797,7 @@ export function ComposerPanel(props: {
               onAddFiles={(files) => { void addFiles(files) }}
               onSuggestionChange={commands.setFileSuggestion}
               focusSnapshot={previous}
-              requestDraftCompletion={completion()}
+              draftCompletion={completion()}
             />
           }}
         </Show>

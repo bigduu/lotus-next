@@ -94,7 +94,7 @@ export function ComposerEditor(props: Props) {
     ({ editor }) => dismissComposerSuggestion(editor),
   )
   onEditorChange(
-    () => props.requestDraftCompletion,
+    () => props.draftCompletion,
     ({ editor }) => refreshComposerDraftCompletion(editor),
   )
   onEditorChange(

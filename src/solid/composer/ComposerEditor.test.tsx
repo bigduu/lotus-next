@@ -4,6 +4,7 @@ import { closeHistory } from "@tiptap/pm/history"
 import type { Editor } from "@tiptap/core"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import { composerText } from "@/lib/composer/composerDocument"
+import { createDraftCompletion, type RequestDraftCompletion } from "@services/chat/draftCompletion"
 import { ComposerEditor, type ComposerInputHandle, type ComposerFocusSnapshot, type FileSuggestion } from "./ComposerEditor"
 
 type EditorProps = ComponentProps<typeof ComposerEditor>
@@ -112,10 +113,10 @@ describe("Tiptap composer integration", () => {
     try {
       let resolveOld: (suffix: string) => void = () => {}
       const oldResponse = new Promise<string>((resolve) => { resolveOld = resolve })
-      const request = vi.fn<NonNullable<EditorProps["requestDraftCompletion"]>>()
+      const request = vi.fn<RequestDraftCompletion>()
         .mockReturnValueOnce(oldResponse)
         .mockResolvedValueOnce(" the results.")
-      const view = mount({ value: "Check", requestDraftCompletion: request })
+      const view = mount({ value: "Check", draftCompletion: createDraftCompletion(request) })
       view.focus()
       view.editor.commands.setTextSelection(view.editor.state.doc.content.size - 1)
       await vi.advanceTimersByTimeAsync(700)
@@ -377,6 +378,16 @@ describe("Tiptap composer integration", () => {
     expect(editor.state.doc.textBetween(editor.state.selection.from, editor.state.selection.to)).toBe("ne")
     expect(composerText(editor.state.doc)).toBe(plain)
     expect(input.querySelector('[data-type="mention"]')).toBeNull()
+  })
+  it("keeps an end caret through a blurred remount without taking focus from the sidebar", () => {
+    const focusSnapshot = { current: null as ComposerFocusSnapshot }
+    const view = mount({ value: "retained draft", focusSnapshot })
+    view.editor.commands.setTextSelection(view.editor.state.doc.content.size - 1)
+    const button = document.body.appendChild(document.createElement("button"))
+    button.focus()
+    view.remount({})
+    expect(document.activeElement).toBe(button)
+    expect(view.editor.state.selection.from).toBe(view.editor.state.doc.content.size - 1)
   })
   it("does not steal focus from a navigation control during a session remount", () => {
     const focusSnapshot = { current: null as ComposerFocusSnapshot }
