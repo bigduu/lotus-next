@@ -132,6 +132,133 @@ test("predicts a follow-up or draft continuation and accepts it with Right Arrow
   expect(observation.pageErrors).toEqual([])
 })
 
+test("reuses a draft prediction across blur and session switches without saving ghost text", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("lotus_draft_completion", "true"))
+  const { editor, chats, observation } = await openComposer(page)
+  const ghost = editor.locator("[data-draft-completion]")
+  const draft = "请检查"
+  const suffix = "这个回归测试。"
+  const predictions: unknown[] = []
+  await page.route("**/api/v1/chat/draft-completion", async (route) => {
+    predictions.push(route.request().postDataJSON())
+    await route.fulfill({ json: { suffix } })
+  })
+  await page.clock.install()
+  await page.clock.pauseAt(Date.now() + 1_000)
+  await editor.fill(draft)
+  await page.clock.runFor(800)
+  await expect(ghost).toHaveText(suffix)
+  await editor.blur()
+  await expect(ghost).toHaveCount(0)
+  await expectComposerText(editor, draft)
+  await editor.focus()
+  await page.clock.runFor(900)
+  await expect(ghost).toHaveText(suffix)
+  expect.soft(predictions).toEqual([{ session_id: mainId, draft }])
+
+  await selectSession(page, "Other composer draft")
+  await expectComposerText(editor, "")
+  await expect(ghost).toHaveCount(0)
+  await selectSession(page, "Composer editor acceptance")
+  await expectComposerText(editor, draft)
+  await editor.focus()
+  await page.clock.runFor(900)
+  await expect(ghost).toHaveText(suffix)
+  expect.soft(predictions).toEqual([{ session_id: mainId, draft }])
+  await editor.press("Tab")
+  await expectComposerText(editor, draft + suffix)
+  await page.clock.runFor(900)
+  await expect(ghost).toHaveCount(0)
+  expect(predictions).toEqual([{ session_id: mainId, draft }])
+  await selectSession(page, "Other composer draft")
+  await selectSession(page, "Composer editor acceptance")
+  await expectComposerText(editor, draft + suffix)
+  expect(chats).toHaveLength(0)
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("shares a running prediction, respects dismissal and stops when switched off", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("lotus_draft_completion", "true"))
+  const { editor, observation } = await openComposer(page)
+  const ghost = editor.locator("[data-draft-completion]")
+  const predictions: unknown[] = []
+  let release!: () => void
+  const ready = new Promise<void>(resolve => { release = resolve })
+  await page.route("**/api/v1/chat/draft-completion", async (route) => {
+    predictions.push(route.request().postDataJSON())
+    await ready
+    await route.fulfill({ json: { suffix: " the results" } })
+  })
+  await page.clock.install()
+  await page.clock.pauseAt(Date.now() + 1_000)
+  await editor.fill("Compare")
+  await page.clock.runFor(800)
+  await expect.poll(() => predictions.length).toBe(1)
+  await editor.blur()
+  await editor.focus()
+  await page.clock.runFor(900)
+  await expect(ghost).toHaveCount(0)
+  release()
+  await expect(ghost).toHaveText(" the results", { useInnerText: false })
+  await editor.press("Escape")
+  await editor.blur()
+  await editor.focus()
+  await page.clock.runFor(900)
+  await expect(ghost).toHaveCount(0)
+  await openSettings(page)
+  await page.getByText("Predict chat messages", { exact: true }).click()
+  await expect(page.getByRole("switch", { name: "Predict chat messages" })).not.toBeChecked()
+  await page.getByRole("button", { name: "Back to chat", exact: true }).click()
+  await editor.fill("A different draft")
+  await page.clock.runFor(900)
+  await expect(ghost).toHaveCount(0)
+  expect(predictions).toEqual([{ draft: "Compare", session_id: mainId }])
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("deleting an earlier turn invalidates a prediction even before the history reload", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("lotus_draft_completion", "true"))
+  const history = [
+    { id: "old", role: "user", content: "Previous constraint", created_at: at },
+    { id: "old-reply", role: "assistant", content: "Acknowledged.", created_at: at },
+    { id: "recent", role: "user", content: "Review the release", created_at: at },
+    { id: "recent-reply", role: "assistant", content: "Review complete.", created_at: at },
+  ]
+  const { editor, observation } = await openComposer(page, history)
+  const ghost = editor.locator("[data-draft-completion]")
+  const drafts: string[] = []
+  await page.route("**/api/v1/chat/draft-completion", async route => {
+    const { draft } = route.request().postDataJSON()
+    if (draft) drafts.push(draft)
+    await route.fulfill({ json: { suffix: !draft ? null : history.length === 4 ? " the previous constraint" : " the release" } })
+  })
+  await editor.fill("Check")
+  await expect(ghost).toHaveText(" the previous constraint")
+  let reload!: () => void
+  const held = new Promise<void>(resolve => { reload = resolve })
+  await page.route(`**/api/v1/history/${mainId}*`, async route => {
+    await held
+    await route.fallback()
+  })
+  await page.route(`**/api/v1/sessions/${mainId}/messages/old`, async route => {
+    history.shift()
+    await route.fulfill({ status: 204 })
+  })
+  try {
+    await page.locator('[data-message-actions="old"]').getByRole("button", { name: "More message actions" }).click()
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click()
+    await page.getByRole("dialog", { name: "Delete this message?" }).getByRole("button", { name: "Delete message" }).click()
+    await expect(page.locator('[data-message-row="old"]')).toHaveCount(0)
+  } finally {
+    reload()
+  }
+  await expect(page.getByRole("dialog", { name: "Delete this message?" })).toBeHidden()
+  await editor.focus()
+  await expect(ghost).toHaveText(" the release")
+  expect(drafts).toEqual(["Check", "Check"])
+  expect(observation.pageErrors).toEqual([])
+})
+
 async function pasteText(editor: Locator, plain: string, html?: string) {
   await editor.focus()
   await editor.evaluate((element, data) => {

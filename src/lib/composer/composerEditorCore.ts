@@ -9,11 +9,11 @@ import { Placeholder } from "@tiptap/extensions/placeholder"
 import { UndoRedo } from "@tiptap/extensions/undo-redo"
 import { exitSuggestion, type SuggestionProps } from "@tiptap/suggestion"
 import { PluginKey, TextSelection } from "@tiptap/pm/state"
-import type { RequestDraftCompletion } from "@services/chat/draftCompletion"
+import type { DraftCompletion } from "@services/chat/draftCompletion"
 import { ComposerDraftCompletion, refreshDraftCompletion } from "./composerDraftCompletion"
 import { composerDocument, composerSlice, composerText, isComposerLink } from "./composerDocument"
 
-export type ComposerFocusSnapshot = { text: string; from: number; to: number } | null
+export type ComposerFocusSnapshot = { text: string; from: number; to: number } | "end" | null
 export type ComposerInputHandle = { focus: () => void }
 export type FileSuggestion = { query: string; pick: (path: string) => void; dismiss: () => void }
 
@@ -40,7 +40,7 @@ export type ComposerEditorProps = {
   onSubmit: () => void
   onAddFiles: (files: File[]) => void
   onSuggestionChange: (suggestion: FileSuggestion | null) => void
-  requestDraftCompletion?: RequestDraftCompletion
+  draftCompletion?: DraftCompletion
 }
 
 export function normalizeDraft(value: string): string {
@@ -59,7 +59,7 @@ export function createComposerEditorState(
     extensions: [
       Document, Paragraph, Text, HardBreak, UndoRedo,
       ComposerDraftCompletion.configure({
-        getRequest: () => getProps().requestDraftCompletion,
+        getCompletion: () => getProps().draftCompletion,
         announce,
       }),
       Placeholder.configure({ placeholder: () => getProps().placeholder }),
@@ -227,6 +227,11 @@ export function applyComposerPresentation(
 }
 
 export function restoreComposerFocus(editor: Editor, snapshot: NonNullable<ComposerFocusSnapshot>) {
+  if (snapshot === "end") {
+    // A sidebar click already moved focus. Restore only the insertion point.
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1)
+    return
+  }
   if (snapshot.text === composerText(editor.state.doc)) {
     // Restored drafts are plain text: map character offsets, not the old
     // document positions where a whole @path occupied one atom.
@@ -248,9 +253,12 @@ export function restoreComposerFocus(editor: Editor, snapshot: NonNullable<Compo
 
 export function captureComposerFocus(editor: Editor): ComposerFocusSnapshot {
   const { doc, selection } = editor.state
-  return editor.view.hasFocus() ? {
+  if (!editor.view.hasFocus()) {
+    return selection.empty && selection.to > 1 && selection.to === doc.content.size - 1 ? "end" : null
+  }
+  return {
     text: composerText(doc),
     from: composerText(doc.cut(0, selection.from)).length,
     to: composerText(doc.cut(0, selection.to)).length,
-  } : null
+  }
 }
