@@ -1,5 +1,6 @@
 import { createRoot, flush } from "solid-js"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { apiClient } from "@services/api"
 import { agentClient, type SessionSummary, type TaskItem, type TaskList } from "@services/chat/AgentService"
 import { appStore } from "@shared/store/appStore/state"
 import { canRetryTask, taskPayload, type TaskChange } from "./taskPlan"
@@ -55,14 +56,29 @@ afterEach(() => {
   appStore.setState(initial, true)
 })
 
+const preview = {
+  session_id: id, session_birth: at, operation: "replan", task_id: write.id,
+  expected_version: 4, request_id: "request", request_generation: "generation", policy_revision: 9,
+  allowed_decisions: ["allow_once", "deny_once"], expires_at: new Date(Date.now() + 600000).toISOString(),
+  operation_summary: "Server-owned operation",
+}
+const receipt = {
+  request_id: "request", session_id: id, operation: "replan", decision: "allow_once", status: "applied",
+}
+const path = "sessions/report/task-requests"
+
 function fixture() {
   const refresh = vi.fn(async () => plan)
   appStore.setState({ currentSessionId: id, taskLists: { [id]: plan }, taskListVersions: { [id]: 4 }, loadTaskList: refresh })
   const owner = vi.spyOn(agentClient, "getSession").mockResolvedValue({ session })
   const list = vi.spyOn(agentClient, "getTaskList").mockResolvedValue(plan)
   const question = vi.spyOn(agentClient, "getPendingQuestion").mockResolvedValue({ has_pending_question: false })
-  const send = vi.fn(async (_message: string, _options: { isOriginCurrent: () => boolean }) => ({ kind: "accepted", sessionId: id }))
-  const chat = { currentSessionId: id, currentChat: { id, createdAtExact: at }, executionCompatibility: { blocked: false }, send }
+  const send = vi.spyOn(apiClient, "postOnce").mockResolvedValue(preview)
+  const watch = vi.fn()
+  const history = vi.fn(async () => {})
+  const refreshQuestion = vi.fn(async () => {})
+  appStore.setState({ markForceSubscribe: watch, loadChatHistory: history, refreshChatsNow: vi.fn(async () => {}) })
+  const chat = { currentSessionId: id, currentChat: { id, createdAtExact: at }, executionCompatibility: { blocked: false }, refreshQuestion }
   let visit = {}
   const actions = createRoot(cleanup => {
     dispose = cleanup
@@ -72,8 +88,8 @@ function fixture() {
   flush()
   const target = actions.capture(write)!
   expect(target).toBeTruthy()
-  const submit = (change: TaskChange = edit) => actions.submit(target, change, key => key, () => true)
-  return { chat, submit, send, actions, owner, list, question, refresh, revisit: () => { visit = {} } }
+  const submit = (change: TaskChange = edit) => actions.submit(target, change, () => true)
+  return { chat, submit, send, watch, history, refreshQuestion, actions, owner, list, question, refresh, revisit: () => { visit = {} } }
 }
 
 describe("task request preflight", () => {
@@ -86,7 +102,7 @@ describe("task request preflight", () => {
     expect(f.actions.capture(write)).toBeNull()
   })
 
-  it("checks the actual send owner before a delayed read can reach chat", async () => {
+  it("checks the selected session before a delayed read can reach the preview endpoint", async () => {
     const f = fixture()
     const pending = f.submit()
     appStore.setState({ currentSessionId: "other" })
@@ -94,17 +110,73 @@ describe("task request preflight", () => {
     expect(f.send).not.toHaveBeenCalled()
   })
 
-  it("allows just one send when two confirmations race on the same turn", async () => {
+  it("issues at most one preview and decision and observes retry without submitting chat", async () => {
     const f = fixture()
-    const results = await Promise.all([f.submit({ kind: "retry" }), f.submit()])
-    expect(results).toEqual(["sent", "stale"])
+    f.send.mockResolvedValueOnce({ ...preview, operation: "retry" })
+      .mockResolvedValueOnce({ ...receipt, operation: "retry", status: "started" })
+    const [review, second] = await Promise.all([f.submit({ kind: "retry" }), f.submit()])
+    expect(second).toBe("stale")
     expect(f.list).toHaveBeenCalledTimes(1)
+    expect(f.send).toHaveBeenCalledExactlyOnceWith(path, { session_birth: at, retry: { id: write.id, expected_version: 4 } })
+    expect(f.watch).not.toHaveBeenCalled()
+    if (typeof review === "string") throw Error(review)
+    expect(review.summary).toBe(preview.operation_summary)
+    expect(await Promise.all([review.decide("allow_once"), review.decide("deny_once")])).toEqual(["started", "stale"])
+    expect(f.send).toHaveBeenLastCalledWith(path + "/decision", { request_id: "request",
+      request_generation: "generation", expected_policy_revision: 9, decision: "allow_once" })
+    expect(f.send).toHaveBeenCalledTimes(2)
+    expect(f.watch).toHaveBeenCalledWith(id)
+    expect(f.history).toHaveBeenCalledTimes(1)
+    expect(f.refreshQuestion).toHaveBeenCalledTimes(1)
+  })
+
+  it("refreshes a directly applied plan without starting a turn", async () => {
+    const f = fixture()
+    const review = await f.submit()
+    if (typeof review === "string") throw Error(review)
+    f.send.mockResolvedValueOnce(receipt)
+    expect(await review.decide("allow_once")).toBe("applied")
+    expect(f.refresh).toHaveBeenCalledExactlyOnceWith(id)
+    expect(f.watch).not.toHaveBeenCalled()
+    expect(f.history).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { session_id: "other" }, { session_birth: "other" }, { operation: "retry" }, { expected_version: 5 },
+    { task_id: read.id }, { expires_at: "2020-01-01T00:00:00Z" }, { request_generation: "" },
+    { allowed_decisions: ["allow_once", "allow_session"] }, { policy_revision: -1 },
+  ])("rejects a mismatched or unsafe preview %#", async fields => {
+    const f = fixture()
+    f.send.mockResolvedValueOnce({ ...preview, ...fields })
+    expect(await f.submit()).toBe("stale")
     expect(f.send).toHaveBeenCalledTimes(1)
-    const [message, options] = f.send.mock.calls[0]
-    expect(JSON.parse(message.split("\n").at(-1)!)).toEqual({ retry: { id: "write", expected_version: 4 } })
-    expect(options.isOriginCurrent()).toBe(true)
+  })
+
+  it("refuses an old approval after navigating away and back", async () => {
+    const f = fixture()
+    const review = await f.submit()
+    if (typeof review === "string") throw Error(review)
     f.revisit()
-    expect(options.isOriginCurrent()).toBe(false)
+    expect(await review.decide("allow_once")).toBe("stale")
+    expect(f.send).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not retry a decision after a mismatched receipt", async () => {
+    const f = fixture()
+    const review = await f.submit()
+    if (typeof review === "string") throw Error(review)
+    f.send.mockResolvedValueOnce({ ...receipt, request_id: "other" })
+    expect(await review.decide("allow_once")).toBe("unconfirmed")
+    expect(await review.decide("allow_once")).toBe("stale")
+    expect(f.send).toHaveBeenCalledTimes(2)
+  })
+
+  it("never sends chat when the server lacks task approvals", async () => {
+    const f = fixture()
+    f.send.mockRejectedValueOnce(new Error("Unavailable"))
+    expect(await f.submit()).toBe("failed")
+    expect(f.send).toHaveBeenCalledTimes(1)
+    expect(f.watch).not.toHaveBeenCalled()
   })
 
   it.each(["switch", "revisit", "replace", "permission"])("discards a pending read after %s", async action => {
