@@ -449,3 +449,45 @@ describe("AssistantMarkdown security, layout and theme semantics", () => {
     expect(semanticHtml(view.container)).toBe(lightDom)
   })
 })
+
+describe("interactive comparison answers", () => {
+  const data = { version: 1, title: "Review", columns: ["File", "Risk", "Lines"],
+    rows: [["a.ts", "High", 12], ["b.ts", "Low", 0], ["c.ts", "High", 2]], filter: "Risk", bars: "Lines" }
+  const fence = (value: unknown) => "```lotus-ui\n" + JSON.stringify(value) + "\n```"
+
+  it("requires a real closing fence and preserves local choices as later prose streams", async () => {
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true })))
+    const block = fence(data)
+    const view = await mountMarkdown(block.slice(0, -4), true)
+    const panel = () => view.container.querySelector("[data-lotus-comparison]")
+    expect(panel()).toBeNull()
+    await view.render(block.slice(0, -4), false)
+    expect(panel()).toBeNull()
+    await view.render(block, true)
+    const initial = panel()!
+    const select = initial.querySelector("select")!
+    select.value = "0"
+    select.dispatchEvent(new Event("change", { bubbles: true }))
+    initial.querySelectorAll("button")[1].click()
+    await settle()
+    initial.querySelectorAll("th button").item(2).dispatchEvent(new MouseEvent("click", { bubbles: true }))
+    await settle()
+    for (const streaming of [true, false]) {
+      await view.render(block + "\n\nMore details", streaming)
+      expect(panel()).toBe(initial)
+      expect(Array.from(initial.querySelectorAll("tbody tr"), row => row.firstChild?.textContent)).toEqual(["c.ts", "a.ts"])
+    }
+    await view.render(fence({ ...data, title: "Changed" }), false)
+    expect(panel()?.querySelector("select")?.value).toBe("-1")
+  })
+
+  it("keeps arbitrary strings inert and unsupported blocks readable", async () => {
+    const payload = "<img src=x onerror=alert(1)>"
+    const view = await mountMarkdown(fence({ ...data, rows: [[payload, "High", 0]] }))
+    expect(view.container.querySelector("img")).toBeNull()
+    expect(view.container.querySelector("section")?.textContent).toContain(payload)
+    await view.render(fence({ ...data, bars: ["Lines"] }), false)
+    expect(view.container.querySelector("section")).toBeNull()
+    expect(view.container.querySelector("pre")?.textContent).toContain('"bars":["Lines"]')
+  })
+})
