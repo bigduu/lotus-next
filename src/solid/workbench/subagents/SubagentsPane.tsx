@@ -61,9 +61,10 @@ function SubagentPicker(props: {
         }}>
         <Command label={text("search_subagents")} class="min-h-0">
           <div class="relative shrink-0">
-            <Search aria-hidden="true" class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Search aria-hidden="true" class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
             <CommandInput value={query()} onValueChange={setQuery} placeholder={text("search_subagents")}
-              class="h-9 min-w-0 border-b pr-3 pl-9 [--focus-shadow:inset_0_-2px_0_var(--focus-ring)]" />
+              class="h-9 min-w-0 border-b pr-2 pl-8"
+              style={{ "--focus-shadow": "inset 0 -2px 0 var(--focus-ring)" }} />
           </div>
           <CommandList label={text("switch_subagent")} class="min-h-0 overscroll-y-contain p-1">
             <CommandEmpty class="p-2 text-xs text-muted-foreground">{text("no_matching_subagents")}</CommandEmpty>
