@@ -26,18 +26,18 @@ import {
 import { cn } from "@/lib/utils"
 import { PluginFormDialog, type PluginFormMode } from "./PluginFormDialog"
 import { MiniLMPanel } from "./MiniLMPanel"
-import { OfficialPluginCards } from "./OfficialPluginCards"
+import { DesktopReleases, OfficialPluginCards } from "./OfficialPluginCards"
 import { NovaSetupPanel, type NovaSetupError } from "./NovaSetupPanel"
 import { PluginRuntime } from "./PluginRuntime"
-import { compareStableTarget, isOfficialSource, jianduReleaseLabel, officialSource, officialUpdate } from "@/lib/settings/officialPlugins"
+import { compareStableTarget, isOfficialSource, jianduReleaseLabel, pluginName, officialSource, officialUpdate } from "@/lib/settings/officialPlugins"
 import { JianduSetupPanel, type JianduSetupError } from "./JianduSetupPanel"
 import { PublisherTrustPanel } from "./PublisherTrustPanel"
 import { copyText } from "@shared/utils/clipboard"
 
-function StatusBadge(props: { status: PluginStatus }) {
+function StatusBadge(props: { status: PluginStatus; official: boolean }) {
   const uiText = createUiText()
   return <Badge variant={props.status === "installing" ? "warning" : "secondary"}>{uiText(props.status === "installing"
-    ? "installing_possibly_an_incomplete_installation_ce4290b2" : "installed_a8b6c39d")}</Badge>
+    ? "installing_possibly_an_incomplete_installation_ce4290b2" : props.official ? "plugin_integrated" : "installed_a8b6c39d")}</Badge>
 }
 
 function sourceSummary(source: PluginSourceSpec, text: ReturnType<typeof createUiText>): string {
@@ -76,6 +76,7 @@ interface FormState {
   mode: PluginFormMode
   pluginId?: string
   pluginName?: string
+  integration?: boolean
   initialSource?: PluginSourceSpec | null
 }
 
@@ -431,6 +432,7 @@ export function SettingsPlugins() {
     setTab("installed")
   }
 
+  const removingIntegration = () => Boolean(deleting() && isOfficialSource(deleting()!))
   const confirmDelete = async () => {
     const targetId = deleting()?.id
     if (!targetId || !beginOperation("delete")) return
@@ -455,7 +457,19 @@ export function SettingsPlugins() {
     return Boolean(setup?.app?.success && setup.app.state === "installed" && setup.app.connector_compatible
       && setup.desktop_server_id && serversConfirmed() && servers().some((server) => server.id === setup.desktop_server_id && server.enabled))
   })
-  const JianduPanel = () => <JianduSetupPanel report={jiandu()} error={jianduError()}
+  const nova = createMemo(() => plugins().find(plugin => plugin.id === "nova"))
+  const jianduPlugin = createMemo(() => plugins().find(plugin => plugin.id === "jiandu"))
+  let installedList: HTMLUListElement | undefined
+  const managePlugin = (id: "nova" | "jiandu") => {
+    setTab("installed")
+    requestAnimationFrame(() => {
+      if (!mounted || tab() !== "installed") return
+      const card = installedList?.querySelector<HTMLElement>(`[data-plugin-id="${id}"]`)
+      card?.focus({ preventScroll: true })
+      card?.scrollIntoView?.({ block: "nearest" })
+    })
+  }
+  const JianduPanel = (props: { installed?: boolean }) => <JianduSetupPanel installed={props.installed} report={jiandu()} error={jianduError()}
     target={targets().jiandu} disabled={operation() !== null || loading()} installing={operation() === "jiandu-install"}
     copying={operation() === "jiandu-copy"} copiedConfiguration={copiedJianduConfig()} copyError={copyError()}
     onInstall={() => void installJiandu()} onCopy={() => void copyJiandu()}
@@ -513,8 +527,13 @@ export function SettingsPlugins() {
           <MiniLMPanel />
         </TabsContent>
         <TabsContent value="discover" class="pt-2">
-          <OfficialPluginCards novaVersion={targets().nova} nova={plugins().find((plugin) => plugin.id === "nova")} installing={operation() === "nova-install"}
-            disabled={!confirmed() || operation() !== null} onInstallNova={() => void installNova()} onManageNova={() => setTab("installed")} novaSetup={<NovaPanel />} jianduSetup={<JianduPanel />} />
+          <OfficialPluginCards novaVersion={targets().nova} nova={confirmed() ? nova() : undefined} jiandu={confirmed() ? jianduPlugin() : undefined}
+            installing={operation() === "nova-install"} disabled={!confirmed() || operation() !== null}
+            onInstallNova={() => void installNova()} onManage={managePlugin}
+            novaVerified={novaSetup()?.connector.state === "verified"}
+            novaSetup={novaSetup() && (novaSetup()?.connector.state !== "missing" || !novaSetup()?.host.supported)
+              ? <NovaPanel /> : null}
+            jianduSetup={<JianduPanel />} />
           <p class="mt-3 text-xs leading-relaxed text-muted-foreground">{uiText("plugin_install_location")}</p>
         </TabsContent>
         <TabsContent value="installed" class="pt-2">
@@ -531,19 +550,21 @@ export function SettingsPlugins() {
           ) : !confirmed() && plugins().length === 0 ? null : (
             <>
               <p class="text-xs text-muted-foreground">{uiText("total_76e547a8")} {plugins().length} {uiText("plugins_07219a59")}</p>
-              <ul class="space-y-2">
+              <ul ref={(node) => { installedList = node }} class="space-y-2">
                 <For each={plugins()} keyed={(plugin) => plugin.id}>{(plugin) => {
+                  const name = createMemo(() => pluginName(plugin()))
+                  const official = createMemo(() => isOfficialSource(plugin()))
                   const chips = createMemo(() => registeredChips(plugin().registered, uiText))
                   const source = createMemo(() => isOfficialSource(plugin()) && plugin().source.type === "url"
-                    ? uiText("plugin_official") : sourceSummary(plugin().source, uiText))
+                    ? uiText("app_official_integration") : sourceSummary(plugin().source, uiText))
                   return (
-                    <li class="rounded-xl border bg-card p-4" aria-label={plugin().name || plugin().id}>
+                    <li class="rounded-xl border bg-card p-4" aria-label={name()} data-plugin-id={plugin().id} tabindex={-1}>
                       <div class="flex min-w-0 flex-wrap items-center gap-2">
-                        <span class="min-w-0 break-words text-sm font-medium">{plugin().name || plugin().id}</span>
-                        <span class="shrink-0 text-xs text-muted-foreground">v{plugin().version}</span>
-                        <StatusBadge status={plugin().status} />
+                        <span class="min-w-0 break-words text-sm font-medium">{name()}</span>
+                        <span class="shrink-0 text-xs text-muted-foreground">{official() ? uiText("app_integration") + " · " : ""}v{plugin().version}</span>
+                        <StatusBadge status={plugin().status} official={official()} />
                       </div>
-                      {plugin().name ? (
+                      {plugin().name && !isOfficialSource(plugin()) ? (
                         <div class="mt-0.5 truncate text-xs text-muted-foreground">{plugin().id}</div>
                       ) : null}
                       <div
@@ -564,12 +585,8 @@ export function SettingsPlugins() {
                           )}</For>
                         </div>
                       ) : null}
-                      <PluginRuntime ids={plugin().registered.mcp_server_ids ?? []} servers={servers()} confirmed={serversConfirmed()}
-                        disabled={!confirmed() || operation() !== null || plugin().status === "installing"} onToggle={(server, enabled) => void toggleServer(server, enabled)} />
-                      {plugin().id === "nova" ? <div class="mt-3"><NovaPanel /></div> : null}
-                      {plugin().id === "jiandu" ? <div class="mt-3"><JianduPanel /></div> : null}
-                      {isOfficialSource(plugin()) ? <p class="mt-2 text-xs text-muted-foreground">{updateStatus(plugin())}</p> : null}
-                      <div class="mt-2 flex justify-end gap-2">
+                      <div class="mt-3 flex flex-wrap items-center justify-end gap-2">
+                        {isOfficialSource(plugin()) ? <p class="mr-auto text-xs text-muted-foreground">{updateStatus(plugin())}</p> : null}
                         <Button
                           size="sm"
                           variant="secondary"
@@ -579,7 +596,8 @@ export function SettingsPlugins() {
                             setForm({
                               mode: "update",
                               pluginId: plugin().id,
-                              pluginName: plugin().name,
+                              pluginName: name(),
+                              integration: official(),
                               initialSource: updateSource(plugin()),
                             })
                           }
@@ -595,8 +613,14 @@ export function SettingsPlugins() {
                             setDeleting(plugin())
                           }}
                         >
-                          <Trash2 class="size-3.5" />{uiText("delete_2f9daa82")}</Button>
+                          <Trash2 class="size-3.5" />{uiText(official() ? "app_remove" : "delete_2f9daa82")}</Button>
                       </div>
+                      <PluginRuntime desktop={plugin().id === "nova"} ids={plugin().registered.mcp_server_ids ?? []} servers={servers()} confirmed={serversConfirmed()}
+                        disabled={!confirmed() || operation() !== null || plugin().status === "installing"} onToggle={(server, enabled) => void toggleServer(server, enabled)} />
+                      {plugin().id === "nova" ? <div class="mt-3"><NovaPanel /></div> : null}
+                      {plugin().id === "jiandu" ? <div class="mt-3 space-y-3 rounded-lg border p-3">
+                        {official() ? <DesktopReleases id="jiandu" /> : null}
+                        <JianduPanel installed /></div> : null}
                     </li>
                   )
                 }}</For>
@@ -610,7 +634,7 @@ export function SettingsPlugins() {
         <ResponsiveDialogContent class="gap-4 p-5 sm:max-w-lg">
           <ResponsiveDialogTitle>{uiText("plugin_jiandu_review_trust")}</ResponsiveDialogTitle>
           <ResponsiveDialogDescription>{uiText("plugin_jiandu_trust_description")}</ResponsiveDialogDescription>
-          <p class="text-sm text-muted-foreground">{uiText("plugin_jiandu_host", {
+          <p class="text-sm text-muted-foreground">{uiText("plugin_host", {
             os: jianduTrustReview()?.host.os ?? "", arch: jianduTrustReview()?.host.arch ?? "",
           })}</p>
           <dl class="min-w-0 space-y-2 text-xs">
@@ -629,6 +653,7 @@ export function SettingsPlugins() {
       </ResponsiveDialog>
 
       <PluginFormDialog
+        integration={form()?.integration}
         open={form() !== null}
         mode={form()?.mode ?? "install"}
         pluginId={form()?.pluginId}
@@ -645,9 +670,13 @@ export function SettingsPlugins() {
         }}
       >
         <ResponsiveDialogContent showCloseButton={false} class="p-5">
-          <ResponsiveDialogTitle>{uiText("delete_plugin_a0c9ae7e")}</ResponsiveDialogTitle>
+          <ResponsiveDialogTitle>{uiText(removingIntegration() ? "app_remove_title" : "delete_plugin_a0c9ae7e")}</ResponsiveDialogTitle>
           <p class="mt-2 text-sm leading-relaxed text-muted-foreground">
-            {uiText("delete_72f49a52")}{deleting()?.name || deleting()?.id}{uiText("its_mcp_servers_skills_prompts_and_workflows_will_also__539475bd")}</p>
+            {removingIntegration() ? uiText("app_remove_details", { name: pluginName(deleting()!) }) : <>
+              {uiText("delete_72f49a52")}{deleting()?.name || deleting()?.id}{uiText("its_mcp_servers_skills_prompts_and_workflows_will_also__539475bd")}
+            </>}
+          </p>
+          {removingIntegration() ? <p class="text-xs text-muted-foreground">{uiText("app_remove_scope")}</p> : null}
           {deleteError() ? (
             <p class="mt-2 text-xs break-all text-destructive" role="alert">
               {deleteError()}
@@ -657,7 +686,7 @@ export function SettingsPlugins() {
             <Button size="sm" variant="secondary" onClick={() => setDeleting(null)}>
               {uiText(deleteBusy() ? "plugin_background_continue" : "cancel_2cd0f3be")}</Button>
             <Button size="sm" variant="destructive" onClick={() => void confirmDelete()} disabled={deleteBusy() || !confirmed()}>
-              {deleteBusy() ? uiText("deleting_5e8e7af5") : uiText("delete_2f9daa82")}
+              {deleteBusy() ? uiText("deleting_5e8e7af5") : uiText(removingIntegration() ? "app_remove" : "delete_2f9daa82")}
             </Button>
           </div>
         </ResponsiveDialogContent>
