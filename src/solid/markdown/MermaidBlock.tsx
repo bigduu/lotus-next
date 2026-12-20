@@ -193,7 +193,7 @@ export function MermaidBlock(props: { original: string; theme: MermaidTheme; tex
           </div>
         </Match>
         <Match when={state().kind === "ready"}>
-          <div class="flex min-w-0 justify-center overflow-x-auto p-2">
+          <div class="flex min-w-0 justify-center overflow-x-auto bg-background p-2">
             <img
               src={image()?.url}
               alt={props.text("mermaid_diagram_2a0d4106")}
