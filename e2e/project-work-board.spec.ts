@@ -137,8 +137,8 @@ for (const colorScheme of ["light", "dark"] as const) {
       return route.fulfill({ json: { ...base, state: stale ? "stale" : "available",
         checkpoint: { version: 1, cursor: 9, source_revision: stale ? 8 : 9, execution_facts_match: !stale,
           last_check_ms: at - 2000, next_check_ms: at + 28_000, incident: {
-            id, reason: "evidence_unknown", phase: "open", attempts: 0, last_diagnosis_at_ms: null,
-            accounting_pending: false, blocked_reason: null,
+            id, reason: "evidence_unknown", phase: stale ? "blocked" : "open", attempts: 0, last_diagnosis_at_ms: null,
+            accounting_pending: false, blocked_reason: stale ? { budget: "daily" } : null,
             escalation: { operation: { kind: "escalation", incident: id }, reason: "uncertain", deliveries: 1, queued: true, next_delivery_ms: at },
           },
         },
@@ -269,6 +269,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect(runtimeReads).toBe(2)
     await expect(checkpointState).toHaveText("检查点已过期")
     await expect(patrol).toContainText("以下字段显示历史记录")
+    await expect(patrol.getByText("每日 Token 预算不足", { exact: true })).toBeVisible()
     await info.attach(`project-work-patrol-stale-${colorScheme}`, { body: await patrol.screenshot(), contentType: "image/png" })
     await info.attach(`project-work-runtime-progress-and-wait-${colorScheme}`, { body: await runtime.screenshot(), contentType: "image/png" })
     await pane.getByRole("button", { name: "刷新", exact: true }).click()
@@ -278,6 +279,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect(runtimeReads).toBe(3)
     await expect(checkpointState).toHaveText("检查点暂时忙碌")
     await expect(patrol.locator("time")).toHaveCount(0)
+    await expect(patrol).not.toContainText("每日 Token 预算不足")
     await expect(patrol).not.toContainText("已排入 Supervisor 收件箱")
     questionSnapshot = true
     await pane.getByRole("button", { name: "刷新", exact: true }).click()
