@@ -468,7 +468,10 @@ const contextGit = (environment, overrides = {}) => (args) => {
   if (command === "rev-parse HEAD^{commit}") return environment.GITHUB_SHA
   if (command === "status --porcelain --untracked-files=all") return ""
   if (command === "ls-remote --exit-code origin refs/heads/main") return `${environment.GITHUB_SHA}\trefs/heads/main`
-  if (args[0] === "diff") return "scripts/verify-published-npm.mjs\n.github/workflows/verify-published-npm.yml"
+  if (args[0] === "diff") return [
+    ".github/release-recoveries/2026.10.12.json", ".github/workflows/verify-published-npm.yml",
+    "scripts/verify-published-npm.mjs", "scripts/verify-published-npm.test.mjs",
+  ].join("\n")
   throw new Error(`Unexpected test Git operation: ${command}`)
 }
 
@@ -507,6 +510,7 @@ describe("recovery controller authority", () => {
     "src/app/App.tsx",
     ".github/workflows/publish-npm.yml",
     ".github/release-candidates.json",
+    ".github/release-workflows.json",
     "scripts/release-source.mjs",
     "scripts/artifact-manifest.mjs",
     "scripts/release-acceptance-identity.mjs",
@@ -912,10 +916,6 @@ const integrationFixture = () => {
     if (key === `rev-parse ${source.sourceSha}^{tree}` || key === `rev-parse ${source.productMergeSha}^{tree}`) return source.sourceTree
     if (args[0] === "show") {
       const [revision, file] = args[1].split(":")
-      if (file === ".github/release-workflows.json") {
-        expect(revision).toBe(environment.GITHUB_SHA)
-        return JSON.stringify({ historical: { [source.sourceSha]: reviewed } })
-      }
       expect(revision).toBe(source.sourceSha)
       expect(sourceFiles.has(file)).toBe(true)
       return sourceFiles.get(file)
@@ -925,11 +925,22 @@ const integrationFixture = () => {
     }
     return contextGit(environment)(args)
   })
-  sample.verify = () => verifyPublishedNpm({ environment, cwd: controllerDirectory, fetchImpl: sample.fetchImpl, exec: sample.exec, now: () => original.now })
+  // The synthetic Git results above have their own digest, fixed before edits.
+  sample.verify = ({ useFrozenPolicy = false } = {}) => verifyPublishedNpm({
+    environment, cwd: controllerDirectory, fetchImpl: sample.fetchImpl, exec: sample.exec,
+    now: () => original.now, ...(useFrozenPolicy ? {} : { expectedControls: reviewed }),
+  })
   return sample
 }
 
 describe("fail-closed recovery orchestration", () => {
+  it("keeps the production recovery digest separate from synthetic pin fixtures", async () => {
+    const sample = integrationFixture()
+    await expect(sample.verify({ useFrozenPolicy: true })).rejects.toThrow(/Unreviewed historical recovery controls/)
+    expect(sample.fetchImpl).not.toHaveBeenCalled()
+    expect(existsSync(sample.environment.RECOVERY_RECEIPT_PATH)).toBe(false)
+  })
+
   it("rejects an extra publication step despite an unchanged historical pin before any public read", async () => {
     const sample = integrationFixture()
     const file = ".github/workflows/publish-npm.yml"

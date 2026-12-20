@@ -13,7 +13,7 @@ const repository = "bigduu/lotus-next"
 // The protected controller owns these approvals. Candidate files are data.
 // Compare whole workflows, including all sibling steps, without interpreting
 // shell or YAML. Keep the existing semantic checks independent of approval.
-export const workflowReviewPath = ".github/release-workflows.json"
+const workflowReviewPath = ".github/release-workflows.json"
 const checkoutReviews = () => JSON.parse(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "..", workflowReviewPath), "utf8"))
 const blob = (revision, file) => execFileSync("git", ["--no-replace-objects", "show", `${revision}:${file}`], { encoding: "utf8" })
 const digest = value => createHash("sha256").update(value).digest("hex")
