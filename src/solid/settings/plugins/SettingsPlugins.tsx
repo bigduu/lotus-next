@@ -27,7 +27,7 @@ import { cn } from "@/lib/utils"
 import { PluginFormDialog, type PluginFormMode } from "./PluginFormDialog"
 import { MiniLMPanel } from "./MiniLMPanel"
 import { DesktopReleases, OfficialPluginCards } from "./OfficialPluginCards"
-import { NovaSetupPanel, type NovaSetupError } from "./NovaSetupPanel"
+import { NovaSetupPanel, novaUpdateReasonKey, type NovaSetupError } from "./NovaSetupPanel"
 import { PluginRuntime } from "./PluginRuntime"
 import { compareStableTarget, isOfficialSource, jianduReleaseLabel, pluginName, officialSource, officialUpdate } from "@/lib/settings/officialPlugins"
 import { JianduSetupPanel, type JianduSetupError } from "./JianduSetupPanel"
@@ -95,6 +95,7 @@ type ReconciliationIntent =
   | { type: "jiandu-install"; version: string }
   | { type: "jiandu-trust"; publicKey: string }
   | { type: "nova-app-install"; artifactId: string; version: string }
+  | { type: "nova-app-update"; artifactId: string; version: string; path: string; sha256: string }
   | { type: "toggle"; id: string; enabled: boolean }
 
 export function SettingsPlugins() {
@@ -178,7 +179,9 @@ export function SettingsPlugins() {
       (intent?.type === "jiandu-install" && setup.status === "fulfilled" && setup.value.installed.version === intent.version && setup.value.installed.state === "ready") ||
       (intent?.type === "jiandu-trust" && setup.status === "fulfilled" && setup.value.trust.trusted &&
         setup.value.trust_action?.publisher.public_key.toLowerCase() === intent.publicKey.toLowerCase()) ||
-      (intent?.type === "nova-app-install" && novaApp.status === "fulfilled" &&
+      ((intent?.type === "nova-app-install" || intent?.type === "nova-app-update") && novaApp.status === "fulfilled" &&
+        (intent.type === "nova-app-install" || (novaApp.value.connector.version === intent.version &&
+          novaApp.value.app?.path === intent.path && novaApp.value.artifact?.sha256 === intent.sha256)) &&
         novaApp.value.artifact?.artifact_id === intent.artifactId && novaApp.value.app?.success &&
         novaApp.value.app.state === "installed" && novaApp.value.app.version === intent.version &&
         novaApp.value.app.connector_compatible === true && novaApp.value.app.signing === "ad_hoc" && novaApp.value.app.development === true) ||
@@ -311,6 +314,36 @@ export function SettingsPlugins() {
     } finally {
       if (mounted) setActionError(novaInstallMessage(failureReason, uiText))
       await finishOperation()
+    }
+  }
+
+  const updateNovaApp = async () => {
+    const reviewed = novaSetup()
+    if (!reviewed?.update?.available || !reviewed.artifact || !reviewed.app?.version || !reviewed.app.path ||
+      !beginOperation("nova-app-update", false)) return
+    const { artifact_id: artifactId, version, sha256 } = reviewed.artifact
+    const { version: current, path } = reviewed.app
+    let reason: string | null = null
+    try {
+      // Do not apply a different release or replace a different app after a stale click.
+      const fresh = await pluginService.getNovaAppSetup()
+      if (!mounted) return
+      if (!fresh.update?.available || fresh.app?.version !== current || fresh.app.path !== path ||
+        fresh.artifact?.artifact_id !== artifactId || fresh.artifact.version !== version || fresh.artifact.sha256 !== sha256) {
+        reason = fresh.update?.reason ?? "app_changed"
+        return
+      }
+      reconciliationIntent = { type: "nova-app-update", artifactId, version, path, sha256 }
+      await pluginService.updateNovaApp(fresh)
+    } catch (error) {
+      reason = novaInstallReason(error)
+    } finally {
+      // Only an independent read can confirm a completed replacement, including a lost response.
+      const attempted = reconciliationIntent !== null
+      await finishOperation()
+      if (mounted && (!attempted || reconciliationIntent)) {
+        setActionError(uiText(novaUpdateReasonKey(reason) ?? "plugin_nova_app_update_unconfirmed"))
+      }
     }
   }
 
@@ -479,6 +512,7 @@ export function SettingsPlugins() {
     }} />
   const NovaPanel = () => <NovaSetupPanel report={novaSetup()} error={novaSetupError()}
     disabled={operation() !== null || loading()} installing={operation() === "nova-app-install"} reconnecting={operation() === "nova-reconnect"}
+    updating={operation() === "nova-app-update"} onUpdate={() => void updateNovaApp()}
     reconnectSent={novaReconnectSent()} starting={operation() === "nova-app-start"} startSent={novaStartSent()}
     canReconnect={canReconnect()} onInstall={() => void installNovaApp()} onStart={() => void startNovaApp()} onReconnect={() => void reconnectNova()} />
 

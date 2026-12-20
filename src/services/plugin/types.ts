@@ -31,6 +31,8 @@ export interface NovaAppSetupReport {
   capability: { supported: boolean; reason: string | null };
   app: NovaAppReport | null;
   install: { available: boolean; reason: string | null };
+  /** Desktop replacement is an independent, optional host capability. */
+  update?: { available: boolean; reason: string | null };
   artifact: { artifact_id: string; version: string; url: string; sha256: string; signing: "ad_hoc"; install_mode: "local_ad_hoc"; development: true } | null;
   manual_guidance: string;
   desktop_server_id: string | null;
