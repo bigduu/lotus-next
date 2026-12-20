@@ -91,10 +91,11 @@ const normalizePlugin = (record: PluginApiRecord): InstalledPluginView => ({
  * only say "not confirmed", which hides the one actionable fact — e.g. a release
  * asset whose bytes no longer match the accepted checksum.
  */
-export const desktopActionReason = (error: unknown): string | null => {
-  if (!isApiError(error) || typeof error.body !== "string") return null;
+export const desktopActionReason = (app: "nova" | "jiandu", error: unknown): string | null => {
+  if (!isApiError(error) || error.status !== 409 || typeof error.body !== "string") return null;
   try {
-    const body = JSON.parse(error.body) as { error?: { reason?: unknown } };
+    const body = JSON.parse(error.body) as { error?: { type?: unknown; reason?: unknown } };
+    if (body.error?.type !== `official_${app}_unavailable`) return null;
     const reason = body.error?.reason;
     // Reasons are short, stable identifiers — never render arbitrary server text.
     return typeof reason === "string" && /^[a-z0-9_]{1,64}$/.test(reason) ? reason : null;
@@ -145,7 +146,7 @@ export class PluginService {
   async installNovaApp(artifactId: string): Promise<void> {
     // The fixed backend catalogue owns URL/hash/signing. Ignore the POST report;
     // a separate fresh GET reconciles even a lost installation response.
-    await apiClient.post<unknown>("plugins/nova/app/install", { artifact_id: artifactId });
+    await apiClient.postOnce<unknown>("plugins/nova/app/install", { artifact_id: artifactId }, installOptions);
   }
 
   async updateNovaApp(report: NovaAppSetupReport): Promise<void> {

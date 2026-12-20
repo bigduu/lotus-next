@@ -83,6 +83,7 @@ interface FormState {
 
 /** Render a rejected Nova.app install with the server's finite reason when known. */
 function novaInstallMessage(reason: string | null, uiText: ReturnType<typeof createUiText>): string {
+  if (reason === "local_sign_failed") return uiText("plugin_nova_app_sign_failed")
   // A moved release asset is not a transient network fault: retrying cannot
   // succeed, so name the cause instead of asking the user to refresh again.
   if (reason === "archive_checksum_mismatch") return uiText("plugin_nova_app_install_checksum")
@@ -317,7 +318,8 @@ export function SettingsPlugins() {
       const fresh = await pluginService.getJianduSetup()
       if (!mounted) return
       const desktop = fresh.desktop
-      if (!desktop?.[action].available || desktop.app?.path !== path || desktop.app.version !== current ||
+      if (!desktop?.[action].available || Boolean(desktop.local_signing) !== Boolean(reviewed.local_signing) ||
+        desktop.app?.path !== path || desktop.app.version !== current ||
         desktop.artifact?.artifact_id !== artifactId || desktop.artifact.version !== version || desktop.artifact.sha256 !== sha256) {
         reason = desktop?.[action].reason ?? "app_changed"
         return
@@ -325,7 +327,7 @@ export function SettingsPlugins() {
       reconciliationIntent = { type: "jiandu-app", artifactId, version, path, sha256 }
       await pluginService.changeJianduApp(fresh, action)
     } catch (error) {
-      reason = desktopActionReason(error)
+      reason = desktopActionReason("jiandu", error)
     } finally {
       const attempted = reconciliationIntent !== null
       await finishOperation()
@@ -347,7 +349,7 @@ export function SettingsPlugins() {
       // No automatic POST retry. The owned backend operation may still finish.
       // Keep the server's finite reason: a rejection is never reconciled, and
       // the reason is the only actionable detail the user can act on.
-      failureReason = desktopActionReason(error)
+      failureReason = desktopActionReason("nova", error)
     } finally {
       if (mounted) setActionError(novaInstallMessage(failureReason, uiText))
       await finishOperation()
@@ -373,7 +375,7 @@ export function SettingsPlugins() {
       reconciliationIntent = { type: "nova-app-update", artifactId, version, path, sha256 }
       await pluginService.updateNovaApp(fresh)
     } catch (error) {
-      reason = desktopActionReason(error)
+      reason = desktopActionReason("nova", error)
     } finally {
       // Only an independent read can confirm a completed replacement, including a lost response.
       const attempted = reconciliationIntent !== null
