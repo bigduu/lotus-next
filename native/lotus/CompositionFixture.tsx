@@ -1,5 +1,5 @@
 import { mount, signal, Text, View, type InputRef } from "nsh"
-import { CompositionInput } from "../lotus-kit/TextInputSurface"
+import { CompositionInput } from "../lotus-kit"
 
 function Fixture() {
   const caret = signal({ x: 100, y: 70 })
