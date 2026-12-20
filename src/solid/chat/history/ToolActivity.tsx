@@ -1,6 +1,6 @@
 import { ChevronRight, Columns2, FileDiff, Rows3, WrapText } from "@lucide/solid"
 import { Dynamic } from "@solidjs/web"
-import { createMemo, createSignal, For, onSettled, Show, untrack, useContext } from "solid-js"
+import { createMemo, createSignal, For, lazy, Loading, onSettled, Show, untrack, useContext } from "solid-js"
 
 import { safeViewImageSource } from "@/lib/chat/viewImageSources"
 import { sessionMessagePresentation } from "@/lib/chat/sessionMessagePresentation"
@@ -13,9 +13,10 @@ import { createUiLocale, createUiText } from "../../shell/uiText"
 import { createStoreSelector } from "../../state/createStoreSelector"
 import { Badge } from "../../ui/badge"
 import { FileReviewContext } from "./fileReviewContext"
-import { DiffBody } from "../../workbench/ReviewPane"
 import type { ProcessPart } from "./historyProjection"
 import { approvalStatus, buildEntries, cleanParams, presentTool, prettyResult, type Entry } from "./toolPresentation"
+
+const DiffBody = lazy(() => import("../../workbench/ReviewPane"), { export: "DiffBody" })
 
 type ToolPart = Extract<ProcessPart, { kind: "tools" }>
 export type HistoryDisclosure = { isOpen: (key: string) => boolean; toggle: (key: string) => void }
@@ -108,7 +109,9 @@ function FileChange(props: { payload: FileChangeResultPayload }) {
         </Show>
       </div>
       <div class="max-h-72 overflow-auto">
-        <DiffBody value={props.payload.diff.unified} path={fileName()} wrap={wrap()} split={split()} />
+        <Loading fallback={<span class="text-muted-foreground">{text("loading_4927a53b")}</span>}>
+          <DiffBody value={props.payload.diff.unified} path={fileName()} wrap={wrap()} split={split()} />
+        </Loading>
       </div>
     </div>
   )
