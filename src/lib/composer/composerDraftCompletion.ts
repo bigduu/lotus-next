@@ -3,12 +3,12 @@ import { closeHistory } from "@tiptap/pm/history"
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model"
 import { Plugin, PluginKey, type EditorState } from "@tiptap/pm/state"
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view"
-import type { RequestDraftCompletion } from "@services/chat/draftCompletion"
+import type { DraftCompletion } from "@services/chat/draftCompletion"
 import { composerSlice, composerText } from "./composerDocument"
 
 const debounceMs = 700
-type Suggestion = { request: RequestDraftCompletion; suffix: string }
-type Attempt = { request: RequestDraftCompletion; doc: ProseMirrorNode; controller: AbortController; timer: number }
+type Suggestion = { completion: DraftCompletion; suffix: string }
+type Attempt = { completion: DraftCompletion; doc: ProseMirrorNode; timer?: number }
 const key = new PluginKey<Suggestion | null>("composer-draft-completion")
 
 export function refreshDraftCompletion(view: EditorView) {
@@ -25,39 +25,42 @@ function canSuggest(view: EditorView): boolean {
 }
 
 export const ComposerDraftCompletion = Extension.create<{
-  getRequest: () => RequestDraftCompletion | undefined
+  getCompletion: () => DraftCompletion | undefined
   announce: (suffix: string) => void
 }>({
   name: "composerDraftCompletion",
-  addOptions: () => ({ getRequest: () => undefined, announce: () => {} }),
+  addOptions: () => ({ getCompletion: () => undefined, announce: () => {} }),
   addProseMirrorPlugins() {
-    const { getRequest, announce } = this.options
+    const { getCompletion, announce } = this.options
     let attempt: Attempt | undefined
 
-    function cancel(keepDraft = false) {
+    function cancel() {
       if (!attempt) return
       window.clearTimeout(attempt.timer)
-      attempt.controller.abort()
-      if (!keepDraft) attempt = undefined
+      attempt = undefined
     }
 
     function schedule(view: EditorView) {
-      const request = getRequest()
-      if (!request || !canSuggest(view)) { cancel(); return }
+      const completion = getCompletion()
+      if (!completion || !canSuggest(view)) { cancel(); return }
       const { doc } = view.state
-      if (attempt?.doc === doc && attempt.request === request) return
+      if (attempt?.doc === doc && attempt.completion === completion) return
       cancel()
 
-      const controller = new AbortController()
-      const { signal } = controller
-      const timer = window.setTimeout(async () => {
-        if (signal.aborted || getRequest() !== request || !canSuggest(view) || view.state.doc !== doc) return
-        const suffix = await request(composerText(doc), signal).catch(() => null)
-        if (suffix?.trim() && !signal.aborted && getRequest() === request && canSuggest(view) && view.state.doc === doc) {
-          view.dispatch(view.state.tr.setMeta(key, { request, suffix } satisfies Suggestion))
+      const draft = composerText(doc)
+      const current: Attempt = { completion, doc }
+      attempt = current
+      const valid = () => attempt === current && getCompletion() === completion && canSuggest(view) && view.state.doc === doc
+      const show = (suffix: string | null) => {
+        if (suffix?.trim() && valid()) {
+          view.dispatch(view.state.tr.setMeta(key, { completion, suffix } satisfies Suggestion))
         }
+      }
+      const cached = completion.select(draft)
+      if (cached) void cached.then(show)
+      else current.timer = window.setTimeout(() => {
+        if (valid()) void completion.predict(draft).then(show)
       }, debounceMs)
-      attempt = { doc, request, controller, timer }
     }
 
     function dismiss(view: EditorView) {
@@ -77,7 +80,7 @@ export const ComposerDraftCompletion = Extension.create<{
       props: {
         decorations(state) {
           const suggestion = key.getState(state)
-          if (!suggestion || suggestion.request !== getRequest()) return null
+          if (!suggestion || suggestion.completion !== getCompletion()) return null
           const widget = Decoration.widget(state.selection.to, (view) => {
             const element = view.dom.ownerDocument.createElement("span")
             element.setAttribute("data-draft-completion", "")
@@ -91,18 +94,20 @@ export const ComposerDraftCompletion = Extension.create<{
           if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || !canSuggest(view)) return false
           const suggestion = key.getState(view.state)
           if (event.key === "Escape") {
-            cancel(true)
+            getCompletion()?.dismiss(composerText(view.state.doc))
+            cancel()
             dismiss(view)
             return !!suggestion
           }
-          if (!suggestion || suggestion.request !== getRequest() || event.repeat
+          if (!suggestion || suggestion.completion !== getCompletion() || event.repeat
             || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey
             || (event.key !== "Tab" && event.key !== "ArrowRight")) return false
 
           const transaction = closeHistory(view.state.tr)
             .replaceSelection(composerSlice(suggestion.suffix, view.state.schema))
+          suggestion.completion.dismiss(composerText(transaction.doc))
+          cancel()
           view.dispatch(transaction.scrollIntoView())
-          cancel(true)
           return true
         },
         handleDOMEvents: {
@@ -117,9 +122,10 @@ export const ComposerDraftCompletion = Extension.create<{
         },
       },
       view: () => ({
-        update(view) {
+        update(view, previous) {
+          if (previous.doc !== view.state.doc) getCompletion()?.select(composerText(view.state.doc))
           const suggestion = key.getState(view.state)
-          announce(suggestion && suggestion.request === getRequest() ? suggestion.suffix : "")
+          announce(suggestion && suggestion.completion === getCompletion() ? suggestion.suffix : "")
           schedule(view)
         },
         destroy() { cancel(); announce("") },
