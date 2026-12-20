@@ -43,6 +43,7 @@ export function NovaSetupPanel(props: {
   error: NovaSetupError
   disabled: boolean
   installing: boolean
+  launched?: NovaAppSetupReport["launch_result"]
   updating: boolean
   reconnecting: boolean
   reconnectSent: boolean
@@ -63,7 +64,8 @@ export function NovaSetupPanel(props: {
     const missingWithMismatchedArtifact = app?.success && app.state === "missing" && reason === "connector_version_mismatch"
     const blockedUpdate = app?.version !== report?.connector.version || !app?.connector_compatible
       ? novaUpdateReasonKey(report?.update?.reason) : undefined
-    const installedStatus = report?.update?.available ? "plugin_nova_app_update_guidance"
+    const installedStatus = report?.update?.available
+      ? report.launch_verification ? "nova_app_auto_update" : "plugin_nova_app_update_guidance"
       : blockedUpdate ?? (app?.connector_compatible ? "plugin_nova_app_installed" : "plugin_nova_app_version_mismatch")
     const status = props.error === "loading" ? "loading_4927a53b" : props.error === "legacy" ? "plugin_nova_app_legacy_backend" : props.error
       ? "plugin_nova_app_unknown" : installed ? installedStatus
@@ -83,13 +85,16 @@ export function NovaSetupPanel(props: {
       {readiness().installed ? <span> v{readiness().app?.version}</span> : null}
     </h4>
     <p role="status" class={readiness().installed && !compatible() ? "font-medium text-foreground" : undefined}>{uiText(readiness().status)}</p>
+    {props.launched ? <p role="status">{uiText(props.launched === "repaired" ? "desktop_launch_repaired" : "desktop_launch_opened")}</p> : null}
+    {props.report?.launch_verification && (props.report.install.available || props.report.update?.available)
+      ? <p>{uiText("desktop_launch_notice")}</p> : null}
     {mac() ? <DesktopReleases id="nova" version={props.report?.connector.version} /> : null}
     {props.startSent ? <p role="status">{uiText("plugin_nova_app_start_sent")}</p> : null}
     {props.reconnectSent ? <p role="status">{uiText("plugin_nova_app_reconnect_sent")}</p> : null}
     {!props.report ? <p>{uiText("plugin_nova_setup_macos")}</p> : null}
     {mac() && (props.report?.install.available || props.report?.update?.available) ? <p>{uiText("desktop_app_local_sign")}</p> : null}
     {mac() && !props.report?.update?.available && (props.report?.install.available || compatible()) ? <>
-      <p>{uiText("plugin_nova_setup_permissions")}</p>
+      <p>{uiText(props.report?.launch_verification ? "nova_app_auto_permissions" : "plugin_nova_setup_permissions")}</p>
       {compatible() && !props.canReconnect ? <p>{uiText("plugin_nova_app_reconnect_unavailable")}</p> : null}
     </> : null}
     {props.report ? <details class="space-y-1">
@@ -98,7 +103,7 @@ export function NovaSetupPanel(props: {
       {props.report.connector.version ? <p>{uiText("plugin_nova_version", { version: props.report.connector.version })}</p> : null}
       {readiness().installed ? <p class="break-all">{uiText("plugin_nova_app_location", { path: readiness().app?.path ?? "" })}</p> : null}
       {props.report.observation ? <>
-        <p>{uiText("plugin_nova_app_runtime_unverified")}</p>
+        <p>{uiText(props.launched ? "nova_app_launch_observed" : "plugin_nova_app_runtime_unverified")}</p>
         <p>{uiText("plugin_nova_app_mcp_observation", { state: uiText(mcpLabels[props.report.observation.mcp.state] ?? "plugin_connection_unknown") })}</p>
       </> : null}
     </details> : null}

@@ -134,7 +134,7 @@ describe("Jiandu desktop app authority", () => {
     await service.changeJianduApp(setup, action)
     expect(post).toHaveBeenCalledExactlyOnceWith(`plugins/jiandu/app/${action}`,
       { artifact_id: "desktop-0.10.2", ...(action === "update" ? { app_version: "0.9.9" } : {}) },
-      { logicalTimeoutMs: 180_000 })
+      { logicalTimeoutMs: 360_000 })
     await expect(service.changeJianduApp(setup, action === "install" ? "update" : "install")).rejects.toThrow("could not be verified")
     expect(post).toHaveBeenCalledTimes(1)
   })
@@ -147,6 +147,7 @@ describe("Jiandu desktop app authority", () => {
     ["simultaneous actions", r => { r.desktop!.install = { available: true, reason: null } }],
     ["unknown installation", r => { r.desktop!.app = null }],
     ["wrong path", r => { r.desktop!.app!.path = "Jiandu.app" }],
+    ["invalid launch flag", r => { Object.assign(r.desktop!, { launch_verification: "true" }) }],
     ["invalid local signing flag", r => { Object.assign(r.desktop!, { local_signing: "true" }) }],
     ["unsigned installation", r => { delete r.desktop!.app!.signing }],
     ["non-development build", r => { r.desktop!.app!.development = false }],
@@ -250,7 +251,7 @@ describe("Nova app setup authority", () => {
     const post = vi.spyOn(apiClient, "postOnce").mockResolvedValue(novaReport(true))
     await service.installNovaApp((await service.getNovaAppSetup()).artifact!.artifact_id)
     expect(post).toHaveBeenCalledExactlyOnceWith("plugins/nova/app/install", { artifact_id: "fixture-reviewed-app" },
-      { logicalTimeoutMs: 180_000 })
+      { logicalTimeoutMs: 360_000 })
   })
 })
 
@@ -269,7 +270,7 @@ describe("Nova desktop update authority", () => {
     const post = vi.spyOn(apiClient, "postOnce").mockResolvedValue(novaReport(true))
     await service.updateNovaApp(await service.getNovaAppSetup())
     expect(post).toHaveBeenCalledExactlyOnceWith("plugins/nova/app/update",
-      { artifact_id: "fixture-reviewed-app", app_version: "0.2.10" }, { logicalTimeoutMs: 180_000 })
+      { artifact_id: "fixture-reviewed-app", app_version: "0.2.10" }, { logicalTimeoutMs: 360_000 })
   })
 
   it.each([undefined, { available: false, reason: "app_running" }])("respects absent or disabled update capability", async update => {
