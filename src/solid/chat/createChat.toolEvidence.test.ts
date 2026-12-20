@@ -68,6 +68,31 @@ function expectNoReplay() {
 beforeEach(() => vi.spyOn(console, "warn").mockImplementation(() => {}))
 
 describe("Solid tool-stream terminal evidence", () => {
+  it("tracks executing siblings separately from ordered result delivery", async () => {
+    const { pane, stream } = await mountRun()
+    const h = stream.handlers
+    await settleChat(() => {
+      h.onToolStart("one", "Read", {})
+      h.onToolStart("two", "Grep", {})
+      h.onToolStart("two", "Grep", {})
+    })
+    expect(pane.chat.streamStatus).toContain("2")
+    await settleChat(() => h.onToolLifecycle("two", "Grep", "finished", 3))
+    expect(pane.chat.streamStatus).toContain("Read")
+    await settleChat(() => h.onToolComplete("two", { success: true, result }))
+    expect(pane.chat.streamStatus).toContain("Read")
+    await settleChat(() => h.onToolStart("three", "Glob", {}))
+    await settleChat(() => h.onToolError("one", "failed"))
+    expect(pane.chat.streamStatus).toContain("Glob")
+    await settleChat(() => h.onToolLifecycle("three", "Glob", "finished", 5))
+    expect(pane.chat.streamStatus).toBeTruthy()
+    expect(pane.chat.streamStatus).not.toContain("Glob")
+    await settleChat(() => h.onToolComplete("three", { success: true, result }))
+    expect(pane.chat.streamStatus).toBeNull()
+    await frame()
+    expect(calls(pane).map((call) => call.status)).toEqual(["error", "completed", "completed"])
+  })
+
   it("keeps one tool per run and preserves the first completion through duplicate and late events", async () => {
     const { pane, stream } = await mountRun()
     await settleChat(async () => {

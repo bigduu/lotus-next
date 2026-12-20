@@ -201,6 +201,7 @@ export type LiveToolCall = {
   /** Streamed output while running; replaced by the final result on complete. */
   output: string
   status: "running" | "completed" | "error"
+  executionFinished?: boolean
   error?: string
   images?: Array<{ mime_type: string; data: string }>
 }
@@ -869,6 +870,26 @@ export function createChat(
     if (streamStatusRef.current === status) return
     streamStatusRef.current = status
     setStreamStatusState(status)
+  }
+
+  // A lifecycle finish precedes ordered result delivery. Keep the call
+  // available for its authoritative result without counting it as executing.
+  const publishToolStatus = () => {
+    let pending = false
+    let active = 0
+    let toolName = ""
+    for (const call of toolCallsByIdRef.current.values()) {
+      if (call.status !== "running") continue
+      if (call.executionFinished) {
+        pending = true
+        continue
+      }
+      active++
+      toolName = call.toolName
+    }
+    if (active > 1) setStreamStatus(uiText("concurrent_tools_running", { v0: active }))
+    else if (active === 1) setStreamStatus(uiText("running_29ee24a4", { v0: toolName }))
+    else setStreamStatus(pending ? uiText("processing_tool_results") : null)
   }
 
   const publishCompression = (value: ScopedCompressionFeedback | null) => {
@@ -1975,7 +1996,15 @@ export function createChat(
             const last = liveSegRef.current[liveSegRef.current.length - 1]
             if (last && last.kind === "tools") last.calls.push(call)
             else liveSegRef.current.push({ kind: "tools", calls: [call] })
-            setStreamStatus(uiText("running_29ee24a4", { v0: toolName }))
+            publishToolStatus()
+            flushSegments()
+          },
+          onToolLifecycle: (toolCallId, _name, phase) => {
+            if (!ownsRunEvent() || !["finished", "error", "cancelled"].includes(phase)) return
+            const call = toolCallsByIdRef.current.get(toolCallId)
+            if (!call || call.status !== "running" || call.executionFinished) return
+            call.executionFinished = true
+            publishToolStatus()
             flushSegments()
           },
           onToolToken: (toolCallId, content) => {
@@ -1996,7 +2025,7 @@ export function createChat(
             call.status = result.success === false ? "error" : "completed"
             if (typeof result.result === "string") call.output = result.result
             call.images = result.images
-            setStreamStatus(null)
+            publishToolStatus()
             flushSegments()
           },
           onToolError: (toolCallId, error) => {
@@ -2005,7 +2034,7 @@ export function createChat(
             if (!call || call.status !== "running") return
             call.status = "error"
             call.error = error
-            setStreamStatus(null)
+            publishToolStatus()
             flushSegments()
           },
           onTaskListUpdated: (taskList) => {

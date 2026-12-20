@@ -171,7 +171,7 @@ export function buildLiveItems(
     } else if (segment.kind === "text") appendText(segment.text, segment.reasoning)
     else if (segment.calls.length) appendProcessPart(out, `live-${bodyIndex}`, {
       kind: "tools", items: liveToolMessages(segment, text),
-      runningCallIds: new Set(segment.calls.filter((call) => call.status === "running").map((call) => call.toolCallId)),
+      runningCallIds: new Set(segment.calls.filter((call) => call.status === "running" && !call.executionFinished).map((call) => call.toolCallId)),
     })
   }
   appendText(answer ?? "", reasoning, active)

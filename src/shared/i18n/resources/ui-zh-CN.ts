@@ -4018,6 +4018,8 @@ export const uiZhCn = {
   "the_previous_submission_is_unconfirmed_and_the_current__c5a7efbd": "上次提交结果尚未确认，当前请求也暂时无法读取。请刷新或重试上次提交。",
   "the_confirmation_request_cannot_be_read_right_now_refre_05a4bdbe": "暂时无法读取确认请求，请刷新后重试。",
   "the_root_permission_change_is_unconfirmed_your_message__64f12563": "Root 权限切换结果未知；消息已保存，但尚未启动执行。请先处理模式切换。",
+  "concurrent_tools_running": "正在运行 {{v0}} 个工具…",
+  "processing_tool_results": "正在处理工具结果…",
   "running_29ee24a4": "正在运行 {{v0}}…",
   "runtime_notice_background_exec_title_1b8a7ef0": "后台命令",
   "background_command_inspect": "查看详情",
