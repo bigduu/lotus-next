@@ -6,6 +6,7 @@ import type { PublicRunDiagnostic } from "@services/chat/runDiagnostic"
 import { uiText } from "@shared/i18n/text"
 import type { ChatItem, UserMessage } from "@shared/types/chatMessages"
 import { createOutputRate, createSessionExecutionCompatibility } from "./observation"
+import { observeBackgroundWait } from "./observation/backgroundWait"
 import { isSessionExecutionBlocked, observeSessionExecutionConflict, readSessionExecutionDetail } from "@services/chat/sessionExecutionCompatibility"
 import { createEffect, createMemo, createSignal, onSettled, untrack } from "solid-js"
 import { shallow } from "zustand/vanilla/shallow"
@@ -3062,6 +3063,21 @@ export function createChat(
 
   const commandWait = () => transcriptWorkWait({
     currentChat: currentChat(), pendingQuestion: pendingQuestion(), pendingApproval: pendingApproval(),
+  })
+  // The result can clear waiting_bash before Bamboo starts the resumed run.
+  // Keep the same observer across that gap and the subsequent running phase.
+  const commandRecovery = createMemo<readonly [string, string] | null>((previous) => {
+    const session = currentChat()
+    if (!owned() || !session?.createdAtExact || session.id !== sid() || sending()
+        || pendingQuestion() || pendingApproval() || session.activity === "waiting_user") return null
+    if (commandWait().command) return [session.id, session.createdAtExact]
+    if (previous && previous[0] === session.id && previous[1] === session.createdAtExact
+        && (session.isRunning || session.lastRunStatus === "suspended")) return previous
+    return null
+  }, { equals: shallow })
+  createEffect(commandRecovery, (target) => {
+    if (!target) return
+    return observeBackgroundWait(target[0], target[1], () => pageVisible() && commandRecovery() === target)
   })
   const backgroundStopKey = (sessionId: string, handle: string | null, scope = getBackendStorageScope()) =>
     JSON.stringify([scope, sessionId, handle])
