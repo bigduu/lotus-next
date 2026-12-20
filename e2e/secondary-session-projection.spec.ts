@@ -142,6 +142,15 @@ test("reads and quickly switches only between subagents in the active tree", asy
     await search.fill("Nested")
     const nested = page.getByRole("option", { name: /Nested writer.*Current root \/ Search branch/ })
     await expect(nested).toBeVisible()
+    const triggerStyle = await switcher.evaluate((button) => {
+      const { fontSize, fontWeight, lineHeight } = getComputedStyle(button)
+      return { fontSize, fontWeight, lineHeight }
+    })
+    const title = nested.getByText("Nested writer", { exact: true })
+    await expect(title).toHaveCSS("font-size", triggerStyle.fontSize)
+    await expect(title).toHaveCSS("font-weight", triggerStyle.fontWeight)
+    await expect(title).toHaveCSS("line-height", triggerStyle.lineHeight)
+    await expect(search).toHaveCSS("font-size", triggerStyle.fontSize)
     await info.attach("filtered-subagent-picker", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
     await search.press("Enter")
     await expect.poll(() => projected.includes(nestedId)).toBe(true)
