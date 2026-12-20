@@ -1,8 +1,10 @@
-// The test harness owns the entire network. The fixture does not read Lotus storage.
+// The harness supplies isolated storage and network fixtures.
+import { createPreferences } from "./preferences"
 import { mount, Scroll, signal, Text, View } from "nsh"
 import { ProviderSettings } from "./ProviderSettings"
 import { installTheme } from "../lotus-theme"
 function Fixture() {
+  const prefs = createPreferences()
   const tab = signal("")
   const ready = signal(false)
   const dirty = signal(false),
@@ -17,6 +19,9 @@ function Fixture() {
             </View>
           )}
         </Each>
+        <View testID="provider-french" onPress={() => prefs.change({ locale: "fr-FR" })}>
+          <Text>Français</Text>
+        </View>
         <If when={ready()}>
           <Text>model-ready</Text>
         </If>

@@ -1,28 +1,28 @@
-import { uiZhCn as zh } from "../../src/shared/i18n/resources/ui-zh-CN"
+import { localize as l, text } from "./preferences"
 import { api, ensure, loadSnapshot, object, section, unconfirmed } from "./ProviderAPI"
 
 export const retryFields = [
-  { key: "max_attempts", label: zh.retry_max_attempts, hint: zh.retry_max_attempts_hint, min: 1, max: 12 },
+  { key: "max_attempts", label: "retry_max_attempts", hint: "retry_max_attempts_hint", min: 1, max: 12 },
   {
     key: "attempt_timeout_ms",
-    label: zh.retry_attempt_timeout,
-    hint: zh.retry_attempt_timeout_hint,
+    label: "retry_attempt_timeout",
+    hint: "retry_attempt_timeout_hint",
     min: 1000,
     max: 600000,
   },
-  { key: "total_budget_ms", label: zh.retry_total_budget, hint: zh.retry_total_budget_hint, min: 1000, max: 3600000 },
-  { key: "base_delay_ms", label: zh.retry_base_delay, hint: zh.retry_base_delay_hint, min: 1, max: 300000 },
-  { key: "max_delay_ms", label: zh.retry_max_delay, hint: zh.retry_max_delay_hint, min: 1, max: 300000 },
+  { key: "total_budget_ms", label: "retry_total_budget", hint: "retry_total_budget_hint", min: 1000, max: 3600000 },
+  { key: "base_delay_ms", label: "retry_base_delay", hint: "retry_base_delay_hint", min: 1, max: 300000 },
+  { key: "max_delay_ms", label: "retry_max_delay", hint: "retry_max_delay_hint", min: 1, max: 300000 },
 ] as const
 
 type RetryKey = (typeof retryFields)[number]["key"]
 export type RetryDraft = Record<RetryKey, string>
 type Retry = { custom: boolean; draft: RetryDraft }
 function retry(raw: unknown, custom: boolean): Retry {
-  ensure(object(raw), zh.retry_effective_unavailable)
+  ensure(object(raw), text("retry_effective_unavailable"))
   const draft = {} as RetryDraft
   for (const { key } of retryFields) {
-    ensure(Number.isSafeInteger(raw[key]), zh.retry_effective_unavailable)
+    ensure(Number.isSafeInteger(raw[key]), text("retry_effective_unavailable"))
     draft[key] = String(raw[key])
   }
   return { custom, draft }
@@ -44,14 +44,33 @@ export function retryEdit(state: Retry, draft: RetryDraft) {
     const value = Number(draft[key])
     ensure(
       /^\d+$/.test(draft[key].trim()) && value >= min && value <= max,
-      label + "需为 " + min + "–" + max + " 的整数",
+      l(
+        "{{name}}需为 {{range}} 的整数",
+        "{{name}} must be an integer in the range {{range}}.",
+        "{{name}}必須為 {{range}} 的整數。",
+        "{{name}} には {{range}} の整数を入力してください。",
+        "{{name}} doit être un entier dans la plage {{range}}.",
+        "{{name}} का मान {{range}} का पूर्णांक होना चाहिए।",
+      )
+        .replace("{{name}}", text(label))
+        .replace("{{range}}", min + "–" + max),
     )
     if (!state.custom || value !== Number(state.draft[key])) {
       base[key] = Number(state.draft[key])
       changes[key] = value
     }
   }
-  ensure(Number(draft.base_delay_ms) <= Number(draft.max_delay_ms), "初始退避不能超过最大退避")
+  ensure(
+    Number(draft.base_delay_ms) <= Number(draft.max_delay_ms),
+    l(
+      "初始退避不能超过最大退避",
+      "Initial backoff cannot exceed the maximum.",
+      "初始退避不能超過最大退避。",
+      "初回の待機時間が最大待機時間を超えています。",
+      "Le délai initial ne peut pas dépasser le délai maximal.",
+      "प्रारंभिक विलंब अधिकतम विलंब से अधिक नहीं हो सकता।",
+    ),
+  )
   return { base: { llm_retry: state.custom ? base : null }, changes: { llm_retry: changes } }
 }
 
@@ -110,29 +129,32 @@ export function limitEdit(draft: LimitRow[], unlimited: boolean) {
   const seen = new Set<string>()
   return draft.map((row) => {
     const pattern = row.pattern.trim()
-    ensure(pattern, zh.model_pattern_is_required_327363dc)
-    ensure(!seen.has(pattern.toLowerCase()), zh.duplicate_model_8846705b.replace("{{v0}}", pattern))
+    ensure(pattern, text("model_pattern_is_required_327363dc"))
+    ensure(!seen.has(pattern.toLowerCase()), text("duplicate_model_8846705b").replace("{{v0}}", pattern))
     seen.add(pattern.toLowerCase())
     const context = tokens(row.context)
     ensure(
       context !== null && context >= 1000,
-      zh.the_context_window_for_must_be_an_integer_of_at_least_1_3efecb54.replace("{{v0}}", pattern),
+      text("the_context_window_for_must_be_an_integer_of_at_least_1_3efecb54").replace("{{v0}}", pattern),
     )
     const uncapped = unlimited && row.output === "unlimited"
     const output = uncapped || !row.output ? null : tokens(row.output)
     ensure(
       uncapped || !row.output || (output !== null && output >= 1),
-      zh.maximum_output_for_must_be_an_integer_of_at_least_1_f032d4bd.replace("{{v0}}", pattern),
+      text("maximum_output_for_must_be_an_integer_of_at_least_1_f032d4bd").replace("{{v0}}", pattern),
     )
     ensure(
       output === null || output <= context,
-      zh.maximum_output_for_cannot_exceed_its_context_window_e5cd692f.replace("{{v0}}", pattern),
+      text("maximum_output_for_cannot_exceed_its_context_window_e5cd692f").replace("{{v0}}", pattern),
     )
     const margin = row.margin.trim() ? tokens(row.margin) : undefined
-    ensure(margin !== null, zh.the_safety_margin_for_must_be_a_nonnegative_integer_e71fc7c5.replace("{{v0}}", pattern))
+    ensure(
+      margin !== null,
+      text("the_safety_margin_for_must_be_a_nonnegative_integer_e71fc7c5").replace("{{v0}}", pattern),
+    )
     ensure(
       margin === undefined || margin < context,
-      zh.the_safety_margin_for_must_be_smaller_than_its_context__94c4d58b.replace("{{v0}}", pattern),
+      text("the_safety_margin_for_must_be_smaller_than_its_context__94c4d58b").replace("{{v0}}", pattern),
     )
     return {
       model_pattern: pattern,
@@ -187,7 +209,7 @@ export async function effectiveWindows(base: string, saved: LimitRow[]) {
     const size = format(entry.max_context_tokens)
     windows.set(
       saved[index].pattern,
-      entry.uses_context_fallback ? zh.model_limits_context_fallback.replace("{{tokens}}", size) : size,
+      entry.uses_context_fallback ? text("model_limits_context_fallback").replace("{{tokens}}", size) : size,
     )
   })
   return windows
