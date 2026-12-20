@@ -200,3 +200,46 @@ describe("public v2 error diagnostics", () => {
     expect(onError).not.toHaveBeenCalled()
   })
 })
+
+describe("Task item progress contract", () => {
+  const delta = {
+    session_id: "work-child", item_id: "publish", status: "blocked", tool_calls_count: 0, version: 4,
+  }
+  const item = {
+    id: "publish", description: "Publish", depends_on: ["review"], status: "blocked", notes: "Waiting for review",
+    blockers: [{ kind: "user_input", summary: "Needs approval", waiting_on: "owner" }],
+    evidence: [{ kind: "note", summary: "Build passed" }],
+    transitions: [{ from_status: "in_progress", to_status: "blocked", changed_at: "2026-12-20T13:00:00Z" }],
+  }
+
+  it("routes rich and legacy progress only to the subscribed session", async () => {
+    const onTaskListItemProgress = vi.fn()
+    const onTaskListUpdated = vi.fn()
+    const send = () => new AgentClient().subscribeToEvents("work-child", { onTaskListItemProgress, onTaskListUpdated })
+    stream.event = { type: "task_list_item_progress", ...delta, item }
+    await send()
+    expect(onTaskListItemProgress).toHaveBeenCalledExactlyOnceWith({ ...delta, item })
+    stream.event = { type: "task_list_item_progress", ...delta }
+    await send()
+    expect(onTaskListItemProgress).toHaveBeenLastCalledWith(delta)
+    stream.event = { ...stream.event, session_id: "other" }
+    await send()
+    stream.event = { type: "task_list_updated", task_list: { session_id: "other", items: [item] } }
+    await send()
+    expect(onTaskListItemProgress).toHaveBeenCalledTimes(2)
+    expect(onTaskListUpdated).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { item: null }, { item: { ...item, status: "completed" } }, { item: { ...item, id: "review" } },
+    { item: { ...item, notes: {} } }, { item: { ...item, depends_on: [null] } },
+    { item: { ...item, evidence: [{ kind: "note", summary: {} }] } },
+    { item: { ...item, blockers: [{ kind: "dependency", summary: "Blocked", waiting_on: 5 }] } },
+    { item: { ...item, transitions: [null] } }, { version: Number.NaN }, { tool_calls_count: -1 },
+  ])("ignores inconsistent progress %#", async change => {
+    const onTaskListItemProgress = vi.fn()
+    stream.event = { type: "task_list_item_progress", ...delta, ...change }
+    await new AgentClient().subscribeToEvents("work-child", { onTaskListItemProgress })
+    expect(onTaskListItemProgress).not.toHaveBeenCalled()
+  })
+})
