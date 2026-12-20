@@ -26,6 +26,7 @@ const updateReasons: typeof reasonKeys = {
   app_running: "plugin_nova_app_update_running",
   app_changed: "plugin_nova_app_update_changed",
   artifact_changed: "plugin_nova_app_update_changed",
+  local_sign_failed: "plugin_nova_app_sign_failed",
   archive_checksum_mismatch: "plugin_nova_app_install_checksum",
   update_failed: "plugin_nova_app_update_failed",
   artifact_unavailable: "plugin_nova_app_artifact_unavailable",
@@ -58,7 +59,6 @@ export function NovaSetupPanel(props: {
     const report = props.report
     const app = report?.app
     const installed = app?.success && app.state === "installed"
-    const localDevelopmentBuild = report?.install.available || (installed && app.signing === "ad_hoc" && app.development === true)
     const reason = report?.host.reason ?? report?.connector.reason ?? report?.capability.reason ?? report?.install.reason
     const missingWithMismatchedArtifact = app?.success && app.state === "missing" && reason === "connector_version_mismatch"
     const blockedUpdate = app?.version !== report?.connector.version || !app?.connector_compatible
@@ -69,7 +69,7 @@ export function NovaSetupPanel(props: {
       ? "plugin_nova_app_unknown" : installed ? installedStatus
         : missingWithMismatchedArtifact ? "plugin_nova_app_missing_connector_mismatch"
           : report?.install.available ? "plugin_nova_app_missing" : reasonKeys[reason ?? ""] ?? "plugin_nova_app_unknown"
-    return { app, installed, localDevelopmentBuild, status } as const
+    return { app, installed, status } as const
   })
   const mcpLabels: Record<string, Parameters<ReturnType<typeof createUiText>>[0]> = {
     ready: "plugin_connected", connecting: "connecting_a898478b", error: "error_0bc1fb72",
@@ -87,8 +87,8 @@ export function NovaSetupPanel(props: {
     {props.startSent ? <p role="status">{uiText("plugin_nova_app_start_sent")}</p> : null}
     {props.reconnectSent ? <p role="status">{uiText("plugin_nova_app_reconnect_sent")}</p> : null}
     {!props.report ? <p>{uiText("plugin_nova_setup_macos")}</p> : null}
+    {mac() && (props.report?.install.available || props.report?.update?.available) ? <p>{uiText("desktop_app_local_sign")}</p> : null}
     {mac() && !props.report?.update?.available && (props.report?.install.available || compatible()) ? <>
-      {readiness().localDevelopmentBuild ? <p>{uiText("plugin_nova_app_local_sign")}</p> : null}
       <p>{uiText("plugin_nova_setup_permissions")}</p>
       {compatible() && !props.canReconnect ? <p>{uiText("plugin_nova_app_reconnect_unavailable")}</p> : null}
     </> : null}

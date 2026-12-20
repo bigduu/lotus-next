@@ -33,6 +33,7 @@ export interface DesktopArtifact {
 }
 
 export interface JianduDesktopReport {
+  local_signing?: boolean;
   install: { available: boolean; reason: string | null };
   update: { available: boolean; reason: string | null };
   artifact: DesktopArtifact | null;
