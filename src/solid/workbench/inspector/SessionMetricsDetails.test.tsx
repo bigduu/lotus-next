@@ -21,7 +21,11 @@ function metrics(input: number, output: number, cacheRead?: number): SessionDeta
 
 it("refreshes an open usage disclosure when the run finishes", async () => {
   const request = vi.spyOn(metricsService, "getSessionDetail")
-    .mockResolvedValueOnce(metrics(700, 200)).mockResolvedValueOnce(metrics(1000, 250, 0))
+    .mockResolvedValueOnce(metrics(700, 200))
+    .mockResolvedValueOnce({
+      ...metrics(1000, 250, 0),
+      command_poll_usage: { polls: 3, empty_running_polls: 0, empty_poll_ratio: 0 },
+    })
   const [running, setRunning] = createSignal(false)
   const host = document.createElement("div")
   document.body.append(host)
@@ -40,6 +44,7 @@ it("refreshes an open usage disclosure when the run finishes", async () => {
     expect(request).toHaveBeenCalledOnce()
     expect(host.textContent).toContain("累计前缀缓存命中率暂无数据")
 
+    expect(host.textContent).not.toContain("命令空轮询占比")
     setRunning(true)
     flush()
     expect(request).toHaveBeenCalledOnce()
@@ -52,11 +57,46 @@ it("refreshes an open usage disclosure when the run finishes", async () => {
       expect(host.textContent).toContain("1,250")
     })
     expect(host.textContent).toContain("累计前缀缓存命中率0%")
+    expect(host.textContent).toContain("命令空轮询占比0% (0 / 3)")
     expect(request).toHaveBeenCalledTimes(2)
     expect(request.mock.calls.map(([id]) => id)).toEqual([sessionId, sessionId])
   } finally {
     dispose()
     host.remove()
+    request.mockRestore()
+  }
+})
+
+it.each([
+  [6, 5, 5 / 6, "83.3% (5 / 6)"],
+  [2, 2, 1, "100% (2 / 2)"],
+  [0, 0, 0, null],
+  [2, 3, 1, null],
+  [3, 1, 0, null],
+  [3, 1, NaN, null],
+  [4, 1.5, 0.375, null],
+] as const)("renders only consistent empty poll counts (total %s, empty %s, ratio %s)", async (polls, empty, ratio, expected) => {
+  const request = vi.spyOn(metricsService, "getSessionDetail").mockResolvedValue({
+    ...metrics(700, 200),
+    command_poll_usage: { polls, empty_running_polls: empty, empty_poll_ratio: ratio },
+  })
+  const host = document.createElement("div")
+  const dispose = render(() => <SessionMetricsDetails sessionId={sessionId} running={false} />, host)
+  try {
+    flush()
+    const details = host.querySelector("details")!
+    details.open = true
+    details.dispatchEvent(new Event("toggle"))
+    await vi.waitFor(() => {
+      flush()
+      expect(host.querySelector(".usage-summary")?.textContent).toContain("900")
+    })
+    const usage = host.querySelector(".usage-exact")?.textContent
+    if (expected) expect(usage).toContain(`命令空轮询占比${expected}`)
+    else expect(usage).not.toContain("命令空轮询占比")
+    expect(usage?.includes("只读轮询")).toBe(expected !== null)
+  } finally {
+    dispose()
     request.mockRestore()
   }
 })

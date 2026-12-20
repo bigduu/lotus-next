@@ -59,14 +59,22 @@ function SessionMetricsBody(props: { sessionId: string; running: boolean }) {
   const [revision, setRevision] = createSignal(0)
   const refresh = () => setRevision((value) => value + 1)
   const duration = createMemo(() => executionDuration(detail()?.rounds ?? []))
+  const percent = createMemo(() => new Intl.NumberFormat(locale(), { style: "percent", maximumFractionDigits: 1 }))
+  const emptyPollRate = createMemo(() => {
+    const usage = detail()?.command_poll_usage
+    if (!usage) return
+    const { polls, empty_running_polls: empty, empty_poll_ratio: ratio } = usage
+    if (!Number.isSafeInteger(polls) || polls <= 0 || !Number.isSafeInteger(empty) || empty < 0 || empty > polls
+      || !Number.isFinite(ratio) || ratio < 0 || ratio > 1 || Math.abs(ratio - empty / polls) > Number.EPSILON) return
+    return `${percent().format(ratio)} (${format().format(empty)} / ${format().format(polls)})`
+  })
   const cacheRate = createMemo(() => {
     const usage = detail()?.prefix_cache_usage
     if (!usage || !Number.isFinite(usage.input_tokens) || !Number.isFinite(usage.cache_read_input_tokens)
       || usage.input_tokens <= 0 || usage.cache_read_input_tokens < 0
       || usage.cache_read_input_tokens > usage.input_tokens
       || !Number.isSafeInteger(usage.measured_calls) || usage.measured_calls <= 0) return null
-    return new Intl.NumberFormat(locale(), { style: "percent", maximumFractionDigits: 1 })
-      .format(usage.cache_read_input_tokens / usage.input_tokens)
+    return percent().format(usage.cache_read_input_tokens / usage.input_tokens)
   })
 
   createEffect(() => props.running, (running, previous) => {
@@ -121,6 +129,9 @@ function SessionMetricsBody(props: { sessionId: string; running: boolean }) {
               <InspectorRow label={text("session_metrics_input_tokens")} value={format().format(session().total_token_usage.prompt_tokens)} />
               <InspectorRow label={text("session_metrics_output_tokens")} value={format().format(session().total_token_usage.completion_tokens)} />
               <InspectorRow label={text("session_metrics_cache_hit_rate")} value={cacheRate() ?? text("no_data_yet_497c8569")} />
+              <Show when={emptyPollRate()}>{(rate) => (
+                <InspectorRow label={text("session_metrics_empty_poll_rate")} value={rate()} />
+              )}</Show>
               <Show when={duration()}>{(milliseconds) => (
                 <InspectorRow label={text("session_metrics_execution_time")} value={formatDuration(milliseconds())} />
               )}</Show>
@@ -129,6 +140,7 @@ function SessionMetricsBody(props: { sessionId: string; running: boolean }) {
               <p class="mt-2 text-xs text-muted-foreground">
                 {text("usage_retained_hint")}
                 <Show when={cacheRate()}>{" "}{text("session_metrics_cache_scope")}</Show>
+                <Show when={emptyPollRate()}>{" "}{text("session_metrics_empty_poll_scope")}</Show>
               </p>
             </details>
           </>

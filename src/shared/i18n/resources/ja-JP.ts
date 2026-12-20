@@ -12,6 +12,8 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     "provider_protocol_unconfirmed": "このホストが使用するプロトコルを確認できません。保存済みのルールは読み取り専用です。",
     "provider_protocol_inactive": "API を指定している間、以下のルールは適用されません。",
     "provider_protocol_reactivate": "保存すると Responses-only ルールと自動フォールバックが再び有効になります。",
+    "session_metrics_empty_poll_rate": "コマンドの空ポーリング率",
+    "session_metrics_empty_poll_scope": "記録された読み取り専用のポーリングのうち、コマンドが実行中で新しい出力がなかったものを空として数えます。",
     "cache_diag_title": "キャッシュ診断",
     "cache_diag_recent": "直近 {{total}} 回のキャッシュ読取率",
     "cache_diag_share": "入力のキャッシュ読取率",

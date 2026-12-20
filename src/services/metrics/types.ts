@@ -85,6 +85,11 @@ export interface RoundMetrics {
 export interface SessionDetail {
   session: SessionMetrics;
   rounds: RoundMetrics[];
+  command_poll_usage?: {
+    polls: number;
+    empty_running_polls: number;
+    empty_poll_ratio: number;
+  };
   prefix_cache_usage?: {
     input_tokens: number;
     cache_read_input_tokens: number;
