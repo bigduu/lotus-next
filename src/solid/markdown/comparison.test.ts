@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest"
-import { parseComparison } from "./comparison"
+import { parseAnswerLayout } from "./answerLayout"
 
 const input = { version: 1, title: "Usage", columns: ["name", "count"], rows: [["A", 0]], bars: "count" }
 
 describe("comparison schema", () => {
   it("accepts zero and an optional categorical column", () => {
-    expect(parseComparison(JSON.stringify({ ...input, filter: "name" }))).toEqual({
-      title: "Usage", columns: input.columns, rows: input.rows, bars: 1, filter: 0,
+    expect(parseAnswerLayout(JSON.stringify({ ...input, filter: "name" }))).toEqual({
+      version: 1, data: { title: "Usage", columns: input.columns, rows: input.rows, bars: 1, filter: 0 },
     })
   })
   it.each([
@@ -16,11 +16,11 @@ describe("comparison schema", () => {
     { rows: [["A", -1]] }, { rows: [["A", "1"]] }, { rows: [["a".repeat(257), 1]] },
     { rows: Array(101).fill(["A", 1]) }, { rows: [[{}, 1]] }, { onClick: "doSomething()" },
   ])("rejects invalid schema %#", change => {
-    expect(parseComparison(JSON.stringify({ ...input, ...change }))).toBeNull()
+    expect(parseAnswerLayout(JSON.stringify({ ...input, ...change }))).toBeNull()
   })
   it("rejects malformed, non-finite and oversized sources", () => {
-    expect(parseComparison("{")).toBeNull()
-    expect(parseComparison(JSON.stringify(input).replace(",0", ",1e999"))).toBeNull()
-    expect(parseComparison(" ".repeat(32768) + JSON.stringify(input))).toBeNull()
+    expect(parseAnswerLayout("{")).toBeNull()
+    expect(parseAnswerLayout(JSON.stringify(input).replace(",0", ",1e999"))).toBeNull()
+    expect(parseAnswerLayout(" ".repeat(32768) + JSON.stringify(input))).toBeNull()
   })
 })

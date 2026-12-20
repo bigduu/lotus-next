@@ -117,6 +117,7 @@ import { createWorkbenchHistory } from "../workbench/createWorkbenchHistory"
 import { getWorkbenchMaxWidth, MIN_WORKBENCH_WIDTH } from "../ui/resizable-layout"
 import { createWorkbenchWidth } from "../workbench/createWorkbenchWidth"
 import { createWorkbenchBrowserSelection } from "../workbench/createWorkbenchBrowserSelection"
+import { TaskSource } from "../markdown/taskSource"
 import { createSessionTaskDag } from "../workbench/tasks/createSessionTaskDag"
 import { ProjectManagerModal } from "./ProjectManagerModal"
 import { WorkspacePicker } from "./WorkspacePicker"
@@ -2216,6 +2217,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             <FileReviewContext value={(payload) => {
               if (session.id && sessionView() === session) openReview(sessionFileLocation(payload, displayWorkspace() ?? undefined).id)
             }}>
+            <TaskSource value={() => session.id && sessionView() === session && dagSession() === session.id ? taskList() : undefined}>
             <ChatViewport chat={chat} guidanceQueue={guidanceQueue} workspace={displayWorkspace()}
               workSummary={actors => <Show when={session.id && chat.currentChat?.id === session.id &&
                 (hasWork() || actors.hasChildren())}>
@@ -2288,6 +2290,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 if (anchor) readingAnchors.set(session.id, anchor)
                 else readingAnchors.delete(session.id)
               }} />
+            </TaskSource>
             </FileReviewContext>
             </FilePreviewContext>
           )}</Show>
