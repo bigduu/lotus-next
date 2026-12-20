@@ -1,6 +1,7 @@
 import { render } from "@solidjs/web"
 import { flush } from "solid-js"
 import { expect, it, vi } from "vitest"
+import { THEME_COLORS } from "@shared/theme/colorTokens"
 import { CodeBlock } from "./CodeBlock"
 import { highlightCode } from "./highlight/highlightCode"
 
@@ -33,12 +34,12 @@ it("preserves the code and publishes both syntax palettes when highlighting comp
   }
 })
 
-it("keeps representative Shiki light syntax tokens above 4.5:1 against white", async () => {
+it("keeps representative Shiki light syntax tokens above 4.5:1 against the code background", async () => {
   const source = '/* note */\nconst flag = true; const amount = 42 + 5;\nconst message = "中文";'
   const tokens = (await highlightCode(source, "typescript")).flat()
   for (const content of ["/* note */", '"中文"', "const", "42", "true", "+", ";"]) {
     const color = tokens.find((token) => token.content === content)?.htmlStyle?.color
     expect(color, content).toMatch(/^#[a-f0-9]{6}$/i)
-    expect(1.05 / (luminance(color!) + 0.05), content).toBeGreaterThanOrEqual(4.5)
+    expect((luminance(THEME_COLORS.light.sidebar) + 0.05) / (luminance(color!) + 0.05), content).toBeGreaterThanOrEqual(4.5)
   }
 })

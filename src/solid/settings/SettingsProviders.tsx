@@ -507,7 +507,7 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
         <p role="status" class="text-xs text-muted-foreground">{text("provider_create_removed")}</p>
       </Show>
       <Show when={pendingCreate() && (pendingCreate()?.phase !== "saving" || !adding()) ? pendingCreate() : null}>{(attempt) => (
-        <div class="space-y-2 rounded-lg border p-3">
+        <div class="space-y-2 py-3">
           <p role="status" class="text-xs text-muted-foreground">
             {text(pendingCreateStatus(attempt()))}
           </p>
@@ -572,10 +572,10 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
             const statusId = createUniqueId()
             const errorId = `${statusId}-error`
             return (
-              <li class="provider-connection rounded-2xl bg-background p-3">
+              <li class="provider-connection py-2">
                 <Show when={editing() === id()} fallback={
                   <div class="connection-row flex items-center gap-1">
-                    <div class="min-w-0 flex-1 pl-1">
+                    <div class="min-w-0 flex-1">
                       <div class="flex items-center gap-1.5">
                         <span class="truncate text-sm font-medium" title={name()}>{name()}</span>
                         <Show when={!instance().enabled}>

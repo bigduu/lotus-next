@@ -13,21 +13,12 @@
   align-items: center;
   gap: .75rem;
   width: 100%;
-  padding: .75rem;
-  border: var(--inspector-line);
-  border-radius: .875rem;
-  background-color: var(--card);
+  padding: .75rem .5rem;
+  border-radius: .5rem;
   text-align: start;
   transition: background-color var(--motion-fast) var(--motion-ease);
 }
-.plan-choice + .plan-choice { margin-top: .5rem; }
-.plan-choice > svg:first-child {
-  width: 2rem;
-  height: 2rem;
-  padding: .45rem;
-  background-color: var(--muted);
-  border-radius: .625rem;
-}
+.plan-choice > svg:first-child { color: var(--primary); }
 .plan-choice span { min-width: 0; flex: 1; }
 .plan-choice strong, .plan-field { font-weight: 500; font-size: .875rem; }
 .plan-choice small, .plan-choice em, .plan-caption, .plan-note {
@@ -97,12 +88,11 @@
 .plan-setting { justify-content: space-between; font-weight: 500; }
 .plan-setting + .plan-caption { margin-top: -.4rem; }
 .inspector-goal .plan-options > summary { font-size: .8125rem; min-height: 2.25rem; color: var(--muted-foreground); }
-.plan-options { border-block: var(--inspector-line); }
 .plan-options label { cursor: pointer; margin: .4rem 0 .65rem; }
 .plan-options .plan-caption { margin: 0 0 .65rem 1.5rem; }
 .plan-actions { justify-content: flex-end; flex-wrap: wrap; }
 .plan-actions button { height: auto; min-height: 2rem; max-width: 100%; white-space: normal; }
-.plan-modes { display: flex; border-radius: .7rem; background: var(--muted); padding: .1875rem; gap: .25rem; }
+.plan-modes { display: flex; gap: .25rem; }
 .plan-modes button {
   display: flex;
   min-width: 0;
@@ -115,7 +105,7 @@
   border-radius: .55rem;
   transition: background-color var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease);
 }
-.plan-modes [aria-pressed=true] { background: var(--card); color: var(--foreground); box-shadow: 0 1px 3px #0002; }
+.plan-modes [aria-pressed=true] { background: var(--muted); color: var(--foreground); font-weight: 500; }
 .plan-interval label { min-width: 0; flex: 1; }
 .plan-interval input { flex: 1; font-variant-numeric: tabular-nums; }
 .plan-editor .plan-interval select { flex: 0 1 44%; }

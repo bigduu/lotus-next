@@ -100,9 +100,9 @@ export function SettingsPrompts() {
 
   return (
     <div class="space-y-4">
-      <section class="rounded-lg border p-3">
+      <section class="py-3">
         <div class="mb-2 flex items-center justify-between">
-          <div class="text-xs font-medium text-muted-foreground">{text("system_prompt_presets_3aced1c3")}</div>
+          <div class="text-sm font-semibold">{text("system_prompt_presets_3aced1c3")}</div>
           <Button size="sm" variant="secondary" disabled={busy()} onClick={() => openEditor(null)}>
             <Plus class="size-4" />{text("add_0006d696")}
           </Button>
@@ -111,7 +111,7 @@ export function SettingsPrompts() {
         <Show when={prompts().length > 0} fallback={<p class="text-xs text-muted-foreground">{text("no_presets_yet_0c75be1d")}</p>}>
           <ul class="space-y-2">
             <For each={prompts()} keyed={(preset) => preset.id}>{(preset) => (
-              <li class="flex items-center gap-2 rounded-lg border p-3">
+              <li class="flex items-center gap-2 py-3">
                 <div class="min-w-0 flex-1">
                   <div class="flex items-center gap-1.5">
                     <span class="truncate text-sm font-medium">{preset().name}</span>
@@ -135,8 +135,8 @@ export function SettingsPrompts() {
         </Show>
       </section>
 
-      <section class="rounded-lg border p-3">
-        <div class="mb-2 text-xs font-medium text-muted-foreground">{text("prompt_enhancement_e4500793")}</div>
+      <section class="py-3">
+        <div class="mb-2 text-sm font-semibold">{text("prompt_enhancement_e4500793")}</div>
         <p class="mb-2 text-xs leading-relaxed text-muted-foreground">{text("custom_content_appended_to_system_prompts_for_all_sessi_7e014a9a")}</p>
         <Textarea class="min-h-24 resize-y text-sm" aria-label={text("prompt_enhancement_e4500793")} placeholder={text("enter_enhancement_text_to_append_bb366915")}
           value={enhancement()} onInput={(event) => { setEnhancement(event.currentTarget.value); setSaved(false) }} />
@@ -146,8 +146,8 @@ export function SettingsPrompts() {
         </div>
       </section>
 
-      <section class="rounded-lg border p-3">
-        <div class="mb-2 text-xs font-medium text-muted-foreground">{text("enhancement_switches_e2a6a5a8")}</div>
+      <section class="py-3">
+        <div class="mb-2 text-sm font-semibold">{text("enhancement_switches_e2a6a5a8")}</div>
         <div class="space-y-3">
           <PromptToggle label={text("mermaid_diagram_enhancement_267bc7a4")}
             description={text("encourage_mermaid_diagrams_when_explaining_workflows_an_d05fbd2a")}

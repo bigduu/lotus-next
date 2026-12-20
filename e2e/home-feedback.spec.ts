@@ -25,6 +25,8 @@ for (const colorScheme of ["light", "dark"] as const) {
       const button = element as HTMLElement
       return { width: button.offsetWidth, height: button.offsetHeight, top: button.offsetTop }
     })
+    await expect(card).toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
+    await expect(card.locator("span[aria-hidden]").first()).toHaveCSS("box-shadow", "none")
     const before = await layout()
     await card.hover()
     await card.focus()

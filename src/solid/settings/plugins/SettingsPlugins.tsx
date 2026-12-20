@@ -620,7 +620,7 @@ export function SettingsPlugins() {
           {loading() && plugins().length === 0 ? (
             <p class="text-xs text-muted-foreground">{uiText("loading_4927a53b")}</p>
           ) : confirmed() && plugins().length === 0 ? (
-            <div class="rounded-xl border border-dashed px-5 py-8 text-center">
+            <div class="px-5 py-8 text-center">
               <Blocks class="mx-auto mb-3 size-6 text-muted-foreground" />
               <p class="text-sm font-medium">{uiText("no_plugins_yet_c3e55896")}</p>
               <p class="mt-1 text-xs leading-relaxed text-muted-foreground">{uiText("plugin_empty_hint")}</p>
@@ -637,7 +637,7 @@ export function SettingsPlugins() {
                   const source = createMemo(() => isOfficialSource(plugin()) && plugin().source.type === "url"
                     ? uiText("app_official_integration") : sourceSummary(plugin().source, uiText))
                   return (
-                    <li class="rounded-xl border bg-card p-4" aria-label={name()} data-plugin-id={plugin().id} tabindex={-1}>
+                    <li class="py-4" aria-label={name()} data-plugin-id={plugin().id} tabindex={-1}>
                       <div class="flex min-w-0 flex-wrap items-center gap-2">
                         <span class="min-w-0 break-words text-sm font-medium">{name()}</span>
                         <span class="shrink-0 text-xs text-muted-foreground">{official() ? uiText("app_integration") + " · " : ""}v{plugin().version}</span>
@@ -697,7 +697,7 @@ export function SettingsPlugins() {
                       <PluginRuntime desktop={plugin().id === "nova"} ids={plugin().registered.mcp_server_ids ?? []} servers={servers()} confirmed={serversConfirmed()}
                         disabled={!confirmed() || operation() !== null || plugin().status === "installing"} onToggle={(server, enabled) => void toggleServer(server, enabled)} />
                       {plugin().id === "nova" ? <div class="mt-3"><NovaPanel /></div> : null}
-                      {plugin().id === "jiandu" ? <div class="mt-3 space-y-3 rounded-lg border p-3">
+                      {plugin().id === "jiandu" ? <div class="mt-3 space-y-3 py-3">
                         {official() ? <><DesktopReleases id="jiandu" /><JianduDesktop /></> : null}
                         <JianduPanel installed /></div> : null}
                     </li>

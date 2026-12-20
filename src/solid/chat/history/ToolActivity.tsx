@@ -81,8 +81,8 @@ function FileChange(props: { payload: FileChangeResultPayload }) {
     return () => observer.disconnect()
   })
   return (
-    <div ref={(element) => { container = element }} class="mt-1.5 overflow-hidden rounded-md border bg-background/50">
-      <div class="flex items-center gap-2 border-b bg-muted/40 px-2.5 py-1.5">
+    <div ref={(element) => { container = element }} class="mt-1.5 overflow-hidden rounded-md bg-muted/40">
+      <div class="flex items-center gap-2 px-2.5 py-1.5">
         <FileDiff class="size-3.5 shrink-0 text-muted-foreground" />
         <Show when={review} fallback={
           <span class="min-w-0 flex-1 truncate font-mono text-[11px]" title={props.payload.file_path}>{fileName()}</span>
@@ -124,7 +124,7 @@ function EntryDetail(props: { entry: Entry; label: string; onPreviewImage: (url:
   const fileChange = createMemo(() => props.entry.result?.text ? parseFileChangeResultPayload(props.entry.result.text) : null)
   const result = createMemo(() => props.entry.result?.text ? prettyResult(props.entry.result.text) : "")
   return (
-    <div data-tool-call-entry-detail="" class="mt-1 border-l border-border pl-4 text-[11px]">
+    <div data-tool-call-entry-detail="" class="mt-1 pl-4 text-[11px]">
       <Show when={props.label !== props.entry.toolName}>
         <div class="break-all text-muted-foreground opacity-70">{props.entry.toolName}</div>
       </Show>

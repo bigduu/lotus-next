@@ -110,8 +110,8 @@ export function ProjectWorkQueryFields(props: {
   const update = (query: Partial<WorkPlanningQuery>) => props.onChange({ ...props.query, ...query })
   return (
     <fieldset disabled={props.disabled} aria-labelledby={id}
-      class={board() ? "flex min-w-0 flex-wrap gap-2" : "grid min-w-0 gap-3 border-t pt-3 sm:grid-cols-2"}>
-      <legend id={id} class={board() ? "sr-only" : "px-1 font-medium"}>{props.copy.query}</legend>
+      class={board() ? "flex min-w-0 flex-wrap gap-2" : "grid min-w-0 gap-3 pt-3 sm:grid-cols-2"}>
+      <legend id={id} class={board() ? "sr-only" : "font-medium"}>{props.copy.query}</legend>
       <label class={labelClass()}>
         <span>{props.copy.order}</span>
         <select class={controlClass} data-testid={board() ? "project-work-order" : undefined}
@@ -181,7 +181,7 @@ export function ProjectWorkPlanningControls(props: ProjectWorkPlanningControlsPr
     if (writable() && planning && !unchanged() && command) void guard.send(command.operationId, () => props.onSavePlanning(planning, command))
   }
   return (
-    <section aria-labelledby={`${id}-title`} class="min-w-0 space-y-4 rounded-xl border bg-background p-4 text-sm" data-testid="project-work-planning-controls">
+    <section aria-labelledby={`${id}-title`} class="min-w-0 space-y-4 text-sm" data-testid="project-work-planning-controls">
       <h3 id={`${id}-title`} class="font-semibold">{copy().planning}</h3>
       <Show when={!props.editorOnly}>
         <div class="space-y-1 break-words" aria-label={copy().currentPlanning}>
@@ -277,7 +277,7 @@ export function ProjectWorkOwnerControls(props: ProjectWorkOwnerControlsProps) {
     } : null)
   }
   return (
-    <section aria-labelledby={`${id}-title`} class={props.embedded ? "min-w-0 text-sm" : "min-w-0 space-y-3 rounded-xl border bg-background p-4 text-sm"} data-testid="project-work-owner-controls">
+    <section aria-labelledby={`${id}-title`} class={props.embedded ? "min-w-0 text-sm" : "min-w-0 space-y-3 text-sm"} data-testid="project-work-owner-controls">
       <div class={props.embedded ? "sr-only" : "contents"}>
       <h3 id={`${id}-title`} class="font-semibold">{copy().ownerControls}</h3>
       <p>{copy().actualState}: <strong data-testid="work-authoritative-state">{copy().states[props.work.state]}</strong>{
@@ -299,7 +299,7 @@ export function ProjectWorkOwnerControls(props: ProjectWorkOwnerControlsProps) {
           )}</For>
         </div>
       </Show>
-      <div class="min-w-0 space-y-2 border-t pt-3">
+      <div class="min-w-0 space-y-2 pt-1">
         <Show when={props.showAcceptance !== false && (!props.acceptanceOnly || props.work.state !== "accepted")}>
           <Show when={!props.embedded && props.acceptance}>{(current) => (
             <>

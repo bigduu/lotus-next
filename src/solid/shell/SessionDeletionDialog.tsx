@@ -16,7 +16,7 @@ export function SessionDeletionDialog(props: { deletion: SessionDeletion }) {
           </Show>
           <ul aria-label={text("session_delete_confirmed_targets")} class="mt-3 max-h-[40dvh] space-y-2 overflow-y-auto">
             <For each={request().targets}>{(target) => (
-              <li class="rounded-md border px-2.5 py-2">
+              <li class="py-2">
                 <p class="break-words text-sm font-medium">{target.title || text("new_session_c57c30bc")}</p>
                 <p class="break-all font-mono text-xs text-muted-foreground">{target.id}</p>
                 <Show when={request().failures.get(target.id)?.message}>

@@ -51,6 +51,14 @@ for (const scenario of [
     await page.getByTestId(`project-work-${work.id}`).click()
     const panel = page.getByTestId("assignment-health-panel")
     await expect(panel).toBeVisible()
+    // Additional sections should not cost the reader another inset on each side.
+    const details = page.getByTestId("project-work-details")
+    const contentWidth = await details.evaluate(node => node.clientWidth)
+    for (const section of [details, panel, page.getByTestId("assignment-observation"), page.getByTestId("assignment-history")]) {
+      await expect(section).toHaveCSS("border-left-width", "0px")
+      await expect(section).toHaveCSS("border-right-width", "0px")
+      expect(await section.evaluate(node => node.clientWidth)).toBeGreaterThanOrEqual(contentWidth - 2)
+    }
     await expect.poll(() => sessionReads).toBe(1)
     await expect(page.getByTestId("assignment-observation")).toContainText("最后有效进展未知")
     if (!scenario.stopped) await expect(page.getByTestId("assignment-observation-status")).toHaveText("当前选择的运行时观测不可用。")

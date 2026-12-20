@@ -34,8 +34,8 @@ export function ActorSnapshotPanel(props: {
   })
   createEffect(tree, (next) => { previousTree = next })
   return (
-    <section class="rounded-lg border" data-actor-snapshot-panel aria-busy={state().loading ? "true" : "false"}>
-      <div class="flex items-center justify-between gap-2 px-3 py-2 text-xs text-muted-foreground">
+    <section class="inspector-row" data-actor-snapshot-panel aria-busy={state().loading ? "true" : "false"}>
+      <div class="flex items-center justify-between gap-2 text-xs text-muted-foreground">
         <button type="button" class="inspector-label min-w-0 text-foreground"
           aria-expanded={collapsed() ? "false" : "true"} aria-controls={treeId} title={text("actor_saved_state")}
           onClick={() => setCollapsed((value) => !value)}>

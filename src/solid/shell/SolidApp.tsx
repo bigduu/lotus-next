@@ -2006,8 +2006,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               <Minimize class="size-3.5" />{text("conversation_exit_focus")}
             </Button>
           </Show>
-          <header role="banner" class={cn("flex min-h-14 min-w-0 shrink-0 items-center gap-1 border-b px-2 py-2 md:px-4",
-            focused() && "hidden", showHome() ? "border-transparent text-muted-foreground" : "border-border/70")}>
+          <header role="banner" class={cn("flex min-h-14 min-w-0 shrink-0 items-center gap-1 px-2 py-2 md:px-4",
+            focused() && "hidden", showHome() && "text-muted-foreground")}>
             <Button ref={(element) => { sidebarLauncher = element }} variant="ghost" size="icon" class={sidebarHidden() ? "" : "md:hidden"}
               aria-label={text("menu_4ce4cafd")} title={text("menu_4ce4cafd")} aria-controls={mobileSidebar() ? "sidebar-panel" : undefined}
               aria-expanded={mobileSidebar() ? (sidebarOpen() ? "true" : "false") : undefined}

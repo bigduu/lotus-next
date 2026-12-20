@@ -77,7 +77,12 @@ test("reply cards keep their own destinations, original activity and chat draft"
   await expect(page.locator(".conversation-work")).toContainText("2 files")
   expect(await results.evaluate(el => [el, ...el.querySelectorAll(".turn-tiles")]
     .every(node => node.scrollWidth <= node.clientWidth))).toBe(true)
-  // The tile grid and the work card span the reading column at every width.
+  // Group results and work by spacing, without drawing an outline around each action.
+  for (const item of [files.first(), image, link, page.locator(".work-context")]) {
+    await expect(item).toHaveCSS("border-top-width", "0px")
+    await expect(item).toHaveCSS("border-left-width", "0px")
+  }
+  // Both groups still span the reading column at every width.
   const spans = await results.evaluate((element) => {
     const width = (node: Element) => node.getBoundingClientRect().width
     const column = element.closest("[data-message-list-content]")!.getBoundingClientRect().width

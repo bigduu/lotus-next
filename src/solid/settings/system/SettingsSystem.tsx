@@ -69,14 +69,14 @@ export function SettingsSystem(props: { ownerAccess: boolean }) {
           <Button size="sm" variant="secondary" onClick={() => { void system.reload(true) }}>{text("settings_discard_reload")}</Button>
         </Show>
         <Show when={system.loadError()}>{(error) => (
-          <section class="space-y-2 rounded-lg border p-3">
+          <section class="space-y-2 py-3">
             <p role="alert" class="text-xs text-destructive">{text("could_not_load_configuration_395e6a71")}{error()}</p>
             <Button size="sm" variant="secondary" data-settings-task-recovery="" onClick={() => { void system.reload() }}>{text("retry_b8784c8d")}</Button>
           </section>
         )}</Show>
         <div class="flex flex-wrap gap-2">
           <For each={groups()}>{(group) =>
-            <button type="button" class="rounded-md border px-3 py-1.5 text-sm hover:bg-accent"
+            <button type="button" class="rounded-md px-3 py-1.5 text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
               onClick={() => { const node = headings[group]; if (node) focusTask(node) }}>{labels[group]()}</button>
           }</For>
         </div>

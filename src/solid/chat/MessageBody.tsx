@@ -67,7 +67,7 @@ export function MessageBody(props: {
     <article data-message-role={props.message.role} data-message-source={delivery()?.kind}
       class={cn("min-w-0 overflow-hidden rounded-2xl px-3.5 py-2 text-base leading-7 [overflow-wrap:anywhere]",
         user() && !delivery() && "user-message-surface ml-auto w-fit max-w-[85%]",
-        delivery() && "mr-auto w-fit max-w-[92%] rounded-xl border bg-muted/40 text-sm leading-6")}>
+        delivery() && "mr-auto w-fit max-w-[92%] rounded-xl bg-muted/40 text-sm leading-6")}>
       <Show when={delivery()}>{(entry) => {
         const labels = {
           session: "session_delivery_peer",
@@ -131,7 +131,7 @@ export function MessageBody(props: {
       </Show>
       <Images images={assistantImages()} onPreview={props.onPreviewImage} />
       <For each={toolCalls()} keyed={(call) => call.toolCallId}>{(call) => (
-        <details class="mb-1 rounded-lg border px-2 py-1.5 text-sm text-muted-foreground">
+        <details class="mb-1 px-2 py-1.5 text-sm text-muted-foreground">
           <summary class="cursor-pointer">{call().toolName}</summary>
           <pre class="overflow-auto whitespace-pre-wrap text-xs">{call().streamingOutput || JSON.stringify(call().parameters, null, 2)}</pre>
         </details>
@@ -139,7 +139,7 @@ export function MessageBody(props: {
       <Show when={toolResult()}>
         {(result) => (
           <Show when={result().result.display_preference !== "Hidden"}>
-            <details open={result().result.display_preference === "Default"} class="rounded-lg border px-2 py-1.5 text-sm text-muted-foreground">
+            <details open={result().result.display_preference === "Default"} class="px-2 py-1.5 text-sm text-muted-foreground">
               <summary class="cursor-pointer">{result().toolName}</summary>
               <pre class="max-h-72 overflow-auto whitespace-pre-wrap text-xs">{result().result.result}</pre>
               <Images images={result().images} onPreview={props.onPreviewImage} />

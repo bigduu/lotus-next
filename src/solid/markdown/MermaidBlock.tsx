@@ -110,7 +110,7 @@ export function MermaidBlock(props: { original: string; theme: MermaidTheme; tex
   )
 
   return (
-    <figure class="my-4 min-w-0 rounded-xl border bg-card" data-mermaid-state={state().kind}>
+    <figure class="my-4 min-w-0" data-mermaid-state={state().kind}>
       <figcaption class="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
         <span class="font-medium">{props.text("mermaid_diagram_2a0d4106")}</span>
         <div class="ml-auto flex flex-wrap items-center gap-1">
@@ -136,7 +136,7 @@ export function MermaidBlock(props: { original: string; theme: MermaidTheme; tex
         </div>
       </figcaption>
       <Show when={editing()}>
-        <form class="space-y-2 border-t p-3" onSubmit={(event) => {
+        <form class="space-y-2 p-3" onSubmit={(event) => {
           event.preventDefault()
           const next = draft()
           if (!next.trim()) return
@@ -176,7 +176,7 @@ export function MermaidBlock(props: { original: string; theme: MermaidTheme; tex
             class="min-h-24 animate-pulse rounded-xl bg-sidebar" role="status" />
         </Match>
         <Match when={state().kind === "error"}>
-          <div class="space-y-2 border-t p-3">
+          <div class="space-y-2 p-3">
             <p role="alert" class="text-sm font-medium text-destructive">
               {props.text("could_not_render_mermaid_diagram_c26105d4")}
             </p>
@@ -193,7 +193,7 @@ export function MermaidBlock(props: { original: string; theme: MermaidTheme; tex
           </div>
         </Match>
         <Match when={state().kind === "ready"}>
-          <div class="flex min-w-0 justify-center overflow-x-auto rounded-xl bg-background p-2">
+          <div class="flex min-w-0 justify-center overflow-x-auto p-2">
             <img
               src={image()?.url}
               alt={props.text("mermaid_diagram_2a0d4106")}

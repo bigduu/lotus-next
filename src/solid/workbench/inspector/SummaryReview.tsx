@@ -29,7 +29,7 @@ export function EarlierVersion(props: {
   const [compare, setCompare] = createSignal(false)
   const changes = createMemo(() => compare() ? summaryDiff(props.item.content, props.current.content) : null)
   const delta = () => props.current.tokens - (props.item.tokens ?? 0)
-  return <div class="space-y-2 border-t py-2">
+  return <div class="space-y-2 py-2">
     <VersionLabel info={props.item.info} />
     <div class="text-muted-foreground">{new Date(props.item.updated_at).toLocaleString(locale())}
       <Show when={props.item.tokens !== undefined}> · {props.item.tokens} tokens</Show>
@@ -75,7 +75,7 @@ export function SummaryReview(props: { event: Event; disabled: boolean; reveal?:
     const q = props.event.quality
     return q ? q.retained + q.recovered + q.missing : 0
   }
-  return <div data-summary-review="" class="mb-2 space-y-3 rounded-md border p-3 tabular-nums">
+  return <div data-summary-review="" class="mb-3 space-y-3 py-1 tabular-nums">
     <Show when={props.event.projection} fallback={<p class="text-muted-foreground">{text("summary_projection_unknown")}</p>}>{p => {
       const saved = () => p().before - p().after
       const max = () => Math.max(1, p().before, p().after)
@@ -93,7 +93,7 @@ export function SummaryReview(props: { event: Event; disabled: boolean; reveal?:
       </div>
     }}</Show>
     <Show when={props.event.quality} fallback={<p class="text-muted-foreground">{text(props.event.strategy === "retrieval_window" ? "summary_check_retrieval" : "summary_check_unknown")}</p>}>
-      {q => <div class="space-y-2 border-t pt-2" data-summary-quality="">
+      {q => <div class="space-y-2 pt-2" data-summary-quality="">
         <div class="font-medium">{text("summary_check_title", { count: q().sources })}</div>
         <Show when={total() > 0} fallback={<p>{text("summary_check_empty")}</p>}>
           <div class="flex h-2 overflow-hidden rounded-full" aria-hidden="true">
@@ -111,7 +111,7 @@ export function SummaryReview(props: { event: Event; disabled: boolean; reveal?:
           <details data-summary-examples="">
             <summary>{text("summary_check_examples", { count: q().examples.length })}</summary>
             <For each={q().examples}>{x =>
-              <div class="flex flex-wrap items-center justify-between gap-1 border-t py-1">
+              <div class="flex flex-wrap items-center justify-between gap-1 py-1">
                 <span>{text(outcomes[x.outcome])} · <code class="select-text">{x.code}</code></span>
                 <Show when={props.reveal}>
                   <Button size="sm" variant="ghost" disabled={props.disabled} onClick={() => props.reveal?.(x.source)}>{text("summary_history_reveal")}</Button>

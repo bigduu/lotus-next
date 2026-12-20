@@ -21,7 +21,7 @@ export function RequestCard(props: { controller: TicketWorkController; state: Ti
   const busy = () => props.controller.busy[props.request.id] === true
   const disabled = () => !props.controller.canRespond || busy() || status() !== "open" || !!retry()
   const approval = createMemo(() => props.request.kind.kind === "approval" ? props.request.kind : null)
-  return <article data-testid={"ticket-request-" + props.request.id} class="rounded-xl border bg-background p-3 text-sm">
+  return <article data-testid={"ticket-request-" + props.request.id} class="rounded-lg bg-muted/50 p-3 text-sm [overflow-wrap:anywhere]">
     <div class="flex items-center justify-between gap-2"><strong>{title()}</strong><span>{text(requestLabels[status()])}</span></div>
     <div class="mb-2 text-xs text-muted-foreground">{text("ticket_request_metadata", { kind: approval() ? text("approve_8cbe697b") : text("ticket_question_33a8618c"), generation: props.request.generation, revision: props.request.prompt_revision })}</div>
     <p class="whitespace-pre-wrap break-words">{props.request.prompt}</p>

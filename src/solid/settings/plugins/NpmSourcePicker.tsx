@@ -58,7 +58,7 @@ export function NpmSourcePicker(props: Props) {
       if (alive && registryInput?.isConnected) registryInput.focus()
     })
   }
-  return <section class="space-y-2 rounded-lg border p-4 text-sm" aria-label={text("plugin_npm_source")}>
+  return <section class="space-y-2 py-3 text-sm" aria-label={text("plugin_npm_source")}>
     <div class="flex flex-wrap items-center gap-2">
       <label for="plugin-npm-source" class="mr-auto font-medium">{text("plugin_npm_source")}</label>
       <div class="flex min-w-0 max-w-full items-center gap-2">

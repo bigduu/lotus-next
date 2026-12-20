@@ -14,7 +14,7 @@ export function PluginRuntime(props: {
 }) {
   const uiText = createUiText()
   return (
-    <Show when={props.ids.length}><div class="mt-3 space-y-2 rounded-lg bg-muted/30 p-3">
+    <Show when={props.ids.length}><div class="mt-3 space-y-2 py-2">
       <p class="text-xs font-medium">{uiText("plugin_connections")}</p>
       {!props.confirmed ? <p class="text-xs text-muted-foreground">{uiText("plugin_connections_unknown")}</p> : null}
       <For each={props.ids}>{(id) => {

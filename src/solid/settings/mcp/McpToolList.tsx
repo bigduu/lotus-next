@@ -23,7 +23,7 @@ export function McpToolList(props: { serverId: string; version: number }) {
         {(items) => <Show when={items().length > 0} fallback={<p class="text-xs text-muted-foreground">{text("this_server_exposes_no_tools_ca0d2452")}</p>}>
           <ul class="space-y-1.5">
             <For each={items()} keyed={(tool: McpToolInfo) => tool.alias}>
-              {(tool) => <li class="rounded-md border bg-muted/30 p-2">
+              {(tool) => <li class="py-1.5 ps-3">
                 <div class="font-mono text-xs font-medium break-all">{tool().original_name}</div>
                 <Show when={tool().description}>
                   <div class="mt-0.5 text-xs whitespace-pre-wrap text-muted-foreground">{tool().description}</div>

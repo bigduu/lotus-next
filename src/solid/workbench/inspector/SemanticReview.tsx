@@ -18,7 +18,7 @@ export function SemanticReview(props: {
   const text = createUiText()
   const summary = createMemo(() => props.content.split("\n"))
   const checked = () => props.report.goals + props.report.constraints + props.report.withdrawn + props.report.tasks
-  return <details data-semantic-review="" class="rounded-md border px-3" open={props.report.total > 0}>
+  return <details data-semantic-review="" open={props.report.total > 0}>
     <summary>
       {text("semantic_title")}
       <Show when={props.report.total > 0}>
@@ -35,7 +35,7 @@ export function SemanticReview(props: {
       <Show when={props.report.partial}><p>{text("semantic_partial")}</p></Show>
       <Show when={props.report.total > props.report.findings.length}><p>{text("semantic_limited")}</p></Show>
       <For each={props.report.findings}>{finding =>
-        <div class="space-y-1 border-t pt-2" data-semantic-kind={finding.kind}>
+        <div class="space-y-1 pt-2" data-semantic-kind={finding.kind}>
           <p class="font-medium">{text(labels[finding.kind])}</p>
           <p class="select-text whitespace-pre-wrap">
             <span class="text-muted-foreground">{text(finding.source ? "semantic_original" : "semantic_task")} · </span>

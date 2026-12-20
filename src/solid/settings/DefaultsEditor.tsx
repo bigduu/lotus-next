@@ -345,7 +345,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
 
   return (
     <Show when={canManage()}>
-      <section class="provider-defaults rounded-2xl bg-background p-4">
+      <section class="provider-defaults pt-4">
         <h3 class="mb-3 flex items-center gap-2 text-sm font-semibold">
           <MessageSquare class="size-4 text-muted-foreground" aria-hidden="true" />
           {text("default_model_preferences_acdce210")}
@@ -361,7 +361,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
         <div role="group" aria-label={text("common_model_purposes_4ad51f49")}>
           {roleEditor(chatPurpose)}
         </div>
-        <details ref={(element) => { routes = element }} open={openVision || hasAdvancedIssue()} class="settings-disclosure mt-4 border-t">
+        <details ref={(element) => { routes = element }} open={openVision || hasAdvancedIssue()} class="settings-disclosure mt-3">
           <summary>
             <SlidersHorizontal aria-hidden="true" />
             {text("provider_by_task")}
@@ -371,7 +371,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
             <ChevronRight aria-hidden="true" />
           </summary>
           <p class="mb-2 text-xs leading-relaxed text-muted-foreground">{text("provider_routes_hint")}</p>
-          <div role="group" aria-label={text("advanced_model_purposes_c23c6a8e")} class="divide-y">
+          <div role="group" aria-label={text("advanced_model_purposes_c23c6a8e")}>
             <For each={taskPurposes}>{roleEditor}</For>
           </div>
           <Show when={Object.keys(draft().subagentModels).length}>

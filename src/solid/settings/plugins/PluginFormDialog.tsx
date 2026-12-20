@@ -140,7 +140,7 @@ export function PluginFormDialog(props: {
       }}
     >
       <ResponsiveDialogContent class="sm:max-w-lg">
-        <div class="border-b px-4 py-3.5">
+        <div class="px-4 pt-4 pb-1">
           <ResponsiveDialogTitle>
             {props.mode === "update" ? uiText(props.integration ? "app_update_title" : "update_plugin_ccd7d265", { v0: props.pluginName || props.pluginId }) : uiText("install_plugin_edc3f028")}
           </ResponsiveDialogTitle>
@@ -210,7 +210,7 @@ export function PluginFormDialog(props: {
           </div>
         </fieldset>
 
-        <div class="border-t p-3">
+        <div class="p-3">
           {error() ? (
             <p class="mb-2 text-xs break-all text-destructive" role="alert">
               {error()}

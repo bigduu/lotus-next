@@ -1,5 +1,4 @@
 .inspector-content {
-  --inspector-line: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
   padding: .75rem 1rem 1.25rem;
   background: var(--background);
   scrollbar-gutter: stable;
@@ -15,7 +14,6 @@
 /* A role by itself belongs with the title. Project details and actions need the full width. */
 .inspector-identity [data-organization]:has(> :only-child > h3:only-child) {
   grid-area: 1 / 2;
-  border: 0;
   padding: .375rem 0 0 .75rem;
   max-width: 9rem;
   color: var(--muted-foreground);
@@ -25,13 +23,7 @@
   font-weight: 400;
   line-height: 1.25rem;
 }
-.inspector-row, .inspector-content [data-session-metrics], .inspector-content [data-actor-snapshot-panel] {
-  position: relative;
-  border: 0;
-  border-radius: 0;
-  border-top: var(--inspector-line);
-  padding: 0;
-}
+.inspector-row { position: relative; }
 
 .inspector-row summary, .inspector-label, .inspector-content [data-session-metrics] > summary {
   display: flex;
@@ -88,9 +80,7 @@
 .inspector-body { padding: 0 .25rem .75rem 1.5rem; }
 .inspector-files summary { min-height: 2.25rem; margin-top: -.375rem; padding-left: 1.5rem; font-weight: 400; font-size: .75rem; color: var(--muted-foreground); }
 .inspector-files .inspector-body { padding-inline: 0; }
-.inspector-content [data-actor-snapshot-panel] > :first-child { padding: 0; }
 .inspector-content [data-actor-tree-scroll] { max-height: min(16rem, 32dvh); }
-.inspector-content [data-actor-id] { border: 0; border-radius: .625rem; }
 .inspector-content > details[open] { padding-block-end: .75rem; }
 
 @media (pointer: coarse) {
@@ -165,5 +155,5 @@
 .cache-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: .25rem .75rem; margin-top: .25rem; font-size: .6875rem; }
 .cache-legend span { display: inline-flex; align-items: center; gap: .25rem; }
 .cache-legend span::before { width: .5rem; height: .5rem; border-radius: .125rem; }
-.cache-details { margin-block: .625rem; padding: .625rem .5rem; border-block: var(--inspector-line); }
+.cache-details { margin-block: .625rem; padding-block: .5rem; }
 .cache-details > div { font-size: .75rem; }

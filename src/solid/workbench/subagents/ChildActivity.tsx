@@ -32,8 +32,8 @@ function ToolRow(props: { call: ChildToolCall; running: boolean }) {
     return text(props.running ? "running_1f0eb99b" : "unconfirmed_c098e854")
   }
   return (
-    <details class="border-b border-border/60 last:border-0" data-child-tool={props.call.status === "running" && !props.running ? "unconfirmed" : props.call.status}>
-      <summary class="flex cursor-pointer list-none items-center gap-2 rounded px-1 py-1" style={{ "scroll-margin": "0.5rem" }}>
+    <details data-child-tool={props.call.status === "running" && !props.running ? "unconfirmed" : props.call.status}>
+      <summary class="flex cursor-pointer list-none items-center gap-2 rounded px-1 py-1 hover:bg-accent" style={{ "scroll-margin": "0.5rem" }}>
         <Dynamic component={tool().icon} class="size-3.5 shrink-0" aria-hidden="true" />
         <span class="min-w-0 flex-1 truncate">{props.call.label === "Tool" ? text("tool_5ca6730d") : tool().label}</span>
         <span class={cn("shrink-0", props.call.status === "failed" ? "text-destructive" : "text-muted-foreground")}>{status()}</span>
@@ -75,7 +75,7 @@ export function ChildActivityStrip(props: ActivityProps & { streaming: boolean }
     setExpanded(next)
   }
   return (
-    <div data-child-activity="" class="shrink-0 border-b px-3 text-xs">
+    <div data-child-activity="" class="shrink-0 px-3 text-xs">
       <div class="flex h-9 min-w-0 items-center gap-2">
         <span class={cn("size-1.5 shrink-0 rounded-full", running() ? "bg-primary" : "bg-muted-foreground")} aria-hidden="true" />
         <span role="status" data-child-summary="" class="min-w-0 flex-1 truncate" title={summary()}>{summary()}</span>

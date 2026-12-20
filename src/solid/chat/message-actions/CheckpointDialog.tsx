@@ -23,7 +23,7 @@ export function CheckpointDialog(props: { controller: ReturnType<typeof createMe
         class="sm:max-w-lg" showCloseButton={false} focusCancelAfterBusy
         details={
           <div class="mt-3 max-h-[40dvh] space-y-3 overflow-y-auto text-sm [overflow-wrap:anywhere]">
-            <blockquote class="line-clamp-3 rounded-md border bg-muted/50 px-3 py-2">
+            <blockquote class="line-clamp-3 rounded-md bg-muted/50 px-3 py-2">
               {draft().target.text.trim().slice(0, 320) || text("message_delete_image_preview")}
             </blockquote>
             <Show when={draft().preview} fallback={!draft().error && <p role="status">{text("checkpoint_loading")}</p>}>

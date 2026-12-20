@@ -28,7 +28,7 @@ function PermissionFields(props: {
     { key: "post", title: text("discussion_guest_post"), hint: "" },
     ...(props.delegated ? [] : [{ key: "invite" as const, title: text("discussion_guest_share"), hint: text("discussion_guest_share_hint") }]),
   ] as const
-  return <fieldset disabled={props.disabled} class="grid min-w-0 gap-3 rounded-lg border p-3.5">
+  return <fieldset disabled={props.disabled} class="grid min-w-0 gap-3 py-3.5">
     <legend class="px-1.5 text-sm font-medium">{text("discussion_guest_permissions")}</legend>
     <For each={rows()}>{row =>
       <label class={cn("flex items-start gap-2.5", !props.available[row.key] && "text-muted-foreground")}>
