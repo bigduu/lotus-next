@@ -9,7 +9,7 @@ export const settingsSearchTerms = {
   retry: ["network retry", "网络重试"],
   mcp: ["mcp"],
   clusters: ["clusters", "nodes", "集群", "节点"],
-  plugins: ["plugins", "extensions", "local models", "MiniLM", "插件", "扩展", "本地模型"],
+  plugins: ["apps", "应用管理", "Nova", "Jiandu", "plugins", "extensions", "local models", "MiniLM", "插件", "扩展", "本地模型"],
   skills: ["skills", "技能"],
   prompts: ["prompts", "提示词"],
   schedules: ["scheduled tasks", "schedules", "定时任务", "计划任务"],

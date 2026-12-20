@@ -19,7 +19,7 @@ async function openPlugins(page: Page, expand: boolean) {
   const categories = page.locator("#settings-category")
   await categories.waitFor({ state: "attached" })
   if (await categories.isVisible()) await categories.selectOption("plugins")
-  else await page.getByRole("button", { name: "插件", exact: true }).click()
+  else await page.getByRole("button", { name: "应用管理", exact: true }).click()
   if (expand) await page.getByRole("button", { name: "发布者信任", exact: true }).click()
 }
 
@@ -91,7 +91,7 @@ async function fixture(page: Page, expand = true) {
 test("revocation survives reviewed mode changes and restoration refreshes Jiandu setup without installing", async ({ page }, testInfo) => {
   const { policy, posts } = await fixture(page)
   const panel = page.getByRole("region", { name: "发布者信任", exact: true })
-  const install = page.getByRole("button", { name: "安装 Jiandu 插件", exact: true })
+  const install = page.getByRole("button", { name: "接入 Jiandu", exact: true })
   await expect(install).toBeEnabled()
   await panel.getByRole("button", { name: "撤销 jiandu 发布者信任" }).click()
   const dialog = page.getByRole("dialog", { name: "确认发布者策略更改" })
@@ -152,7 +152,7 @@ test("a fresh policy observation reconciles an uncertain response without anothe
 
 test("plugin source can be pinned, customized and switched back to automatic", async ({ page }, testInfo) => {
   const { posts } = await fixture(page, false)
-  const panel = page.getByRole("region", { name: "插件下载源" })
+  const panel = page.getByRole("region", { name: "集成下载源" })
   const source = panel.getByRole("combobox")
   const save = panel.getByRole("button", { name: "保存", exact: true })
   await expect(source).toHaveValue("auto")
@@ -183,7 +183,7 @@ test("plugin source can be pinned, customized and switched back to automatic", a
 
 test("a conflicting source save restores the server selection without retrying", async ({ page }) => {
   const { posts, controls, policy } = await fixture(page, false)
-  const panel = page.getByRole("region", { name: "插件下载源" })
+  const panel = page.getByRole("region", { name: "集成下载源" })
   await panel.getByRole("combobox").selectOption("tencent")
   policy.expected_revision += 1
   policy.npm_source = { source: "npm" }
@@ -202,7 +202,7 @@ const normalizedRegistry = "https://retry.example.org/team/npm"
 for (const outcome of ["conflict", "unchanged readback", "unavailable readback"] as const) {
   test(`custom URL draft survives ${outcome} without changing the effective source`, async ({ page }) => {
     const { policy, posts, controls, runtime } = await fixture(page, false)
-    const panel = page.getByRole("region", { name: "插件下载源" })
+    const panel = page.getByRole("region", { name: "集成下载源" })
     const source = panel.getByRole("combobox")
     const url = panel.getByRole("textbox")
     const save = panel.getByRole("button", { name: "保存", exact: true })
@@ -247,7 +247,7 @@ for (const outcome of ["conflict", "unchanged readback", "unavailable readback"]
 
 test("a matching policy after a lost source save response confirms it and clears recovery", async ({ page }) => {
   const { posts, controls } = await fixture(page, false)
-  const panel = page.getByRole("region", { name: "插件下载源" })
+  const panel = page.getByRole("region", { name: "集成下载源" })
   controls.loseAppliedSourceAck = true
   await panel.getByRole("combobox").selectOption("custom")
   await panel.getByRole("textbox").fill(attemptedRegistry)
@@ -261,7 +261,7 @@ test("a matching policy after a lost source save response confirms it and clears
 for (const mismatch of ["changed publisher key", "unchanged revision"] as const) {
   test(`a matching URL remains unconfirmed with ${mismatch}`, async ({ page }) => {
     const { policy, posts, controls } = await fixture(page, false)
-    const panel = page.getByRole("region", { name: "插件下载源" })
+    const panel = page.getByRole("region", { name: "集成下载源" })
     const url = panel.getByRole("textbox")
     const restore = panel.getByRole("button", { name: "恢复未保存的网址", exact: true })
     await panel.getByRole("combobox").selectOption("custom")

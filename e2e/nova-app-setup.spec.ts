@@ -29,12 +29,12 @@ async function openPlugins(page: Page) {
   const categories = page.locator("#settings-category")
   await categories.waitFor({ state: "attached" })
   if (await categories.isVisible()) await categories.selectOption("plugins")
-  else await page.getByRole("button", { name: /^(?:插件|Plugins)$/ }).click()
+  else await page.getByRole("button", { name: /^(?:应用管理|Apps)$/ }).click()
 }
 async function manageNova(page: Page) {
   const discover = page.getByRole("article", { name: "Nova", exact: true })
   await expect(discover.getByRole("button")).toHaveCount(1)
-  await discover.getByRole("button", { name: /管理 Nova 插件|Manage Nova plugin/ }).click()
+  await discover.getByRole("button", { name: /管理 Nova|Manage Nova/ }).click()
   const card = page.getByRole("listitem", { name: "Nova", exact: true })
   await expect(card).toBeFocused()
   return card
@@ -117,7 +117,7 @@ test("Nova explicitly installs the selected app, reconciles a lost response, and
   await expect(page.getByRole("alert")).toContainText("尚未确认 Nova.app 安装结果")
   await expect(card.getByRole("button", { name: "安装 Nova.app（本地 ad-hoc）" })).toHaveCount(0)
   unavailable = false
-  await page.getByRole("button", { name: "刷新插件与连接", exact: true }).click()
+  await page.getByRole("button", { name: "刷新应用与连接", exact: true }).click()
   await expect(page.getByRole("alert")).toHaveCount(0)
   await expect(card).toContainText("已检测到 Nova.app")
   const installed = card
@@ -171,14 +171,14 @@ for (const state of ["legacy-backend", "legacy-cli", "unknown", "windows", "linu
     await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
     await openPlugins(page)
     const card = await manageNova(page)
-    const messages: Record<string, string> = { "legacy-backend": "尚不支持 Nova.app 设置", "legacy-cli": "当前插件不支持设置 Nova.app", unknown: "无法确认 Nova.app 状态", windows: "无需单独安装 Nova.app", linux: "支持运行 macOS", "existing-app": "现有应用将保留", "developer-id-app": "已检测到 Nova.app", "missing-artifact": "尚无已接受的匹配 Nova.app 安装包", "missing-app-mismatch": "尚未安装 Nova.app。可用安装包与 Nova 插件版本不匹配，请先使用匹配的插件版本。" }
+    const messages: Record<string, string> = { "legacy-backend": "尚不支持 Nova.app 设置", "legacy-cli": "当前集成不支持设置 Nova.app", unknown: "无法确认 Nova.app 状态", windows: "无需单独安装 Nova.app", linux: "支持运行 macOS", "existing-app": "现有应用将保留", "developer-id-app": "已检测到 Nova.app", "missing-artifact": "尚无已接受的匹配 Nova.app 安装包", "missing-app-mismatch": "尚未安装 Nova.app。可用安装包与 Bamboo 集成版本不匹配，请先使用匹配的集成版本。" }
     await expect(card).toContainText(messages[state])
     if (["windows", "linux", "existing-app", "developer-id-app", "legacy-backend"].includes(state)) await expect(card.getByRole("button", { name: "安装 Nova.app（本地 ad-hoc）" })).toHaveCount(0)
     else await expect(card.getByRole("button", { name: "安装 Nova.app（本地 ad-hoc）" })).toBeDisabled()
     if (state === "existing-app") {
       await expect(card).toContainText("v0.2.1")
       await expect(card.getByRole("button", { name: "重连 Nova 桌面连接" })).toHaveCount(0)
-      await expect(card.getByRole("heading")).toContainText("macOS 配套应用")
+      await expect(card.getByRole("heading")).toContainText("桌面应用")
       await card.scrollIntoViewIfNeeded()
       await testInfo.attach(`nova-mismatch-${testInfo.project.name}`, { body: await card.screenshot({ animations: "disabled" }), contentType: "image/png" })
     }

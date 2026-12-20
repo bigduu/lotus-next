@@ -17,8 +17,8 @@ async function openPlugins(page: Page, entryUrl: string, isMobile: boolean) {
   await page.getByRole("button", { name: "系统设置", exact: true }).click()
   const settings = page.locator('[data-slot="settings-page"]')
   if (isMobile) await settings.getByRole("combobox", { name: "系统设置" }).selectOption("plugins")
-  else await settings.getByRole("button", { name: "插件", exact: true }).click()
-  await expect(settings.getByRole("heading", { name: "插件", exact: true })).toBeVisible()
+  else await settings.getByRole("button", { name: "应用管理", exact: true }).click()
+  await expect(settings.getByRole("heading", { name: "应用管理", exact: true })).toBeVisible()
   return settings
 }
 
@@ -80,12 +80,12 @@ test("Solid plugins use confirmed inventory for install, runtime changes, update
 
   const update = card.getByRole("button", { name: "更新", exact: true })
   available = false
-  await settings.getByRole("button", { name: "刷新插件与连接", exact: true }).click()
+  await settings.getByRole("button", { name: "刷新应用与连接", exact: true }).click()
   await expect(update).toBeDisabled()
   await expect(install).toBeDisabled()
   await expect(toggle).toBeDisabled()
   available = true
-  await settings.getByRole("button", { name: "刷新插件与连接", exact: true }).click()
+  await settings.getByRole("button", { name: "刷新应用与连接", exact: true }).click()
   await update.click()
   const edit = page.getByRole("dialog", { name: "更新插件「Fixture runtime」", exact: true })
   await expect(edit.getByRole("textbox", { name: "URL", exact: true })).toHaveValue(source.url)
@@ -186,7 +186,7 @@ test("Solid official plugin actions require reviewed host and freshly verified s
   await page.route("**/api/v1/mcp/servers", (route) => route.fulfill({ json: { servers: [] } }))
   const settings = await openPlugins(page, entryUrl, isMobile)
   const jiandu = settings.getByRole("article", { name: "Jiandu" })
-  const install = jiandu.getByRole("button", { name: "安装 Jiandu 插件", exact: true })
+  const install = jiandu.getByRole("button", { name: "接入 Jiandu", exact: true })
   await expect(install).toBeDisabled()
   await jiandu.getByRole("button", { name: "信任 Jiandu 官方发布者", exact: true }).click()
   const review = page.getByRole("dialog", { name: "信任 Jiandu 官方发布者", exact: true })
@@ -204,7 +204,7 @@ test("Solid official plugin actions require reviewed host and freshly verified s
   await expect(jiandu.getByRole("alert")).toContainText("插件已无法通过验证，未复制配置")
   expect(await page.evaluate(() => localStorage.getItem("fixture-copied-jiandu"))).toBeNull()
   validInstallation = true
-  await settings.getByRole("button", { name: "刷新插件与连接", exact: true }).click()
+  await settings.getByRole("button", { name: "刷新应用与连接", exact: true }).click()
   await expect(copy).toBeEnabled()
   otherClient.args[1] = "/fixture/fresh-memory"
   await copy.click()
@@ -253,7 +253,7 @@ test("Solid Nova uses the reviewed artifact and rechecks before start or reconne
   await nova.getByRole("button", { name: "安装 Nova.app（本地 ad-hoc）", exact: true }).click()
   await expect(settings.getByRole("alert")).toContainText("归档与服务端接受的校验和不一致")
   installed = true
-  await settings.getByRole("button", { name: "刷新插件与连接", exact: true }).click()
+  await settings.getByRole("button", { name: "刷新应用与连接", exact: true }).click()
   const start = nova.getByRole("button", { name: "启动 Nova.app", exact: true })
   await expect(start).toBeEnabled()
   observedAt = "2026-11-09T00:01:00Z"

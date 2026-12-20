@@ -2,6 +2,7 @@ import { Download, Play, RotateCw } from "@lucide/solid"
 import type { NovaAppSetupReport } from "@services/plugin"
 import { createMemo } from "solid-js"
 import { createUiText } from "../../shell/uiText"
+import { DesktopReleases } from "./OfficialPluginCards"
 import { Button } from "../../ui/button"
 
 export type NovaSetupError = "loading" | "legacy" | "unknown" | null
@@ -59,6 +60,7 @@ export function NovaSetupPanel(props: {
       {readiness().installed ? <span> v{readiness().app?.version}</span> : null}
     </h4>
     <p role="status" class={readiness().installed && !compatible() ? "font-medium text-foreground" : undefined}>{uiText(readiness().status)}</p>
+    {mac() ? <DesktopReleases id="nova" version={props.report?.connector.version} /> : null}
     {props.startSent ? <p role="status">{uiText("plugin_nova_app_start_sent")}</p> : null}
     {props.reconnectSent ? <p role="status">{uiText("plugin_nova_app_reconnect_sent")}</p> : null}
     {!props.report ? <p>{uiText("plugin_nova_setup_macos")}</p> : null}
