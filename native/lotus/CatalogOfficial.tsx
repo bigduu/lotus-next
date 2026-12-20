@@ -2,9 +2,10 @@ import { catalog } from "./locales/catalog"
 import { Button } from "../lotus-kit"
 import { Text, View, Clipboard, signal, cleanup } from "nsh"
 import { parseJianduSetup, parseNovaAppSetup } from "../../src/services/plugin/setupValidation"
+import { compareStableTarget, officialSource } from "../../src/lib/settings/officialPlugins"
 import { ensure, conflict, unconfirmed } from "./ProviderAPI"
-import { get, loadCatalog, pathId } from "./CatalogService"
-import { post, same, type Action, type Context } from "./CatalogActions"
+import { get, loadCatalog, original, pathId } from "./CatalogService"
+import { fresh, post, same, type Action, type Context } from "./CatalogActions"
 import { versionPattern } from "./CatalogPlugins"
 
 type Report = { message: string; actions: Action[] }
@@ -108,28 +109,33 @@ export async function officialActions(ctx: Context, id: string): Promise<Report>
   }
   ensure(id === "nova")
   const setup = await nova(base)
-  if (setup.connector.state === "missing" && !ctx.row) {
-    const version = await release(base, id)
-    add(
-      "install",
-      "安装 Nova",
-      "将通过 Bamboo 安装官方 @bigduu/nova-plugin@" + version + " 并注册桌面连接服务。",
-      async (active) => {
-        const fresh = await nova(base)
-        ensure(fresh.connector.state === "missing" && (await release(base, id)) === version && active(), conflict)
-        const reply = await post(
-          base,
-          "plugins/install",
-          "POST",
-          { source: { type: "npm", package: "@bigduu/nova-plugin", version } },
-          180000,
-        )
-        ensure(reply.id === id && reply.version === version && active(), unconfirmed)
-        const current = await nova(base)
-        ensure(current.connector.state === "verified" && current.connector.version === version, unconfirmed)
-        return "Nova 插件已安装并通过检查。"
-      },
-    )
+  const install = setup.connector.state === "missing" && !ctx.row
+  const installed = ctx.row && setup.connector.state === "verified" && setup.connector.version === original(ctx.row).version
+    ? setup.connector.version : null
+  if (install || installed) {
+    // Failed discovery must not hide the verified connector's other actions.
+    const version = install ? await release(base, id) : await release(base, id).catch(() => null)
+    const source = officialSource("nova", version)
+    if (source && (install || (installed && compareStableTarget(installed, source.version) === 1))) {
+      add(
+        install ? "install" : "update",
+        catalog(install ? "installNova" : "updateNova"),
+        catalog(install ? "installNovaReview" : "updateNovaReview").replace(
+          "{{package}}",
+          source.package + "@" + source.version,
+        ),
+        async (active) => {
+          if (!install) await fresh(ctx, active)
+          const current = await nova(base)
+          ensure(same(current.connector, setup.connector) && (await release(base, id)) === version && active(), conflict)
+          const reply = await post(base, install ? "plugins/install" : "plugins/nova/update", "POST", { source }, 180000)
+          ensure(reply.id === id && reply.version === version && active(), unconfirmed)
+          const after = await nova(base)
+          ensure(after.connector.state === "verified" && after.connector.version === version, unconfirmed)
+          return catalog(install ? "novaInstalled" : "novaUpdated")
+        },
+      )
+    }
   }
   const artifact = setup.artifact
   if (setup.install.available && artifact)
@@ -189,8 +195,8 @@ export async function officialActions(ctx: Context, id: string): Promise<Report>
     actions,
     message:
       setup.connector.state === "verified"
-        ? "Nova 插件已验证" + (setup.app?.state === "installed" ? " · 应用已安装" : "")
-        : "Nova 桌面连接尚未验证。",
+        ? catalog(setup.app?.state === "installed" ? "novaVerifiedWithApp" : "novaVerified")
+        : catalog("novaUnverified"),
   }
 }
 export function OfficialControls(props: {
