@@ -200,6 +200,8 @@ test("a long diff scrolls inside one file and Review can compare without draggin
   await page.goto(standaloneScenario.entryUrl)
   await page.locator("[data-process-toggle]").click()
   await page.locator("[data-tool-call-entry-toggle]").first().click()
+  const inlineDiff = page.locator("[data-tool-call-entry-detail]").getByRole("table")
+  await expect(inlineDiff).toContainText("+line 180")
   await page.getByRole("button", { name: "View long.txt in Review" }).click()
   const panel = page.locator("#right-workbench")
   await expect(panel.getByRole("tab", { name: "Review" })).toHaveCount(1)
