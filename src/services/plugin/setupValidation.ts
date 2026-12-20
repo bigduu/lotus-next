@@ -1,3 +1,4 @@
+import { compareStableTarget, isStableVersion } from "../../lib/settings/officialPlugins";
 import type { JianduSetupReport, NovaAppSetupReport } from "./types";
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -79,9 +80,19 @@ export const parseNovaAppSetup = (value: unknown): NovaAppSetupReport => {
       !host.supported || connector.state !== "verified") return invalid();
   }
   if (capability.supported !== (app !== null)) return invalid();
-  if (install.available && (host.os !== "macos" || !["aarch64", "x86_64"].includes(host.arch) || !host.supported ||
-    connector.state !== "verified" || !capability.supported || !isRecord(app) || app.state !== "missing" || !app.success ||
-    !isRecord(artifact) || connector.version !== artifact.version || install.reason !== null)) return invalid();
+  const { update } = value;
+  if (update !== undefined && (!isRecord(update) || typeof update.available !== "boolean" ||
+    !nullableString(update.reason))) return invalid();
+  if (install.available || update?.available) {
+    if (host.os !== "macos" || !["aarch64", "x86_64"].includes(host.arch) || !host.supported ||
+      connector.state !== "verified" || !capability.supported || !isRecord(app) || !app.success ||
+      !isRecord(artifact) || connector.version !== artifact.version) return invalid();
+    if (install.available && (app.state !== "missing" || install.reason !== null)) return invalid();
+    if (update?.available && (update.reason !== null || app.state !== "installed" ||
+      app.signing !== "ad_hoc" || app.development !== true ||
+      !isStableVersion(app.version) || !isStableVersion(artifact.version) ||
+      compareStableTarget(app.version, artifact.version) !== 1)) return invalid();
+  }
   if (value.start !== undefined || value.observation !== undefined) {
     const { start, observation } = value;
     if (!isRecord(start) || typeof start.available !== "boolean" || !nullableString(start.reason) ||

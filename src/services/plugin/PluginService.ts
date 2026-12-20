@@ -7,6 +7,7 @@
  */
 import { isRecord, nonemptyString, parseJianduSetup, parseNovaAppSetup } from "./setupValidation";
 export { parseJianduSetup, parseNovaAppSetup } from "./setupValidation";
+import { isStableVersion } from "../../lib/settings/officialPlugins";
 import { isRegistryName } from "./npmSource";
 import { apiClient, isApiError } from "../api";
 import type {
@@ -108,7 +109,7 @@ const installOptions = { logicalTimeoutMs: 180_000 };
 export class PluginService {
   async getOfficialVersion(id: "nova" | "jiandu"): Promise<string> {
     const result = await apiClient.getOnce<unknown>(`plugins/official/${id}/release`, { cache: "no-store" });
-    if (!isRecord(result) || result.id !== id || typeof result.version !== "string" || !/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(result.version)) {
+    if (!isRecord(result) || result.id !== id || !isStableVersion(result.version)) {
       throw new Error("Invalid plugin release");
     }
     return result.version;
@@ -124,7 +125,7 @@ export class PluginService {
   }
 
   async getNovaAppSetup(): Promise<NovaAppSetupReport> {
-    return parseNovaAppSetup(await apiClient.get<unknown>("plugins/nova/app"));
+    return parseNovaAppSetup(await apiClient.get<unknown>("plugins/nova/app", { cache: "no-store" }));
   }
 
   async startNovaApp(report: NovaAppSetupReport): Promise<void> {
@@ -145,6 +146,18 @@ export class PluginService {
     // The fixed backend catalogue owns URL/hash/signing. Ignore the POST report;
     // a separate fresh GET reconciles even a lost installation response.
     await apiClient.post<unknown>("plugins/nova/app/install", { artifact_id: artifactId });
+  }
+
+  async updateNovaApp(report: NovaAppSetupReport): Promise<void> {
+    const { update, app, artifact } = parseNovaAppSetup(report);
+    if (!update?.available || !app?.version || !artifact) {
+      throw new Error("Nova app update could not be verified.");
+    }
+    // The host must compare these with its own current state before replacing the app.
+    await apiClient.postOnce<unknown>("plugins/nova/app/update", {
+      artifact_id: artifact.artifact_id,
+      app_version: app.version,
+    }, installOptions);
   }
 
   async getJianduSetup(): Promise<JianduSetupReport> {

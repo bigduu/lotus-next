@@ -78,6 +78,12 @@ const novaAppReport = (installed = false): NovaAppSetupReport => ({
   artifact: { artifact_id: "fixture-reviewed-app", version: "0.3.1", url: "https://fixture.invalid/app.zip", sha256: "a".repeat(64), signing: "ad_hoc", install_mode: "local_ad_hoc", development: true },
   manual_guidance: "Open the app and grant permissions manually", desktop_server_id: "nova", desktop_readiness: "not_tested",
 })
+const updatableNova = (): NovaAppSetupReport => {
+  const report = novaAppReport(true)
+  report.app = { ...report.app!, version: "0.3.0", connector_compatible: false }
+  report.update = { available: true, reason: null }
+  return report
+}
 const missingNovaPlugin = (): NovaAppSetupReport => ({
   ...novaAppReport(), app: null, desktop_server_id: null,
   connector: { state: "missing", version: null, reason: "connector_missing" },
@@ -940,6 +946,104 @@ describe("official plugin center", () => {
     expect(document.body.textContent).toContain("无法检查或复制配置")
     expect(document.body.textContent).not.toContain("SECRET_CLIPBOARD_DETAILS")
     expect(document.body.textContent).not.toContain("已复制配置")
+  })
+
+  it("checks the reviewed Nova.app update again, posts once, and requires a fresh observation", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    novaAppSetup = updatableNova()
+    const pending = deferred<unknown>()
+    post.mockReturnValueOnce(pending.promise)
+    await mount()
+    expect(document.body.textContent).toContain("v0.3.0 → v0.3.1")
+    expect(document.body.textContent).toContain("请先退出 Nova.app")
+    expect(document.body.textContent).toContain("重新授予辅助功能和屏幕录制权限")
+    expect(document.body.textContent).not.toContain("请手动将 Nova.app 更新")
+    expect(button("安装 Nova.app（本地 ad-hoc）")).toBeUndefined()
+    expect(post).not.toHaveBeenCalled()
+    await click("更新 Nova.app")
+    expect(button("正在更新 Nova.app…").disabled).toBe(true)
+    await click("正在更新 Nova.app…")
+    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/nova/app/update", { artifact_id: "fixture-reviewed-app", app_version: "0.3.0" })
+    await settle(() => { pending.resolve(novaAppReport(true)) })
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("尚未确认 Nova.app 更新结果")
+    novaAppSetup = novaAppReport(true)
+    novaAppSetup.artifact!.sha256 = "b".repeat(64)
+    await settle(() => { vi.advanceTimersByTime(10_000) })
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("尚未确认 Nova.app 更新结果")
+    novaAppSetup = novaAppReport(true)
+    await settle(() => { vi.advanceTimersByTime(10_000) })
+    expect(document.querySelector('[role="alert"]')).toBeNull()
+    expect(document.body.textContent).toContain("已检测到 Nova.app")
+    expect(button("更新 Nova.app")).toBeUndefined()
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  it("offers a host-approved upgrade of an older compatible build", async () => {
+    novaAppSetup = updatableNova()
+    novaAppSetup.app!.connector_compatible = true
+    await mount()
+    expect(button("更新 Nova.app").disabled).toBe(false)
+    expect(document.body.textContent).toContain("请先退出 Nova.app")
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it("explains a blocked upgrade of a compatible older build", async () => {
+    novaAppSetup = updatableNova()
+    novaAppSetup.app!.connector_compatible = true
+    novaAppSetup.update = { available: false, reason: "app_running" }
+    await mount()
+    expect(button("更新 Nova.app")).toBeUndefined()
+    expect(document.body.textContent).toContain("仍在运行")
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it.each(["version", "path", "artifact", "checksum", "disabled", "legacy"])("does not update after a stale %s", async field => {
+    novaAppSetup = updatableNova()
+    await mount()
+    const changed = updatableNova()
+    if (field === "version") changed.app!.version = "0.2.9"
+    if (field === "path") changed.app!.path = "/new/Nova.app"
+    if (field === "artifact") changed.artifact!.artifact_id = "different"
+    if (field === "checksum") changed.artifact!.sha256 = "b".repeat(64)
+    if (field === "disabled") changed.update = { available: false, reason: "app_running" }
+    if (field === "legacy") delete changed.update
+    novaAppSetup = changed
+    await click("更新 Nova.app")
+    expect(post).not.toHaveBeenCalled()
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(field === "disabled" ? "仍在运行" : "更新包已变化")
+  })
+
+  it.each([
+    ["app_running", "仍在运行"],
+    ["app_not_managed", "原安装来源"],
+    ["app_not_older", "不低于可用版本"],
+    ["artifact_unavailable", "尚无已接受的匹配 Nova.app 安装包"],
+    ["connector_version_mismatch", "更新包与 Bamboo 集成版本不匹配"],
+  ])("withholds update and explains %s", async (reason, guidance) => {
+    novaAppSetup = { ...updatableNova(), update: { available: false, reason } }
+    await mount()
+    expect(document.body.textContent).toContain(guidance)
+    expect(button("更新 Nova.app")).toBeUndefined()
+    expect(button("安装 Nova.app（本地 ad-hoc）")).toBeUndefined()
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["app_running", "仍在运行"],
+    ["app_changed", "更新包已变化"],
+    ["artifact_changed", "更新包已变化"],
+    ["archive_checksum_mismatch", "校验和不一致"],
+    ["update_failed", "更新失败"],
+    ["update_unconfirmed", "尚未确认 Nova.app 更新结果"],
+    ["unrecognized", "尚未确认 Nova.app 更新结果"],
+  ])("explains the update refusal %s without retries or raw errors", async (reason, guidance) => {
+    novaAppSetup = updatableNova()
+    post.mockRejectedValueOnce(new ApiError("Conflict", 409, "Conflict",
+      JSON.stringify({ error: { type: "official_nova_unavailable", reason } })))
+    await mount(); await click("更新 Nova.app")
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(guidance)
+    expect(document.body.textContent).not.toContain(reason)
+    expect(post).toHaveBeenCalledTimes(1)
   })
 
   it("installs the GET-selected Nova app explicitly and waits for fresh passive confirmation", async () => {

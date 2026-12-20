@@ -8,9 +8,13 @@ function novaPackage(version: string) {
   return order > 0 ? "@bigduu/nova-plugin" : "@bigduu/nova"
 }
 
+export function isStableVersion(value: unknown): value is string {
+  return typeof value === "string" && /^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(value)
+}
+
 // A missing or unverifiable target must never replay an installed version.
 export function officialSource(id: "nova" | "jiandu", version?: string | null): PluginSourceNpm | null {
-  if (!version || !/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(version)) return null
+  if (!isStableVersion(version)) return null
   const pkg = id === "jiandu" ? "@bigduu/jiandu-plugin" : novaPackage(version)
   return pkg ? { type: "npm", package: pkg, version } : null
 }
