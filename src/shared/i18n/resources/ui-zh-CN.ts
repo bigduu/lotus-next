@@ -6,6 +6,8 @@ export const uiZhCn = {
   "provider_protocol_unconfirmed": "无法确认此 Host 实际使用的协议。已保存的规则仅供查看。",
   "provider_protocol_inactive": "已固定接口，以下规则暂不生效。",
   "provider_protocol_reactivate": "保存后将重新启用 Responses-only 规则和自动回退。",
+  "session_metrics_empty_poll_rate": "命令空轮询占比",
+  "session_metrics_empty_poll_scope": "在已记录的只读轮询中，命令仍在运行且没有新输出的轮询计为空轮询。",
   "cache_diag_title": "缓存诊断",
   "cache_diag_recent": "最近 {{total}} 次调用 · 缓存读取占比",
   "cache_diag_share": "输入中从缓存读取的比例",
