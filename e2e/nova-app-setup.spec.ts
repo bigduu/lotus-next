@@ -119,6 +119,7 @@ for (const [locale, label, guidance, running, confirmed] of [
     const update = card.getByRole("button", { name: label, exact: true })
     await expect(update).toBeEnabled()
     await expect(card).toContainText(guidance)
+    await expect(card).toContainText(locale === "zh-CN" ? "此签名不等于 Apple 公证" : "This does not provide Apple notarization")
     await expect(card).toContainText("v0.3.0 → v0.3.1")
     await expect(card.getByRole("button", { name: /^(安装|Install) Nova\.app/ })).toHaveCount(0)
     await update.scrollIntoViewIfNeeded()
@@ -173,7 +174,7 @@ test("Nova explicitly installs the selected app, reconciles a lost response, and
   await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
   await openPlugins(page)
   const card = await manageNova(page)
-  await expect(card).toContainText("本机自签名（ad-hoc）")
+  await expect(card).toContainText("运行 Bamboo 的 Mac 会自动为开发版签名（ad-hoc）")
   await expect(card).toContainText("更新后可能需要重新授权")
   await expect(card.getByRole("button", { name: "重连 Nova 桌面连接" })).toHaveCount(0)
   await testInfo.attach(`nova-companion-${testInfo.project.name}`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
@@ -255,8 +256,7 @@ for (const state of ["legacy-backend", "legacy-cli", "unknown", "windows", "linu
       })
     }
     if (state === "developer-id-app") {
-      await expect(card).not.toContainText("这是开发构建")
-      await expect(card).not.toContainText("本机自签名")
+      await expect(card).not.toContainText("自动为开发版签名")
       await expect(card).toContainText("此页面无法检查这些权限")
     }
     expect(posts).toEqual([])

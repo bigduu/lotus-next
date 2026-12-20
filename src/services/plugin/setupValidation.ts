@@ -23,7 +23,8 @@ const validAvailability = (action: unknown): action is JianduDesktopReport["inst
 function validJianduDesktop(value: unknown, host: Record<string, unknown>): boolean {
   if (!isRecord(value)) return false;
   const { app, artifact, install, update } = value;
-  if (!validAvailability(install) || !validAvailability(update) ||
+  if ((value.local_signing !== undefined && typeof value.local_signing !== "boolean") ||
+    !validAvailability(install) || !validAvailability(update) ||
     (artifact !== null && (!validDesktopArtifact(artifact) || !isStableVersion(artifact.version)))) return false;
   if (app !== null && (!isRecord(app) || (app.state !== "installed" && app.state !== "missing") ||
     !absoluteHostPath(app.path, "macos") || (app.version !== undefined && !nonemptyString(app.version)) ||

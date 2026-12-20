@@ -85,17 +85,23 @@ const normalizePlugin = (record: PluginApiRecord): InstalledPluginView => ({
 /**
  * Extract the backend's finite failure reason from an official desktop rejection.
  *
- * The server answers `409 {"error":{"type":"official_nova_unavailable","reason":"…"}}`.
+ * The server normally answers `409 {"error":{"type":"official_nova_unavailable","reason":"…"}}`.
  * `ApiError.message` only carries the generic HTTP status text for that shape, so
  * the reason has to be read from the preserved raw body. Without it the UI can
  * only say "not confirmed", which hides the one actionable fact — e.g. a release
  * asset whose bytes no longer match the accepted checksum.
  */
-export const desktopActionReason = (error: unknown): string | null => {
+export const desktopActionReason = (app: "nova" | "jiandu", error: unknown): string | null => {
   if (!isApiError(error) || typeof error.body !== "string") return null;
   try {
-    const body = JSON.parse(error.body) as { error?: { reason?: unknown } };
-    const reason = body.error?.reason;
+    const body = JSON.parse(error.body) as { error?: { type?: unknown; reason?: unknown } };
+    // Older Nova installers sent only the checksum reason on conflict.
+    if (app === "nova" && error.status === 409 && body.error?.type === undefined
+        && body.error?.reason === "archive_checksum_mismatch") return body.error.reason;
+    if (body.error?.type !== `official_${app}_unavailable`) return null;
+    const reason = body.error.reason;
+    // The Nova installer returns 400 for an artifact that changed before submission.
+    if (error.status !== 409 && !(app === "nova" && error.status === 400 && reason === "artifact_changed")) return null;
     // Reasons are short, stable identifiers — never render arbitrary server text.
     return typeof reason === "string" && /^[a-z0-9_]{1,64}$/.test(reason) ? reason : null;
   } catch {
@@ -145,7 +151,7 @@ export class PluginService {
   async installNovaApp(artifactId: string): Promise<void> {
     // The fixed backend catalogue owns URL/hash/signing. Ignore the POST report;
     // a separate fresh GET reconciles even a lost installation response.
-    await apiClient.post<unknown>("plugins/nova/app/install", { artifact_id: artifactId });
+    await apiClient.postOnce<unknown>("plugins/nova/app/install", { artifact_id: artifactId }, installOptions);
   }
 
   async updateNovaApp(report: NovaAppSetupReport): Promise<void> {

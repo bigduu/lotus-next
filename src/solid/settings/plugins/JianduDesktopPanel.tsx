@@ -13,6 +13,7 @@ const reasons: Record<string, Parameters<ReturnType<typeof createUiText>>[0]> = 
   app_not_older: "jiandu_app_current",
   source_not_trusted: "jiandu_app_untrusted",
   publisher_not_trusted: "jiandu_app_untrusted",
+  local_sign_failed: "jiandu_app_sign_failed",
   archive_checksum_mismatch: "jiandu_app_checksum",
   artifact_unavailable: "jiandu_app_unavailable",
   unsupported_host: "jiandu_app_unsupported",
@@ -45,6 +46,7 @@ export function JianduDesktopPanel(props: {
       {installed() && props.desktop.app?.version ? <span> v{props.desktop.app.version}</span> : null}
     </h4>
     <p role="status">{uiText(status())}</p>
+    {action() ? <p>{uiText(props.desktop.local_signing ? "desktop_app_local_sign" : "jiandu_app_presigned")}</p> : null}
     {props.desktop.app ? <p class="break-all">{props.desktop.app.path}</p> : null}
     {action() && props.desktop.artifact ? <div class="flex flex-wrap items-center justify-between gap-2">
       <span class="font-medium text-foreground">
