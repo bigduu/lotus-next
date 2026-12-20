@@ -224,6 +224,10 @@ async function prepare(page: Page, options: {
       heldWelcome = undefined
     },
     failCommandWhileAway() { commandFailed = true; waitingForCommand = false },
+    finishWithoutEvents() {
+      waitingForCommand = false
+      histories[primary].push(item("after-command", "assistant", "The monitored job reported failure."))
+    },
     get connections() { return connections },
     get delayedIndexRequests() { return delayedIndexRequests },
     holdSessionIndex() { holdIndex = true },
@@ -603,6 +607,27 @@ test("server-projected command wait keeps observation active and shows the right
   await expect.poll(() => f.channels.has(`agent.${primary}`)).toBe(true)
   expect(f.executions).toEqual([])
   await page.screenshot({ path: info.outputPath("waiting-for-command.png") })
+})
+
+test("an open background wait recovers missed completion without opening command details", async ({ page }) => {
+  await page.clock.install()
+  const f = await prepare(page, { commandOutput: "test" })
+  const wait = page.getByText("正在等待后台命令完成…", { exact: true })
+  await expect(wait).toBeVisible()
+  await expect.poll(() => f.channels.has(`agent.${primary}`)).toBe(true)
+  // Keep both WebSocket subscriptions open and silent during completion.
+  // Stall the periodic index refresh too, so only session detail can recover.
+  f.holdSessionIndex()
+  f.finishWithoutEvents()
+  await page.clock.fastForward(30_000)
+  await expect.poll(() => f.delayedIndexRequests).toBeGreaterThan(0)
+  await expect(wait).toHaveCount(0)
+  await expectAnswers(page, ["The monitored job reported failure."])
+  f.releaseSessionIndex()
+  expect(f.connections).toBe(1)
+  expect(f.commandReadBirths).toEqual([])
+  expect(f.executions).toEqual([])
+  expect(f.generationStops).toEqual([])
 })
 
 test("an unconfirmed background command still shows the captured output and error", async ({ page }) => {
