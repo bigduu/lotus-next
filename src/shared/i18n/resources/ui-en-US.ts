@@ -1264,6 +1264,8 @@ export const uiEnUs = {
   "plugin_center_views": "Plugin views",
   "plugin_discover": "Discover",
   "plugin_installed_view": "Installed",
+  "plugin_custom_source": "Custom source",
+  "plugin_mcp_scope": "Connected means the MCP server responded.",
   "plugin_official": "Official",
   "plugin_manual_install": "Advanced install",
   "plugin_refresh": "Refresh plugins and connections",

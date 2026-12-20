@@ -1262,6 +1262,8 @@ export const uiZhCn = {
   "plugin_center_views": "插件视图",
   "plugin_discover": "发现",
   "plugin_installed_view": "已安装",
+  "plugin_custom_source": "自定义来源",
+  "plugin_mcp_scope": "已连接仅表示 MCP 服务已响应。",
   "plugin_official": "官方",
   "plugin_manual_install": "高级安装",
   "plugin_refresh": "刷新插件与连接",

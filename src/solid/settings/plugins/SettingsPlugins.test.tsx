@@ -595,6 +595,29 @@ describe("official plugin center", () => {
     expect(dialog.textContent).not.toContain(".tgz")
   })
 
+  it.each(["nova", "jiandu"])("keeps custom %s packages distinct from the official catalog", async (id) => {
+    inventory = [{ ...nova(), id, name: "Custom bundle", source: { type: "url", url: "https://example.test/custom.zip" } }]
+    await mount()
+    const custom = document.querySelector('article[aria-label="Custom bundle"]')!
+    expect(custom.textContent).toContain("自定义来源")
+    expect(custom.textContent).not.toContain("官方")
+    await click("管理 Custom bundle 插件")
+    expect(document.querySelector('li[aria-label="Custom bundle"]')?.textContent).toContain("https://example.test/custom.zip")
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it("prefers fresh independent setup to an outdated discovery receipt after refresh fails", async () => {
+    inventory = [nova()]
+    novaAppSetup = novaAppReport()
+    await mount()
+    expect(button("管理 Nova 插件")).toBeDefined()
+    get.mockImplementationOnce(async () => { throw new Error("unavailable") })
+    await click("刷新")
+    expect(button("管理 Nova 插件")).toBeUndefined()
+    expect(button("安装 Nova.app（本地 ad-hoc）").disabled).toBe(false)
+    expect(post).not.toHaveBeenCalled()
+  })
+
   it("keeps advanced URL installation and installed package updates", async () => {
     post.mockImplementationOnce(async () => {
       inventory = [{ ...nova(), source: { type: "url", url: "https://example.test/custom.zip" } }]

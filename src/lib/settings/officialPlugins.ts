@@ -47,3 +47,8 @@ export function isOfficialSource({ id, source, version }: InstalledPluginView) {
   return source.type === "url" && /^\d+\.\d+\.\d+$/.test(version) &&
     source.url === `https://github.com/bigduu/${repo}/releases/download/v${version}/${id}-plugin-v${version}.tar.gz`
 }
+
+export function pluginName(plugin: InstalledPluginView) {
+  if (isOfficialSource(plugin)) return plugin.id === "nova" ? "Nova" : "Jiandu"
+  return plugin.name || plugin.id
+}

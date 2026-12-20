@@ -164,7 +164,7 @@ test("Jiandu reconciles an uncertain installation and copies the fresh same-host
   await card.getByRole("button", { name: "管理 Jiandu 插件" }).click()
   const managed = page.getByRole("listitem", { name: "Jiandu", exact: true })
   await expect(managed).toBeFocused()
-  await expect(managed.getByRole("button", { name: "安装 Jiandu 插件" })).toBeDisabled()
+  await expect(managed.getByRole("button", { name: "安装 Jiandu 插件" })).toHaveCount(0)
   setupUnavailable = false
   await page.getByRole("button", { name: "刷新插件与连接", exact: true }).click()
   await expect(managed.getByRole("button", { name: "复制 MCP 配置" })).toBeEnabled()

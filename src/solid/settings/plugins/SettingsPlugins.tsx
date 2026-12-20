@@ -29,15 +29,10 @@ import { MiniLMPanel } from "./MiniLMPanel"
 import { OfficialPluginCards } from "./OfficialPluginCards"
 import { NovaSetupPanel, type NovaSetupError } from "./NovaSetupPanel"
 import { PluginRuntime } from "./PluginRuntime"
-import { compareStableTarget, isOfficialSource, jianduReleaseLabel, officialSource, officialUpdate } from "@/lib/settings/officialPlugins"
+import { compareStableTarget, isOfficialSource, jianduReleaseLabel, pluginName, officialSource, officialUpdate } from "@/lib/settings/officialPlugins"
 import { JianduSetupPanel, type JianduSetupError } from "./JianduSetupPanel"
 import { PublisherTrustPanel } from "./PublisherTrustPanel"
 import { copyText } from "@shared/utils/clipboard"
-
-function pluginName(plugin: InstalledPluginView) {
-  if (isOfficialSource(plugin)) return plugin.id === "nova" ? "Nova" : "Jiandu"
-  return plugin.name || plugin.id
-}
 
 function StatusBadge(props: { status: PluginStatus }) {
   const uiText = createUiText()
@@ -472,7 +467,7 @@ export function SettingsPlugins() {
       card?.scrollIntoView?.({ block: "nearest" })
     })
   }
-  const JianduPanel = () => <JianduSetupPanel report={jiandu()} error={jianduError()}
+  const JianduPanel = (props: { installed?: boolean }) => <JianduSetupPanel installed={props.installed} report={jiandu()} error={jianduError()}
     target={targets().jiandu} disabled={operation() !== null || loading()} installing={operation() === "jiandu-install"}
     copying={operation() === "jiandu-copy"} copiedConfiguration={copiedJianduConfig()} copyError={copyError()}
     onInstall={() => void installJiandu()} onCopy={() => void copyJiandu()}
@@ -530,7 +525,7 @@ export function SettingsPlugins() {
           <MiniLMPanel />
         </TabsContent>
         <TabsContent value="discover" class="pt-2">
-          <OfficialPluginCards novaVersion={targets().nova} nova={nova()} jiandu={jianduPlugin()}
+          <OfficialPluginCards novaVersion={targets().nova} nova={confirmed() ? nova() : undefined} jiandu={confirmed() ? jianduPlugin() : undefined}
             installing={operation() === "nova-install"} disabled={!confirmed() || operation() !== null}
             onInstallNova={() => void installNova()} onManage={managePlugin}
             novaVerified={novaSetup()?.connector.state === "verified"}
@@ -616,10 +611,10 @@ export function SettingsPlugins() {
                         >
                           <Trash2 class="size-3.5" />{uiText("delete_2f9daa82")}</Button>
                       </div>
-                      <PluginRuntime ids={plugin().registered.mcp_server_ids ?? []} servers={servers()} confirmed={serversConfirmed()}
+                      <PluginRuntime desktop={plugin().id === "nova"} ids={plugin().registered.mcp_server_ids ?? []} servers={servers()} confirmed={serversConfirmed()}
                         disabled={!confirmed() || operation() !== null || plugin().status === "installing"} onToggle={(server, enabled) => void toggleServer(server, enabled)} />
                       {plugin().id === "nova" ? <div class="mt-3"><NovaPanel /></div> : null}
-                      {plugin().id === "jiandu" ? <div class="mt-3 rounded-lg border p-3"><JianduPanel /></div> : null}
+                      {plugin().id === "jiandu" ? <div class="mt-3 rounded-lg border p-3"><JianduPanel installed /></div> : null}
                     </li>
                   )
                 }}</For>

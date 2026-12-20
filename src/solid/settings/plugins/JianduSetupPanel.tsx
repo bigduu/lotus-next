@@ -23,6 +23,7 @@ const reasonKeys: Record<string, Parameters<ReturnType<typeof createUiText>>[0]>
 }
 
 export function JianduSetupPanel(props: {
+  installed?: boolean
   report: JianduSetupReport | null
   error: JianduSetupError
   disabled: boolean
@@ -82,11 +83,11 @@ export function JianduSetupPanel(props: {
         <ShieldCheck class="size-4" />{uiText("plugin_jiandu_review_trust")}
       </Button> : null}
       {readiness().configuration && props.copiedConfiguration === readiness().configuration ? <span role="status" class="text-xs text-primary">{uiText("plugin_jiandu_copied")}</span> : null}
-      <Button size="sm" variant={readiness().ready ? "secondary" : "default"} onClick={readiness().ready ? props.onCopy : props.onInstall}
+      {(!props.installed || readiness().ready) ? <Button size="sm" variant={readiness().ready ? "secondary" : "default"} onClick={readiness().ready ? props.onCopy : props.onInstall}
         disabled={props.disabled || props.error !== null || (!readiness().ready && (!props.target || !props.report?.install.available))}>
         {readiness().ready ? <Copy class="size-4" /> : <Download class="size-4" />}
         {props.installing ? uiText("installing_19658d9f") : props.copying ? uiText("plugin_jiandu_copying") : readiness().ready ? uiText("plugin_jiandu_copy") : uiText("plugin_jiandu_install")}
-      </Button>
+      </Button> : null}
     </div>
   </div>
 }
