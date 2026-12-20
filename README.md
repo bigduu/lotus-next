@@ -59,6 +59,12 @@ The explicit host option keeps this development server on loopback; the reposito
 
 ### macOS native preview
 
+**Bamboo desktop** uses the same Lotus Kit interface and a bundled, API-only Bamboo engine. On Apple Silicon, `python3 native/package-macos.py --bamboo --version 2026.12.1 --build 1 /tmp/Bamboo.app` prepares the client input for the [desktop assembler](https://github.com/bigduu/Bodhi-AI/tree/dev/native-macos). Complete assembly before launch. It uses its own app identifier and storage. Keep your existing Bodhi installation and history.
+
+In a managed shared tab, open **Browser tools** on an HTTPS site or a loopback fixture. Choose host-only cookies in JSON or a trusted unpacked Manifest V3 folder, then review the native confirmation. All chats sharing the account can use the imported sign-in. Restart the browser to apply extension changes. Clean tabs and connections to other servers cannot manage this profile.
+
+For signed builds, supply `--update-url` and `--update-public-key` together. Settings shows the NSH update status, download progress and install choices. Installation waits for local service shutdown. Builds without a feed remain manual.
+
 Lotus Native uses NSH 0.10.1 and AppKit. It runs without Node, npm packages, a frontend server or a WebView. Keep `native` and `src` in the checkout, install [NSH and its matching macOS runtime](https://github.com/longbridge/nsh/releases/tag/v0.10.1), then run `nsh run --target macos` from `native/lotus`. Choose **设置服务地址** to connect to your separately running Bamboo server. Use localhost, 127.0.0.1 or a trusted HTTPS server. Passwords and device tokens stay in memory.
 
 The preview includes streamed conversations, native menus and dialogs, image attachments, existing-session Ultra switching, tool activity and approvals, side chat, search, split views, projects, worktrees, discussions and a workbench. The project board and list support Sprint and backlog views. On compatible hosts, choose a sort order, priority or overdue filter across all pages. Text search and the status selector apply to loaded tickets. The seven settings groups contain the same 18 destinations as Lotus. Changes to providers, permissions, MCP, plugins or configuration sharing can modify the connected server. Enabling draft prediction lets Bamboo send draft text and session context to its Fast model.
