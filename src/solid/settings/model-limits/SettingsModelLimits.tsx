@@ -159,6 +159,7 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
       const windows = new Map<string, EffectiveModelWindow>()
       for (const [index, model] of models.entries()) {
         const resolved = model_windows[index]
+        if (model.provider && resolved?.provider !== model.provider) continue
         if (resolved && Number.isSafeInteger(resolved.max_context_tokens) && resolved.max_context_tokens > 0) {
           windows.set(model.model, resolved)
         }
@@ -321,6 +322,21 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
           const tokens = formatTokenCount(window.max_context_tokens)
           return window.uses_context_fallback === true ? text("model_limits_context_fallback", { tokens }) : tokens
         }
+        const outputSummary = () => {
+          const window = effective()
+          if (!window?.provider || !window.output_limit_source) return
+          const limit = window.max_output_tokens
+          if (window.output_limit_source === "unknown" && limit === null) {
+            return text("model_limits_output_unknown")
+          }
+          if (limit == null || !Number.isSafeInteger(limit) || limit <= 0) return
+          const tokens = formatTokenCount(limit)
+          switch (window.output_limit_source) {
+            case "configured": return text("model_limits_output_configured", { tokens })
+            case "reported": return text("model_limits_output_reported", { tokens })
+            case "both": return text("model_limits_output_both", { tokens })
+          }
+        }
         const status = () => {
           if (isDraft()) return { variant: "warning", label: "model_limits_unsaved_draft" } as const
           if (!row().customized) return { variant: "secondary", label: "follow_defaults_a44f9f9f" } as const
@@ -348,6 +364,12 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
                   <Badge class="max-w-full whitespace-normal" variant={status().variant}>{text(status().label)}</Badge>
                 </Show>
               </div>
+              <Show when={outputSummary()}>{(summary) =>
+                <p data-output-limit class="mt-1 flex flex-wrap items-baseline gap-x-2 text-xs leading-relaxed text-muted-foreground">
+                  <span>{summary()}</span>
+                  <bdi class="min-w-0 [overflow-wrap:anywhere]">{effective()?.provider}</bdi>
+                </p>
+              }</Show>
               <Show when={needsModel()}>
                 <p id={modelHintId()} class="mt-1 text-xs text-muted-foreground">{text("model_pattern_is_required_327363dc")}</p>
               </Show>

@@ -99,6 +99,9 @@ export interface EffectiveModelWindow {
   provider: string;
   max_context_tokens: number;
   uses_context_fallback: boolean;
+  /** Older Hosts only supply the context window. A null ceiling is explicitly unknown. */
+  max_output_tokens?: number | null;
+  output_limit_source?: "configured" | "reported" | "both" | "unknown";
 }
 
 interface ModelLimitWindowsResponse {
