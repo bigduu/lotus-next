@@ -1,6 +1,6 @@
 import { For, Show } from "solid-js"
 import { Inbox } from "@lucide/solid"
-import { isDeliveredMessage, type Message, type MessageImage } from "@shared/types/chatMessages"
+import { isDeliveredMessage, messageOccurrenceKey, type Message, type MessageImage } from "@shared/types/chatMessages"
 import { cn } from "@/lib/utils"
 import { readLocalImage } from "@shared/services/FileOperationsService"
 import { LazyAssistantMarkdown } from "../markdown/LazyAssistantMarkdown"
@@ -123,7 +123,7 @@ export function MessageBody(props: {
       }}</Show>
       <Show when={assistantText()}>
         {(content) => (
-          <LazyAssistantMarkdown linkCards={!props.isStreaming} theme={props.theme} text={text} isStreaming={props.isStreaming} onOpenLink={props.onOpenLink}
+          <LazyAssistantMarkdown messageId={messageOccurrenceKey(props.message)} linkCards={!props.isStreaming} theme={props.theme} text={text} isStreaming={props.isStreaming} onOpenLink={props.onOpenLink}
             onPreviewImage={props.onPreviewImage} readImage={readLocalImage}>
             {content()}
           </LazyAssistantMarkdown>

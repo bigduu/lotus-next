@@ -12,6 +12,7 @@ Use the browser interface when you already run Bamboo, or install [Bodhi](https:
 
 ## What you can do
 
+- **Compare data in web chat.** Select `/visual`, add your request and data to the editable draft, then send it. A compatible `lotus-ui` reply offers local sorting and optional filters and bars. Check the source against your data. Reopening the chat resets the controls. Unsupported replies remain readable as Markdown.
 - **Follow a task as it happens:** read streaming responses, reasoning and tool activity, and respond to approval or question dialogs.
 - **Keep project conversations organized:** switch sessions, preserve drafts and export a conversation as Markdown or PDF. A desktop split view supports a second interactive chat pane.
 - **Configure the tools behind the conversation:** open settings for providers, MCP servers, plugins, skills and permissions, plus runtime features such as workflows and schedules where supported by the connected Bamboo version.

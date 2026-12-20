@@ -1,5 +1,5 @@
 import { render } from "@solidjs/web"
-import { createSignal, flush } from "solid-js"
+import { createSignal, flush, For } from "solid-js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { themeStore } from "@shared/store/themeState"
 import { markdownTheme } from "@/lib/markdown/theme"
@@ -448,4 +448,80 @@ describe("AssistantMarkdown security, layout and theme semantics", () => {
     expect(document.documentElement.classList.contains("dark")).toBe(true)
     expect(semanticHtml(view.container)).toBe(lightDom)
   })
+})
+
+describe("interactive comparison answers", () => {
+  const data = { version: 1, title: "Review", columns: ["File", "Risk", "Lines"],
+    rows: [["a.ts", "High", 12], ["b.ts", "Low", 0], ["c.ts", "High", 2]], filter: "Risk", bars: "Lines" }
+  const fence = (value: unknown) => "```lotus-ui\n" + JSON.stringify(value) + "\n```"
+
+  it("requires a real closing fence and preserves local choices as later prose streams", async () => {
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true })))
+    const block = "- >5 items\n\n" + fence(data)
+    const view = await mountMarkdown(block.slice(0, -4), true)
+    const panel = () => view.container.querySelector("[data-lotus-comparison]")
+    expect(panel()).toBeNull()
+    await view.render(block.slice(0, -4), false)
+    expect(panel()).toBeNull()
+    await view.render(block, true)
+    const initial = panel()!
+    const select = initial.querySelector("select")!
+    select.value = "0"
+    select.dispatchEvent(new Event("change", { bubbles: true }))
+    initial.querySelectorAll("button")[1].click()
+    await settle()
+    initial.querySelectorAll("th button").item(2).dispatchEvent(new MouseEvent("click", { bubbles: true }))
+    await settle()
+    for (const streaming of [true, false]) {
+      await view.render(block + "\n\nMore details", streaming)
+      expect(panel()).toBe(initial)
+      expect(Array.from(initial.querySelectorAll("tbody tr"), row => row.firstChild?.textContent)).toEqual(["c.ts", "a.ts"])
+    }
+    await view.render(fence({ ...data, title: "Changed" }), false)
+    expect(panel()?.querySelector("select")?.value).toBe("-1")
+  })
+
+  it("keeps arbitrary strings inert and unsupported blocks readable", async () => {
+    const payload = "<img src=x onerror=alert(1)>"
+    const view = await mountMarkdown(fence({ ...data, rows: [[payload, "High", 0]] }))
+    expect(view.container.querySelector("img")).toBeNull()
+    expect(view.container.querySelector("section")?.textContent).toContain(payload)
+    await view.render(fence({ ...data, bars: ["Lines"] }), false)
+    expect(view.container.querySelector("section")).toBeNull()
+    expect(view.container.querySelector("pre")?.textContent).toContain('"bars":["Lines"]')
+  })
+})
+
+it("hands off a streaming comparison once to its saved row within the same viewport", async () => {
+  const { ComparisonHandoff, createComparisonHandoff } = await import("./comparisonState")
+  const messages = [{ id: "user", role: "user" as const, content: "Compare", createdAt: "" }]
+  const handoff = createComparisonHandoff(() => ({ currentSessionId: "session", messages }))
+  const source = '```lotus-ui\n{"version":1,"title":"Review","columns":["File","Risk","Count"],"rows":[["a","Low",1],["b","High",2]],"filter":"Risk","bars":"Count"}\n```'
+  const [id, setId] = createSignal("live")
+  const container = document.createElement("div")
+  document.body.append(container)
+  const dispose = render(() =>
+    <ComparisonHandoff value={handoff}>
+      <For each={[id()]}>{(row) =>
+        <AssistantMarkdown messageId={row} isStreaming={row === "live"}>{source}</AssistantMarkdown>
+      }</For>
+    </ComparisonHandoff>, container)
+  mounted.push(() => { dispose(); container.remove() })
+  await settle()
+  const select = container.querySelector("select")!
+  select.value = "1"
+  select.dispatchEvent(new Event("change", { bubbles: true }))
+  container.querySelectorAll("button")[1].click()
+  await settle()
+  messages.push({ ...messages[0], id: "saved" })
+  setId("saved")
+  await settle()
+  expect(container.querySelector("select")).not.toBe(select)
+  expect(container.querySelector("select")?.value).toBe("1")
+  expect(container.querySelectorAll("tbody tr")).toHaveLength(1)
+  expect(container.querySelector("tbody")?.textContent).toContain("High")
+  messages[1] = { ...messages[0], id: "retry" }
+  setId("retry")
+  await settle()
+  expect(container.querySelector("select")?.value).toBe("-1")
 })

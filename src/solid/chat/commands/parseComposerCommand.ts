@@ -3,6 +3,7 @@ import { parseSessionLoopCommand, type SessionLoopCommand } from "@services/chat
 
 export type ComposerCommand =
   | { kind: "compact" | "workflow" }
+  | { kind: "visual"; request: string }
   | { kind: "loop"; action: SessionLoopCommand | "invalid" | "natural" }
   | { kind: "goal"; action: "open" | "configure" | "resume"; message: string }
 
@@ -11,6 +12,7 @@ export function parseComposerCommand(content: string): ComposerCommand | null {
   const lower = message.toLowerCase()
   if (lower === "/compact") return { kind: "compact" }
   if (lower === "/workflow") return { kind: "workflow" }
+  if (/^\/visual(?:\s|$)/i.test(message)) return { kind: "visual", request: message.slice("/visual".length).trim() }
   const loop = parseSessionLoopCommand(message)
   if (loop !== null) return { kind: "loop", action: loop }
   if (isGoalResumeCommand(message)) return { kind: "goal", action: "resume", message }

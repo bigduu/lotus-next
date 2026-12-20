@@ -1,5 +1,10 @@
 // Application-owned UI copy.
 export const uiZhCn = {
+  "comparison_chart": "图表",
+  "comparison_table": "表格",
+  "comparison_all": "全部",
+  "comparison_blank": "（空白）",
+  "comparison_source": "查看源数据",
   "provider_protocol": "OpenAI 接口",
   "provider_protocol_legacy": "兼容模式（自动选择）",
   "provider_protocol_unknown": "协议未确认",
@@ -4479,6 +4484,8 @@ export const uiZhCn = {
   "side_chat_question": "在侧聊中提问…",
   "side_chat_send": "发送到侧聊",
   "side_chat_stop": "停止侧聊",
+  "visual_answer_command": "插入可编辑的提示词，生成交互表格和柱状图",
+  "visual_answer_prompt": "先简短总结，再给出一个以 ```lotus-ui 开头、以 ``` 结尾的代码块。块内只写严格 JSON，字段仅限 version（固定为 1）、title（标题，最多 120 字符）、columns（2–8 个非空且不重复的列名，各最多 48 字符）、rows（1–100 个与列等长的数组，值为字符串或有限数字，首列为标签）。可选字段 filter（分类筛选）和 bars（非负数字柱状图）各为单个列名字符串，不能用数组。每格最多 256 字符，JSON 最多 32K 字符。数据不足时请说明，不要编造。\n\n需求：",
   "side_chat_loading": "正在加载侧聊…",
   "side_chat_empty": "可以追问主会话里的决定、报错或当前进展。",
   "side_chat_answer_ready": "已回复",

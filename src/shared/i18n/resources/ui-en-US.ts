@@ -1,5 +1,10 @@
 // Application-owned UI copy.
 export const uiEnUs = {
+  "comparison_chart": "Chart",
+  "comparison_table": "Table",
+  "comparison_all": "All",
+  "comparison_blank": "(Blank)",
+  "comparison_source": "View source",
   "provider_protocol": "OpenAI API",
   "provider_protocol_legacy": "Legacy (automatic)",
   "provider_protocol_unknown": "Protocol unconfirmed",
@@ -4481,6 +4486,8 @@ export const uiEnUs = {
   "side_chat_question": "Ask a side question…",
   "side_chat_send": "Send to Side Chat",
   "side_chat_stop": "Stop Side Chat",
+  "visual_answer_command": "Insert an editable prompt for an interactive table and bar chart",
+  "visual_answer_prompt": "Give a brief summary, then a fenced code block starting with ```lotus-ui and ending with ```. Use strict JSON with only version (1), title (up to 120 characters), columns (2–8 unique nonempty names, up to 48 characters each), rows (1–100 arrays matching the columns, strings or finite numbers, first column for labels). Optional filter (category) and bars (nonnegative numbers) must each be a single column name string, never an array. Limit cells to 256 characters and JSON to 32K characters. If data is missing, say so without inventing values.\n\nRequest:",
   "side_chat_loading": "Loading Side Chat…",
   "side_chat_empty": "Ask about a decision, an error, or what the main chat has done so far.",
   "side_chat_answer_ready": "Reply ready",
