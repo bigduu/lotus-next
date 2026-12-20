@@ -3,7 +3,7 @@ import { createUiText } from "../../shell/uiText"
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled } from "solid-js"
 import { Blocks, Plus, RefreshCw, RotateCw, Trash2 } from "@lucide/solid"
 import {
-  novaInstallReason,
+  desktopActionReason,
   pluginService,
   type InstalledPluginView,
   type JianduSetupReport,
@@ -31,6 +31,7 @@ import { NovaSetupPanel, novaUpdateReasonKey, type NovaSetupError } from "./Nova
 import { PluginRuntime } from "./PluginRuntime"
 import { compareStableTarget, isOfficialSource, jianduReleaseLabel, pluginName, officialSource, officialUpdate } from "@/lib/settings/officialPlugins"
 import { JianduSetupPanel, type JianduSetupError } from "./JianduSetupPanel"
+import { JianduDesktopPanel, jianduDesktopReason, type JianduDesktopAction } from "./JianduDesktopPanel"
 import { PublisherTrustPanel } from "./PublisherTrustPanel"
 import { copyText } from "@shared/utils/clipboard"
 
@@ -92,6 +93,7 @@ function novaInstallMessage(reason: string | null, uiText: ReturnType<typeof cre
 type ReconciliationIntent =
   | { type: "install"; id: string; version: string }
   | { type: "delete"; id: string }
+  | { type: "jiandu-app"; artifactId: string; version: string; path: string; sha256: string }
   | { type: "jiandu-install"; version: string }
   | { type: "jiandu-trust"; publicKey: string }
   | { type: "nova-app-install"; artifactId: string; version: string }
@@ -176,6 +178,12 @@ export function SettingsPlugins() {
     if (
       (intent?.type === "install" && list.status === "fulfilled" && list.value.some((plugin) => plugin.id === intent.id && plugin.version === intent.version && plugin.status === "installed")) ||
       (intent?.type === "delete" && list.status === "fulfilled" && !list.value.some((plugin) => plugin.id === intent.id)) ||
+      (intent?.type === "jiandu-app" && setup.status === "fulfilled" &&
+        setup.value.desktop?.artifact?.artifact_id === intent.artifactId &&
+        setup.value.desktop.artifact.sha256 === intent.sha256 && setup.value.desktop.artifact.version === intent.version &&
+        setup.value.desktop.app?.state === "installed" && setup.value.desktop.app.path === intent.path &&
+        setup.value.desktop.app.version === intent.version && setup.value.desktop.app.signing === "ad_hoc" &&
+        setup.value.desktop.app.development === true) ||
       (intent?.type === "jiandu-install" && setup.status === "fulfilled" && setup.value.installed.version === intent.version && setup.value.installed.state === "ready") ||
       (intent?.type === "jiandu-trust" && setup.status === "fulfilled" && setup.value.trust.trusted &&
         setup.value.trust_action?.publisher.public_key.toLowerCase() === intent.publicKey.toLowerCase()) ||
@@ -298,6 +306,35 @@ export function SettingsPlugins() {
     }
   }
 
+  const changeJianduApp = async (action: JianduDesktopAction) => {
+    const reviewed = jiandu()?.desktop
+    if (!reviewed?.[action].available || !reviewed.artifact || !reviewed.app ||
+      !beginOperation("jiandu-app", false)) return
+    const { artifact_id: artifactId, version, sha256 } = reviewed.artifact
+    const { version: current, path } = reviewed.app
+    let reason: string | null = null
+    try {
+      const fresh = await pluginService.getJianduSetup()
+      if (!mounted) return
+      const desktop = fresh.desktop
+      if (!desktop?.[action].available || desktop.app?.path !== path || desktop.app.version !== current ||
+        desktop.artifact?.artifact_id !== artifactId || desktop.artifact.version !== version || desktop.artifact.sha256 !== sha256) {
+        reason = desktop?.[action].reason ?? "app_changed"
+        return
+      }
+      reconciliationIntent = { type: "jiandu-app", artifactId, version, path, sha256 }
+      await pluginService.changeJianduApp(fresh, action)
+    } catch (error) {
+      reason = desktopActionReason(error)
+    } finally {
+      const attempted = reconciliationIntent !== null
+      await finishOperation()
+      if (mounted && (!attempted || reconciliationIntent)) {
+        setActionError(uiText(jianduDesktopReason(reason) ?? "jiandu_app_unconfirmed"))
+      }
+    }
+  }
+
   const installNovaApp = async () => {
     const setup = novaSetup()
     if (!setup?.install.available || !setup.artifact || !beginOperation("nova-app-install", false)) return
@@ -310,7 +347,7 @@ export function SettingsPlugins() {
       // No automatic POST retry. The owned backend operation may still finish.
       // Keep the server's finite reason: a rejection is never reconciled, and
       // the reason is the only actionable detail the user can act on.
-      failureReason = novaInstallReason(error)
+      failureReason = desktopActionReason(error)
     } finally {
       if (mounted) setActionError(novaInstallMessage(failureReason, uiText))
       await finishOperation()
@@ -336,7 +373,7 @@ export function SettingsPlugins() {
       reconciliationIntent = { type: "nova-app-update", artifactId, version, path, sha256 }
       await pluginService.updateNovaApp(fresh)
     } catch (error) {
-      reason = novaInstallReason(error)
+      reason = desktopActionReason(error)
     } finally {
       // Only an independent read can confirm a completed replacement, including a lost response.
       const attempted = reconciliationIntent !== null
@@ -502,6 +539,9 @@ export function SettingsPlugins() {
       card?.scrollIntoView?.({ block: "nearest" })
     })
   }
+  const JianduDesktop = () => <>{jiandu()?.desktop ? <JianduDesktopPanel desktop={jiandu()!.desktop!}
+    disabled={operation() !== null || loading()} pending={operation() === "jiandu-app"}
+    onChange={(action) => void changeJianduApp(action)} /> : null}</>
   const JianduPanel = (props: { installed?: boolean }) => <JianduSetupPanel installed={props.installed} report={jiandu()} error={jianduError()}
     target={targets().jiandu} disabled={operation() !== null || loading()} installing={operation() === "jiandu-install"}
     copying={operation() === "jiandu-copy"} copiedConfiguration={copiedJianduConfig()} copyError={copyError()}
@@ -567,7 +607,7 @@ export function SettingsPlugins() {
             novaVerified={novaSetup()?.connector.state === "verified"}
             novaSetup={novaSetup() && (novaSetup()?.connector.state !== "missing" || !novaSetup()?.host.supported)
               ? <NovaPanel /> : null}
-            jianduSetup={<JianduPanel />} />
+            jianduDesktop={<JianduDesktop />} jianduSetup={<JianduPanel />} />
           <p class="mt-3 text-xs leading-relaxed text-muted-foreground">{uiText("plugin_install_location")}</p>
         </TabsContent>
         <TabsContent value="installed" class="pt-2">
@@ -653,7 +693,7 @@ export function SettingsPlugins() {
                         disabled={!confirmed() || operation() !== null || plugin().status === "installing"} onToggle={(server, enabled) => void toggleServer(server, enabled)} />
                       {plugin().id === "nova" ? <div class="mt-3"><NovaPanel /></div> : null}
                       {plugin().id === "jiandu" ? <div class="mt-3 space-y-3 rounded-lg border p-3">
-                        {official() ? <DesktopReleases id="jiandu" /> : null}
+                        {official() ? <><DesktopReleases id="jiandu" /><JianduDesktop /></> : null}
                         <JianduPanel installed /></div> : null}
                     </li>
                   )

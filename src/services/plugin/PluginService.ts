@@ -83,7 +83,7 @@ const normalizePlugin = (record: PluginApiRecord): InstalledPluginView => ({
 });
 
 /**
- * Extract the backend's finite failure reason from an official-Nova rejection.
+ * Extract the backend's finite failure reason from an official desktop rejection.
  *
  * The server answers `409 {"error":{"type":"official_nova_unavailable","reason":"…"}}`.
  * `ApiError.message` only carries the generic HTTP status text for that shape, so
@@ -91,7 +91,7 @@ const normalizePlugin = (record: PluginApiRecord): InstalledPluginView => ({
  * only say "not confirmed", which hides the one actionable fact — e.g. a release
  * asset whose bytes no longer match the accepted checksum.
  */
-export const novaInstallReason = (error: unknown): string | null => {
+export const desktopActionReason = (error: unknown): string | null => {
   if (!isApiError(error) || typeof error.body !== "string") return null;
   try {
     const body = JSON.parse(error.body) as { error?: { reason?: unknown } };
@@ -161,7 +161,19 @@ export class PluginService {
   }
 
   async getJianduSetup(): Promise<JianduSetupReport> {
-    return parseJianduSetup(await apiClient.get<unknown>("plugins/jiandu/setup"));
+    return parseJianduSetup(await apiClient.get<unknown>("plugins/jiandu/setup", { cache: "no-store" }));
+  }
+
+  async changeJianduApp(report: JianduSetupReport, action: "install" | "update"): Promise<void> {
+    const { desktop } = parseJianduSetup(report);
+    if (!desktop?.[action]?.available || !desktop.artifact || !desktop.app) {
+      throw new Error("Jiandu app action could not be verified.");
+    }
+    // Never use the npm installer or forward paths, download locations or signing options.
+    await apiClient.postOnce<unknown>(`plugins/jiandu/app/${action}`, {
+      artifact_id: desktop.artifact.artifact_id,
+      ...(action === "update" ? { app_version: desktop.app.version } : {}),
+    }, installOptions);
   }
 
   async installOfficialJiandu(version: string): Promise<void> {
