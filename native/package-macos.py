@@ -44,6 +44,7 @@ def configure(data, managed=False, *, bamboo=False, version=None, build=None, up
     if (update_url is None) != (update_public_key is None):
         raise ValueError("Supply --update-url and --update-public-key together")
     data.update(id="com.bamboo.desktop", name="Bamboo", version=version, build=build)
+    data.setdefault("window", {})["closeOnPress"] = False
     data["capabilities"]["process"]["execute"].append("asset:/@bodhi/browser-tools")
     if update_url is not None:
         source = urlsplit(update_url)

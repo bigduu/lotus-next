@@ -1,5 +1,5 @@
 import { cleanup, signal } from "nsh"
-import { Application } from "nsh/desktop"
+import { Application, currentWindow } from "nsh/desktop"
 import {
   checkForUpdate,
   downloadUpdate,
@@ -129,6 +129,20 @@ export function acceptQuit(quitting: boolean, phase: UpdatePhase, cancel: () => 
   return false
 }
 
+// A close press on the implicit window does not deliver quitRequest.
+// Keep the process bridge alive for the same drain as a system quit.
+export function listenForDesktopQuit(request: (system: boolean) => void) {
+  const win = currentWindow()
+  win.set({ closeOnPress: false })
+  const close = win.on("closePress", () => request(false))
+  Application.setQuitRequestOptions({ system: true })
+  const quit = Application.on("quitRequest", () => request(true))
+  return () => {
+    quit()
+    close()
+  }
+}
+
 export function startUpdates(host: ReturnType<typeof startDesktop>, chat: Conversation, peer: Conversation) {
   if (!isBamboo()) return
   let quitting = false
@@ -160,9 +174,11 @@ export function startUpdates(host: ReturnType<typeof startDesktop>, chat: Conver
   )
   const initial = setTimeout(() => void updates.check(), 1500)
   const daily = setInterval(() => void updates.check(), 24 * 60 * 60 * 1000)
-  Application.setQuitRequestOptions({ system: true })
-  const stop = Application.on("quitRequest", async () => {
-    if (!acceptQuit(quitting, updates.phase(), () => Application.cancelQuitRequest())) return
+  const stop = listenForDesktopQuit(async (system) => {
+    const cancel = () => {
+      if (system) Application.cancelQuitRequest()
+    }
+    if (!acceptQuit(quitting, updates.phase(), cancel)) return
     quitting = true
     if (host.control()) await host.stop()
     Application.quit()

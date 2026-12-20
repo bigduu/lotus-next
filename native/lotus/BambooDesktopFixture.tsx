@@ -1,9 +1,9 @@
-import { mount, signal, Text, View } from "nsh"
+import { cleanup, mount, signal, Text, View } from "nsh"
 import type { BrowserState } from "../../src/services/browser/types"
 import { installTheme } from "../lotus-theme"
 import { createPreferences } from "./preferences"
 import { UpdateCard } from "./UpdateCard"
-import { updateController } from "./DesktopUpdates"
+import { listenForDesktopQuit, updateController } from "./DesktopUpdates"
 import { BrowserManagement } from "./BrowserManagement"
 import type { BrowserBridge } from "./BrowserBridge"
 
@@ -12,6 +12,7 @@ function Fixture() {
   const synced = signal(true)
   const calls = signal<string[]>([])
   const record = (action: string) => calls.set([...calls(), action])
+  cleanup(listenForDesktopQuit((system) => record(system ? "system" : "closing")))
   const updates = updateController(
     {
       check: async () => ({ version: "2026.12.8", canInstall: true, notes: "Signed notes" }),

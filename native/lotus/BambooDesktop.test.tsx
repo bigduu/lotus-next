@@ -341,3 +341,11 @@ test("the browser dialog exposes only the origin, delegates each action and vali
   await app.press("id:browser-tools-close")
   await app.waitFor("text:en-US-list en-US-import en-US-install en-US-remove")
 })
+
+test("pressing the main close button keeps the host alive until it has drained", async () => {
+  const app = await open("./BambooDesktopFixture.tsx", { platform: "macos", width: 800, height: 720 })
+  const [id] = app.windowIds()
+  await app.window(id!).pressClose()
+  await app.waitFor("text:closing")
+  expect(app.windowIds()).toEqual([id])
+})
