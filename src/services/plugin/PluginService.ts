@@ -111,6 +111,12 @@ export const desktopActionReason = (app: "nova" | "jiandu", error: unknown): str
 
 // Three authorized mirrors can take 110s plus probes and staging. Never replay a POST.
 const installOptions = { logicalTimeoutMs: 180_000 };
+// Desktop staging may also include launch verification, one repair and rollback.
+const desktopOptions = { logicalTimeoutMs: 360_000 };
+
+function novaLaunchReceipt(value: unknown) {
+  return isRecord(value) && value.launch_result !== undefined ? parseNovaAppSetup(value) : undefined;
+}
 
 export class PluginService {
   async getOfficialVersion(id: "nova" | "jiandu"): Promise<string> {
@@ -148,38 +154,40 @@ export class PluginService {
     parseNovaAppSetup(result.setup);
   }
 
-  async installNovaApp(artifactId: string): Promise<void> {
-    // The fixed backend catalogue owns URL/hash/signing. Ignore the POST report;
-    // a separate fresh GET reconciles even a lost installation response.
-    await apiClient.postOnce<unknown>("plugins/nova/app/install", { artifact_id: artifactId }, installOptions);
+  async installNovaApp(artifactId: string) {
+    const result = await apiClient.postOnce<unknown>("plugins/nova/app/install", { artifact_id: artifactId }, desktopOptions);
+    return novaLaunchReceipt(result);
   }
 
-  async updateNovaApp(report: NovaAppSetupReport): Promise<void> {
+  async updateNovaApp(report: NovaAppSetupReport) {
     const { update, app, artifact } = parseNovaAppSetup(report);
     if (!update?.available || !app?.version || !artifact) {
       throw new Error("Nova app update could not be verified.");
     }
     // The host must compare these with its own current state before replacing the app.
-    await apiClient.postOnce<unknown>("plugins/nova/app/update", {
+    const result = await apiClient.postOnce<unknown>("plugins/nova/app/update", {
       artifact_id: artifact.artifact_id,
       app_version: app.version,
-    }, installOptions);
+    }, desktopOptions);
+    return novaLaunchReceipt(result);
   }
 
   async getJianduSetup(): Promise<JianduSetupReport> {
     return parseJianduSetup(await apiClient.get<unknown>("plugins/jiandu/setup", { cache: "no-store" }));
   }
 
-  async changeJianduApp(report: JianduSetupReport, action: "install" | "update"): Promise<void> {
+  async changeJianduApp(report: JianduSetupReport, action: "install" | "update") {
     const { desktop } = parseJianduSetup(report);
     if (!desktop?.[action]?.available || !desktop.artifact || !desktop.app) {
       throw new Error("Jiandu app action could not be verified.");
     }
     // Never use the npm installer or forward paths, download locations or signing options.
-    await apiClient.postOnce<unknown>(`plugins/jiandu/app/${action}`, {
+    const result = await apiClient.postOnce<unknown>(`plugins/jiandu/app/${action}`, {
       artifact_id: desktop.artifact.artifact_id,
       ...(action === "update" ? { app_version: desktop.app.version } : {}),
-    }, installOptions);
+    }, desktopOptions);
+    return isRecord(result) && isRecord(result.desktop) && result.desktop.launch_result !== undefined
+      ? parseJianduSetup(result).desktop : undefined;
   }
 
   async installOfficialJiandu(version: string): Promise<void> {
