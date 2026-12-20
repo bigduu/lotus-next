@@ -32,6 +32,8 @@ export interface BrowserState {
   page_epoch: number
   /** Opaque native view binding issued by the local browser host for this active tab. */
   native_view_id?: string | null
+  /** Active editable caret in viewport CSS pixels, when available. */
+  text_caret?: { x: number; y: number; height: number }
   frame_seq: number
   url: string
   title: string

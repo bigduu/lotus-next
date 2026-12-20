@@ -5,7 +5,16 @@ import { admitEngine, managedOrigin, revokeEngine } from "./Transport"
 
 function Fixture() {
   const chat = createConversation(false, false)
-  admitEngine(async () => ({ ok: false, code: "stale" }))
+  let copied = false
+  admitEngine(async (_session, _page, command) => {
+    if (command.action !== "copy") return { ok: false, code: "stale" }
+    if (copied) {
+      await new Promise((resolve) => setTimeout(resolve, 350))
+      return { ok: true, text: "late result" }
+    }
+    copied = true
+    return { ok: true, text: "中文 Lotus" }
+  })
   cleanup(revokeEngine)
   chat.base.set(managedOrigin)
   chat.selected.set("one")
