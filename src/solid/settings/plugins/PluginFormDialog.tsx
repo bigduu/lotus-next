@@ -43,6 +43,7 @@ export function PluginFormDialog(props: {
   /** Target plugin id — only meaningful for mode="update". */
   pluginId?: string
   pluginName?: string
+  integration?: boolean
   /** Prefill for mode="update". */
   initialSource?: PluginSourceSpec | null
   onCancel: () => void
@@ -141,7 +142,7 @@ export function PluginFormDialog(props: {
       <ResponsiveDialogContent class="sm:max-w-lg">
         <div class="border-b px-4 py-3.5">
           <ResponsiveDialogTitle>
-            {props.mode === "update" ? uiText("update_plugin_ccd7d265", { v0: props.pluginName || props.pluginId }) : uiText("install_plugin_edc3f028")}
+            {props.mode === "update" ? uiText(props.integration ? "app_update_title" : "update_plugin_ccd7d265", { v0: props.pluginName || props.pluginId }) : uiText("install_plugin_edc3f028")}
           </ResponsiveDialogTitle>
         </div>
 

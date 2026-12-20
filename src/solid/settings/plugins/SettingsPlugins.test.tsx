@@ -11,7 +11,7 @@ const fixtureSource = officialSource("nova", "0.3.2")!
 vi.mock("../../ui/responsive-dialog", () => import("../test/ResponsiveDialog"))
 vi.mock("@lucide/solid", () => {
   const Icon = () => <svg aria-hidden="true" />
-  const icons = ["AlertTriangle", "Blocks", "Copy", "Database", "Download", "ExternalLink", "Monitor",
+  const icons = ["AlertTriangle", "Blocks", "Copy", "Database", "Download", "ExternalLink", "Link2", "Monitor",
     "PackageCheck", "Play", "Plus", "RefreshCw", "RotateCw", "ShieldCheck", "Trash2"]
   return Object.fromEntries(icons.map((name) => [name, Icon]))
 })
@@ -78,6 +78,12 @@ const novaAppReport = (installed = false): NovaAppSetupReport => ({
   artifact: { artifact_id: "fixture-reviewed-app", version: "0.3.1", url: "https://fixture.invalid/app.zip", sha256: "a".repeat(64), signing: "ad_hoc", install_mode: "local_ad_hoc", development: true },
   manual_guidance: "Open the app and grant permissions manually", desktop_server_id: "nova", desktop_readiness: "not_tested",
 })
+const missingNovaPlugin = (): NovaAppSetupReport => ({
+  ...novaAppReport(), app: null, desktop_server_id: null,
+  connector: { state: "missing", version: null, reason: "connector_missing" },
+  capability: { supported: false, reason: "connector_missing" },
+  install: { available: false, reason: "connector_missing" },
+})
 const untrustedJiandu = (): JianduSetupReport => ({
   ...jianduReport(), trust: { trusted: false, reason: "publisher_not_trusted" },
   install: { available: false, reason: "publisher_not_trusted" },
@@ -104,7 +110,7 @@ const clickElement = async (element: HTMLElement) => settle(() => {
 const click = (name: string) => clickElement(button(name))
 const tab = (name: string) => [...document.querySelectorAll<HTMLElement>('[role="tab"]')]
   .find((element) => element.textContent?.trim().startsWith(name))!
-const installed = () => clickElement(tab("已安装"))
+const installed = () => clickElement(tab("已接入"))
 const fill = async (input: HTMLInputElement, value: string) => settle(() => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value)
   input.dispatchEvent(new Event("input", { bubbles: true }))
@@ -158,7 +164,7 @@ describe("official plugin center", () => {
   it("reviews the publisher and Bamboo host before adoption, with a mutation-free cancel", async () => {
     jianduSetup = untrustedJiandu()
     await mount()
-    expect(button("安装 Jiandu 连接器").disabled).toBe(true)
+    expect(button("接入 Jiandu").disabled).toBe(true)
     await click("信任 Jiandu 官方发布者")
     const dialog = document.querySelector('[role="dialog"]')!
     expect(dialog.textContent).toContain("运行 Bamboo 的电脑")
@@ -176,14 +182,14 @@ describe("official plugin center", () => {
     post.mockImplementationOnce(async () => { jianduSetup = trustedJiandu() })
     await mount(); await click("信任 Jiandu 官方发布者"); await click("确认信任发布者")
     expect(post).toHaveBeenCalledExactlyOnceWith("plugins/official/jiandu/trust", { expected_revision: 7, expected_public_key: "ab".repeat(32) })
-    expect(button("安装 Jiandu 连接器").disabled).toBe(false)
+    expect(button("接入 Jiandu").disabled).toBe(false)
     expect(document.querySelector('[role="alert"]')).toBeNull()
   })
 
   it("does not infer saved trust from a successful POST alone", async () => {
     jianduSetup = untrustedJiandu()
     await mount(); await click("信任 Jiandu 官方发布者"); await click("确认信任发布者")
-    expect(button("安装 Jiandu 连接器").disabled).toBe(true)
+    expect(button("接入 Jiandu").disabled).toBe(true)
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("尚未确认 Jiandu 发布者信任已保存")
     expect(post).toHaveBeenCalledTimes(1)
   })
@@ -195,7 +201,7 @@ describe("official plugin center", () => {
     post.mockRejectedValueOnce(new ApiError("Conflict", 409, "Conflict"))
     await click("确认信任发布者")
     expect(post).toHaveBeenCalledExactlyOnceWith("plugins/official/jiandu/trust", { expected_revision: 7, expected_public_key: "ab".repeat(32) })
-    expect(button("安装 Jiandu 连接器").disabled).toBe(true)
+    expect(button("接入 Jiandu").disabled).toBe(true)
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("信任设置已变更")
   })
 
@@ -208,9 +214,9 @@ describe("official plugin center", () => {
     get.mockImplementationOnce(async () => ({ servers: [] }))
     get.mockRejectedValueOnce(new Error("setup temporarily unavailable"))
     await click("确认信任发布者")
-    expect(button("安装 Jiandu 连接器").disabled).toBe(true)
+    expect(button("接入 Jiandu").disabled).toBe(true)
     await settle(() => { vi.advanceTimersByTime(10_000) })
-    expect(button("安装 Jiandu 连接器").disabled).toBe(false)
+    expect(button("接入 Jiandu").disabled).toBe(false)
     expect(document.querySelector('[role="alert"]')).toBeNull()
     expect(post).toHaveBeenCalledTimes(1)
   })
@@ -219,7 +225,7 @@ describe("official plugin center", () => {
     jianduSetup = { ...untrustedJiandu(), trust_action: { ...untrustedJiandu().trust_action!, available: false, reason: "source_not_trusted" } }
     await mount()
     expect(button("信任 Jiandu 官方发布者")).toBeUndefined()
-    expect(button("安装 Jiandu 连接器").disabled).toBe(true)
+    expect(button("接入 Jiandu").disabled).toBe(true)
     expect(document.body.textContent).toContain("来源不在服务端允许列表")
     expect(post).not.toHaveBeenCalled()
   })
@@ -227,64 +233,98 @@ describe("official plugin center", () => {
   it.each([
     ["memory_root_overlaps_plugin", "请将记忆目录移出 Jiandu 插件安装目录后刷新"],
     ["memory_root_unavailable", "无法确认记忆目录安全性"],
-    ["artifact_unavailable", "尚无已接受的连接器版本"],
+    ["artifact_unavailable", "尚无已接受的插件版本"],
   ])("preserves %s installation guidance after publisher trust is satisfied", async (reason, message) => {
     jianduSetup = { ...trustedJiandu(), install: { available: false, reason },
       installed: { state: reason === "artifact_unavailable" ? "missing" : "unverified", version: null, reason: reason === "artifact_unavailable" ? null : reason },
       release: reason === "artifact_unavailable" ? null : trustedJiandu().release }
     await mount()
     expect(document.body.textContent).toContain(message)
-    expect(button("安装 Jiandu 连接器").disabled).toBe(true)
+    expect(button("接入 Jiandu").disabled).toBe(true)
     expect(button("信任 Jiandu 官方发布者")).toBeUndefined()
     expect(post).not.toHaveBeenCalled()
   })
   it("describes shared memory and disables the connector on legacy Bamboo", async () => {
     await mount()
     const card = document.querySelector('article[aria-label="Jiandu"]')!
-    expect(card.textContent).toContain("Bamboo 通过 Jiandu")
+    expect(card.textContent).toContain("在 Jiandu.app 中")
     expect(card.textContent).toContain("其他 MCP 客户端")
     expect(card.querySelector("button")?.disabled).toBe(true)
-    expect(card.querySelector("a")).toBeNull()
+    expect(card.querySelector("a")?.href).toBe("https://github.com/bigduu/Jiandu/releases")
+    expect(card.querySelector('a[href*="npmjs.com"]')).toBeNull()
     expect(card.textContent).toContain("请先更新服务")
-    expect(document.body.textContent).toContain("另外安装并运行 Nova.app")
+    expect(document.body.textContent).toContain("桌面操作需运行 Nova.app")
     expect(document.body.textContent).toContain("运行 Bamboo 的电脑")
     expect(post).not.toHaveBeenCalled()
     await installed()
-    expect(document.body.textContent).toContain("暂无插件")
+    expect(document.body.textContent).toContain("尚未接入应用")
+  })
+
+  it("offers only the plugin before Nova is installed", async () => {
+    novaAppSetup = missingNovaPlugin()
+    await mount()
+    const card = document.querySelector('article[aria-label="Nova"]')!
+    expect(card.querySelectorAll("button")).toHaveLength(1)
+    expect(button("接入 Nova").disabled).toBe(false)
+    expect(card.textContent).toContain("Windows 可直接使用内置服务")
+    expect(card.textContent).not.toContain("桌面权限")
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it("separates the current plugin from an incompatible companion and a connected server", async () => {
+    inventory = [nova()]
+    servers = [server(true, "ready")]
+    novaAppSetup = novaAppReport(true)
+    novaAppSetup.connector.version = inventory[0].version
+    novaAppSetup.app = { ...novaAppSetup.app!, connector_compatible: false }
+    await mount()
+    expect(document.body.textContent).not.toContain("版本不匹配")
+    await click("管理 Nova")
+    const card = document.querySelector('li[aria-label="Nova"]')!
+    expect(card.textContent).toContain("Bamboo 集成已是最新版本")
+    expect(card.textContent).toContain("已连接")
+    expect(card.querySelector("h4")?.textContent).toContain("Nova.app v0.3.1")
+    expect(card.textContent).toContain("请手动将 Nova.app 更新")
+    expect(card.querySelector('a[href*="github.com"]')?.getAttribute("href")).toBe("https://github.com/bigduu/Nova/releases/tag/v0.3.2")
+    expect(card.textContent).not.toContain("桌面连接尚未验证或已禁用")
+    expect(card.querySelector("details")?.textContent).toContain("Bamboo 集成 v0.3.2")
+    expect(card.querySelector("details")?.textContent).not.toContain("aarch64 · v")
+    expect(button("重连 Nova 桌面连接")).toBeUndefined()
+    expect(post).not.toHaveBeenCalled()
   })
 
   it("uses the pinned verified package source and prevents duplicate clicks during installation", async () => {
     const pending = deferred<unknown>()
     post.mockReturnValueOnce(pending.promise)
     await mount()
-    await click("安装 Nova 插件")
+    await click("接入 Nova")
     expect(button("安装中…").disabled).toBe(true)
     expect(button("高级安装").disabled).toBe(true)
     await click("安装中…")
     expect(post).toHaveBeenCalledExactlyOnceWith("plugins/install", { source: { type: "npm", package: "@bigduu/nova-plugin", version: "0.3.2" } })
     await settle(() => { inventory = [nova()]; pending.resolve(nova()) })
-    expect(button("管理已安装插件").disabled).toBe(false)
+    expect(button("管理 Nova").disabled).toBe(false)
     expect(document.querySelector('[role="alert"]')).toBeNull()
-    await click("管理已安装插件")
-    expect(document.body.textContent).toContain("Nova Desktop Automation")
+    await click("管理 Nova")
+    expect(document.querySelector('li[aria-label="Nova"]')).not.toBeNull()
   })
 
   it("shows a safe failure and allows a deliberate retry after confirming the inventory", async () => {
     post.mockRejectedValueOnce(new ApiError("SECRET_INSTALL_DETAILS", 500, "Internal Server Error"))
-    await mount(); await click("安装 Nova 插件")
+    await mount(); await click("接入 Nova")
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("可再次安装")
     expect(document.body.textContent).not.toContain("SECRET_INSTALL_DETAILS")
-    expect(button("安装 Nova 插件").disabled).toBe(false)
-    await click("安装 Nova 插件")
+    expect(button("接入 Nova").disabled).toBe(false)
+    await click("接入 Nova")
     expect(post).toHaveBeenCalledTimes(2)
-    expect(button("管理已安装插件")).toBeDefined()
+    expect(button("管理 Nova")).toBeDefined()
     expect(document.querySelector('[role="alert"]')).toBeNull()
   })
 
   it("reconciles an uncertain install response with the actual installed list before offering a retry", async () => {
     post.mockImplementationOnce(async () => { inventory = [nova()]; throw new Error("response lost") })
-    await mount(); await click("安装 Nova 插件")
-    expect(button("管理已安装插件")).toBeDefined()
+    await mount(); await click("接入 Nova")
+    expect(button("管理 Nova")).toBeDefined()
     expect(document.querySelector('[role="alert"]')).toBeNull()
     expect(post).toHaveBeenCalledTimes(1)
   })
@@ -294,11 +334,11 @@ describe("official plugin center", () => {
     post.mockImplementationOnce(async () => { inventory = [nova()]; throw new Error("response lost") })
     await mount()
     get.mockImplementationOnce(async () => { throw new Error("inventory unavailable") })
-    await click("安装 Nova 插件")
+    await click("接入 Nova")
     expect(document.body.textContent).toContain("安装结果尚未确认")
-    expect(button("安装 Nova 插件").disabled).toBe(true)
+    expect(button("接入 Nova").disabled).toBe(true)
     await settle(() => { vi.advanceTimersByTime(10_000) })
-    expect(button("管理已安装插件")).toBeDefined()
+    expect(button("管理 Nova")).toBeDefined()
     expect(document.querySelector('[role="alert"]')).toBeNull()
     expect(post).toHaveBeenCalledTimes(1)
   })
@@ -309,7 +349,7 @@ describe("official plugin center", () => {
       inventory = [{ ...nova(), status: "installing" }]
       throw new Error("response lost")
     })
-    await mount(); await click("安装 Nova 插件")
+    await mount(); await click("接入 Nova")
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("安装结果尚未确认")
     await settle(() => { vi.advanceTimersByTime(10_000) })
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("安装结果尚未确认")
@@ -322,14 +362,14 @@ describe("official plugin center", () => {
   it("does not turn a malformed inventory into an empty list or an enabled install action", async () => {
     get.mockImplementation(async (path) => path === "plugins" ? { plugins: { unknown: true } } : { servers: [] })
     await mount()
-    expect(button("安装 Nova 插件").disabled).toBe(true)
+    expect(button("接入 Nova").disabled).toBe(true)
     expect(button("高级安装").disabled).toBe(true)
     await installed()
-    expect(document.body.textContent).not.toContain("暂无插件")
+    expect(document.body.textContent).not.toContain("尚未接入应用")
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("无法确认")
     get.mockImplementation(async (path) => path === "plugins" ? { plugins: [] } : { servers: [] })
     await click("重试")
-    expect(document.body.textContent).toContain("暂无插件")
+    expect(document.body.textContent).toContain("尚未接入应用")
   })
 
   it("blocks reinstall if post-install inventory reconciliation fails", async () => {
@@ -338,8 +378,8 @@ describe("official plugin center", () => {
       if (path === "plugins") throw new Error("offline")
       return { servers: [] }
     })
-    await click("安装 Nova 插件")
-    expect(button("安装 Nova 插件").disabled).toBe(true)
+    await click("接入 Nova")
+    expect(button("接入 Nova").disabled).toBe(true)
     expect(document.body.textContent).toContain("无法确认已安装插件列表")
     expect(post).toHaveBeenCalledTimes(1)
   })
@@ -347,11 +387,11 @@ describe("official plugin center", () => {
   it("shows existing package and connection state without declaring desktop permissions ready", async () => {
     inventory = [nova()]; servers = [server(true, "ready")]
     await mount()
-    expect(button("安装 Nova 插件")).toBeUndefined()
-    await click("管理已安装插件")
+    expect(button("接入 Nova")).toBeUndefined()
+    await click("管理 Nova")
     expect(document.body.textContent).toContain("已连接")
     expect(document.body.textContent).toContain("尚未验证桌面权限")
-    expect(document.body.textContent).toContain("此页面无法检查这些权限")
+    expect(document.body.textContent).toContain("尚不支持 Nova.app 设置")
     expect(post).not.toHaveBeenCalled()
   })
 
@@ -426,7 +466,7 @@ describe("official plugin center", () => {
     post.mockImplementationOnce(async () => { inventory = [other, nova()]; throw new Error("response lost") })
     await mount()
     get.mockImplementationOnce(async () => { throw new Error("inventory unavailable") })
-    await click("安装 Nova 插件")
+    await click("接入 Nova")
     expect(document.body.textContent).toContain("安装结果尚未确认")
     inventory = [other, { ...nova(), status: "installing" }]
     await click("刷新")
@@ -446,7 +486,7 @@ describe("official plugin center", () => {
     await click("刷新")
     await clickElement(tab("发现"))
     post.mockRejectedValueOnce(new Error("installation failed"))
-    await click("安装 Nova 插件")
+    await click("接入 Nova")
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("安装结果尚未确认")
     servers = [server(true)]
     await click("刷新")
@@ -454,10 +494,11 @@ describe("official plugin center", () => {
   })
 
   it("uses the server pin for Nova and shows a compact npm receipt", async () => {
-    novaAppSetup = { ...novaAppReport(), npm_version: "0.4.0" }
+    novaAppSetup = { ...missingNovaPlugin(), npm_version: "0.4.0" }
     await mount()
-    expect(document.querySelector('a[href*="github.com"]')).toBeNull()
-    await click("安装 Nova 插件")
+    expect(document.querySelector('article[aria-label="Nova"] a')?.getAttribute("href")).toBe("https://github.com/bigduu/Nova/releases")
+    expect(document.querySelector('a[href*="npmjs.com/package/@bigduu/nova-plugin/v/0.4.0"]')).not.toBeNull()
+    await click("接入 Nova")
     expect(post).toHaveBeenCalledWith("plugins/install", { source: { type: "npm", package: "@bigduu/nova-plugin", version: "0.4.0" } })
     await installed()
     expect(document.body.textContent).toContain("npm · @bigduu/nova-plugin@0.3.2")
@@ -495,8 +536,8 @@ describe("official plugin center", () => {
       return { id: "jiandu", version: "2.17.3" }
     })
     await mount()
-    expect(button("安装 Nova 插件").disabled).toBe(true)
-    expect(button("安装 Jiandu 连接器").disabled).toBe(false)
+    expect(button("接入 Nova").disabled).toBe(true)
+    expect(button("接入 Jiandu").disabled).toBe(false)
     expect(document.body.textContent).toContain("2.17.3")
     expect(document.body.textContent).toContain("无法确认最新版本")
     expect(post).not.toHaveBeenCalled()
@@ -522,14 +563,14 @@ describe("official plugin center", () => {
     inventory = [nova()]
     const pending = deferred<unknown>()
     remove.mockReturnValueOnce(pending.promise)
-    await mount(); await installed(); await click("删除")
+    await mount(); await installed(); await click("移除")
     const dialog = document.querySelector('[role="dialog"]')!
     await clickElement([...dialog.querySelectorAll<HTMLButtonElement>("button")].at(-1)!)
     await settle(() => dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })))
     expect(document.querySelector('[role="dialog"]')).toBeNull()
     await clickElement(tab("发现"))
     await settle(() => { inventory = []; pending.resolve(undefined) })
-    expect(button("安装 Nova 插件").disabled).toBe(false)
+    expect(button("接入 Nova").disabled).toBe(false)
     expect(remove).toHaveBeenCalledTimes(1)
   })
 
@@ -557,6 +598,29 @@ describe("official plugin center", () => {
     expect(dialog.textContent).not.toContain(".tgz")
   })
 
+  it.each(["nova", "jiandu"])("keeps custom %s packages distinct from the official catalog", async (id) => {
+    inventory = [{ ...nova(), id, name: "Custom bundle", source: { type: "url", url: "https://example.test/custom.zip" } }]
+    await mount()
+    const custom = document.querySelector('article[aria-label="Custom bundle"]')!
+    expect(custom.textContent).toContain("自定义来源")
+    expect(custom.textContent).not.toContain("官方")
+    await click("管理 Custom bundle")
+    expect(document.querySelector('li[aria-label="Custom bundle"]')?.textContent).toContain("https://example.test/custom.zip")
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it("prefers fresh independent setup to an outdated discovery receipt after refresh fails", async () => {
+    inventory = [nova()]
+    novaAppSetup = novaAppReport()
+    await mount()
+    expect(button("管理 Nova")).toBeDefined()
+    get.mockImplementationOnce(async () => { throw new Error("unavailable") })
+    await click("刷新")
+    expect(button("管理 Nova")).toBeUndefined()
+    expect(button("安装 Nova.app（本地 ad-hoc）").disabled).toBe(false)
+    expect(post).not.toHaveBeenCalled()
+  })
+
   it("keeps advanced URL installation and installed package updates", async () => {
     post.mockImplementationOnce(async () => {
       inventory = [{ ...nova(), source: { type: "url", url: "https://example.test/custom.zip" } }]
@@ -574,14 +638,35 @@ describe("official plugin center", () => {
     expect(post).toHaveBeenLastCalledWith("plugins/nova/update", { source: { type: "url", url: "https://example.test/update.zip", sha256: undefined } })
   })
 
+  it("points Jiandu.app to the verified Bamboo memory folder on macOS", async () => {
+    inventory = [{ ...nova(), id: "jiandu", source: officialSource("jiandu", "0.3.2")! }]
+    jianduSetup = { ...jianduReport(true), host: { os: "macos", arch: "aarch64", libc: null, supported: true, reason: null },
+      external_client: { command: "/fixture/bin/jiandu", args: ["--data-dir", "/fixture/Bamboo Memory"] } }
+    await mount(); await click("管理 Jiandu")
+    const paragraphs = [...document.querySelectorAll('li[aria-label="Jiandu"] p')]
+    expect(paragraphs.find(node => node.textContent?.includes("Jiandu.app"))?.textContent).toContain("选择此文件夹：/fixture/Bamboo Memory")
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it.each(["nova", "jiandu"] as const)("limits %s removal to the integration", async (id) => {
+    inventory = [{ ...nova(), id, source: officialSource(id, "0.3.2")! }]
+    await mount(); await installed(); await click("移除")
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain(id === "nova" ? "从 Bamboo 移除 Nova 集成" : "从 Bamboo 移除 Jiandu 集成")
+    expect(dialog.textContent).toContain("保留桌面应用")
+    expect(dialog.textContent).not.toContain("确定删除")
+    expect(remove).not.toHaveBeenCalled()
+  })
+
   it("removes only the selected package through the existing uninstall endpoint", async () => {
     inventory = [nova()]; servers = [server()]
-    await mount(); await installed(); await click("删除")
+    await mount(); await installed(); await click("移除")
     const dialog = document.querySelector('[role="dialog"]')!
-    expect(dialog.textContent).toContain("Nova Desktop Automation")
-    await clickElement([...dialog.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === "删除")!)
+    expect(dialog.textContent).toContain("Nova")
+    expect(dialog.textContent).toContain("保留桌面应用")
+    await clickElement([...dialog.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === "移除")!)
     expect(remove).toHaveBeenCalledExactlyOnceWith("plugins/nova")
-    expect(document.body.textContent).toContain("暂无插件")
+    expect(document.body.textContent).toContain("尚未接入应用")
   })
 
   it("closes the removal dialog when reconciliation confirms a lost response was applied", async () => {
@@ -590,12 +675,12 @@ describe("official plugin center", () => {
       inventory = []; servers = []
       throw new Error("response lost")
     })
-    await mount(); await installed(); await click("删除")
+    await mount(); await installed(); await click("移除")
     const dialog = document.querySelector('[role="dialog"]')!
-    await clickElement([...dialog.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === "删除")!)
+    await clickElement([...dialog.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === "移除")!)
     expect(remove).toHaveBeenCalledExactlyOnceWith("plugins/nova")
     expect(document.querySelector('[role="dialog"]')).toBeNull()
-    expect(document.body.textContent).toContain("暂无插件")
+    expect(document.body.textContent).toContain("尚未接入应用")
     expect(document.body.textContent).not.toContain("response lost")
   })
 
@@ -605,16 +690,16 @@ describe("official plugin center", () => {
       inventory = []; servers = []
       throw new Error("response lost")
     })
-    await mount(); await installed(); await click("删除")
+    await mount(); await installed(); await click("移除")
     get.mockImplementation(async (path) => {
       if (path === "plugins") throw new Error("inventory unavailable")
       return { servers }
     })
     const dialog = document.querySelector('[role="dialog"]')!
-    await clickElement([...dialog.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === "删除")!)
+    await clickElement([...dialog.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === "移除")!)
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("response lost")
-    expect(document.body.textContent).not.toContain("暂无插件")
-    const retry = [...dialog.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === "删除")!
+    expect(document.body.textContent).not.toContain("尚未接入应用")
+    const retry = [...dialog.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === "移除")!
     expect(retry.disabled).toBe(true)
     expect(remove).toHaveBeenCalledExactlyOnceWith("plugins/nova")
   })
@@ -626,18 +711,18 @@ describe("official plugin center", () => {
       inventory = []; servers = []
       throw new Error("response lost")
     })
-    await mount(); await installed(); await click("删除")
+    await mount(); await installed(); await click("移除")
     get.mockImplementationOnce(async () => {
       if (initialRead === "unknown") throw new Error("inventory unavailable")
       return { plugins: [nova()] }
     })
     const dialog = document.querySelector('[role="dialog"]')!
-    await clickElement([...dialog.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === "删除")!)
+    await clickElement([...dialog.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === "移除")!)
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("response lost")
-    expect(document.body.textContent).not.toContain("暂无插件")
+    expect(document.body.textContent).not.toContain("尚未接入应用")
     await settle(() => { vi.advanceTimersByTime(10_000) })
     expect(document.querySelector('[role="dialog"]')).toBeNull()
-    expect(document.body.textContent).toContain("暂无插件")
+    expect(document.body.textContent).toContain("尚未接入应用")
     expect(document.body.textContent).not.toContain("response lost")
     expect(remove).toHaveBeenCalledExactlyOnceWith("plugins/nova")
   })
@@ -647,9 +732,9 @@ describe("official plugin center", () => {
     const other = { ...nova(), id: "other", name: "Other Plugin" }
     inventory = [nova(), other]
     remove.mockRejectedValueOnce(new Error("response lost"))
-    await mount(); await installed(); await click("删除")
+    await mount(); await installed(); await click("移除")
     const dialog = document.querySelector('[role="dialog"]')!
-    await clickElement([...dialog.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === "删除")!)
+    await clickElement([...dialog.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === "移除")!)
     await click("取消")
     await clickElement(document.querySelector<HTMLButtonElement>('li[aria-label="Other Plugin"] button:last-child')!)
     inventory = [other]
@@ -670,24 +755,24 @@ describe("official plugin center", () => {
     })
     await mount()
     await settle(() => { vi.advanceTimersByTime(10_000) })
-    await click("安装 Nova 插件")
-    expect(button("管理已安装插件")).toBeDefined()
+    await click("接入 Nova")
+    expect(button("管理 Nova")).toBeDefined()
     await settle(() => { stale.resolve({ plugins: [] }) })
-    expect(button("管理已安装插件")).toBeDefined()
-    expect(button("安装 Nova 插件")).toBeUndefined()
+    expect(button("管理 Nova")).toBeDefined()
+    expect(button("接入 Nova")).toBeUndefined()
   })
 
   it("installs Jiandu through the source-fixed action and confirms setup before copying", async () => {
     jianduSetup = jianduReport()
     const pending = deferred<unknown>()
     post.mockReturnValueOnce(pending.promise)
-    await mount(); await click("安装 Jiandu 连接器")
+    await mount(); await click("接入 Jiandu")
     expect(button("安装中…").disabled).toBe(true)
     expect(post).toHaveBeenCalledExactlyOnceWith("plugins/official/jiandu/install", { version: "0.3.2" })
     expect(copy).not.toHaveBeenCalled()
     await settle(() => { jianduSetup = jianduReport(true); pending.resolve(nova()) })
     expect(button("复制 MCP 配置").disabled).toBe(false)
-    expect(document.body.textContent).toContain("Bamboo 通过 Jiandu")
+    expect(document.body.textContent).toContain("在 Jiandu.app 中")
     expect(document.body.textContent).toContain("同一台电脑")
     expect(servers).toEqual([])
     const fresh = { ...jianduReport(true), external_client: { command: "/new/jiandu", args: ["--data-dir", "/new/active root"] as ["--data-dir", string] } }
@@ -706,10 +791,10 @@ describe("official plugin center", () => {
     })
     post.mockImplementationOnce(async () => { jianduSetup = jianduReport(true); return nova() })
     await mount()
-    expect(button("安装 Jiandu 连接器").disabled).toBe(false)
-    expect(button("安装 Nova 插件").disabled).toBe(true)
+    expect(button("接入 Jiandu").disabled).toBe(false)
+    expect(button("接入 Nova").disabled).toBe(true)
     expect(button("高级安装").disabled).toBe(true)
-    await click("安装 Jiandu 连接器")
+    await click("接入 Jiandu")
     expect(post).toHaveBeenCalledExactlyOnceWith("plugins/official/jiandu/install", { version: "0.3.2" })
     expect(button("复制 MCP 配置").disabled).toBe(false)
     expect(document.body.textContent).not.toContain("尚未确认 Jiandu")
@@ -724,7 +809,7 @@ describe("official plugin center", () => {
     })
     await mount()
     expect(button("复制 MCP 配置").disabled).toBe(false)
-    expect(button("安装 Nova 插件").disabled).toBe(true)
+    expect(button("接入 Nova").disabled).toBe(true)
     expect(button("高级安装").disabled).toBe(true)
     const fresh = { ...jianduReport(true), external_client: { command: "/fresh/jiandu", args: ["--data-dir", "/fresh/active root"] as ["--data-dir", string] } }
     jianduSetup = fresh
@@ -741,14 +826,14 @@ describe("official plugin center", () => {
     if (state === "untrusted") jianduSetup.trust = { trusted: false, reason: "publisher_not_trusted" }
     if (state === "unverified" || state === "incomplete") jianduSetup.installed = { state: state === "incomplete" ? "installing" : "unverified", version: "0.3.2", reason: null }
     await mount()
-    expect(button("安装 Jiandu 连接器").disabled).toBe(true)
+    expect(button("接入 Jiandu").disabled).toBe(true)
     expect(button("复制 MCP 配置")).toBeUndefined()
     expect(post).not.toHaveBeenCalled(); expect(copy).not.toHaveBeenCalled()
   })
 
   it("keeps a successful install response unconfirmed until a fresh setup says ready", async () => {
     jianduSetup = jianduReport()
-    await mount(); await click("安装 Jiandu 连接器")
+    await mount(); await click("接入 Jiandu")
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("尚未确认 Jiandu")
     expect(button("复制 MCP 配置")).toBeUndefined()
     expect(copy).not.toHaveBeenCalled()
@@ -762,8 +847,8 @@ describe("official plugin center", () => {
     get.mockImplementationOnce(async () => ({ plugins: [] }))
     get.mockImplementationOnce(async () => ({ servers: [] }))
     get.mockRejectedValueOnce(new Error("setup temporarily unavailable"))
-    await click("安装 Jiandu 连接器")
-    expect(button("安装 Jiandu 连接器").disabled).toBe(true)
+    await click("接入 Jiandu")
+    expect(button("接入 Jiandu").disabled).toBe(true)
     expect(document.body.textContent).toContain("尚未确认 Jiandu")
     await settle(() => { vi.advanceTimersByTime(10_000) })
     expect(button("复制 MCP 配置").disabled).toBe(false)
@@ -784,7 +869,7 @@ describe("official plugin center", () => {
   it("reconciles a duplicate-install conflict only through the fresh setup report", async () => {
     jianduSetup = jianduReport()
     post.mockImplementationOnce(async () => { jianduSetup = jianduReport(true); throw new ApiError("Conflict", 409, "Conflict") })
-    await mount(); await click("安装 Jiandu 连接器")
+    await mount(); await click("接入 Jiandu")
     expect(button("复制 MCP 配置").disabled).toBe(false)
     expect(document.querySelector('[role="alert"]')).toBeNull()
     expect(post).toHaveBeenCalledExactlyOnceWith("plugins/official/jiandu/install", { version: "0.3.2" })
@@ -798,8 +883,8 @@ describe("official plugin center", () => {
     get.mockImplementationOnce(async () => ({ plugins: [] }))
     get.mockImplementationOnce(async () => ({ servers: [] }))
     get.mockRejectedValueOnce(new Error("setup unavailable"))
-    await click("安装 Jiandu 连接器")
-    await click("安装 Nova 插件")
+    await click("接入 Jiandu")
+    await click("接入 Nova")
     jianduSetup = jianduReport(true)
     await settle(() => { vi.advanceTimersByTime(10_000) })
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("若 Nova 仍未出现")
@@ -874,7 +959,7 @@ describe("official plugin center", () => {
     })
     post.mockRejectedValueOnce(new Error("response lost"))
     await click("安装 Nova.app（本地 ad-hoc）")
-    expect(button("安装 Nova.app（本地 ad-hoc）").disabled).toBe(true)
+    expect(button("安装 Nova.app（本地 ad-hoc）")).toBeUndefined()
     expect(document.body.textContent).toContain("尚未确认 Nova.app 安装结果")
     unavailable = false; novaAppSetup = novaAppReport(true)
     await settle(() => { vi.advanceTimersByTime(10_000) })
@@ -893,7 +978,7 @@ describe("official plugin center", () => {
     expect(document.body.textContent).toContain("现有应用将保留")
     expect(document.body.textContent).toContain("尚未确认 Nova.app 安装结果")
     expect(button("安装 Nova.app（本地 ad-hoc）")).toBeUndefined()
-    expect(button("重连 Nova 桌面连接").disabled).toBe(true)
+    expect(button("重连 Nova 桌面连接")).toBeUndefined()
   })
 
   it.each(["developer_id", "other", "ad_hoc"] as const)("does not describe an existing %s non-development app as a local ad-hoc development build", async (signing) => {
@@ -914,7 +999,9 @@ describe("official plugin center", () => {
     novaAppSetup = novaAppReport(); await mount()
     post.mockRejectedValue(new Error("response lost"))
     await click("安装 Nova.app（本地 ad-hoc）")
-    await click("安装 Nova 插件")
+    novaAppSetup = missingNovaPlugin()
+    await click("刷新")
+    await click("接入 Nova")
     novaAppSetup = novaAppReport(true)
     await settle(() => { vi.advanceTimersByTime(10_000) })
     expect(document.body.textContent).toContain("若 Nova 仍未出现")
@@ -928,7 +1015,7 @@ describe("official plugin center", () => {
       return path === "plugins/nova/app" ? novaAppSetup : { servers }
     })
     post.mockImplementationOnce(async () => { novaAppSetup = novaAppReport(true); return novaAppSetup })
-    await mount(); expect(button("安装 Nova 插件").disabled).toBe(true)
+    await mount(); expect(button("接入 Nova")).toBeUndefined()
     await click("安装 Nova.app（本地 ad-hoc）")
     expect(post).toHaveBeenCalledExactlyOnceWith("plugins/nova/app/install", { artifact_id: "fixture-reviewed-app" })
     expect(document.body.textContent).not.toContain("尚未确认 Nova.app 安装结果")
@@ -993,11 +1080,11 @@ describe("official plugin center", () => {
     await mount(); await click("重连 Nova 桌面连接")
     expect(post).toHaveBeenCalledExactlyOnceWith("mcp/servers/nova/connect")
     expect(document.body.textContent).toContain("重连请求已发送")
-    expect(button("安装 Nova 插件").disabled).toBe(true)
+    expect(button("接入 Nova")).toBeUndefined()
   })
 
   it.each([
-    ["legacy_cli_unavailable", "当前连接器不支持应用设置"],
+    ["legacy_cli_unavailable", "当前集成不支持设置 Nova.app"],
     ["invalid_report", "无法确认 Nova.app 状态"],
     ["status_failed", "无法确认 Nova.app 状态"],
     ["status_timeout", "无法确认 Nova.app 状态"],
@@ -1014,7 +1101,7 @@ describe("official plugin center", () => {
     novaAppSetup = novaAppReport(); novaAppSetup.artifact = null
     novaAppSetup.install = { available: false, reason: "artifact_unavailable" }
     await mount()
-    expect(document.body.textContent).toContain("尚无已接受的匹配应用安装包")
+    expect(document.body.textContent).toContain("尚无已接受的匹配 Nova.app 安装包")
     expect(button("安装 Nova.app（本地 ad-hoc）").disabled).toBe(true)
     expect(post).not.toHaveBeenCalled()
   })
@@ -1040,15 +1127,15 @@ describe("official plugin center", () => {
     await mount()
     expect(document.body.textContent).toContain(message)
     expect(document.body.textContent).not.toContain("已有安装，但尚未通过验证")
-    expect(button("安装 Jiandu 连接器").disabled).toBe(true)
+    expect(button("接入 Jiandu").disabled).toBe(true)
     expect(copy).not.toHaveBeenCalled(); expect(post).not.toHaveBeenCalled()
   })
 
   it("localizes discovery and setup guidance in English", async () => {
     await changeLocale("en-US"); await mount()
-    expect(button("Install Nova plugin")).toBeDefined()
-    expect(document.body.textContent).toContain("Bamboo uses Jiandu")
-    expect(document.body.textContent).toContain("Install and run Nova.app separately")
+    expect(button("Add Nova")).toBeDefined()
+    expect(document.body.textContent).toContain("in Jiandu.app")
+    expect(document.body.textContent).toContain("Run Nova.app on macOS")
     expect(document.body.textContent).not.toContain("ui.plugin_")
   })
 })
@@ -1103,7 +1190,7 @@ describe("explicit Nova App startup", () => {
       app: { ...novaAppReport(true).app!, version: "0.2.1", connector_compatible: false } }
     await click("启动 Nova.app")
     expect(post).not.toHaveBeenCalled()
-    expect(button("启动 Nova.app").disabled).toBe(true)
+    expect(button("启动 Nova.app")).toBeUndefined()
     expect(document.body.textContent).toContain("尚未确认 Nova 启动结果")
   })
 

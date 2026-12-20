@@ -2,6 +2,7 @@ import { Download, Play, RotateCw } from "@lucide/solid"
 import type { NovaAppSetupReport } from "@services/plugin"
 import { createMemo } from "solid-js"
 import { createUiText } from "../../shell/uiText"
+import { DesktopReleases } from "./OfficialPluginCards"
 import { Button } from "../../ui/button"
 
 export type NovaSetupError = "loading" | "legacy" | "unknown" | null
@@ -51,23 +52,34 @@ export function NovaSetupPanel(props: {
     ready: "plugin_connected", connecting: "connecting_a898478b", error: "error_0bc1fb72",
     degraded: "plugin_degraded", stopped: "stopped_f006455e", not_observed: "plugin_connection_unknown",
   }
-  return <div class="space-y-3 rounded-lg border bg-muted/30 p-3 text-xs leading-relaxed text-muted-foreground">
-    <p class="font-medium text-foreground">{uiText("plugin_nova_setup_title")}</p>
-    <p role="status">{uiText(readiness().status)}</p>
+  const mac = () => props.report?.host.os === "macos"
+  const compatible = () => readiness().installed && readiness().app?.connector_compatible
+  return <section class="space-y-2 rounded-lg border bg-muted/30 p-3 text-xs leading-relaxed text-muted-foreground">
+    <h4 class="flex flex-wrap items-center gap-2 font-medium text-foreground">
+      {uiText(mac() ? "plugin_nova_setup_title" : "plugin_nova_desktop")}
+      {readiness().installed ? <span> v{readiness().app?.version}</span> : null}
+    </h4>
+    <p role="status" class={readiness().installed && !compatible() ? "font-medium text-foreground" : undefined}>{uiText(readiness().status)}</p>
+    {mac() ? <DesktopReleases id="nova" version={props.report?.connector.version} /> : null}
     {props.startSent ? <p role="status">{uiText("plugin_nova_app_start_sent")}</p> : null}
-    {props.report?.observation ? <>
-      <p>{uiText("plugin_nova_app_runtime_unverified")}</p>
-      <p>{uiText("plugin_nova_app_mcp_observation", { state: uiText(mcpLabels[props.report.observation.mcp.state] ?? "plugin_connection_unknown") })}</p>
-    </> : null}
     {props.reconnectSent ? <p role="status">{uiText("plugin_nova_app_reconnect_sent")}</p> : null}
-    {props.report ? <p>{uiText("plugin_jiandu_host", { os: props.report.host.os, arch: props.report.host.arch })}
-      {props.report.connector.version ? ` · v${props.report.connector.version}` : null}</p> : null}
-    {readiness().installed ? <p class="break-all">{uiText("plugin_nova_app_location", { path: readiness().app?.path ?? "", version: readiness().app?.version ?? "" })}</p> : null}
     {!props.report ? <p>{uiText("plugin_nova_setup_macos")}</p> : null}
-    {(!props.report || props.report.host.os === "macos") ? <>
+    {mac() && (props.report?.install.available || compatible()) ? <>
       {readiness().localDevelopmentBuild ? <p>{uiText("plugin_nova_app_local_sign")}</p> : null}
       <p>{uiText("plugin_nova_setup_permissions")}</p>
-      {readiness().installed && !props.canReconnect ? <p>{uiText("plugin_nova_app_reconnect_unavailable")}</p> : null}
+      {compatible() && !props.canReconnect ? <p>{uiText("plugin_nova_app_reconnect_unavailable")}</p> : null}
+    </> : null}
+    {props.report ? <details class="space-y-1">
+      <summary class="cursor-pointer">{uiText("plugin_nova_details")}</summary>
+      <p>{uiText("plugin_host", { os: props.report.host.os, arch: props.report.host.arch })}</p>
+      {props.report.connector.version ? <p>{uiText("plugin_nova_version", { version: props.report.connector.version })}</p> : null}
+      {readiness().installed ? <p class="break-all">{uiText("plugin_nova_app_location", { path: readiness().app?.path ?? "" })}</p> : null}
+      {props.report.observation ? <>
+        <p>{uiText("plugin_nova_app_runtime_unverified")}</p>
+        <p>{uiText("plugin_nova_app_mcp_observation", { state: uiText(mcpLabels[props.report.observation.mcp.state] ?? "plugin_connection_unknown") })}</p>
+      </> : null}
+    </details> : null}
+    {mac() && props.report?.connector.state === "verified" && (!readiness().installed || compatible()) ? (
       <div class="flex flex-wrap items-center justify-end gap-2">
         {readiness().installed && props.report?.start ? <Button size="sm" class={setupActionClass} variant="secondary"
           disabled={props.disabled || props.error !== null || !props.report.start.available} onClick={props.onStart}>
@@ -79,6 +91,6 @@ export function NovaSetupPanel(props: {
           <Download class="size-4" />{props.installing ? uiText("installing_19658d9f") : uiText("plugin_nova_app_install")}
         </Button>}
       </div>
-    </> : null}
-  </div>
+    ) : null}
+  </section>
 }
