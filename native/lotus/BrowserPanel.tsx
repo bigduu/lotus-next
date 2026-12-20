@@ -31,6 +31,10 @@ import { settledBrowserImage } from "./BrowserPresentation"
 import { browserViewportForPane } from "../../src/lib/browserViewport"
 import { PanelError, withPanel, jsonBody, safeId, requireRecord } from "./WorkbenchParts"
 
+// The final close waits for Chromium to flush the shared profile. Bamboo
+// allows 35 seconds to confirm exit before declaring the writer unavailable.
+const browserLifecycleTimeout = 45_000
+
 function numberHeader(r: Response, name: string) {
   const value = r.headers.get(name)
   requireRecord(value !== null && /^\d+$/.test(value) && Number.isSafeInteger(Number(value)))
@@ -300,7 +304,7 @@ function BrowserSurface(p: PanelProps) {
   const open = (mode: "clean" | "shared") =>
     io.run(async () => {
       const result = await io
-        .read<BrowserState>(endpoint, jsonBody({ profile_mode: mode }, "PUT"), 45000)
+        .read<BrowserState>(endpoint, jsonBody({ profile_mode: mode }, "PUT"), browserLifecycleTimeout)
         .catch((error) => {
           if (error instanceof BambooResponseError && error.status === 503)
             throw new PanelError(() => browserText("unavailable"))
@@ -320,7 +324,7 @@ function BrowserSurface(p: PanelProps) {
       p.chat.browserRequest.set(null)
       void io.run(async () => {
         const url = webAddress(req.url)
-        const current = await io.read<BrowserState>(endpoint, jsonBody({}, "PUT"), 45000)
+        const current = await io.read<BrowserState>(endpoint, jsonBody({}, "PUT"), browserLifecycleTimeout)
         apply(current)
         restart()
         if (current.pending_dialog) throw Error(browserText("dismissDialog"))
@@ -695,7 +699,7 @@ function BrowserSurface(p: PanelProps) {
             confirm={() => {
               confirmClose.set(false)
               void io.run(async () => {
-                await io.read(endpoint, { method: "DELETE" })
+                await io.read(endpoint, { method: "DELETE" }, browserLifecycleTimeout)
                 clear()
                 if (io.alive()) p.chat.browserAttached.set(false)
                 state.set(null)

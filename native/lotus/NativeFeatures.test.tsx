@@ -1331,6 +1331,7 @@ test("a narrow browser keeps real tabs separate from the workbench and reattache
     network: {
       ...stub(),
       ["PUT " + endpoint]: { body: page },
+      ["DELETE " + endpoint]: { status: 204 },
       [endpoint]: () => ({ body: page }),
       [endpoint + "/frame?after=0&wait_ms=1500"]: { status: 204 },
       ["POST " + endpoint + "/tabs/activate"]: () => {
@@ -1415,4 +1416,11 @@ test("a narrow browser keeps real tabs separate from the workbench and reattache
   await app.waitFor("id:cancel")
   await app.press("id:cancel")
   expect(app.requests().some((r) => r.method === "DELETE")).toBe(false)
+  await app.press("id:browser-more")
+  await app.press("id:browser-close")
+  await app.waitFor("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("id:browser-clean")
+  expect(app.requests().filter((r) => r.url === endpoint && r.method === "DELETE").length).toBe(1)
+  expect(app.shows("id:browser-url")).toBe(false)
 })
