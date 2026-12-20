@@ -1,5 +1,5 @@
 import { compareStableTarget, isStableVersion } from "../../lib/settings/officialPlugins";
-import type { JianduSetupReport, NovaAppSetupReport } from "./types";
+import type { DesktopArtifact, JianduDesktopReport, JianduSetupReport, NovaAppSetupReport } from "./types";
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -10,6 +10,35 @@ const absoluteHostPath = (value: unknown, os: string): value is string =>
   (os === "windows" ? /^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/.test(value) : value.startsWith("/"));
 
 const validNpmVersion = (version: unknown) => version == null || (typeof version === "string" && /^\d+\.\d+\.\d+$/.test(version));
+
+const validDesktopArtifact = (artifact: unknown): artifact is DesktopArtifact =>
+  isRecord(artifact) && nonemptyString(artifact.artifact_id) && nonemptyString(artifact.version) &&
+  nonemptyString(artifact.url) && typeof artifact.sha256 === "string" && /^[a-f\d]{64}$/i.test(artifact.sha256) &&
+  artifact.signing === "ad_hoc" && artifact.install_mode === "local_ad_hoc" && artifact.development === true;
+
+const validAvailability = (action: unknown): action is JianduDesktopReport["install"] =>
+  isRecord(action) && typeof action.available === "boolean" && nullableString(action.reason) &&
+  (!action.available || action.reason === null);
+
+function validJianduDesktop(value: unknown, host: Record<string, unknown>): boolean {
+  if (!isRecord(value)) return false;
+  const { app, artifact, install, update } = value;
+  if (!validAvailability(install) || !validAvailability(update) ||
+    (artifact !== null && (!validDesktopArtifact(artifact) || !isStableVersion(artifact.version)))) return false;
+  if (app !== null && (!isRecord(app) || (app.state !== "installed" && app.state !== "missing") ||
+    !absoluteHostPath(app.path, "macos") || (app.version !== undefined && !nonemptyString(app.version)) ||
+    (app.signing !== undefined && app.signing !== "ad_hoc") ||
+    (app.development !== undefined && typeof app.development !== "boolean"))) return false;
+
+  // Desktop delivery has its own accepted version and policy. Never infer it from the npm receipt.
+  if (!install.available && !update.available) return true;
+  if (host.os !== "macos" || !host.supported || (host.arch !== "aarch64" && host.arch !== "x86_64") ||
+    !app || !artifact || install.available === update.available) return false;
+  if (install.available) return app.state === "missing" && app.version === undefined &&
+    app.signing === undefined && app.development === undefined;
+  return app.state === "installed" && app.signing === "ad_hoc" && app.development === true &&
+    isStableVersion(app.version) && compareStableTarget(app.version, artifact.version) === 1;
+}
 
 export const parseJianduSetup = (value: unknown): JianduSetupReport => {
   const invalid = () => { throw new Error("Jiandu setup could not be verified."); };
@@ -27,6 +56,7 @@ export const parseJianduSetup = (value: unknown): JianduSetupReport => {
   if (client !== null && (!isRecord(client) || !absoluteHostPath(client.command, host.os) ||
     !Array.isArray(client.args) || client.args.length !== 2 || client.args[0] !== "--data-dir" ||
     !absoluteHostPath(client.args[1], host.os))) return invalid();
+  if (value.desktop !== undefined && !validJianduDesktop(value.desktop, host)) return invalid();
   const action = value.trust_action;
   if (action !== undefined && action !== null) {
     if (!isRecord(action) || typeof action.available !== "boolean" || !nullableString(action.reason) ||
@@ -61,10 +91,7 @@ export const parseNovaAppSetup = (value: unknown): NovaAppSetupReport => {
     !isRecord(install) || typeof install.available !== "boolean" || !nullableString(install.reason) ||
     !nonemptyString(value.manual_guidance) || value.desktop_readiness !== "not_tested" ||
     (desktopId !== null && (typeof desktopId !== "string" || !/^[a-zA-Z0-9_-]+$/.test(desktopId) || connector.state !== "verified"))) return invalid();
-  if (artifact !== null && (!isRecord(artifact) || !nonemptyString(artifact.artifact_id) ||
-    !nonemptyString(artifact.version) || !nonemptyString(artifact.url) || typeof artifact.sha256 !== "string" ||
-    !/^[a-f\d]{64}$/i.test(artifact.sha256) || artifact.signing !== "ad_hoc" ||
-    artifact.install_mode !== "local_ad_hoc" || artifact.development !== true)) return invalid();
+  if (artifact !== null && !validDesktopArtifact(artifact)) return invalid();
   if (app !== null) {
     if (!isRecord(app) || typeof app.success !== "boolean" ||
       typeof app.state !== "string" || !["missing", "installed", "already_installed", "unsupported", "error"].includes(app.state) ||

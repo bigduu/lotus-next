@@ -24,6 +24,7 @@ function AppCard(props: {
   id: AppId
   integration?: InstalledPluginView
   onManage: (id: AppId) => void
+  desktop?: JSX.Element
   children: JSX.Element
 }) {
   const uiText = createUiText()
@@ -45,6 +46,7 @@ function AppCard(props: {
     {custom() ? null : <div class="my-3 space-y-2">
       <p class="text-sm leading-relaxed text-muted-foreground">{uiText(props.id === "nova" ? "plugin_nova_description" : "plugin_jiandu_description")}</p>
       <DesktopReleases id={props.id} />
+      {props.desktop}
     </div>}
     {props.integration ? <div class="mt-auto flex flex-wrap items-center justify-between gap-3 border-t pt-3">
       <span class="text-xs text-muted-foreground">{uiText(props.integration.status === "installing"
@@ -70,6 +72,7 @@ export function OfficialPluginCards(props: {
   novaSetup: JSX.Element
   novaVerified: boolean
   jianduSetup: JSX.Element
+  jianduDesktop: JSX.Element
 }) {
   const uiText = createUiText()
   return (
@@ -86,7 +89,7 @@ export function OfficialPluginCards(props: {
           </div>
         </>}
       </AppCard>
-      <AppCard id="jiandu" integration={props.jiandu} onManage={props.onManage}>{props.jianduSetup}</AppCard>
+      <AppCard id="jiandu" desktop={props.jianduDesktop} integration={props.jiandu} onManage={props.onManage}>{props.jianduSetup}</AppCard>
     </div>
   )
 }

@@ -22,6 +22,23 @@ export interface NovaAppReport {
   connector_compatible?: boolean;
 }
 
+export interface DesktopArtifact {
+  artifact_id: string;
+  version: string;
+  url: string;
+  sha256: string;
+  signing: "ad_hoc";
+  install_mode: "local_ad_hoc";
+  development: true;
+}
+
+export interface JianduDesktopReport {
+  install: { available: boolean; reason: string | null };
+  update: { available: boolean; reason: string | null };
+  artifact: DesktopArtifact | null;
+  app: { state: "installed" | "missing"; path: string; version?: string; signing?: "ad_hoc"; development?: boolean } | null;
+}
+
 /** Host/connector ownership and passive app status; never a permission probe. */
 export interface NovaAppSetupReport {
   npm_version?: string | null;
@@ -33,7 +50,7 @@ export interface NovaAppSetupReport {
   install: { available: boolean; reason: string | null };
   /** Desktop replacement is an independent, optional host capability. */
   update?: { available: boolean; reason: string | null };
-  artifact: { artifact_id: string; version: string; url: string; sha256: string; signing: "ad_hoc"; install_mode: "local_ad_hoc"; development: true } | null;
+  artifact: DesktopArtifact | null;
   manual_guidance: string;
   desktop_server_id: string | null;
   desktop_readiness: "not_tested";
@@ -57,6 +74,7 @@ export interface NovaAppSetupReport {
 export interface JianduSetupReport {
   npm_version?: string | null;
   plugin_id: "jiandu";
+  desktop?: JianduDesktopReport;
   host: { os: string; arch: string; libc: string | null; supported: boolean; reason: string | null };
   release: { version: string; manifest_url: string; sha256: string } | null;
   trust: { trusted: boolean; reason: string | null };
