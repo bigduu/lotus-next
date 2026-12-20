@@ -660,3 +660,16 @@ describe("visual answer draft", () => {
     expect(agentClient.sendMessage).not.toHaveBeenCalled()
   })
 })
+
+it("expands /taskview into an editable read-only layout request without sending", async () => {
+  const view = await mount()
+  await view.write("/taskview")
+  view.commands.pickVisual("taskview")
+  await settleChat()
+  expect(view.draft().content.trim()).toBe(uiText("task_view_prompt"))
+  await view.write("/taskview show stalled work")
+  expect(await view.submit()).toBe("handled")
+  expect(view.draft().content).toBe(uiText("task_view_prompt") + "\nshow stalled work")
+  expect(await view.submit()).toBe("pass")
+  expect(agentClient.sendMessage).not.toHaveBeenCalled()
+})
