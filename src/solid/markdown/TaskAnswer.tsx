@@ -125,17 +125,20 @@ function TaskComponent(props: View & { block: TaskBlock }): JSX.Element {
 export function TaskAnswer(props: { blocks: TaskBlock[]; source: string; text: MarkdownText }) {
   const tasks = useContext(TaskSource)
   const snapshot = createMemo(() => {
-    const items = tasks?.()
+    const items = tasks?.items()
     return items && project(items)
   })
   return <section class="not-prose task-view" aria-label={props.text("task_view_title")}>
     <header><strong>{props.text("task_view_title")}</strong><span>{props.text("task_view_current")}</span></header>
     <Show when={snapshot()} fallback={<div class="task-view-note">{props.text("task_view_unavailable")}</div>}>
-      {data => <Show when={data().counts.total} fallback={<div class="task-view-note">{props.text("task_view_empty")}</div>}>
-        <div class="task-view-stack">
-          <For each={props.blocks}>{block => <TaskComponent data={data} text={props.text} block={block} />}</For>
-        </div>
-      </Show>}
+      {data => <>
+        {tasks?.review?.()}
+        <Show when={data().counts.total} fallback={<div class="task-view-note">{props.text("task_view_empty")}</div>}>
+          <div class="task-view-stack">
+            <For each={props.blocks}>{block => <TaskComponent data={data} text={props.text} block={block} />}</For>
+          </div>
+        </Show>
+      </>}
     </Show>
     <details class="task-view-source"><summary>{props.text("task_view_layout")}</summary><pre>{props.source}</pre></details>
   </section>

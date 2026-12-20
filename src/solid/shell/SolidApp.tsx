@@ -70,7 +70,7 @@ import { sessionGoal } from "../chat/status/goalStatusLabel"
 import type { SessionFeaturePage, SessionFeatureTools } from "../chat/status/sessionFeatures"
 import { conversationTicket, SupervisorOverview } from "../workbench/work/SupervisorOverview"
 import type { PendingRequest } from "@services/tickets/types"
-import { createRunInteractionTimeline } from "../chat/RunInteractions"
+import { createRunInteractionTimeline, createTaskPermissionReview } from "../chat/RunInteractions"
 import { SessionVersionMigrationGate } from "../chat/status/version-migration/SessionVersionMigrationAction"
 import { createStoreSelector } from "../state/createStoreSelector"
 import type { SettingsTab } from "./settingsSections"
@@ -735,6 +735,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     return !settingsOpen() && session && session.id === actorSessionId() && session.kind !== "child" && !session.parentSessionId
       ? session.id : null
   })
+  const taskReview = createTaskPermissionReview({ chat, workspace: displayWorkspace }, dagSession)
   const taskList = createSessionTaskDag(dagSession, () => chat.currentChat?.isRunning === true || (chat.sending && chat.streaming !== null))
   const taskSelections = new Map<string, { id: string; related: boolean }>()
   const [taskRequest, setTaskRequest] = createSignal<{ visit: ReturnType<typeof sessionView>; id: string | null }>()
@@ -2217,7 +2218,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             <FileReviewContext value={(payload) => {
               if (session.id && sessionView() === session) openReview(sessionFileLocation(payload, displayWorkspace() ?? undefined).id)
             }}>
-            <TaskSource value={() => session.id && sessionView() === session && dagSession() === session.id ? taskList() : undefined}>
+            <TaskSource value={{
+              items: () => session.id && sessionView() === session && dagSession() === session.id ? taskList() : undefined,
+              review: taskReview,
+            }}>
             <ChatViewport chat={chat} guidanceQueue={guidanceQueue} workspace={displayWorkspace()}
               workSummary={actors => <Show when={session.id && chat.currentChat?.id === session.id &&
                 (hasWork() || actors.hasChildren())}>

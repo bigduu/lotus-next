@@ -59,3 +59,11 @@
 .task-view-note { margin-top: .45rem; white-space: pre-wrap; }
 .task-view-source { border-top: 1px solid var(--border); margin-top: .75rem; padding-top: .65rem; }
 .task-view-source pre { margin-top: .6rem; white-space: pre-wrap; max-height: 14rem; overflow: auto; }
+.task-view [data-task-review] {
+  display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; justify-content: space-between;
+  padding: .75rem; margin-block: .8rem; border-radius: .6rem; background: var(--sidebar);
+}
+.task-view [data-task-review] button {
+  background: var(--foreground); color: var(--background); padding-inline: .9rem;
+}
+.task-view [data-task-review] button:disabled { opacity: .6; }

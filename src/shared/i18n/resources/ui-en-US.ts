@@ -1,5 +1,8 @@
 // Application-owned UI copy.
 export const uiEnUs = {
+  "task_review_pending": "Session awaiting permission",
+  "task_review_open": "Review operation",
+  "task_review_title": "Bamboo one-time permission",
   "task_view_command": "Insert a live task view prompt for a root session",
   "task_view_blocker": "Blocker",
   "task_view_waiting": "Waiting on",

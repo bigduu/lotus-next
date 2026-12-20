@@ -1,5 +1,8 @@
 // Application-owned UI copy.
 export const uiZhCn = {
+  "task_review_pending": "会话等待授权",
+  "task_review_open": "审核操作",
+  "task_review_title": "Bamboo 单次授权",
   "task_view_command": "插入提示词，生成根会话的实时任务看板",
   "task_view_blocker": "阻塞原因",
   "task_view_waiting": "等待",
