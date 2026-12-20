@@ -5,6 +5,7 @@ import { agentClient, type ExecuteResponse, type GetSessionResponse, type Sessio
 import { clearSessionCompatibilityObservations } from "@services/chat/sessionExecutionCompatibility"
 import { appStore } from "@shared/store/appStore/state"
 import { sessionSummaryToChatItem } from "@shared/store/appStore/slices/chatSessionSlice/messageMapping"
+import { applySessionsList } from "@shared/store/appStore/slices/chatSessionSlice/refreshChats"
 import { selectShouldObserve } from "@shared/store/appStore/selectors/executionSelectors"
 import type { ChatItem } from "@shared/types/chatMessages"
 import { resetCompletedAnswerHandoffsForTest } from "@/lib/completedAnswerHandoffRegistry"
@@ -100,6 +101,121 @@ afterEach(async () => {
   await settleChat()
   vi.useRealTimers()
   vi.restoreAllMocks()
+})
+
+describe("background command waits after the owning stream yields", () => {
+  const waiting = detail({ last_run_status: "suspended", activity: "waiting_bash", message_count: 1 })
+  async function observe() {
+    applySessionsList([waiting.session], appStore.setState, { kind: "upsert" })
+    read().mockResolvedValue(waiting)
+    const chat = createRoot((cleanup) => {
+      dispose = cleanup
+      return createChat(() => id)
+    })
+    await settleChat()
+    read().mockClear()
+    history().mockClear()
+    return chat
+  }
+
+  it("retries a missed command completion, preserves errors and retires the passive stream", async () => {
+    const chat = await observe()
+    read().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(detail({ activity: "terminal",
+      last_run_status: "error", last_run_error: "failed after resuming" }))
+    history().mockRejectedValueOnce(new Error("history not ready"))
+    await advance(15_000)
+    expect(chat.currentChat?.activity).toBe("waiting_bash")
+    await advance(20_000)
+    expect(chat.currentChat).toMatchObject({ activity: "terminal", lastRunStatus: "error", lastRunError: "failed after resuming" })
+    expect(history()).toHaveBeenCalledTimes(2)
+    await advance(2_000)
+    expect(subscriptions()[0][2]?.signal.aborted).toBe(true)
+    await advance(60_000)
+    expect(read()).toHaveBeenCalledTimes(3)
+    expect(refresh()).not.toHaveBeenCalled()
+    expect(agentClient.execute).not.toHaveBeenCalled()
+    expect(agentClient.stopGeneration).not.toHaveBeenCalled()
+  })
+
+  it("recovers after reconnect despite an unavailable index, fencing old responses without clearing global uncertainty", async () => {
+    const chat = await observe()
+    const store = appStore.getState()
+    const stale = deferred<GetSessionResponse>()
+    read().mockReturnValueOnce(stale.promise)
+    await advance(5_000)
+    store.setAgentAvailability(false)
+    store.setAgentAvailability(true)
+    await settleChat(() => stale.resolve(detail({ activity: "terminal" })))
+    expect(history()).not.toHaveBeenCalled()
+    store.setAgentAvailability(false)
+    await advance(10_000)
+    expect(read()).toHaveBeenCalledOnce()
+    store.setAgentAvailability(true)
+    const token = appStore.getState().pendingSessionActivityRefresh
+    expect(token).not.toBeNull()
+    read().mockResolvedValue(detail({ activity: "terminal" }))
+    await advance(20_000)
+    expect(chat.currentChat?.activity).toBe("terminal")
+    expect(appStore.getState().pendingSessionActivityRefresh).toBe(token)
+  })
+
+  it("does not reload unchanged history when hydration advanced the local update clock", async () => {
+    await observe()
+    await settleChat(() => publish({ updatedAt: "2026-10-06T10:02:00Z" }))
+    await advance(35_000)
+    expect(read()).toHaveBeenCalledTimes(3)
+    expect(history()).not.toHaveBeenCalled()
+  })
+
+  it("catches up to the next command when the index advanced without its history", async () => {
+    await observe()
+    const next = { ...waiting.session, message_count: 4 }
+    await settleChat(() => applySessionsList([next], appStore.setState, { kind: "upsert" }))
+    read().mockResolvedValue(detail(next))
+    await advance(35_000)
+    expect(history()).toHaveBeenCalledOnce()
+  })
+
+  it("does not allow slow results to overwrite another wait or a replacement session", async () => {
+    const chat = await observe()
+    const slow = deferred<GetSessionResponse>()
+    read().mockReturnValueOnce(slow.promise)
+    await advance(60_000)
+    expect(read()).toHaveBeenCalledTimes(1)
+    const next = { ...waiting.session, message_count: 4 }
+    applySessionsList([next], appStore.setState, { kind: "upsert" })
+    await settleChat(() => slow.resolve(detail({ activity: "terminal" })))
+    read().mockResolvedValue(detail({ created_at: "2026-11-12T00:00:00Z", activity: "terminal" }))
+    await advance(30_000)
+    expect(history()).not.toHaveBeenCalled()
+    expect(chat.currentChat).toMatchObject({ activity: "waiting_bash", messageCount: 4 })
+    unmount()
+    const count = read().mock.calls.length
+    await advance(60_000)
+    expect(read()).toHaveBeenCalledTimes(count)
+  })
+
+  it("restores new history for successive commands and observes a resuming runner", async () => {
+    const chat = await observe()
+    await advance(5_000)
+    expect(history()).not.toHaveBeenCalled()
+    read().mockResolvedValue(detail({ ...waiting.session, message_count: 4 }))
+    await advance(10_000)
+    expect(chat.currentChat).toMatchObject({ activity: "waiting_bash", messageCount: 4 })
+    expect(history()).toHaveBeenCalledOnce()
+    read().mockResolvedValue(detail({ ...waiting.session, activity: "idle", message_count: 5 }))
+    await advance(20_000)
+    expect(chat.currentChat?.activity).toBe("idle")
+    read().mockResolvedValue(detail({ is_running: true, last_run_status: "suspended", activity: "running" }))
+    await advance(30_000)
+    expect(chat.currentChat?.isRunning).toBe(true)
+    expect(subscriptions().at(-1)?.[2]?.signal.aborted).toBe(false)
+    read().mockResolvedValue(detail({ activity: "terminal" }))
+    await advance(30_000)
+    expect(chat.currentChat).toMatchObject({ lastRunStatus: "completed", isRunning: false, activity: "terminal" })
+    expect(agentClient.execute).not.toHaveBeenCalled()
+    expect(agentClient.sendMessage).not.toHaveBeenCalled()
+  })
 })
 
 describe("Solid owned streams without a terminal frame", () => {
