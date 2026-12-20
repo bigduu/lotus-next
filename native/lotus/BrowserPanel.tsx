@@ -132,7 +132,7 @@ function BrowserSurface(p: PanelProps) {
     settleRequest?.abort()
     settleRequest = undefined
   }
-  // Fit locally until the user explicitly asks to resize the shared host viewport.
+  // Keep the last verified frame proportional while the new viewport is in flight.
   const surface = computed(() => {
     const box = bounds(),
       image = frame()
@@ -383,6 +383,28 @@ function BrowserSurface(p: PanelProps) {
     frame()?.epoch === state()?.page_epoch &&
     frame()?.tab === (state()?.active_tab_id ?? "")
   const canFit = () => ready() && !state()?.native_view_id && bounds().width >= 160 && bounds().height >= 120
+  // Only the desktop supervisor can authorize tracking the pane on the
+  // bundled engine. A remote or older engine still needs an explicit Fit.
+  const paneTarget = computed(() => {
+    const tab = state()?.active_tab_id
+    if (!tab || !browserAccess(io.ref.base) || !canFit() || dom() || editing() || lifecycle() === "background") return ""
+    const { width, height } = bounds()
+    return JSON.stringify([tab, width, height, pixelRatio()])
+  })
+  let fitted = ""
+  let resize: ReturnType<typeof setTimeout> | undefined
+  cleanup(() => clearTimeout(resize))
+  effect(() => {
+    const next = paneTarget()
+    clearTimeout(resize)
+    if (!next || next === fitted) return
+    resize = setTimeout(() => {
+      if (!io.alive() || next !== paneTarget() || sending) return
+      // A capped or rejected size must not create a loop on each frame.
+      fitted = next
+      fit()
+    }, 180)
+  })
   const input = (value: BrowserInput, done?: () => void) => {
     const page = state()
     if (!page || dom() || (!ready() && !sending) || queue.length >= 128) return

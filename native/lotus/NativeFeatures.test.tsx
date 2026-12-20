@@ -1424,3 +1424,51 @@ test("a narrow browser keeps real tabs separate from the workbench and reattache
   expect(app.requests().filter((r) => r.url === endpoint && r.method === "DELETE").length).toBe(1)
   expect(app.shows("id:browser-url")).toBe(false)
 })
+
+test("the managed browser fits its first verified frame once and never loops on the same size", async () => {
+  const endpoint = "http://127.0.0.1:49562/api/v1/browser/sessions/one"
+  const response = {
+    body: {
+      title: "Gallery",
+      url: "https://example.test/",
+      active_tab_id: "main",
+      page_epoch: 17,
+      frame_seq: 1,
+      viewport: { width: 1000, height: 720 },
+      profile_mode: "clean",
+      storage_shared: false,
+    },
+  }
+  const app = await open("./ManagedBrowserFixture.tsx", {
+    platform: "macos",
+    width: 480,
+    height: 940,
+    network: {
+      ["PUT " + endpoint]: response,
+      [endpoint]: response,
+      [endpoint + "/frame?after=0&wait_ms=1500"]: {
+        headers: {
+          "content-type": "image/jpeg",
+          "X-Viewport-Width": "1000",
+          "X-Viewport-Height": "720",
+          "X-Frame-Seq": "1",
+          "X-Page-Epoch": "17",
+          "X-Tab-Id": "main",
+        },
+        body: "frame",
+      },
+      [endpoint + "/frame?after=1&wait_ms=1500"]: { status: 204 },
+      [endpoint + "/screenshot"]: { status: 403 },
+      // Even if the engine keeps its old size, a reply must not start a retry loop.
+      ["POST " + endpoint + "/viewport"]: response,
+    },
+  })
+  await app.press("id:browser-clean")
+  await app.waitUntil(() => app.enabled("id:browser-enter"))
+  const sizes = () => app.requests().filter((r) => r.url === endpoint + "/viewport")
+  await app.waitUntil(() => sizes().length > 0, { timeout: 2500 })
+  const box = app.layout("id:browser-viewport")!
+  expect(JSON.parse(sizes()[0].body!)).toEqual({ expected_epoch: 17, width: box.width, height: box.height })
+  await app.wait(700)
+  expect(sizes().length).toBe(1)
+})
