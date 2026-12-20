@@ -357,6 +357,14 @@ describe("Nova explicit lifecycle contract", () => {
 describe("official desktop rejection reasons", () => {
   const rejected = (body?: string) => new ApiError("Conflict", 409, "Conflict", body)
 
+  it("recognizes an untyped checksum conflict only for legacy Nova installs", () => {
+    const body = JSON.stringify({ error: { reason: "archive_checksum_mismatch" } })
+    expect(desktopActionReason("nova", rejected(body))).toBe("archive_checksum_mismatch")
+    expect(desktopActionReason("jiandu", rejected(body))).toBeNull()
+    expect(desktopActionReason("nova", new ApiError("Bad Request", 400, "Bad Request", body))).toBeNull()
+    expect(desktopActionReason("nova", rejected(JSON.stringify({ error: { reason: "local_sign_failed" } })))).toBeNull()
+  })
+
   it("reads the finite reason from the preserved error body", () => {
     expect(desktopActionReason("nova", rejected(JSON.stringify({
       error: { type: "official_nova_unavailable", reason: "archive_checksum_mismatch" },

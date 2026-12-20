@@ -95,6 +95,9 @@ export const desktopActionReason = (app: "nova" | "jiandu", error: unknown): str
   if (!isApiError(error) || typeof error.body !== "string") return null;
   try {
     const body = JSON.parse(error.body) as { error?: { type?: unknown; reason?: unknown } };
+    // Older Nova installers sent only the checksum reason on conflict.
+    if (app === "nova" && error.status === 409 && body.error?.type === undefined
+        && body.error?.reason === "archive_checksum_mismatch") return body.error.reason;
     if (body.error?.type !== `official_${app}_unavailable`) return null;
     const reason = body.error.reason;
     // The Nova installer returns 400 for an artifact that changed before submission.
