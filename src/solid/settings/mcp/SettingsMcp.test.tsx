@@ -3,6 +3,7 @@ import { render } from "@solidjs/web"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { apiClient, ApiError } from "@services/api"
 import { McpService, mcpService } from "@services/mcp"
+import { settingsService } from "@services/config/SettingsService"
 import { SettingsMcp } from "./SettingsMcp"
 import { changeLocale } from "@shared/i18n/runtime"
 
@@ -62,6 +63,7 @@ beforeEach(() => {
   vi.spyOn(apiClient, "get").mockImplementation(get)
   vi.spyOn(apiClient, "post").mockImplementation(post)
   vi.spyOn(apiClient, "put").mockImplementation(put)
+  vi.spyOn(settingsService, "getTypedSection").mockResolvedValue({ data: {} } as never)
   const service = new McpService()
   vi.spyOn(mcpService, "importServers").mockImplementation(service.importServers.bind(service))
 })
@@ -360,4 +362,50 @@ it("allows an existing dotted server ID to reconnect without relaxing creation r
   await mount()
   await click("重新连接")
   expect(post).toHaveBeenCalledExactlyOnceWith("mcp/servers/nova.desktop/connect")
+})
+
+describe("Skill over MCP", () => {
+  const envelope = (enabled: boolean, servers: string[]) => ({
+    status: "healthy", data: { skills: { skill_over_mcp: { enabled, servers } } },
+    revision: 1, loaded_at: "", source_path: "", source_kind: "", last_error: null,
+  })
+  const toggle = (name: string) => document.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${name}"]`)!
+  const fields = (patch: unknown) => ({ skills: { skill_over_mcp: patch } })
+
+  it("preserves the per-server selection across master toggles and only patches the edited field", async () => {
+    get.mockResolvedValue({ servers: [record("docs"), record("git")] })
+    vi.mocked(settingsService.getTypedSection).mockResolvedValue(envelope(false, ["docs"]))
+    const patch = vi.spyOn(settingsService, "patchTypedSection")
+      .mockResolvedValueOnce(envelope(true, ["docs"]))
+      .mockResolvedValueOnce(envelope(true, ["docs", "git"]))
+      .mockResolvedValueOnce(envelope(false, ["docs", "git"]))
+    await mount()
+    const master = "Skill over MCP"
+    const docs = "通过 Skill 调用 · docs"
+    const git = "通过 Skill 调用 · git"
+    expect(toggle(docs).disabled).toBe(true)
+    expect(toggle(docs).getAttribute("aria-checked")).toBe("true")
+    await settle(() => toggle(master).click())
+    expect(toggle(git).disabled).toBe(false)
+    await settle(() => toggle(git).click())
+    await settle(() => toggle(master).click())
+    expect(toggle(git).disabled).toBe(true)
+    expect(toggle(git).getAttribute("aria-checked")).toBe("true")
+    expect(patch.mock.calls).toEqual([
+      ["tools-skills", fields({ enabled: false }), fields({ enabled: true })],
+      ["tools-skills", fields({ servers: ["docs"] }), fields({ servers: ["docs", "git"] })],
+      ["tools-skills", fields({ enabled: true }), fields({ enabled: false })],
+    ])
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it("does not report a failed write as active or render remote error details", async () => {
+    vi.mocked(settingsService.getTypedSection).mockResolvedValue(envelope(false, []))
+    vi.spyOn(settingsService, "patchTypedSection").mockRejectedValue(new Error("private-body"))
+    await mount()
+    await settle(() => toggle("Skill over MCP").click())
+    expect(toggle("Skill over MCP").getAttribute("aria-checked")).toBe("false")
+    expect(document.body.textContent).toContain("无法确认 Skill over MCP")
+    expect(document.body.textContent).not.toContain("private-body")
+  })
 })
