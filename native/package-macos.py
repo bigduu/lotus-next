@@ -1,11 +1,15 @@
 """Build a relocatable AppKit client with local media helpers, without npm or a web distribution."""
 import argparse
+import base64
 import ctypes
+import json
+import re
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from urllib.parse import urlsplit
 
 root = Path(__file__).resolve().parent
 kit = root / "lotus-kit"
@@ -25,12 +29,43 @@ def publish(bundle, output):
         raise OSError(error, os.strerror(error), output)
 
 
-def package(destination, cli, managed):
+def configure(data, managed=False, *, bamboo=False, version=None, build=None, update_url=None, update_public_key=None):
+    """Configure the staged client only. NSH verifies the signed feed and archive."""
+    if not bamboo:
+        if any(x is not None for x in (version, build, update_url, update_public_key)):
+            raise ValueError("Desktop release options require --bamboo")
+        if managed:
+            data.update(id="com.bamboo.bodhi.native", name="Bodhi Native")
+        return
+    if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", version or ""):
+        raise ValueError("--bamboo requires --version MAJOR.MINOR.PATCH")
+    if not isinstance(build, int) or not 1 <= build < 2**32:
+        raise ValueError("--bamboo requires a positive --build number")
+    if (update_url is None) != (update_public_key is None):
+        raise ValueError("Supply --update-url and --update-public-key together")
+    data.update(id="com.bamboo.desktop", name="Bamboo", version=version, build=build)
+    data["capabilities"]["process"]["execute"].append("asset:/@bodhi/browser-tools")
+    if update_url is not None:
+        source = urlsplit(update_url)
+        local = source.scheme == "http" and source.hostname in ("127.0.0.1", "localhost", "::1")
+        if (not source.hostname or source.username is not None or source.port == 0
+                or (source.scheme != "https" and not local)
+                or re.search(r"[\s\\#]", update_url) or any(ord(c) < 32 for c in update_url)):
+            raise ValueError("Use an HTTPS manifest URL without credentials, or loopback HTTP for testing")
+        key = update_public_key.strip()
+        if len(base64.b64decode(key, validate=True)) != 32:
+            raise ValueError("Expected an NSH public key (32 bytes encoded as base64)")
+        data["updater"] = {"url": update_url, "publicKey": key}
+
+
+def package(destination, cli, managed, **release):
     if destination.is_symlink() or destination.exists() or destination.suffix != ".app":
         raise ValueError("Choose a new .app destination")
     source_roots = [root.parent / name for name in ("src", "native/lotus", "native/lotus-kit")]
     if any(source in destination.resolve().parents for source in source_roots):
         raise ValueError("Build outside the source directories")
+    data = json.loads((root / "lotus/nsh.json").read_text())
+    configure(data, managed, **release)
     with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
         # Isolate the bundle graph. No dependency on the web build, node_modules or a dev server.
         stage = Path(tmp)
@@ -39,13 +74,7 @@ def package(destination, cli, managed):
         for src in source_roots:
             shutil.copytree(src, stage / src.relative_to(root.parent), ignore=ignore)
         shutil.copy2(root / "lotus-theme.ts", stage / "native")
-        if managed:
-            import json
-            manifest = app / "nsh.json"
-            data = json.loads(manifest.read_text())
-            data["id"] = "com.bamboo.bodhi.native"
-            data["name"] = "Bodhi Native"
-            manifest.write_text(json.dumps(data, ensure_ascii=False))
+        (app / "nsh.json").write_text(json.dumps(data, ensure_ascii=False))
         run(cli, "check", cwd=app)
         run(cli, "package", "--target", "macos", "--sign", "-", cwd=app)
         bundle, = (app / ".nsh/out").glob("*.app")
@@ -66,5 +95,15 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--nsh", default="nsh")
     parser.add_argument("--managed", action="store_true", help="Build a Bodhi development input. Complete it with the native-macos assembler in Bodhi before launch.")
+    parser.add_argument("--bamboo", action="store_true", help="Build the managed Bamboo desktop client.")
+    parser.add_argument("--version", help="Bamboo release version, e.g. 2026.12.1")
+    parser.add_argument("--build", type=int, help="Bamboo release build number")
+    parser.add_argument("--update-url", help="Fixed URL of the signed NSH manifest")
+    parser.add_argument("--update-public-key", help="Contents of the matching NSH .pub file")
     options = parser.parse_args()
-    package(options.output.absolute(), options.nsh, options.managed)
+    try:
+        package(options.output.absolute(), options.nsh, options.managed, bamboo=options.bamboo,
+                version=options.version, build=options.build, update_url=options.update_url,
+                update_public_key=options.update_public_key)
+    except ValueError as error:
+        parser.error(str(error))

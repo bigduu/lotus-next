@@ -1,3 +1,4 @@
+import { product } from "./Product"
 import { nativeText } from "./locales/native"
 import { text } from "./preferences"
 import { Button, Card, Modal, SelectField, TextField, Toggle } from "../lotus-kit"
@@ -88,7 +89,7 @@ function LocalNotifications() {
     try {
       const ok = await Notifications.show({
         id: "lotus-settings-test",
-        title: "Lotus 测试通知",
+        title: product() + " 测试通知",
         body: "本机通知已启用。",
       })
       if (alive) message.set(ok ? "已提交测试通知" : "系统未接受测试通知")

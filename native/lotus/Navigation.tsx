@@ -1,3 +1,4 @@
+import { isBamboo } from "./Product"
 import { shell } from "./locales/shell"
 import { Icon, IconButton, Menu, Modal, TextField } from "../lotus-kit"
 import { text as tr, localize as l } from "./preferences"
@@ -62,7 +63,7 @@ export function Navigation(props: { chat: Conversation; width?: number; close: (
     >
       <View class="h-[52px] flex-row items-center gap-2 px-3.5">
         <Icon name="brand" size={28} color={token("foreground")} />
-        <Text class="flex-1 text-base font-semibold text-foreground">Bodhi</Text>
+        <Text class="flex-1 text-base font-semibold text-foreground">{isBamboo() ? "Bamboo" : "Bodhi"}</Text>
         <IconButton
           id="projects"
           label={tr("manage_projects_302f96cf")}

@@ -1,5 +1,8 @@
+import { product } from "./Product"
 import { browserText } from "./BrowserLabels"
-import { isBundledEngine } from "./Transport"
+import { BrowserManagement } from "./BrowserManagement"
+import { browserTarget } from "./BrowserBridge"
+import { browserAccess, browserEnabled } from "./Transport"
 import { localize as l, text as tr } from "./preferences"
 import { Button, Card, DialogFrame, IconButton, Modal, PaneHeading, TextField, typography } from "../lotus-kit"
 import {
@@ -67,13 +70,21 @@ type Frame = NonNullable<Awaited<ReturnType<typeof browserFrame>>> & { src: stri
 // Bamboo owns the browser. Only the current epoch's rendered pixels cross
 // the native view. Never deliver input to a different tab or an old frame.
 export function BrowserPanel(p: { chat: Conversation }) {
-  if (isBundledEngine(p.chat.base()))
-    return (
-      <Card>
-        <Text class={typography.body}>{browserText("noRuntime")}</Text>
-        <Text class={typography.muted}>{browserText("runtimeAdvice")}</Text>
-      </Card>
-    )
+  return (
+    <If
+      when={browserEnabled(p.chat.base())}
+      else={
+        <Card>
+          <Text class={typography.body}>{browserText("noRuntime")}</Text>
+          <Text class={typography.muted}>{browserText("runtimeAdvice")}</Text>
+        </Card>
+      }
+    >
+      <BrowserSurface chat={p.chat} />
+    </If>
+  )
+}
+function BrowserSurface(p: { chat: Conversation }) {
   const io = withPanel(p.chat),
     endpoint = io.root + "browser/sessions/" + safeId(io.ref.session)
   const state = signal<BrowserState | null>(null),
@@ -391,7 +402,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
         if (await reconfirm()) dom.set(snapshot)
       } else {
         const data = await verifiedScreenshot(page, response)
-        if (valid() && (await saveFile("Lotus-" + Date.now(), "jpg", data, reconfirm)) && valid())
+        if (valid() && (await saveFile(product() + "-" + Date.now(), "jpg", data, reconfirm)) && valid())
           message.set(browserText("saved"))
       }
     })
@@ -429,14 +440,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
           <View class="flex-row gap-2">
             <Button
               id="browser-clean"
-              label={l(
-                "独立浏览",
-                "Isolated browser",
-                "獨立瀏覽",
-                "独立ブラウザー",
-                "Navigation isolée",
-                "अलग ब्राउज़र",
-              )}
+              label={l("独立浏览", "Isolated browser", "獨立瀏覽", "独立ブラウザー", "Navigation isolée", "अलग ब्राउज़र")}
               variant="primary"
               disabled={io.pending()}
               onPress={() => void open("clean")}
@@ -473,6 +477,15 @@ export function BrowserPanel(p: { chat: Conversation }) {
               "   ·   " +
               (state()?.title || state()?.url)}
           </Text>
+          <If when={!!browserAccess(io.ref.base) && ready() && !!browserTarget(io.ref.session, state())}>
+            <BrowserManagement
+              session={io.ref.session}
+              page={state()!}
+              locale={p.chat.preferences.prefs().locale}
+              bridge={browserAccess(io.ref.base)!}
+              read={(signal) => io.read<BrowserState>(endpoint, { cache: "no-store", signal })}
+            />
+          </If>
           <IconButton
             id="browser-fit"
             icon="monitor"
@@ -583,14 +596,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
                     <IconButton
                       id={"close-tab-" + t().tab_id}
                       icon="close"
-                      label={l(
-                        "关闭标签页",
-                        "Close tab",
-                        "關閉分頁",
-                        "タブを閉じる",
-                        "Fermer l’onglet",
-                        "टैब बंद करें",
-                      )}
+                      label={l("关闭标签页", "Close tab", "關閉分頁", "タブを閉じる", "Fermer l’onglet", "टैब बंद करें")}
                       onPress={() => act("tabs/close", { tab_id: t().tab_id })}
                     />
                   </View>

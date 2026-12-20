@@ -7,6 +7,7 @@ import { text } from "./preferences"
 import { readSavedOrigin, saveVerifiedOrigin } from "./SettingsConnection"
 import { takeMagpieReview } from "./SetupNotices"
 import { checkOwner, groups, glyph, title, filterGroups, hintFor } from "./settingsCatalog"
+import type { DesktopUpdates } from "./DesktopUpdates"
 import { GeneralSettings } from "./GeneralSettings"
 import { ProviderSettings } from "./ProviderSettings"
 import { CatalogSettings } from "./CatalogSettings"
@@ -195,7 +196,12 @@ function ConnectionSettings(props: {
   )
 }
 
-export function Settings(props: { chat: Conversation; secondary?: Conversation; initial: SettingsTab }) {
+export function Settings(props: {
+  chat: Conversation
+  secondary?: Conversation
+  initial: SettingsTab
+  updates?: DesktopUpdates
+}) {
   const c = props.chat
   const reviewMagpie = props.initial === "providers" && takeMagpieReview(c)
   const tab = signal<SettingsTab>(props.initial),
@@ -476,7 +482,7 @@ export function Settings(props: { chat: Conversation; secondary?: Conversation; 
                   <Text class="text-sm leading-5 text-muted-foreground">{hintFor(current())}</Text>
                 </View>
                 <If when={current() === "general"}>
-                  <GeneralSettings chat={c} choose={choose} owner={owner()} />
+                  <GeneralSettings chat={c} choose={choose} owner={owner()} updates={props.updates} />
                 </If>
                 <If when={current() === "system"}>
                   <ConnectionSettings

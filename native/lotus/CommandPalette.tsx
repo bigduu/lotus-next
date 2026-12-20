@@ -1,3 +1,4 @@
+import { product } from "./Product"
 import { runProjectDream, canDream, dreamRunning } from "./ProjectDream"
 import { DialogFrame, Icon, IconButton, Menu, TextField, type Choice } from "../lotus-kit"
 import { loopback } from "./LocalChat"
@@ -212,7 +213,7 @@ export function Commands(p: { chat: Conversation; split: boolean; toggleSplit: (
     try {
       c.notice.set(shell("exporting"))
       const rows = await c.exportRows()
-      const ok = await saveTranscript(c.info()?.title || "Lotus", rows, kind, same)
+      const ok = await saveTranscript(c.info()?.title || product(), rows, kind, same)
       if (same()) c.notice.set(ok ? shell("exported") : "")
     } catch (e) {
       if (same()) c.notice.set(e instanceof Error ? e.message : shell("exportFailed"))

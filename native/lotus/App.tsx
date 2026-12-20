@@ -1,3 +1,5 @@
+import { startUpdates, type DesktopUpdates } from "./DesktopUpdates"
+import { UpdateNotice } from "./UpdateCard"
 import { installRenderers } from "./MediaRenderer"
 import { EngineNotice, managed, startDesktop } from "./DesktopEngine"
 import { ResizeHandle, Button, Icon, IconButton, SelectField } from "../lotus-kit"
@@ -26,6 +28,7 @@ function App() {
   const preferences = panelPreferences(),
     split = signal(false)
   const secondary = createConversation(true)
+  const updates = startUpdates(service, c, secondary)
   c.mirror(secondary)
   c.shareList(secondary)
   secondary.shareList(c)
@@ -45,9 +48,19 @@ function App() {
           else={
             <If
               when={c.panel() === "settings" || c.panel() === "connection" || c.panel() === "providers"}
-              else={<Chat chat={c} secondary={secondary} split={split} preferences={preferences} service={service} />}
+              else={
+                <Chat
+                  chat={c}
+                  secondary={secondary}
+                  split={split}
+                  preferences={preferences}
+                  service={service}
+                  updates={updates}
+                />
+              }
             >
               <Settings
+                updates={updates}
                 secondary={secondary}
                 chat={c}
                 initial={c.panel() === "connection" ? "system" : c.panel() === "providers" ? "providers" : "general"}
@@ -83,13 +96,11 @@ function SecondPane(p: { primary: Conversation; chat: Conversation; close: () =>
             value={c.selected() || "_draft"}
             options={[
               { value: "_draft", label: tr("discussion_new_session") },
-              ...c
-                .list()
-                .map((s) => ({
-                  value: s.id,
-                  label: s.title || l("未命名会话", "Untitled session"),
-                  disabled: s.id === p.primary.selected(),
-                })),
+              ...c.list().map((s) => ({
+                value: s.id,
+                label: s.title || l("未命名会话", "Untitled session"),
+                disabled: s.id === p.primary.selected(),
+              })),
             ]}
             onChange={(v) => c.select(v === "_draft" ? "" : v)}
             disabled={c.connecting() || c.busy()}
@@ -158,6 +169,7 @@ function Chat(props: {
   secondary: Conversation
   split: ReturnType<typeof signal<boolean>>
   service: ReturnType<typeof startDesktop>
+  updates?: DesktopUpdates
   preferences: ReturnType<typeof panelPreferences>
 }) {
   const c = props.chat,
@@ -280,6 +292,9 @@ function Chat(props: {
           />
         </View>
         <EngineNotice chat={c} service={props.service} />
+        <If when={!!props.updates}>
+          <UpdateNotice updates={props.updates!} review={() => c.openPanel("settings")} />
+        </If>
         <SetupNotices chat={c} />
         <If
           when={Boolean(c.selected())}

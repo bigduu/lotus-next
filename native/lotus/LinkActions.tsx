@@ -1,4 +1,4 @@
-import { isBundledEngine } from "./Transport"
+import { browserEnabled } from "./Transport"
 import { Clipboard, openUrl, signal } from "nsh"
 import { LinkDialog, Markdown } from "../lotus-kit"
 import { text as tr } from "./preferences"
@@ -44,7 +44,7 @@ export function LinkedMarkdown(props: {
   const internal = () =>
     link()?.web &&
     c?.base?.() &&
-    !isBundledEngine(c.base()) &&
+    browserEnabled(c.base()) &&
     c.selected?.() &&
     c.localText?.() === false &&
     c.connecting?.() === false &&

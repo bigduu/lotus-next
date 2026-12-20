@@ -1,3 +1,5 @@
+import type { BrowserBridge } from "./BrowserBridge"
+import { signal } from "nsh"
 import { nativeText } from "./locales/native"
 import { connect as openSocket, type WebSocketConnection } from "websocket"
 
@@ -14,15 +16,29 @@ export function signOut(origin: string) {
 // Abort old work on exit, including streams waiting to reconnect. Other hosts are independent.
 export const managedOrigin = "http://127.0.0.1:49562"
 let lease: AbortController | null | undefined
+const tools = signal<BrowserBridge | null>(null)
+export function browserAccess(origin: string) {
+  return origin === managedOrigin ? tools() : null
+}
+export function browserEnabled(origin: string) {
+  return !isBundledEngine(origin) || !!browserAccess(origin)
+}
 export function revokeEngine() {
   const previous = lease
   lease = null
+  tools.set(null)
   signOut(managedOrigin)
   previous?.abort()
 }
-export function admitEngine() {
+export function admitEngine(bridge?: BrowserBridge) {
   revokeEngine()
-  lease = new AbortController()
+  const controller = new AbortController()
+  lease = controller
+  if (bridge)
+    tools.set((session, page, command, locale, signal) => {
+      if (lease !== controller) return Promise.resolve({ ok: false, code: "stale" })
+      return bridge(session, page, command, locale, AbortSignal.any([signal, controller.signal]))
+    })
 }
 export function isBundledEngine(origin: string) {
   return lease !== undefined && origin === managedOrigin
