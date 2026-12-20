@@ -457,7 +457,7 @@ describe("interactive comparison answers", () => {
 
   it("requires a real closing fence and preserves local choices as later prose streams", async () => {
     vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true })))
-    const block = fence(data)
+    const block = "- >5 items\n\n" + fence(data)
     const view = await mountMarkdown(block.slice(0, -4), true)
     const panel = () => view.container.querySelector("[data-lotus-comparison]")
     expect(panel()).toBeNull()

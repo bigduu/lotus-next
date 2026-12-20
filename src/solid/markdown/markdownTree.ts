@@ -109,13 +109,16 @@ export function parseAssistantMarkdown(source: string, streaming: boolean, files
       else delete node.properties[name]
     }
 
-    // A repaired or interrupted answer must never count as a closed UI block.
-    if (node.tagName === "pre" && node.children.some(child => child.type === "element" &&
-        attribute(child, "className") === "language-lotus-ui")) {
-      node.properties["data-closed-fence"] = endsWithClosingFence(node, source)
-    }
-    if (streaming && node.tagName === "pre" && !endsWithClosingFence(node, markdown)) {
-      node.properties["data-incomplete"] = true
+    if (node.tagName === "pre") {
+      const comparison = node.children.some(child => child.type === "element" &&
+        attribute(child, "className") === "language-lotus-ui")
+      // HAST offsets belong to the repaired Markdown, which can differ from
+      // source even before this fence. Check interrupted history too.
+      if (comparison || streaming) {
+        const closed = endsWithClosingFence(node, markdown)
+        if (comparison) node.properties["data-closed-fence"] = closed
+        if (streaming && !closed) node.properties["data-incomplete"] = true
+      }
     }
     node.children.forEach(protect)
   }

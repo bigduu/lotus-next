@@ -56,10 +56,10 @@ export function ComparisonBlock(props: { data: Comparison; source: string; text:
     </div>
     <div class="max-h-96 overflow-auto overscroll-contain border-y">
       <Show when={chart()} fallback={
-        <table class="w-full text-start text-sm" aria-label={data.title}>
+        <table class="w-max min-w-full text-start text-sm" aria-label={data.title}>
           <thead class="sticky top-0 bg-sidebar text-xs"><tr>
             <For each={data.columns}>{(column, index) =>
-              <th scope="col" class="min-w-24 text-start font-medium"
+              <th scope="col" class="min-w-28 max-w-72 text-start font-medium"
                 aria-sort={sort().index !== index() ? "none" : sort().descending ? "descending" : "ascending"}>
                 <button type="button" class="flex w-full items-center gap-1 px-4 py-3 text-start hover:bg-muted"
                   onClick={() => changeSort(index())}>
@@ -76,7 +76,7 @@ export function ComparisonBlock(props: { data: Comparison; source: string; text:
           <tbody class="divide-y">
             <For each={visible()}>{(row) =>
               <tr class="hover:bg-muted/50">
-                <For each={row} keyed={false}>{(cell) => <td class="px-4 py-2.5 align-top tabular-nums">{cell()}</td>}</For>
+                <For each={row} keyed={false}>{(cell) => <td class="max-w-72 px-4 py-2.5 align-top tabular-nums">{cell()}</td>}</For>
               </tr>
             }</For>
           </tbody>
