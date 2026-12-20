@@ -2,6 +2,8 @@ import { createMemo, createSignal, For, Show, useContext, type Accessor } from "
 import type { JSX } from "@solidjs/web"
 import type { TaskItem, TaskItemStatus } from "@services/chat/AgentService"
 import { taskStates, type TaskBlock } from "./answerLayout"
+import { canRetryTask, eligibleTask, phases, priorities } from "../chat/taskPlan"
+import { TaskRequestDialog, type RequestIntent } from "./TaskRequestDialog"
 import { TaskSource } from "./taskSource"
 import type { MarkdownText } from "./text"
 import "./taskAnswer.css"
@@ -27,6 +29,12 @@ type Snapshot = NonNullable<ReturnType<typeof project>>
 type View = { data: Accessor<Snapshot>; text: MarkdownText }
 
 function TaskRows(props: View) {
+  const requests = useContext(TaskSource)?.requests
+  const [intent, setIntent] = createSignal<RequestIntent>()
+  function open(item: TaskItem, kind: RequestIntent["kind"]) {
+    const target = requests?.capture(item)
+    if (target && (kind === "edit" || canRetryTask(item, target.items))) setIntent({ target, kind })
+  }
   const [filter, setFilter] = createSignal<TaskItemStatus | "all">("all")
   const [limit, setLimit] = createSignal(20)
   const rows = createMemo(() => props.data().items.filter(item => filter() === "all" || item.status === filter()))
@@ -56,14 +64,20 @@ function TaskRows(props: View) {
         const entries = item().blockers
         return Array.isArray(entries) ? entries.filter(entry => typeof entry?.summary === "string" && entry.summary.trim()) : []
       }
+      const approach = () => typeof item().active_form === "string" ? item().active_form : ""
+      const priority = () => priorities.find(value => value === item().priority)
+      const phase = () => phases.find(value => value === item().phase)
       const summary = () => <span class="task-view-line">
         <span>{item().description}</span>
         <span class="task-view-state" data-state={item().status}>{props.text(labels[item().status])}</span>
       </span>
       return <div class="task-view-item" data-task-state={item().status}>
-        <Show when={!!(dependencies().length || notes() || blockers().length || evidence().length)} fallback={summary()}>
+        <Show when={!!(approach() || priority() || phase() || dependencies().length || notes() || blockers().length || evidence().length)} fallback={summary()}>
           <details>
             <summary>{summary()}</summary>
+            <Show when={approach()}><div class="task-view-note">{props.text("task_approach")} · {approach()}</div></Show>
+            <Show when={priority()}>{value => <div class="task-view-note">{props.text("task_priority")} · {props.text(`task_priority_${value()}`)}</div>}</Show>
+            <Show when={phase()}>{value => <div class="task-view-note">{props.text("task_phase")} · {props.text(`task_phase_${value()}`)}</div>}</Show>
             <Show when={dependencies().length}><div class="task-view-note">
               {props.text("task_view_prerequisites")} · {dependencies().join(", ")}
             </div></Show>
@@ -80,8 +94,18 @@ function TaskRows(props: View) {
             }</For>
           </details>
         </Show>
+        <Show when={requests?.enabled() && eligibleTask(item())}>
+          <div class="task-row-actions">
+            <button type="button" data-task-edit="" onClick={() => open(item(), "edit")}>{props.text("task_edit")}</button>
+            <Show when={canRetryTask(item(), props.data().items)}>
+              <button type="button" data-task-retry="" onClick={() => open(item(), "retry")}>{props.text("task_retry")}</button>
+            </Show>
+          </div>
+        </Show>
       </div>
     }}</For>
+    <Show when={intent()} keyed>{current => <TaskRequestDialog requests={requests!} intent={current}
+      text={props.text} close={() => setIntent(undefined)} />}</Show>
     <Show when={rows().length > limit()}>
       <button type="button" onClick={() => setLimit(count => count + 20)}>{props.text("task_view_more")}</button>
     </Show>

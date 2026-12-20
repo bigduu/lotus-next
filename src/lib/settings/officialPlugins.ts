@@ -1,4 +1,4 @@
-import type { InstalledPluginView, JianduSetupReport, PluginSourceNpm } from "@services/plugin/types"
+import type { InstalledPluginView, JianduSetupReport, PluginSourceNpm } from "../../services/plugin/types"
 
 export function isStableVersion(value: unknown): value is string {
   return typeof value === "string" && /^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(value)

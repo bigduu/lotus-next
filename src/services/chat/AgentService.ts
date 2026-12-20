@@ -229,6 +229,9 @@ export interface TaskItem {
   depends_on: string[];
   parent_id?: string | null;
   notes: string;
+  active_form?: string | null;
+  priority?: "low" | "medium" | "high" | "critical";
+  phase?: "planning" | "execution" | "verification" | "handoff";
   evidence?: { kind: string; summary: string }[];
   blockers?: { kind: string; summary: string; waiting_on?: string }[];
   transitions?: {
