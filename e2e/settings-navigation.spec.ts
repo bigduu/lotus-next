@@ -118,6 +118,9 @@ test("real-lane Settings helpers navigate the built page and responsive categori
   await settings.getByRole("button", { name: "取消", exact: true }).click();
   await selectSettingsCategory(settings, "mcp", "MCP");
   await expect(settings.getByRole("heading", { name: "MCP", exact: true })).toBeVisible();
+  const skillMode = settings.getByRole("switch", { name: "Skill over MCP", exact: true });
+  await expect(skillMode).toBeVisible();
+  await expect(skillMode).not.toBeChecked();
   await expect(settings.getByRole("button", { name: "导入 JSON", exact: true })).toBeEnabled();
   await selectSettingsCategory(settings, "general", "通用");
   await expect(settings.getByRole("heading", { name: "通用", exact: true })).toBeVisible();
@@ -584,9 +587,9 @@ for (const english of [true, false]) {
     const settings = page.locator('[data-slot="settings-page"]')
     const search = settings.locator(".settings-search input")
     const nav = settings.locator(".settings-nav")
-    for (const term of ["本地模型", "MiniLM", "local models"]) {
+    for (const term of ["本地模型", "MiniLM", "local models", "Nova", "plugins", "应用管理"]) {
       await search.fill(term)
-      await expect(nav.getByRole("button").first()).toHaveAccessibleName(english ? "Plugins" : "插件")
+      await expect(nav.getByRole("button").first()).toHaveAccessibleName(english ? "Apps" : "应用管理")
     }
     for (const term of ["语义恢复", "自适应检索", "semantic recovery", "adaptive retrieval"]) {
       await search.fill(term)

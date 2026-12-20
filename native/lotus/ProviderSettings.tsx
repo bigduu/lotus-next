@@ -577,16 +577,16 @@ function Retry(props: Props) {
             <Each of={retryFields} key={(field) => field.key}>
               {(field) => (
                 <View class="gap-2 border-t border-border pt-3">
-                  <Text class="text-sm font-medium text-foreground">{field().label}</Text>
+                  <Text class="text-sm font-medium text-foreground">{text(field().label)}</Text>
                   <TextField
                     testID={field().key}
-                    accessibilityLabel={field().label}
+                    accessibilityLabel={text(field().label)}
                     disabled={form.busy()}
                     value={form.draft()[field().key]}
                     onChange={(event) => change(field().key, event.value)}
                     class="w-full"
                   />
-                  <Text class="text-xs text-muted-foreground">{field().hint}</Text>
+                  <Text class="text-xs text-muted-foreground">{text(field().hint)}</Text>
                 </View>
               )}
             </Each>

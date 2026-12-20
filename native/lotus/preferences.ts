@@ -1,3 +1,4 @@
+import { settingsShared } from "./locales/settingsShared"
 import { setKitLabels } from "../lotus-kit"
 import { projectShared } from "./locales/projectShared"
 import { workbenchShared } from "./locales/workbenchShared"
@@ -21,7 +22,7 @@ import { installTheme } from "../lotus-theme"
 
 export type LabelKey = keyof typeof zhCnTranslation.translation.ui
 type Supplement = Partial<Record<LabelKey, readonly [tw: string, ja: string, fr: string, hi: string]>>
-const supplements: readonly Supplement[] = [shellShared, projectShared, workbenchShared]
+const supplements: readonly Supplement[] = [shellShared, projectShared, workbenchShared, settingsShared]
 
 // Seed only the fallback dictionary. Each Lotus locale then supplies its own
 // translations, including those intentionally identical to a source string.

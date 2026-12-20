@@ -84,16 +84,24 @@ test("provider dropdown commits only the changed role then verifies a fresh snap
 test("a Host switch during a task edit keeps the new provider and writes only that task", async () => {
   const fast = { provider: "local", model: "alpha" }
   const next = { provider: "magpie-b", model: "new-chat" }
-  let switched = false, updated = false
+  let switched = false,
+    updated = false
   const app = await fixture("providers", {
     [providers]: () => ({
       body: {
         ...payload,
         default_provider_instance_id: switched ? next.provider : "local",
-        instances: switched ? [
-          ...payload.instances,
-          { ...payload.instances[0], id: next.provider, label: "Magpie B", config: { runtime_models: [next.model] } },
-        ] : payload.instances,
+        instances: switched
+          ? [
+              ...payload.instances,
+              {
+                ...payload.instances[0],
+                id: next.provider,
+                label: "Magpie B",
+                config: { runtime_models: [next.model] },
+              },
+            ]
+          : payload.instances,
         defaults: { chat: switched ? next : payload.defaults.chat, fast: updated ? { ...fast, model: "beta" } : fast },
       },
     }),
@@ -121,7 +129,9 @@ test("concurrent Chat edits fail closed with a preserved draft", async () => {
   let switched = false
   const app = await fixture("providers", {
     [providers]: () => ({
-      body: switched ? { ...payload, defaults: { chat: { ...payload.defaults.chat, reasoning_effort: "low" } } } : payload,
+      body: switched
+        ? { ...payload, defaults: { chat: { ...payload.defaults.chat, reasoning_effort: "low" } } }
+        : payload,
     }),
   })
   await app.waitFor("id:chat-model")
@@ -678,7 +688,13 @@ test("a pending Magpie switch has no second apply and still permits stopping", a
   const app = await fixture("providers", {
     [providers]: { body: payload },
     [handoff]: {
-      body: { ...reviewed, active_provider_instance_id: "local", follow_supported: true, following: true, follow_pending: true },
+      body: {
+        ...reviewed,
+        active_provider_instance_id: "local",
+        follow_supported: true,
+        following: true,
+        follow_pending: true,
+      },
     },
   })
   await app.waitFor("id:magpie-review")
@@ -747,3 +763,24 @@ for (const probe of ["ready", "authentication_failed", "stale"]) {
     expect(app.count("text:model-ready")).toBe(probe === "ready" ? 1 : 0)
   })
 }
+
+test("retry labels, hints and validation follow the locale without losing a draft", async () => {
+  const app = await open("./ProviderFixture.tsx", {
+    width: 740,
+    height: 1140,
+    platform: "macos",
+    storage: { "lotus.preferences.v1": JSON.stringify({ locale: "en-US" }) },
+    network: { [core]: { body: { data: { llm_retry: policy }, status: "healthy" } } },
+  })
+  await app.press("id:retry")
+  await app.waitFor("text:Max attempts")
+  await app.waitFor("text:Total attempts including the first, 1–12. 1 disables retrying.")
+  await app.clear("id:max_attempts")
+  await app.type("id:max_attempts", "13")
+  await app.press("id:provider-french")
+  await app.waitFor("text:Nombre maximal de tentatives")
+  expect(app.value("id:max_attempts")).toBe("13")
+  await app.press("id:provider-save")
+  await app.waitFor("text:Nombre maximal de tentatives doit être un entier dans la plage 1–12.")
+  expect(app.requests().every((r) => r.method === "GET")).toBe(true)
+})

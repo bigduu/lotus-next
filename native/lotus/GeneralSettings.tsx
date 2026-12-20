@@ -1,4 +1,7 @@
 import { Card, focusRing, hint, Icon, Segments, SelectField, SettingRow, TextField, Toggle } from "../lotus-kit"
+import type { DesktopUpdates } from "./DesktopUpdates"
+import { UpdateCard } from "./UpdateCard"
+import { isBamboo } from "./Product"
 import { cleanup } from "nsh"
 import type { MetricsSummary } from "../../src/services/metrics/types"
 import { request } from "./BambooSession"
@@ -146,7 +149,12 @@ function Statistics(props: { base: string }) {
     </View>
   )
 }
-export function GeneralSettings(props: { chat: Conversation; choose: (tab: SettingsTab) => void; owner: boolean }) {
+export function GeneralSettings(props: {
+  chat: Conversation
+  choose: (tab: SettingsTab) => void
+  owner: boolean
+  updates?: DesktopUpdates
+}) {
   const c = props.chat,
     { prefs, change } = c.preferences,
     statistics = signal(false)
@@ -180,6 +188,9 @@ export function GeneralSettings(props: { chat: Conversation; choose: (tab: Setti
   ]
   return (
     <View class="gap-5">
+      <If when={!!props.updates}>
+        <UpdateCard updates={props.updates!} />
+      </If>
       <Card horizontal padding={6}>
         <SettingRow icon="language" title={text("language_label")} stacked={narrow()}>
           <SelectField
@@ -299,7 +310,7 @@ export function GeneralSettings(props: { chat: Conversation; choose: (tab: Setti
       </If>
       <View class="gap-2 px-2">
         <Text class="text-sm text-muted-foreground">{text("about_52d25a9e")}</Text>
-        <Text class="text-sm font-medium text-foreground">Bodhi · Lotus Native</Text>
+        <Text class="text-sm font-medium text-foreground">{isBamboo() ? "Bamboo" : "Bodhi · Lotus Native"}</Text>
       </View>
     </View>
   )

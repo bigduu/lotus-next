@@ -1,3 +1,4 @@
+import { product } from "./Product"
 // These modules are provided by NSH's native runtime. File access is limited
 // by nsh.json and each destination is chosen in the AppKit save panel.
 import { writeFile } from "fs/promises"
@@ -13,7 +14,7 @@ export function exportName(title: string, format: string) {
       .replace(/[\\/:]/g, "-")
       .replace(/^\.+/, "")
       .trim()
-      .slice(0, 85) || "Lotus"
+      .slice(0, 85) || product()
   return safe.endsWith("." + format) ? safe : safe + "." + format
 }
 export async function saveFile(
@@ -38,7 +39,9 @@ export async function saveFile(
 }
 export function exportMessages(rows: TranscriptRow[]) {
   return rows.flatMap((m) =>
-    m.role === "user" || m.role === "assistant" ? [{ label: m.role === "user" ? "你" : "Lotus", text: m.content }] : [],
+    m.role === "user" || m.role === "assistant"
+      ? [{ label: m.role === "user" ? "你" : product(), text: m.content }]
+      : [],
   )
 }
 export async function saveTranscript(title: string, rows: TranscriptRow[], kind: "pdf" | "md", valid: () => boolean) {

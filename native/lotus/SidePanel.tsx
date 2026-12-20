@@ -1,6 +1,6 @@
-import { Tabs, Icon, IconButton, SelectField } from "../lotus-kit"
+import { Floating, Tabs, Icon, IconButton, SelectField } from "../lotus-kit"
 import { text as tr, localize as l } from "./preferences"
-import { effect, Scroll, Text, View } from "nsh"
+import { effect, signal, Scroll, Text, View } from "nsh"
 import type { Conversation, InspectorTab } from "./conversation"
 import { InspectorTools } from "./InspectorTools"
 import { Stats, Files, SideChat, Actors } from "./WorkViews"
@@ -28,6 +28,83 @@ const panes = (): { value: InspectorTab; label: string }[] => [
   { value: "workflows", label: tr("workflow_c71d0bca") },
 ]
 
+const workbenchLabel = () => l("工作台", "Workbench", "工作台", "ワークベンチ", "Espace de travail", "कार्यस्थान")
+
+function PanelControls(p: { chat: Conversation; compact?: boolean }) {
+  const c = p.chat
+  return (
+    <View class={p.compact ? "flex-row" : "flex-row gap-1"}>
+      <IconButton
+        id="maximize-panel"
+        label={
+          c.dock.state().expanded
+            ? l(
+                "还原工作台",
+                "Restore workbench",
+                "還原工作台",
+                "元のサイズに戻す",
+                "Restaurer le panneau",
+                "कार्यस्थान बहाल करें",
+              )
+            : l(
+                "最大化工作台",
+                "Maximize workbench",
+                "放大工作台",
+                "ワークベンチを最大化",
+                "Agrandir le panneau",
+                "कार्यस्थान बड़ा करें",
+              )
+        }
+        icon={c.dock.state().expanded ? "split" : "focus"}
+        onPress={c.dock.toggle}
+      />
+      <IconButton
+        id="close-panel"
+        label={l("关闭侧栏", "Close panel", "關閉側欄", "パネルを閉じる", "Fermer le panneau", "पैनल बंद करें")}
+        icon="close"
+        onPress={c.dock.close}
+      />
+    </View>
+  )
+}
+
+function WorkbenchMenu(p: { chat: Conversation; items: ReturnType<typeof panes>; choose: (id: string) => void }) {
+  const c = p.chat
+  const open = signal(false)
+  const remaining = () => p.items.filter((item) => !c.dock.state().tabs.includes(item.value))
+  function choose(id: string) {
+    open.set(false)
+    p.choose(id)
+  }
+  return (
+    <Floating
+      open={open()}
+      onOpenChange={open.set}
+      align="end"
+      width={256}
+      trigger={<IconButton id="workbench-tab" menuOpen={open()} icon="down" label={workbenchLabel()} />}
+    >
+      <Scroll testID="workbench-menu" class="min-h-0 shrink">
+        <Text class="px-2 py-1.5 text-xs text-muted-foreground">{workbenchLabel()}</Text>
+        <Tabs
+          id="open-tools"
+          orientation="vertical"
+          value={c.inspectorTab()}
+          items={c.dock.state().tabs.flatMap((id) => p.items.filter((item) => item.value === id))}
+          onClose={c.dock.remove}
+          onReorder={c.dock.reorder}
+          onSelect={choose}
+        />
+        <If when={!!remaining().length}>
+          <View class="mt-1 border-t border-border pt-1">
+            <Tabs id="workbench-options" orientation="vertical" items={remaining()} value="" onSelect={choose} />
+          </View>
+        </If>
+      </Scroll>
+    </Floating>
+  )
+}
+
 export function SidePanel(props: { chat: Conversation; width: number }) {
   const c = props.chat
   const work = () =>
@@ -40,64 +117,36 @@ export function SidePanel(props: { chat: Conversation; width: number }) {
     const item = available().find((t) => t.value === id)
     if (item) c.inspect(item.value)
   }
+  const browser = () => !!c.selected() && c.inspectorTab() === "browser"
   return (
     <View testID="right-panel" class="h-full border-l border-border bg-background" style={{ width: props.width }}>
-      <View class="h-14 flex-row items-center justify-between border-b border-border px-4">
-        <SelectField
-          id="workbench-tab"
-          width={196}
-          value={c.inspectorTab()}
-          label={l("工作台", "Workbench", "工作台", "ワークベンチ", "Espace de travail", "कार्यस्थान")}
-          options={available().map((item) => ({ ...item, disabled: item.value !== "details" && !c.selected() }))}
-          onChange={choose}
-        />
-        <View class="flex-row gap-1">
-          <IconButton
-            id="maximize-panel"
-            label={
-              c.dock.state().expanded
-                ? l(
-                    "还原工作台",
-                    "Restore workbench",
-                    "還原工作台",
-                    "元のサイズに戻す",
-                    "Restaurer le panneau",
-                    "कार्यस्थान बहाल करें",
-                  )
-                : l(
-                    "最大化工作台",
-                    "Maximize workbench",
-                    "放大工作台",
-                    "ワークベンチを最大化",
-                    "Agrandir le panneau",
-                    "कार्यस्थान बड़ा करें",
-                  )
-            }
-            icon={c.dock.state().expanded ? "split" : "focus"}
-            onPress={c.dock.toggle}
+      <If when={!browser()}>
+        <View class="h-14 flex-row items-center justify-between border-b border-border px-4">
+          <SelectField
+            id="workbench-tab"
+            width={196}
+            value={c.inspectorTab()}
+            label={workbenchLabel()}
+            options={available().map((item) => ({ ...item, disabled: item.value !== "details" && !c.selected() }))}
+            onChange={choose}
           />
-          <IconButton
-            id="close-panel"
-            label={l("关闭侧栏", "Close panel", "關閉側欄", "パネルを閉じる", "Fermer le panneau", "पैनल बंद करें")}
-            icon="close"
-            onPress={c.dock.close}
-          />
+          <PanelControls chat={c} />
         </View>
-      </View>
-      <If when={c.dock.state().tabs.length > 1}>
-        <Tabs
-          id="open-tools"
-          value={c.inspectorTab()}
-          items={c.dock.state().tabs.flatMap((id) => available().filter((p) => p.value === id))}
-          onClose={c.dock.remove}
-          onReorder={c.dock.reorder}
-          onSelect={choose}
-        />
+        <If when={c.dock.state().tabs.length > 1}>
+          <Tabs
+            id="open-tools"
+            value={c.inspectorTab()}
+            items={c.dock.state().tabs.flatMap((id) => available().filter((p) => p.value === id))}
+            onClose={c.dock.remove}
+            onReorder={c.dock.reorder}
+            onSelect={choose}
+          />
+        </If>
       </If>
       <Each of={[c.base() + "|" + c.selected() + "|" + c.inspectorTab()]} key={(v) => v}>
         {() => (
           <If
-            when={!!c.selected() && c.inspectorTab() === "browser"}
+            when={browser()}
             else={
               <Scroll class="min-h-0 flex-1">
                 <If when={c.inspectorTab() === "details" || !c.selected()}>
@@ -253,9 +302,12 @@ export function SidePanel(props: { chat: Conversation; width: number }) {
               </Scroll>
             }
           >
-            <View class="min-h-0 flex-1 p-4">
-              <BrowserPanel chat={c} />
-            </View>
+            <BrowserPanel
+              chat={c}
+              width={props.width}
+              switcher={<WorkbenchMenu chat={c} items={available()} choose={choose} />}
+              controls={<PanelControls chat={c} compact />}
+            />
           </If>
         )}
       </Each>

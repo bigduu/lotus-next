@@ -58,6 +58,7 @@ test("Inspector reads cumulative usage for the selected session across reloads",
         total_token_usage: { prompt_tokens: 840, completion_tokens: 394, total_tokens: 1234 },
         tool_call_count: 2, tool_breakdown: { Read: 2 },
       },
+      command_poll_usage: { polls: 6, empty_running_polls: 5, empty_poll_ratio: 5 / 6 },
       prefix_cache_usage: { input_tokens: 1000, cache_read_input_tokens: 100, measured_calls: 2 },
       rounds: [
         { started_at: createdAt, completed_at: "2026-11-01T00:00:30Z" },
@@ -96,6 +97,8 @@ test("Inspector reads cumulative usage for the selected session across reloads",
   await usage.getByText("精确用量与执行明细").click()
   await expect(usage.locator(".usage-exact").getByText("1,234", { exact: true })).toBeVisible()
   await expect(usage.getByText("10%", { exact: true })).toBeVisible()
+  await expect(usage.getByText("命令空轮询占比", { exact: true })).toBeVisible()
+  await expect(usage.getByText("83.3% (5 / 6)", { exact: true })).toBeVisible()
   await expect(usage.getByText("40s", { exact: true })).toBeVisible()
   await expect(usage.getByText("3", { exact: true })).toBeVisible()
   await expect(usage.getByText("2", { exact: true })).toBeVisible()
@@ -137,6 +140,7 @@ test("Inspector reads cumulative usage for the selected session across reloads",
   await expect(reopened.locator(".usage-summary").getByText("1,234", { exact: true })).toBeVisible()
   await reopened.getByText("精确用量与执行明细").click()
   await expect(reopened.getByText("10%", { exact: true })).toBeVisible()
+  await expect(reopened.getByText("83.3% (5 / 6)", { exact: true })).toBeVisible()
   expect(requested).toEqual([sessionId, sessionId])
 
   if (testInfo.project.name === "desktop-chromium") {

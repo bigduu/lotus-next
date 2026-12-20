@@ -1,7 +1,9 @@
+import { createPreferences } from "./preferences"
 import { mount, signal, Scroll, Text, View } from "nsh"
 import { CatalogSettings } from "./CatalogSettings"
 import { installTheme } from "../lotus-theme"
 function Fixture() {
+  const prefs = createPreferences()
   const section = signal("mcp")
   const host = signal("http://127.0.0.1:19351")
   const dirty = signal(false),
@@ -21,6 +23,9 @@ function Fixture() {
         </Each>
         <View role="button" testID="switch-host" onPress={() => host.set("http://127.0.0.1:19352")} class="p-1">
           <Text>切换</Text>
+        </View>
+        <View testID="catalog-english" onPress={() => prefs.change({ locale: "en-US" })}>
+          <Text>English</Text>
         </View>
         <Text>{"策略更新 " + saved()}</Text>
         <Text>{dirty() ? "待保存" : "已同步"}</Text>

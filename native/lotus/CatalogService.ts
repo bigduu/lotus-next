@@ -1,7 +1,7 @@
 import { request, type PermissionMode } from "./BambooSession"
 import { permissionModes } from "../../src/shared/i18n/permissionModes"
 import { catalog } from "./locales/catalog"
-import { text as tr } from "./preferences"
+import { text as tr, localize as l } from "./preferences"
 
 export type Data = Record<string, unknown>
 type Rule = { pattern: string; match_type: string; enabled: boolean }
@@ -75,7 +75,7 @@ function label(value: unknown) {
     : text
 }
 function date(value: unknown) {
-  if (value == null) return "暂无"
+  if (value == null) return tr("none_yet_b336a174")
   const d = new Date(string(value))
   check(Number.isFinite(d.getTime()))
   return d.toLocaleString()
@@ -173,21 +173,52 @@ function readRules(data: Data): Rule[] {
     return { pattern: string(x.pattern), match_type: x.match_type, enabled: bool(x.enabled) }
   })
 }
-const mcpStates: Record<string, string> = {
-  ready: "已连接",
-  connecting: "连接中",
-  degraded: "服务降级",
-  error: "连接异常",
-  stopped: "已停止",
+const degraded = () => l("服务降级", "Degraded", "服務降級", "機能制限中", "Service dégradé", "सेवा सीमित है")
+function mcpStatus(state: string) {
+  switch (state) {
+    case "ready":
+      return tr("plugin_connected")
+    case "connecting":
+      return tr("connecting_a898478b")
+    case "degraded":
+      return degraded()
+    case "error":
+      return l("连接异常", "Connection error", "連線異常", "接続エラー", "Erreur de connexion", "कनेक्शन में त्रुटि")
+    case "stopped":
+      return tr("stopped_f006455e")
+    default:
+      return l("状态未知", "Unknown status", "狀態未知", "状態不明", "État inconnu", "स्थिति अज्ञात")
+  }
 }
-const serviceStates: Record<string, string> = {
-  starting: "正在启动",
-  running: "运行中",
-  degraded: "服务降级",
-  crashed: "已崩溃",
-  restarting: "重启中",
-  stopping: "正在停止",
-  stopped: "已停止",
+function pluginStatus(state: string) {
+  switch (state) {
+    case "starting":
+      return tr("ticket_starting")
+    case "running":
+      return tr("workflow_run_status_running")
+    case "degraded":
+      return degraded()
+    case "crashed":
+      return l("已崩溃", "Crashed", "已當機", "クラッシュ", "Arrêt inattendu", "क्रैश हो गया")
+    case "restarting":
+      return l("重启中", "Restarting", "重新啟動中", "再起動中", "Redémarrage", "फिर शुरू हो रहा है")
+    case "stopping":
+      return l("正在停止", "Stopping", "正在停止", "停止中", "Arrêt en cours", "रुक रहा है")
+    case "stopped":
+      return tr("stopped_f006455e")
+    default:
+      return tr("assignment_health_unknown")
+  }
+}
+function restarts(value: number) {
+  return l(
+    "重启 {{count}} 次",
+    "Restarts: {{count}}",
+    "重新啟動 {{count}} 次",
+    "再起動 {{count}} 回",
+    "Redémarrages : {{count}}",
+    "पुनः आरंभ: {{count}}",
+  ).replace("{{count}}", String(value))
 }
 const sourceNames: Record<string, string> = {
   local_dir: "本地目录",
@@ -420,23 +451,49 @@ async function readCatalog(base: string, tab: string, data: Data): Promise<Page>
           const type = string(transport.type)
           check(config.enabled === undefined || config.enabled === enabled)
           check(["stdio", "streamablehttp", "streamable_http"].includes(type))
-          const status = mcpStates[string(runtime.status).toLowerCase()] ?? "状态未知"
-          const channel = type === "stdio" ? "标准输入输出" : "Streamable HTTP"
+          const status = string(runtime.status).toLowerCase()
+          const channel = () =>
+            type === "stdio"
+              ? l(
+                  "标准输入输出",
+                  "Standard I/O",
+                  "標準輸入輸出",
+                  "標準入出力",
+                  "Entrée/sortie standard",
+                  "मानक इनपुट/आउटपुट",
+                )
+              : "Streamable HTTP"
           if (type === "stdio") {
             string(transport.command)
             check(transport.args === undefined || list(transport.args).every((a) => typeof a === "string"))
           } else string(transport.url)
+          const toolCount = count(runtime.tool_count ?? 0),
+            restartCount = count(runtime.restart_count ?? 0),
+            lastPing = date(runtime.last_ping_at)
           const row: Entry = {
             id,
             title,
             category: enabledLabel(enabled),
-            summary: channel + " · " + status,
-            details: [
-              "工具数量  " + count(runtime.tool_count ?? 0),
-              "重新启动  " + count(runtime.restart_count ?? 0) + " 次",
-              "上次检查  " + date(runtime.last_ping_at),
-            ],
-            toggle: { enabled, stamp: channel },
+            get summary() {
+              return channel() + " · " + mcpStatus(status)
+            },
+            get details() {
+              return [
+                l("工具数量", "Tools", "工具數量", "ツール数", "Outils", "टूल") + "  " + toolCount,
+                l(
+                  "重新启动  {{n}} 次",
+                  "Restarts: {{n}}",
+                  "重新啟動 {{n}} 次",
+                  "再起動 {{n}} 回",
+                  "Redémarrages : {{n}}",
+                  "पुनः आरंभ: {{n}}",
+                ).replace("{{n}}", String(restartCount)),
+                l("上次检查", "Last checked", "上次檢查", "最終確認", "Dernière vérification", "पिछली जाँच") +
+                  "  " +
+                  lastPing,
+              ]
+            },
+            toggle: { enabled, stamp: type },
           }
           launchTargets.set(row, JSON.stringify([transport.command, transport.args, transport.cwd, transport.url]))
           return row
@@ -450,28 +507,45 @@ async function readCatalog(base: string, tab: string, data: Data): Promise<Page>
           check(item.status === "installed" || item.status === "installing")
           const origin = sourceNames[string(source.type)] ?? "其他来源"
           const amount = (key: string) => list(resources[key] ?? []).length
+          const serverCount = amount("mcp_server_ids"),
+            skillCount = amount("skill_dirs"),
+            promptCount = amount("preset_ids"),
+            workflowCount = amount("workflow_filenames")
           const services = list(item.service_status ?? []).map((value) => {
             const service = object(value)
-            return (
-              label(service.id) +
-              " · " +
-              (serviceStates[string(service.state)] ?? "未知") +
-              " · 重启 " +
-              count(service.restart_count) +
-              " 次"
-            )
+            const name = label(service.id),
+              state = string(service.state),
+              times = count(service.restart_count)
+            return () => name + " · " + pluginStatus(state) + " · " + restarts(times)
           })
           return {
             id,
             title,
-            category: item.status === "installed" ? "已安装" : "安装中",
+            category:
+              item.status === "installed"
+                ? l("已安装", "Installed", "已安裝", "インストール済み", "Installé", "इंस्टॉल है")
+                : l("安装中", "Installing", "安裝中", "インストール中", "Installation", "इंस्टॉल हो रहा है"),
             summary: origin + " · " + label(item.version),
-            details: [
-              "插件 ID  " + label(id),
-              "MCP 服务 " + amount("mcp_server_ids") + "    技能 " + amount("skill_dirs"),
-              "提示词 " + amount("preset_ids") + "    工作流 " + amount("workflow_filenames"),
-              ...services,
-            ],
+            get details() {
+              return [
+                l("插件 ID", "Plugin ID", "外掛 ID", "プラグイン ID", "ID du plugin", "प्लगइन ID") + "  " + label(id),
+                l("MCP 服务", "MCP servers", "MCP 服務", "MCP サーバー", "Serveurs MCP", "MCP सर्वर") +
+                  " " +
+                  serverCount +
+                  "    " +
+                  tr("skills_99aea2f9") +
+                  " " +
+                  skillCount,
+                l("提示词", "Prompts", "提示詞", "プロンプト", "Prompts", "प्रॉम्प्ट") +
+                  " " +
+                  promptCount +
+                  "    " +
+                  tr("workflow_c71d0bca") +
+                  " " +
+                  workflowCount,
+                ...services.map((render) => render()),
+              ]
+            },
           }
         }),
       }

@@ -1,5 +1,9 @@
+import { product } from "./Product"
 import { browserText } from "./BrowserLabels"
-import { isBundledEngine } from "./Transport"
+import { BrowserTabs, BrowserToolbar, type PanelControls } from "./BrowserToolbar"
+import { BrowserManagement } from "./BrowserManagement"
+import { browserTarget } from "./BrowserBridge"
+import { browserAccess, browserEnabled } from "./Transport"
 import { localize as l, text as tr } from "./preferences"
 import { Button, Card, DialogFrame, IconButton, Modal, PaneHeading, TextField, typography } from "../lotus-kit"
 import {
@@ -26,6 +30,10 @@ import { BambooResponseError, request } from "./BambooSession"
 import { settledBrowserImage } from "./BrowserPresentation"
 import { browserViewportForPane } from "../../src/lib/browserViewport"
 import { PanelError, withPanel, jsonBody, safeId, requireRecord } from "./WorkbenchParts"
+
+// The final close waits for Chromium to flush the shared profile. Bamboo
+// allows 35 seconds to confirm exit before declaring the writer unavailable.
+const browserLifecycleTimeout = 45_000
 
 function numberHeader(r: Response, name: string) {
   const value = r.headers.get(name)
@@ -66,14 +74,36 @@ type Frame = NonNullable<Awaited<ReturnType<typeof browserFrame>>> & { src: stri
 
 // Bamboo owns the browser. Only the current epoch's rendered pixels cross
 // the native view. Never deliver input to a different tab or an old frame.
-export function BrowserPanel(p: { chat: Conversation }) {
-  if (isBundledEngine(p.chat.base()))
-    return (
-      <Card>
-        <Text class={typography.body}>{browserText("noRuntime")}</Text>
-        <Text class={typography.muted}>{browserText("runtimeAdvice")}</Text>
-      </Card>
-    )
+type PanelProps = PanelControls & { chat: Conversation; width: number }
+export function BrowserPanel(p: PanelProps) {
+  return (
+    <If
+      when={browserEnabled(p.chat.base())}
+      else={
+        <View class="min-h-0 flex-1">
+          <View class="h-10 flex-row items-center border-b border-border bg-muted px-2">
+            <Text class="min-w-0 flex-1 truncate px-2 text-xs font-medium text-foreground">
+              {tr("browser_e19c3b9e")}
+            </Text>
+            {p.switcher}
+            {p.controls}
+          </View>
+          <Scroll class="min-h-0 flex-1">
+            <View class="p-4">
+              <Card>
+                <Text class={typography.body}>{browserText("noRuntime")}</Text>
+                <Text class={typography.muted}>{browserText("runtimeAdvice")}</Text>
+              </Card>
+            </View>
+          </Scroll>
+        </View>
+      }
+    >
+      <BrowserSurface {...p} />
+    </If>
+  )
+}
+function BrowserSurface(p: PanelProps) {
   const io = withPanel(p.chat),
     endpoint = io.root + "browser/sessions/" + safeId(io.ref.session)
   const state = signal<BrowserState | null>(null),
@@ -82,6 +112,8 @@ export function BrowserPanel(p: { chat: Conversation }) {
     typing = signal(""),
     bounds = signal({ width: 1, height: 1 }),
     editing = signal(false),
+    resizing = signal(false),
+    managing = signal(false),
     shared = signal(false)
   const prompt = signal<{ id: string; value: string } | undefined>(undefined),
     confirmClose = signal(false),
@@ -102,7 +134,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
     settleRequest?.abort()
     settleRequest = undefined
   }
-  // Fit locally until the user explicitly asks to resize the shared host viewport.
+  // Keep the last verified frame proportional while the new viewport is in flight.
   const surface = computed(() => {
     const box = bounds(),
       image = frame()
@@ -128,6 +160,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
   }
   cleanup(clear)
   function apply(next: BrowserState) {
+    if (!io.alive()) return
     requireRecord(
       !!next &&
         typeof next.url === "string" &&
@@ -148,8 +181,10 @@ export function BrowserPanel(p: { chat: Conversation }) {
       typing.set("")
     }
     if (old?.pending_dialog?.dialog_id !== next.pending_dialog?.dialog_id) prompt.set(undefined)
+    if (old?.active_tab_id !== next.active_tab_id) editing.set(false)
     if (!editing()) address.set(next.url)
     state.set(next)
+    p.chat.browserAttached.set(true)
   }
   function display(image: Omit<Frame, "src">) {
     const previous = frame()
@@ -265,10 +300,13 @@ export function BrowserPanel(p: { chat: Conversation }) {
       apply(current)
       restart()
     })
+  // Maximizing the dock and switching tools remount this surface. Read a
+  // previously attached page again, without creating or changing a profile.
+  if (p.chat.browserAttached() && !p.chat.browserRequest()) void refresh()
   const open = (mode: "clean" | "shared") =>
     io.run(async () => {
       const result = await io
-        .read<BrowserState>(endpoint, jsonBody({ profile_mode: mode }, "PUT"), 45000)
+        .read<BrowserState>(endpoint, jsonBody({ profile_mode: mode }, "PUT"), browserLifecycleTimeout)
         .catch((error) => {
           if (error instanceof BambooResponseError && error.status === 503)
             throw new PanelError(() => browserText("unavailable"))
@@ -288,7 +326,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
       p.chat.browserRequest.set(null)
       void io.run(async () => {
         const url = webAddress(req.url)
-        const current = await io.read<BrowserState>(endpoint, jsonBody({}, "PUT"), 45000)
+        const current = await io.read<BrowserState>(endpoint, jsonBody({}, "PUT"), browserLifecycleTimeout)
         apply(current)
         restart()
         if (current.pending_dialog) throw Error(browserText("dismissDialog"))
@@ -305,6 +343,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
     const old = state()
     if (!old || io.pending()) return
     void io.run(async () => {
+      if (path === "viewport") resizing.set(true)
       try {
         const result = await io.read<BrowserState>(
           endpoint + "/" + path,
@@ -325,6 +364,8 @@ export function BrowserPanel(p: { chat: Conversation }) {
           }
         }
         throw error
+      } finally {
+        if (path === "viewport") resizing.set(false)
       }
     })
   }
@@ -346,7 +387,31 @@ export function BrowserPanel(p: { chat: Conversation }) {
     frame()?.height === state()?.viewport?.height &&
     frame()?.epoch === state()?.page_epoch &&
     frame()?.tab === (state()?.active_tab_id ?? "")
-  const canFit = () => ready() && !state()?.native_view_id && bounds().width >= 160 && bounds().height >= 120
+  const canFit = () =>
+    ready() && !typing() && !managing() && !confirmClose() && !state()?.native_view_id &&
+    bounds().width >= 160 && bounds().height >= 120
+  // Only the desktop supervisor can authorize tracking the pane on the
+  // bundled engine. A remote or older engine still needs an explicit Fit.
+  const paneTarget = computed(() => {
+    const tab = state()?.active_tab_id
+    if (!tab || !browserAccess(io.ref.base) || !canFit() || dom() || editing() || lifecycle() === "background") return ""
+    const { width, height } = bounds()
+    return JSON.stringify([tab, width, height, pixelRatio()])
+  })
+  let fitted = ""
+  let resize: ReturnType<typeof setTimeout> | undefined
+  cleanup(() => clearTimeout(resize))
+  effect(() => {
+    const next = paneTarget()
+    clearTimeout(resize)
+    if (!next || next === fitted) return
+    resize = setTimeout(() => {
+      if (!io.alive() || next !== paneTarget() || sending) return
+      // A capped or rejected size must not create a loop on each frame.
+      fitted = next
+      fit()
+    }, 180)
+  })
   const input = (value: BrowserInput, done?: () => void) => {
     const page = state()
     if (!page || dom() || (!ready() && !sending) || queue.length >= 128) return
@@ -391,7 +456,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
         if (await reconfirm()) dom.set(snapshot)
       } else {
         const data = await verifiedScreenshot(page, response)
-        if (valid() && (await saveFile("Lotus-" + Date.now(), "jpg", data, reconfirm)) && valid())
+        if (valid() && (await saveFile(product() + "-" + Date.now(), "jpg", data, reconfirm)) && valid())
           message.set(browserText("saved"))
       }
     })
@@ -413,42 +478,65 @@ export function BrowserPanel(p: { chat: Conversation }) {
         text: accept && d.type === "prompt" && prompt()?.id === d.dialog_id ? prompt()?.value : undefined,
       })
   }
-  const profile = () => readBrowserProfileReport(state())
+  function fit() {
+    if (!canFit()) return
+    const page = state()!
+    const target = browserViewportForPane(bounds(), page.device_scale_factor === undefined ? undefined : pixelRatio())
+    if (
+      target.width !== page.viewport?.width ||
+      target.height !== page.viewport?.height ||
+      target.device_scale_factor !== page.device_scale_factor
+    )
+      act("viewport", { ...target })
+  }
   return (
-    <View class="min-h-0 flex-1 gap-2">
-      <PaneHeading
-        label={tr("browser_e19c3b9e")}
-        refresh={() => void refresh()}
+    <View class="min-h-0 flex-1">
+      <BrowserTabs
+        page={state()}
+        switcher={p.switcher}
+        controls={p.controls}
         pending={io.pending()}
-        error={io.error() || frameError()}
+        onActivate={(tab_id) => act("tabs/activate", { tab_id })}
+        onClose={(tab_id) => act("tabs/close", { tab_id })}
+        onAdd={() => act("tabs", {})}
       />
       <If when={!state()}>
-        <Card variant="panel">
-          <Text class={typography.body}>{browserText("open")}</Text>
-          <Text class={typography.muted}>{browserText("separation")}</Text>
-          <View class="flex-row gap-2">
-            <Button
-              id="browser-clean"
-              label={l(
-                "独立浏览",
-                "Isolated browser",
-                "獨立瀏覽",
-                "独立ブラウザー",
-                "Navigation isolée",
-                "अलग ब्राउज़र",
-              )}
-              variant="primary"
-              disabled={io.pending()}
-              onPress={() => void open("clean")}
+        <Scroll class="min-h-0 flex-1">
+          <View class="gap-2 p-4">
+            <PaneHeading
+              label={tr("browser_profile_label")}
+              refresh={() => void refresh()}
+              pending={io.pending()}
+              error={io.error() || frameError()}
             />
-            <Button
-              id="browser-shared"
-              label={tr("browser_profile_shared")}
-              disabled={io.pending()}
-              onPress={() => shared.set(true)}
-            />
+            <Card variant="panel">
+              <Text class={typography.body}>{browserText("open")}</Text>
+              <Text class={typography.muted}>{browserText("separation")}</Text>
+              <View class={p.width < 430 ? "gap-2" : "flex-row flex-wrap gap-2"}>
+                <Button
+                  id="browser-clean"
+                  label={l(
+                    "独立浏览",
+                    "Isolated browser",
+                    "獨立瀏覽",
+                    "独立ブラウザー",
+                    "Navigation isolée",
+                    "अलग ब्राउज़र",
+                  )}
+                  variant="primary"
+                  disabled={io.pending()}
+                  onPress={() => void open("clean")}
+                />
+                <Button
+                  id="browser-shared"
+                  label={tr("browser_profile_shared")}
+                  disabled={io.pending()}
+                  onPress={() => shared.set(true)}
+                />
+              </View>
+            </Card>
           </View>
-        </Card>
+        </Scroll>
         <If when={shared()}>
           <Modal
             title={browserText("shareConfirm")}
@@ -463,81 +551,50 @@ export function BrowserPanel(p: { chat: Conversation }) {
         </If>
       </If>
       <If when={!!state()}>
-        <View class="flex-row items-center">
-          <Text class="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-            {(profile().kind === "reported"
-              ? state()?.storage_shared
-                ? tr("browser_shared_badge")
-                : browserText("isolated")
-              : browserText("unknown")) +
-              "   ·   " +
-              (state()?.title || state()?.url)}
-          </Text>
-          <IconButton
-            id="browser-fit"
-            icon="monitor"
-            label={l(
-              "按面板大小调整网页",
-              "Fit the page to this panel",
-              "將網頁調整為面板大小",
-              "パネルに合わせてページを調整",
-              "Adapter la page au panneau",
-              "पेज को पैनल के आकार में ढालें",
-            )}
-            disabled={!canFit()}
-            onPress={() => {
-              if (!canFit()) return
-              const page = state()!
-              const target = browserViewportForPane(
-                bounds(),
-                page.device_scale_factor === undefined ? undefined : pixelRatio(),
-              )
-              if (
-                target.width !== page.viewport?.width ||
-                target.height !== page.viewport?.height ||
-                target.device_scale_factor !== page.device_scale_factor
-              )
-                act("viewport", { ...target })
-            }}
-          />
-          <IconButton
-            id="browser-dom"
-            icon="terminal"
-            label={tr("view_dom_9d10b578")}
-            disabled={io.pending() || !!dialog()}
-            onPress={() => void capture("dom")}
-          />
-          <IconButton
-            id="browser-screenshot"
-            icon="download"
-            label={l(
-              "保存页面截图",
-              "Save screenshot",
-              "儲存網頁截圖",
-              "スクリーンショットを保存",
-              "Enregistrer la capture",
-              "स्क्रीनशॉट सहेजें",
-            )}
-            disabled={io.pending() || !!dialog()}
-            onPress={() => void capture("screenshot")}
-          />
-          <IconButton
-            id="new-web-tab"
-            icon="plus"
-            label={l("新建标签页", "New tab", "新增分頁", "新しいタブ", "Nouvel onglet", "नया टैब")}
-            onPress={() => act("tabs", {})}
-            disabled={io.pending()}
-          />
-          <IconButton
-            id="browser-close"
-            icon="close"
-            label={browserText("closeSession")}
-            onPress={() => confirmClose.set(true)}
-            disabled={io.pending()}
-          />
-        </View>
+        <BrowserToolbar
+          page={state()!}
+          width={p.width}
+          address={address()}
+          onChange={(value) => {
+            editing.set(true)
+            address.set(value)
+          }}
+          go={go}
+          history={(direction) => act("history", { direction })}
+          pending={io.pending()}
+          canFit={canFit()}
+          onFit={fit}
+          onRefresh={() => void refresh()}
+          onCapture={(kind) => void capture(kind)}
+          onEnd={() => confirmClose.set(true)}
+        >
+          <If when={!!browserAccess(io.ref.base) && ready() && !!browserTarget(io.ref.session, state())}>
+            <BrowserManagement
+              session={io.ref.session}
+              page={state()!}
+              locale={p.chat.preferences.prefs().locale}
+              bridge={browserAccess(io.ref.base)!}
+              onOpenChange={(open) => managing.set(open)}
+              read={(signal) => io.read<BrowserState>(endpoint, { cache: "no-store", signal })}
+            />
+          </If>
+        </BrowserToolbar>
+        <If when={!!io.error() || !!frameError()}>
+          <View class="flex-row items-center gap-1 border-b border-border px-2">
+            <Text testID="panel-error" class="min-w-0 flex-1 text-sm text-destructive">
+              {io.error() || frameError()}
+            </Text>
+            <IconButton
+              id="reload-pane"
+              icon="refresh"
+              label={tr("browser_profile_refresh")}
+              onPress={() => void refresh()}
+              disabled={io.pending()}
+            />
+          </View>
+        </If>
         <If when={!!message()}>
-          <Text class={typography.muted}>{message()}</Text>
+          <Text class="px-2 py-1 text-xs text-muted-foreground">{message()}</Text>
         </If>
         <If when={!!dom() && !dialog()}>
           <DialogFrame title="DOM" variant="preview" onDismiss={() => dom.set(null)}>
@@ -558,83 +615,9 @@ export function BrowserPanel(p: { chat: Conversation }) {
             </View>
           </DialogFrame>
         </If>
-        <If when={!!state()?.tabs?.length}>
-          <Scroll horizontal class="h-8">
-            <View class="flex-row gap-1">
-              <Each of={state()?.tabs ?? []} key={(t) => t.tab_id}>
-                {(t) => (
-                  <View
-                    class={
-                      t().active
-                        ? "flex-row items-center rounded-lg bg-accent pl-2"
-                        : "flex-row items-center rounded-lg pl-2 hover:bg-accent"
-                    }
-                  >
-                    <View
-                      role="button"
-                      focusable
-                      class="max-w-[128px]"
-                      onPress={() => act("tabs/activate", { tab_id: t().tab_id })}
-                    >
-                      <Text class="truncate text-xs text-foreground">
-                        {t().title || t().url || tr("new_tab_9c5d3416")}
-                      </Text>
-                    </View>
-                    <IconButton
-                      id={"close-tab-" + t().tab_id}
-                      icon="close"
-                      label={l(
-                        "关闭标签页",
-                        "Close tab",
-                        "關閉分頁",
-                        "タブを閉じる",
-                        "Fermer l’onglet",
-                        "टैब बंद करें",
-                      )}
-                      onPress={() => act("tabs/close", { tab_id: t().tab_id })}
-                    />
-                  </View>
-                )}
-              </Each>
-            </View>
-          </Scroll>
-        </If>
-        <View class="flex-row items-center gap-1">
-          <IconButton
-            id="browser-back"
-            label={tr("back_2d1d8c1e")}
-            icon="back"
-            disabled={!state()?.can_go_back}
-            onPress={() => act("history", { direction: "back" })}
-          />
-          <IconButton
-            id="browser-forward"
-            label={tr("forward_d681c6e2")}
-            icon="next"
-            disabled={!state()?.can_go_forward}
-            onPress={() => act("history", { direction: "forward" })}
-          />
-          <IconButton
-            id="browser-reload"
-            label={tr("startup_reload")}
-            icon="refresh"
-            onPress={() => act("history", { direction: "reload" })}
-          />
-          <TextField
-            testID="browser-url"
-            variant="inline"
-            accessibilityLabel={l("地址", "Address", "網址", "アドレス", "Adresse", "पता")}
-            value={address()}
-            onChange={(e) => {
-              editing.set(true)
-              address.set(e.value)
-            }}
-            onSubmit={go}
-          />
-          <IconButton id="browser-go" icon="next" label={tr("open_c771248e")} onPress={go} />
-        </View>
         <View
-          class="min-h-0 flex-1 items-center justify-center overflow-hidden rounded-lg bg-muted"
+          testID="browser-viewport"
+          class="min-h-0 flex-1 items-center justify-center overflow-hidden bg-muted"
           onLayout={(e) => {
             const { width, height } = e.bounds.size
             bounds.set({ width: Math.max(1, Math.floor(width)), height: Math.max(1, Math.floor(height)) })
@@ -676,13 +659,16 @@ export function BrowserPanel(p: { chat: Conversation }) {
             </If>
           </View>
         </View>
-        <View class="flex-row items-center gap-1">
+        <View class="h-11 shrink-0 flex-row items-center gap-1 border-t border-border px-1">
           <TextField
             testID="browser-type"
             variant="inline"
             placeholder={browserText("typeText")}
             value={typing()}
-            onChange={(e) => typing.set(e.value)}
+            disabled={resizing()}
+            onChange={(e) => {
+              if (!resizing()) typing.set(e.value)
+            }}
           />
           <Button
             compact
@@ -746,8 +732,9 @@ export function BrowserPanel(p: { chat: Conversation }) {
             confirm={() => {
               confirmClose.set(false)
               void io.run(async () => {
-                await io.read(endpoint, { method: "DELETE" })
+                await io.read(endpoint, { method: "DELETE" }, browserLifecycleTimeout)
                 clear()
+                if (io.alive()) p.chat.browserAttached.set(false)
                 state.set(null)
               })
             }}

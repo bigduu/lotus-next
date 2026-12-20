@@ -258,6 +258,13 @@ const apiResponse = (
       // Ordinary surface fixtures model the default-off backend. Ticket
       // negotiation must succeed without inventing a Supervisor scope.
       return { available: false, mutation_enabled: false, dispatch_enabled: false }
+    case "GET /api/v1/bamboo/config/sections/tools-skills":
+      return {
+        status: "healthy",
+        revision: 1,
+        loaded_at: FIXTURE_TIME,
+        data: { skills: { skill_over_mcp: { enabled: false, servers: [] } } },
+      }
     case "GET /api/v1/bamboo/config":
       return { proxy_auth_mode: "auto" }
     case "GET /api/v1/bamboo/tailscale":
