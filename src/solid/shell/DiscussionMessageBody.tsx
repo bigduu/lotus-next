@@ -108,11 +108,11 @@ export function decorateDiscussionProse(tree: Root, source: string, recipients: 
           const suffix = destinationSuffix(label, destination)
           if (suffix) child.children.push(textNode(suffix))
         } else if (child.tagName === "pre") {
-          // Discussion posts are shared text. Show Mermaid source like any other snippet.
+          // Discussion posts are shared text. Keep rich fences as source snippets.
           for (const code of child.children) {
             if (code.type === "element" && code.tagName === "code") {
               const classes = Array.isArray(code.properties.className) ? code.properties.className : []
-              code.properties.className = classes.filter(name => String(name).toLowerCase() !== "language-mermaid")
+              code.properties.className = classes.filter(name => !/^language-(?:mermaid|lotus-ui)$/i.test(String(name)))
             }
           }
         } else if (child.tagName !== "code") {
