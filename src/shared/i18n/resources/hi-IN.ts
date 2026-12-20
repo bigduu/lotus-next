@@ -12,6 +12,8 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     "provider_protocol_unconfirmed": "इस होस्ट के प्रोटोकॉल की पुष्टि नहीं हुई है। सहेजे गए नियम केवल देख सकते हैं।",
     "provider_protocol_inactive": "API चुने जाने पर ये नियम लागू नहीं होते।",
     "provider_protocol_reactivate": "सहेजने पर Responses-only नियम और स्वचालित फ़ॉलबैक फिर से चालू हो जाएँगे।",
+    "session_metrics_empty_poll_rate": "कमांड की खाली पोलिंग का प्रतिशत",
+    "session_metrics_empty_poll_scope": "दर्ज की गई केवल पढ़ने वाली पोलिंग में से वे पोल खाली माने जाते हैं जिनमें कमांड चालू थी और कोई नया आउटपुट नहीं मिला।",
     "cache_diag_title": "कैश निदान",
     "cache_diag_recent": "पिछले {{total}} कॉल में कैश से पढ़ा गया हिस्सा",
     "cache_diag_share": "कैश से पढ़े गए इनपुट का अनुपात",

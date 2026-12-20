@@ -6,6 +6,8 @@ export const uiEnUs = {
   "provider_protocol_unconfirmed": "This Host has not confirmed which protocol it uses. Saved rules are read-only.",
   "provider_protocol_inactive": "Saved rules are inactive while an API is selected.",
   "provider_protocol_reactivate": "Saving will reactivate the Responses-only rules and automatic fallback.",
+  "session_metrics_empty_poll_rate": "Empty command polls",
+  "session_metrics_empty_poll_scope": "Of the recorded read-only polls, empty polls are those that returned no new output while the command was still running.",
   "cache_diag_title": "Cache diagnostics",
   "cache_diag_recent": "Last {{total}} calls · input read from cache",
   "cache_diag_share": "Share of input read from cache",

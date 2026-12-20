@@ -12,6 +12,8 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     "provider_protocol_unconfirmed": "Le protocole utilisé par cet hôte est inconnu. Les règles enregistrées sont en lecture seule.",
     "provider_protocol_inactive": "Ces règles restent inactives tant qu’une API est imposée.",
     "provider_protocol_reactivate": "L’enregistrement réactivera les règles Responses-only et le basculement automatique.",
+    "session_metrics_empty_poll_rate": "Taux de lectures à vide",
+    "session_metrics_empty_poll_scope": "Parmi les interrogations en lecture seule enregistrées, une lecture est vide si la commande est toujours en cours et ne produit aucune nouvelle sortie.",
     "cache_diag_title": "Diagnostic du cache",
     "cache_diag_recent": "Part en cache des {{total}} derniers appels",
     "cache_diag_share": "Part des entrées lues en cache",

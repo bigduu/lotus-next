@@ -12,6 +12,8 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     "provider_protocol_unconfirmed": "無法確認此 Host 實際使用的協定。已儲存的規則僅供檢視。",
     "provider_protocol_inactive": "已指定介面，以下規則暫不生效。",
     "provider_protocol_reactivate": "儲存後將重新啟用 Responses-only 規則與自動回退。",
+    "session_metrics_empty_poll_rate": "命令空輪詢占比",
+    "session_metrics_empty_poll_scope": "在已記錄的唯讀輪詢中，命令仍在執行且沒有新輸出的輪詢計為空輪詢。",
     "cache_diag_title": "快取診斷",
     "cache_diag_recent": "最近 {{total}} 次呼叫 · 快取讀取占比",
     "cache_diag_share": "輸入中從快取讀取的比例",
