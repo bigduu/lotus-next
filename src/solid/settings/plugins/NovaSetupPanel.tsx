@@ -20,17 +20,36 @@ const reasonKeys: Record<string, Parameters<ReturnType<typeof createUiText>>[0]>
   connector_version_mismatch: "plugin_nova_app_version_mismatch",
 }
 
+const updateReasons: typeof reasonKeys = {
+  app_not_older: "plugin_nova_app_update_not_older",
+  app_not_managed: "plugin_nova_app_update_unmanaged",
+  app_running: "plugin_nova_app_update_running",
+  app_changed: "plugin_nova_app_update_changed",
+  artifact_changed: "plugin_nova_app_update_changed",
+  archive_checksum_mismatch: "plugin_nova_app_install_checksum",
+  update_failed: "plugin_nova_app_update_failed",
+  artifact_unavailable: "plugin_nova_app_artifact_unavailable",
+  connector_version_mismatch: "plugin_nova_app_update_target",
+  unsupported_host: "plugin_nova_app_unsupported",
+}
+
+export function novaUpdateReasonKey(reason?: string | null) {
+  return reason && Object.hasOwn(updateReasons, reason) ? updateReasons[reason] : undefined
+}
+
 export function NovaSetupPanel(props: {
   report: NovaAppSetupReport | null
   error: NovaSetupError
   disabled: boolean
   installing: boolean
+  updating: boolean
   reconnecting: boolean
   reconnectSent: boolean
   starting: boolean
   startSent: boolean
   canReconnect: boolean
   onInstall: () => void
+  onUpdate: () => void
   onStart: () => void
   onReconnect: () => void
 }) {
@@ -42,8 +61,12 @@ export function NovaSetupPanel(props: {
     const localDevelopmentBuild = report?.install.available || (installed && app.signing === "ad_hoc" && app.development === true)
     const reason = report?.host.reason ?? report?.connector.reason ?? report?.capability.reason ?? report?.install.reason
     const missingWithMismatchedArtifact = app?.success && app.state === "missing" && reason === "connector_version_mismatch"
+    const blockedUpdate = app?.version !== report?.connector.version || !app?.connector_compatible
+      ? novaUpdateReasonKey(report?.update?.reason) : undefined
+    const installedStatus = report?.update?.available ? "plugin_nova_app_update_guidance"
+      : blockedUpdate ?? (app?.connector_compatible ? "plugin_nova_app_installed" : "plugin_nova_app_version_mismatch")
     const status = props.error === "loading" ? "loading_4927a53b" : props.error === "legacy" ? "plugin_nova_app_legacy_backend" : props.error
-      ? "plugin_nova_app_unknown" : installed ? app.connector_compatible ? "plugin_nova_app_installed" : "plugin_nova_app_version_mismatch"
+      ? "plugin_nova_app_unknown" : installed ? installedStatus
         : missingWithMismatchedArtifact ? "plugin_nova_app_missing_connector_mismatch"
           : report?.install.available ? "plugin_nova_app_missing" : reasonKeys[reason ?? ""] ?? "plugin_nova_app_unknown"
     return { app, installed, localDevelopmentBuild, status } as const
@@ -64,7 +87,7 @@ export function NovaSetupPanel(props: {
     {props.startSent ? <p role="status">{uiText("plugin_nova_app_start_sent")}</p> : null}
     {props.reconnectSent ? <p role="status">{uiText("plugin_nova_app_reconnect_sent")}</p> : null}
     {!props.report ? <p>{uiText("plugin_nova_setup_macos")}</p> : null}
-    {mac() && (props.report?.install.available || compatible()) ? <>
+    {mac() && !props.report?.update?.available && (props.report?.install.available || compatible()) ? <>
       {readiness().localDevelopmentBuild ? <p>{uiText("plugin_nova_app_local_sign")}</p> : null}
       <p>{uiText("plugin_nova_setup_permissions")}</p>
       {compatible() && !props.canReconnect ? <p>{uiText("plugin_nova_app_reconnect_unavailable")}</p> : null}
@@ -79,7 +102,12 @@ export function NovaSetupPanel(props: {
         <p>{uiText("plugin_nova_app_mcp_observation", { state: uiText(mcpLabels[props.report.observation.mcp.state] ?? "plugin_connection_unknown") })}</p>
       </> : null}
     </details> : null}
-    {mac() && props.report?.connector.state === "verified" && (!readiness().installed || compatible()) ? (
+    {props.report?.update?.available ? <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="font-medium text-foreground">v{readiness().app?.version} → v{props.report.artifact?.version}</span>
+      <Button size="sm" class={setupActionClass} disabled={props.disabled || props.error !== null} onClick={props.onUpdate}>
+        <Download class="size-4" />{uiText(props.updating ? "plugin_nova_app_updating" : "plugin_nova_app_update")}
+      </Button>
+    </div> : mac() && props.report?.connector.state === "verified" && (!readiness().installed || compatible()) ? (
       <div class="flex flex-wrap items-center justify-end gap-2">
         {readiness().installed && props.report?.start ? <Button size="sm" class={setupActionClass} variant="secondary"
           disabled={props.disabled || props.error !== null || !props.report.start.available} onClick={props.onStart}>

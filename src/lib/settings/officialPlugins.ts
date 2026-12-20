@@ -1,8 +1,12 @@
 import type { InstalledPluginView, JianduSetupReport, PluginSourceNpm } from "@services/plugin/types"
 
+export function isStableVersion(value: unknown): value is string {
+  return typeof value === "string" && /^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(value)
+}
+
 // A missing or unverifiable target must never replay an installed version.
 export function officialSource(id: "nova" | "jiandu", version?: string | null): PluginSourceNpm | null {
-  if (!version || !/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(version)) return null
+  if (!isStableVersion(version)) return null
   return { type: "npm", package: `@bigduu/${id}-plugin`, version }
 }
 
