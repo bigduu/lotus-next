@@ -147,6 +147,7 @@ describe("Jiandu desktop app authority", () => {
     ["simultaneous actions", r => { r.desktop!.install = { available: true, reason: null } }],
     ["unknown installation", r => { r.desktop!.app = null }],
     ["wrong path", r => { r.desktop!.app!.path = "Jiandu.app" }],
+    ["invalid local signing flag", r => { Object.assign(r.desktop!, { local_signing: "true" }) }],
     ["unsigned installation", r => { delete r.desktop!.app!.signing }],
     ["non-development build", r => { r.desktop!.app!.development = false }],
     ["equal version", r => { r.desktop!.app!.version = "0.10.2" }],
@@ -246,9 +247,10 @@ describe("Nova app setup authority", () => {
   })
   it("binds explicit installation only to the GET artifact ID, with no download or signing fields", async () => {
     const value = novaReport(); get.mockResolvedValue(value)
-    const post = vi.spyOn(apiClient, "post").mockResolvedValue(novaReport(true))
+    const post = vi.spyOn(apiClient, "postOnce").mockResolvedValue(novaReport(true))
     await service.installNovaApp((await service.getNovaAppSetup()).artifact!.artifact_id)
-    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/nova/app/install", { artifact_id: "fixture-reviewed-app" })
+    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/nova/app/install", { artifact_id: "fixture-reviewed-app" },
+      { logicalTimeoutMs: 180_000 })
   })
 })
 
@@ -352,32 +354,48 @@ describe("Nova explicit lifecycle contract", () => {
   })
 })
 
-describe("official Nova install rejection reasons", () => {
+describe("official desktop rejection reasons", () => {
   const rejected = (body?: string) => new ApiError("Conflict", 409, "Conflict", body)
 
+  it("recognizes an untyped checksum conflict only for legacy Nova installs", () => {
+    const body = JSON.stringify({ error: { reason: "archive_checksum_mismatch" } })
+    expect(desktopActionReason("nova", rejected(body))).toBe("archive_checksum_mismatch")
+    expect(desktopActionReason("jiandu", rejected(body))).toBeNull()
+    expect(desktopActionReason("nova", new ApiError("Bad Request", 400, "Bad Request", body))).toBeNull()
+    expect(desktopActionReason("nova", rejected(JSON.stringify({ error: { reason: "local_sign_failed" } })))).toBeNull()
+  })
+
   it("reads the finite reason from the preserved error body", () => {
-    expect(desktopActionReason(rejected(JSON.stringify({
+    expect(desktopActionReason("nova", rejected(JSON.stringify({
       error: { type: "official_nova_unavailable", reason: "archive_checksum_mismatch" },
     })))).toBe("archive_checksum_mismatch")
   })
 
   it.each([
+    ["other app", JSON.stringify({ error: { type: "official_jiandu_unavailable", reason: "local_sign_failed" } })],
     ["no body", undefined],
     ["non-JSON body", "not json"],
     ["missing error object", JSON.stringify({ message: "Conflict" })],
     ["missing reason", JSON.stringify({ error: { type: "official_nova_unavailable" } })],
-    ["non-string reason", JSON.stringify({ error: { reason: 42 } })],
+    ["non-string reason", JSON.stringify({ error: { type: "official_nova_unavailable", reason: 42 } })],
     // Only stable identifier shapes are surfaced; arbitrary server text must
     // never reach the UI through this helper.
-    ["prose reason", JSON.stringify({ error: { reason: "Nova.app failed to install!" } })],
-    ["over-long reason", JSON.stringify({ error: { reason: "a".repeat(65) } })],
+    ["prose reason", JSON.stringify({ error: { type: "official_nova_unavailable", reason: "Nova.app failed to install!" } })],
+    ["over-long reason", JSON.stringify({ error: { type: "official_nova_unavailable", reason: "a".repeat(65) } })],
   ])("falls back to null for %s", (_label, body) => {
-    expect(desktopActionReason(rejected(body))).toBeNull()
+    expect(desktopActionReason("nova", rejected(body))).toBeNull()
+  })
+
+  it("preserves the Nova install endpoint's stale artifact response", () => {
+    const error = new ApiError("Bad Request", 400, "Bad Request", JSON.stringify({
+      error: { type: "official_nova_unavailable", reason: "artifact_changed" },
+    }))
+    expect(desktopActionReason("nova", error)).toBe("artifact_changed")
   })
 
   it("ignores non-HTTP failures that carry no server reason", () => {
-    expect(desktopActionReason(new Error("network exploded"))).toBeNull()
-    expect(desktopActionReason(undefined)).toBeNull()
+    expect(desktopActionReason("nova", new Error("network exploded"))).toBeNull()
+    expect(desktopActionReason("nova", undefined)).toBeNull()
   })
 })
 

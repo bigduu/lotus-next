@@ -50,6 +50,7 @@ for (const locale of ["zh-CN", "en-US"]) {
         installed: { state: update ? "ready" : "missing", version: update ? plugin.version : null, reason: null },
         external_client: update ? { command: "/fixture/bin/jiandu", args: ["--data-dir", "/fixture/Memory"] } : null,
         desktop: {
+          local_signing: true,
           artifact: { artifact_id: "jiandu-0.10.2", version: "0.10.2", url: "https://fixture.invalid/Jiandu.zip",
             sha256: "f".repeat(64), signing: "ad_hoc", install_mode: "local_ad_hoc", development: true },
           app: changed || update ? { state: "installed", path, version: changed ? "0.10.2" : "0.10.1", signing: "ad_hoc", development: true }
@@ -79,6 +80,7 @@ for (const locale of ["zh-CN", "en-US"]) {
       await expect(button).toBeEnabled()
       await expect(card).toContainText(update ? "v0.10.1 → v0.10.2" : "v0.10.2")
       await expect(card).toContainText("0.9.0")
+      await expect(card).toContainText(locale === "zh-CN" ? "此签名不等于 Apple 公证" : "This does not provide Apple notarization")
       await button.scrollIntoViewIfNeeded()
       expect(await button.evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
         el.getBoundingClientRect().right <= el.parentElement!.getBoundingClientRect().right + 1)).toBe(true)

@@ -704,6 +704,8 @@ describe("official plugin center", () => {
     post.mockReturnValueOnce(pending.promise)
     await mount()
     expect(document.body.textContent).toContain("无需接入 Bamboo")
+    expect(document.body.textContent).toContain("已签名的开发版")
+    expect(document.body.textContent).not.toContain("自动为开发版签名")
     expect(button("安装 Jiandu.app").disabled).toBe(false)
     expect(button("更新 Jiandu.app")).toBeUndefined()
     await click("安装 Jiandu.app")
@@ -737,7 +739,7 @@ describe("official plugin center", () => {
     expect(post).toHaveBeenCalledExactlyOnceWith("plugins/jiandu/app/update", { artifact_id: "desktop-release", app_version: "0.9.8" })
   })
 
-  it.each(["artifact", "checksum", "app", "version", "disabled", "legacy"])("blocks stale Jiandu.app %s", async change => {
+  it.each(["artifact", "checksum", "app", "version", "disabled", "signing", "legacy"])("blocks stale Jiandu.app %s", async change => {
     jianduSetup = jianduDesktop("0.9.8")
     await mount()
     jianduSetup = jianduDesktop("0.9.8")
@@ -747,6 +749,7 @@ describe("official plugin center", () => {
     if (change === "app") desktop.app!.path = "/other/Jiandu.app"
     if (change === "version") desktop.app!.version = "0.9.9"
     if (change === "disabled") desktop.update = { available: false, reason: "app_running" }
+    if (change === "signing") desktop.local_signing = true
     if (change === "legacy") delete jianduSetup.desktop
     await click("更新 Jiandu.app")
     expect(document.querySelector('[role="alert"]')?.textContent).toContain(change === "disabled" ? "正在运行" : "安装包已变化")
@@ -764,6 +767,26 @@ describe("official plugin center", () => {
     expect(button("更新 Jiandu.app")).toBeUndefined()
     expect(button("安装 Jiandu.app")).toBeUndefined()
     expect(post).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["jiandu", "安装 Jiandu.app", false], ["jiandu", "更新 Jiandu.app", true],
+    ["nova", "安装 Nova.app（本地 ad-hoc）", false], ["nova", "更新 Nova.app", true],
+  ] as const)("explains automatic signing and a single failed %s request for %s", async (app, label, updating) => {
+    if (app === "jiandu") {
+      jianduSetup = jianduDesktop(updating ? "0.9.8" : undefined)
+      jianduSetup.desktop!.local_signing = true
+    } else novaAppSetup = updating ? updatableNova() : novaAppReport()
+    post.mockRejectedValueOnce(new ApiError("Conflict", 409, "Conflict", JSON.stringify({
+      error: { type: "official_" + app + "_unavailable", reason: "local_sign_failed" },
+    })))
+    await mount()
+    expect(document.body.textContent).toContain("运行 Bamboo 的 Mac 会自动为开发版签名")
+    expect(document.body.textContent).toContain("此签名不等于 Apple 公证，macOS 仍可能阻止打开应用")
+    await click(label)
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(app === "nova" ? "Nova.app 本地签名失败" : "Jiandu.app 本地签名失败")
+    expect(document.body.textContent).not.toContain("local_sign_failed")
+    expect(post).toHaveBeenCalledTimes(1)
   })
 
   it("reports Jiandu.app checksum rejection without an automatic retry", async () => {
@@ -1224,8 +1247,7 @@ describe("official plugin center", () => {
     expect(document.body.textContent).toContain("已检测到 Nova.app")
     expect(document.body.textContent).toContain("尚未验证桌面权限")
     expect(document.body.textContent).toContain("请在系统设置中为 Nova 授予辅助功能与屏幕录制权限")
-    expect(document.body.textContent).not.toContain("这是开发构建")
-    expect(document.body.textContent).not.toContain("本机自签名")
+    expect(document.body.textContent).not.toContain("自动为开发版签名")
     expect(button("安装 Nova.app（本地 ad-hoc）")).toBeUndefined()
     expect(post).not.toHaveBeenCalled()
   })
