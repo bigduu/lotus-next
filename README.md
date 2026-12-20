@@ -12,6 +12,8 @@ Use the browser interface when you already run Bamboo, or install [Bodhi](https:
 
 ## What you can do
 
+- **Compare data in web chat.** Select `/visual`, add your request and data to the editable draft, then send it. A compatible `lotus-ui` reply offers local sorting and optional filters and bars. Check the source against your data. Reopening the chat resets the controls. Unsupported replies remain readable as Markdown.
+- **Follow Agent tasks in a root session.** Select `/taskview`, add a request such as “show the blocked count, then progress and the task list”, and send. The model describes a `lotus-ui` v2 layout. Lotus reads the current session’s tasks and keeps earlier replies up to date. Filter by status or expand a task to inspect prerequisites, blockers and evidence. When Bamboo requests permission, select **Review operation** to inspect the session’s operation and resource. You can allow or deny once if supported. Closing the dialog leaves the request pending. The button appears on earlier task views too. It always refers to the live session request, never an individual task or a past approval. The layout cannot create tasks or grant permissions. Child and local text sessions have no task source.
 - **Follow a task as it happens:** read streaming responses, reasoning and tool activity, and respond to approval or question dialogs.
 - **Keep project conversations organized:** switch sessions, preserve drafts and export a conversation as Markdown or PDF. A desktop split view supports a second interactive chat pane.
 - **Configure the tools behind the conversation:** open settings for providers, MCP servers, plugins, skills and permissions, plus runtime features such as workflows and schedules where supported by the connected Bamboo version.

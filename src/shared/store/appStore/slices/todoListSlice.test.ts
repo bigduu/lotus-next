@@ -311,3 +311,44 @@ describe("Task snapshots and live progress", () => {
     expect(api.get).toHaveBeenCalledTimes(2)
   })
 })
+
+describe("Task item projections", () => {
+  const progress = {
+    session_id: "root", item_id: "read", status: "blocked" as const, tool_calls_count: 2, version: 5,
+    item: {
+      id: "read", description: "Verify the source", status: "blocked" as const, depends_on: [], notes: "Awaiting access",
+      evidence: [{ kind: "note", summary: "Called reviewer" }],
+      blockers: [{ kind: "user_input", summary: "Need access", waiting_on: "reviewer" }],
+    },
+  }
+
+  it("applies all details, retains them on legacy deltas and clears absent arrays on a new item", () => {
+    const store = createStore<TaskListSlice>()(createTaskListSlice)
+    const baseline = taskList("root", "pending", 3)
+    const item = () => store.getState().taskLists.root.items[0]
+    store.getState().setTaskList("root", baseline)
+    store.getState().updateTaskListDelta("root", progress)
+    expect(item()).toEqual({ ...progress.item, tool_calls_count: 2 })
+    expect(baseline.items[0].status).toBe("pending")
+    store.getState().updateTaskListDelta("root", {
+      session_id: "root", item_id: "read", status: "blocked", tool_calls_count: 3, version: 6,
+    })
+    expect(item()).toEqual({ ...progress.item, tool_calls_count: 3 })
+    store.getState().updateTaskListDelta("root", {
+      ...progress, status: "completed", version: 7, item: { ...baseline.items[0], status: "completed", notes: "Done" },
+    })
+    expect(item().notes).toBe("Done")
+    expect(item().blockers).toBeUndefined()
+    expect(item().evidence).toBeUndefined()
+  })
+
+  it("replays rich progress after a missing plan and rejects mismatches before buffering", async () => {
+    const store = createStore<TaskListSlice>()(createTaskListSlice)
+    api.get.mockReset().mockResolvedValueOnce(taskList("root", "pending", 4))
+    store.getState().updateTaskListDelta("root", { ...progress, version: 99, item: { ...progress.item, id: "other" } })
+    expect(api.get).not.toHaveBeenCalled()
+    store.getState().updateTaskListDelta("root", progress)
+    await vi.waitFor(() => expect(store.getState().getTaskListVersion("root")).toBe(5))
+    expect(store.getState().taskLists.root.items[0]).toEqual({ ...progress.item, tool_calls_count: 2 })
+  })
+})

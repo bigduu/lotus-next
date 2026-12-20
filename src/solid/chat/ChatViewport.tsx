@@ -14,6 +14,7 @@ import { Button } from "../ui/button"
 import { HISTORY_ROW_GAP, VirtualHistory, type HistoryReadingAnchor, type ScrollToHistoryEntry } from "../history/VirtualHistory"
 import { createUiText } from "../shell/uiText"
 import { NoticeActionButton } from "../shell/Toasts"
+import { ComparisonHandoff, createComparisonHandoff } from "../markdown/comparisonState"
 import { MessageBody, userMessageLayout } from "./MessageBody"
 import { InlineActorGroup, InlineActorNotice, InlineActorPrefix } from "./actor-status/InlineActorStatus"
 import { createInlineActorStatus } from "./actor-status/createInlineActorStatus"
@@ -67,6 +68,7 @@ export function ChatViewport(props: {
 }) {
   const text = createUiText()
   const queue = props.guidanceQueue
+  const comparisons = createComparisonHandoff(() => props.chat)
   const [loadingEarlier, setLoadingEarlier] = createSignal(false)
   const [earlierError, setEarlierError] = createSignal(false)
   const [commandSelection, setCommandSelection] = createSignal<{ reference: BackgroundCommandRef; trigger: HTMLButtonElement }>()
@@ -244,6 +246,7 @@ export function ChatViewport(props: {
 
   return (
     <div class="relative flex min-h-0 min-w-0 flex-1" data-can-quote={props.onAskSideChat ? "" : undefined}>
+      <ComparisonHandoff value={comparisons}>
       <VirtualHistory
         class="w-full"
         tabIndex={-1}
@@ -380,6 +383,7 @@ export function ChatViewport(props: {
           </div>
         }
       />
+      </ComparisonHandoff>
       <InlineActorNotice status={actorStatus} />
       <AnswerRetryDialog controller={messageActions} />
       <CheckpointDialog controller={messageActions} />

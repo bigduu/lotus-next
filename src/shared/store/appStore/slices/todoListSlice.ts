@@ -1,6 +1,6 @@
 import type { StateCreator } from "zustand/vanilla";
 
-import { AgentClient, type TaskItem as SessionTaskItem, type TaskListDelta } from "@services/chat/AgentService";
+import { AgentClient, validTaskProgressItem, type TaskItem as SessionTaskItem, type TaskListDelta } from "@services/chat/AgentService";
 
 export type { TaskItemStatus, TaskListDelta } from "@services/chat/AgentService";
 
@@ -69,7 +69,9 @@ export type TaskListSlice = TaskListState & TaskListActions;
 const agentClient = AgentClient.getInstance();
 
 function withTaskProgress(item: TaskItem, delta: TaskListDelta): TaskItem {
-  return { ...item, status: delta.status, tool_calls_count: delta.tool_calls_count };
+  // Bamboo omits empty arrays, so a full item without blockers must clear
+  // old blockers. A legacy status-only event keeps all existing details.
+  return { ...(delta.item ?? item), status: delta.status, tool_calls_count: delta.tool_calls_count };
 }
 
 function hasProgressForNewTask(
@@ -191,7 +193,8 @@ export const createTaskListSlice: StateCreator<TaskListSlice, [], [], TaskListSl
 
     // Update from delta (from TaskListItemProgress event)
     updateTaskListDelta: (sessionId, delta) => {
-      if (delta.session_id !== sessionId) return;
+      if (delta.session_id !== sessionId ||
+          (delta.item !== undefined && !validTaskProgressItem(delta.item, delta.item_id, delta.status))) return;
       const current = get();
       const list = current.taskLists[sessionId];
       if (delta.version <= (list?.version ?? 0)) return;

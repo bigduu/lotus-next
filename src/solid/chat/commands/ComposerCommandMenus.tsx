@@ -54,13 +54,21 @@ export function ComposerCommandMenus(props: { commands: Commands }) {
     const sideChat: Entry | null = control.canOpenSideChat && matches("side", sideChatDescription) ? {
       kind: "command", id: "builtin-side", name: "side", description: sideChatDescription, select: control.selectSideChat,
     } : null
-    const exact = [compact, workflow, sideChat, loop].find((entry) => entry?.name === query)
+    const visualDescription = text("visual_answer_command")
+    const visual: Entry | null = matches("visual", visualDescription) ? {
+      kind: "command", id: "builtin-visual", name: "visual", description: visualDescription, select: () => control.pickVisual(),
+    } : null
+    const taskDescription = text("task_view_command")
+    const taskView: Entry | null = matches("taskview", taskDescription) ? {
+      kind: "command", id: "builtin-taskview", name: "taskview", description: taskDescription, select: () => control.pickVisual("taskview"),
+    } : null
+    const exact = [compact, workflow, sideChat, loop, visual, taskView].find((entry) => entry?.name === query)
     if (exact) return [exact]
     const goal: Entry | null = control.canOpenGoal && matches("goal", goalDescription) ? {
       kind: "command", id: "builtin-goal", name: "goal", description: text("goal_goal_text_send_goal_alone_to_open_settings_b45f54c8"),
       select: control.openGoal,
     } : null
-    const builtins = [goal, compact, loop, workflow, sideChat].filter((entry): entry is Entry => entry !== null)
+    const builtins = [goal, compact, loop, workflow, sideChat, visual, taskView].filter((entry): entry is Entry => entry !== null)
     const skills = control.skills.filter((skill) => matches(skill.name, skill.description)).map<Entry>((skill) => ({
       id: "skill-" + skill.id, kind: "skill", name: skill.name, description: skill.description, select: () => control.pickSkill(skill),
     }))

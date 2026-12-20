@@ -6,6 +6,9 @@ import type { Element, Root, RootContent } from "hast"
 import { markdownTheme } from "@/lib/markdown/theme"
 import { createRevealPlugin } from "@/lib/markdown/proseReveal"
 import { cn } from "../../lib/utils"
+import { ComparisonBlock } from "./ComparisonBlock"
+import { parseAnswerLayout } from "./answerLayout"
+import { TaskAnswer } from "./TaskAnswer"
 import { CodeBlock } from "./CodeBlock"
 import { InlineImage } from "./InlineImage"
 import { MermaidBlock } from "./MermaidBlock"
@@ -19,6 +22,7 @@ import "../ui/result-tile.css"
 
 export interface AssistantMarkdownProps {
   children: string
+  messageId?: string
   class?: string
   isStreaming?: boolean
   linkCards?: boolean
@@ -34,6 +38,8 @@ export interface AssistantMarkdownProps {
 }
 
 type MarkdownActions = {
+  messageId?: string
+  streaming?: boolean
   openLink?: (url: string) => void
   previewImage?: (src: string) => void
   readImage?: (path: string) => Promise<string>
@@ -282,9 +288,22 @@ function CodeElement(props: ElementProps) {
   const sourceText = () => contentText(source() ?? props.node())
   const code = () => sourceText().replace(/\n$/, "")
   const incomplete = () => props.node().properties["data-incomplete"] === true
+  const closedLayout = createMemo(() =>
+    tag() === "lotus-ui" && props.node().properties["data-closed-fence"] === true ? code() : null)
+  const layout = createMemo(() => {
+    const source = closedLayout()
+    return source ? parseAnswerLayout(source) : null
+  })
   return (
     <Show when={tag().toLowerCase() === "mermaid"}
-      fallback={<CodeBlock code={code()} language={tag()} incomplete={incomplete()} />}>
+      fallback={
+        <Show when={layout()} keyed fallback={<CodeBlock code={code()} language={tag()} incomplete={incomplete()} />}>
+          {answer => answer.version === 2
+            ? <TaskAnswer blocks={answer.blocks} source={code()} text={props.actions.text} />
+            : <ComparisonBlock data={answer.data} source={code()} text={props.actions.text}
+            line={props.node().position?.start.line} messageId={props.actions.messageId} streaming={props.actions.streaming} />}
+        </Show>
+      }>
       <Show when={!incomplete()} fallback={
         <div aria-label={props.actions.text("mermaid_diagram_is_still_streaming_317ebd6c")}
           class="my-4 min-w-0 rounded-xl border bg-sidebar p-2" data-mermaid-state="incomplete" role="status">
@@ -352,6 +371,8 @@ export function MarkdownProse(props: AssistantMarkdownProps) {
   })
 
   const actions: MarkdownActions = {
+    get messageId() { return props.messageId },
+    get streaming() { return props.isStreaming },
     get openLink() { return props.onOpenLink },
     get previewImage() { return props.onPreviewImage },
     get readImage() { return props.readImage },

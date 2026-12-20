@@ -83,3 +83,10 @@ it("uses the saved name as a prefix when an old message has no saved role", () =
   const tree = discussionProse(message, [{ ...reviewer, role: "Build" }])
   expect(highlights(tree)).toEqual(["@Review Agent"])
 })
+
+it("keeps rich fences as source snippets in shared discussions", () => {
+  const tree = discussionProse(messageWith("```lotus-ui\n{}\n```\n\n```mermaid\ngraph LR\n```"))
+  const snippets = elements(tree).filter(node => node.tagName === "code")
+  expect(snippets.map(code => code.properties.className)).toEqual([[], []])
+  expect(snippets.map(contentText)).toEqual(["{}\n", "graph LR\n"])
+})
