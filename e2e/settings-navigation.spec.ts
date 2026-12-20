@@ -587,9 +587,9 @@ for (const english of [true, false]) {
     const settings = page.locator('[data-slot="settings-page"]')
     const search = settings.locator(".settings-search input")
     const nav = settings.locator(".settings-nav")
-    for (const term of ["本地模型", "MiniLM", "local models"]) {
+    for (const term of ["本地模型", "MiniLM", "local models", "Nova", "plugins", "应用管理"]) {
       await search.fill(term)
-      await expect(nav.getByRole("button").first()).toHaveAccessibleName(english ? "Plugins" : "插件")
+      await expect(nav.getByRole("button").first()).toHaveAccessibleName(english ? "Apps" : "应用管理")
     }
     for (const term of ["语义恢复", "自适应检索", "semantic recovery", "adaptive retrieval"]) {
       await search.fill(term)

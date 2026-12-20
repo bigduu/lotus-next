@@ -5,6 +5,7 @@ import { Badge } from "../../ui/badge"
 import { Switch } from "../../ui/switch"
 
 export function PluginRuntime(props: {
+  desktop: boolean
   ids: string[]
   servers: McpServer[]
   confirmed: boolean
@@ -36,7 +37,7 @@ export function PluginRuntime(props: {
           </div>
         )
       }}</For>
-      <p class="text-xs leading-relaxed text-muted-foreground">{uiText("plugin_connection_scope")}</p>
+      <p class="text-xs leading-relaxed text-muted-foreground">{uiText(props.desktop ? "plugin_connection_scope" : "plugin_mcp_scope")}</p>
     </div></Show>
   )
 }
