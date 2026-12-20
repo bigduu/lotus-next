@@ -5,8 +5,8 @@ import { officialSource } from "../src/lib/settings/officialPlugins.js"
 // Built-artifact browser acceptance with fixture APIs. This does not certify
 // package downloads, native Nova.app installation or OS permission readiness.
 const nova = {
-  id: "nova", name: "Nova Desktop Automation", version: "0.3.2", status: "installed",
-  source: officialSource("nova", "0.3.2")!, registered: { mcp_server_ids: ["nova"], skill_dirs: ["nova-grounding"] },
+  id: "nova", name: "Nova Desktop Automation", version: "0.3.8", status: "installed",
+  source: officialSource("nova", "0.3.8")!, registered: { mcp_server_ids: ["nova"], skill_dirs: ["nova-grounding"] },
 }
 const openPlugins = async (page: Page) => {
   const settings = page.getByRole("button", { name: "系统设置", exact: true })
@@ -67,12 +67,12 @@ test("official discovery, retry and installed connection management fit the view
   await expect(page.getByRole("alert")).toContainText("可再次安装")
   await novaCard.getByRole("button", { name: "接入 Nova" }).click()
   await expect(novaCard.getByRole("button", { name: "管理 Nova" })).toBeEnabled()
-  const source = { type: "npm", package: "@bigduu/nova-plugin", version: "0.3.2" }
+  const source = { type: "npm", package: "@bigduu/nova", version: "0.3.8" }
   expect(installs).toEqual([{ source }, { source }])
   await novaCard.getByRole("button", { name: "管理 Nova" }).click()
   const installedCard = page.getByRole("listitem", { name: "Nova", exact: true })
   const toggle = installedCard.getByRole("switch")
-  await expect(installedCard).toContainText("npm · @bigduu/nova-plugin@0.3.2")
+  await expect(installedCard).toContainText("npm · @bigduu/nova@0.3.8")
   await expect(toggle).not.toBeChecked()
   await toggle.click()
   await expect(toggle).toBeChecked()
