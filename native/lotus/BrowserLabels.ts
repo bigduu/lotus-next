@@ -156,15 +156,6 @@ const messages = {
     "En attente de la page…",
     "पेज की प्रतीक्षा है…",
   ],
-  typeText: [
-    "输入到选中的网页控件",
-    "Type into the selected field",
-    "輸入至選取的網頁欄位",
-    "選択した入力欄に入力",
-    "Saisir dans le champ sélectionné",
-    "चुने हुए फ़ील्ड में लिखें",
-  ],
-  enter: ["回车", "Enter", "Enter", "Enter", "Entrée", "एंटर"],
   recheck: [
     "重新检查网页提示",
     "Check dialog again",
