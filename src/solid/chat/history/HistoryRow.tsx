@@ -200,6 +200,11 @@ function Process(props: RowActions & { item: ProcessItem; live?: boolean; deferD
   const newestReasoning = () => props.item.parts.findLast((part) => part.kind === "reasoning") as ReasoningPart | undefined
   const newestTool = () => props.item.parts.findLast((part) => part.kind === "tools" && !!part.runningCallIds?.size) as ToolPart | undefined
   const brief = createMemo(() => {
+    if (props.item.active) {
+      const running = props.item.parts.reduce((total, part) =>
+        total + (part.kind === "tools" ? part.runningCallIds?.size ?? 0 : 0), 0)
+      if (running > 1) return text("concurrent_tools_running", { v0: running })
+    }
     const reasoning = extractProcessBrief(newestReasoning()?.text)
     const status = newestTool() ? undefined : props.item.status ?? undefined
     if (props.item.active && props.item.thinking && !reasoning && !status?.trim()) return label()
