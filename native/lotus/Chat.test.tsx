@@ -1,0 +1,320 @@
+import { expect, test, open, type OpenOptions } from "nsh/test"
+import {
+  applyMessageChannelEvent as receive,
+  applyMessageChannelControl as control,
+  applyMessageHistory as history,
+  emptyMessageTranscript,
+  messageTranscriptToUi as rows,
+  parseMessageHistory,
+  messageControlFromFrame,
+  messageEventFromFrame,
+} from "./messageProjection"
+import { validRevision } from "./BambooSession"
+import { nextPrefix } from "./ChatView"
+
+const created_at = "2026-12-19T03:00:00Z"
+const delta = (version: number, offset: number, content: string) => ({
+  type: "delta" as const,
+  message_id: "answer",
+  version,
+  offset,
+  content,
+  created_at,
+})
+test("UTF-8 deltas render before a line break, reject gaps and reconcile without duplicate rows", () => {
+  let state = receive(emptyMessageTranscript(), delta(1, 0, "这"))
+  expect(rows(state)[0]?.content).toBe("这")
+  state = receive(state, delta(2, 3, "是一段"))
+  expect(rows(state)[0]?.content).toBe("这是一段")
+  expect(receive(state, delta(3, 100, "错位")).needsReconcile).toBe(true)
+  state = receive(state, delta(2, 3, "是一段"))
+  state = control(state, { type: "history_committed", version: 3 })
+  state = history(state, { messages: [], truncated: false }, 0)
+  expect(rows(state)[0]?.content).toBe("这是一段")
+  state = history(
+    state,
+    { messages: [{ id: "answer", role: "assistant", content: "这是一段", created_at }], truncated: false },
+    1,
+  )
+  expect(rows(state).length).toBe(1)
+  expect(state.replay.length).toBe(0)
+})
+
+test("keep only message projection from the selected session", () => {
+  const valid = {
+    session_id: "a",
+    projection: "messages",
+    truncated: false,
+    is_delta: false,
+    total_message_count: 0,
+    messages: [],
+  }
+  expect(parseMessageHistory("a", valid).messages).toEqual([])
+  let rejected = 0
+  for (const page of [
+    { ...valid, session_id: "b" },
+    { ...valid, messages: [{ role: "tool", id: "x", created_at, content: "internal" }] },
+  ]) {
+    try {
+      parseMessageHistory("a", page)
+    } catch {
+      ++rejected
+    }
+  }
+  expect(rejected).toBe(2)
+  expect(messageEventFromFrame({ seq: 1, event: delta(1, 0, "字") })).toEqual(delta(1, 0, "字"))
+  expect(messageEventFromFrame({ seq: 1, event: delta(1, -1, "字") })).toBe(null)
+  expect(messageControlFromFrame({ seq: 2, control: { type: "terminal" } })).toBe(null)
+})
+
+test("split a single long chunk progressively without splitting a joined emoji", () => {
+  const source = "这是一段逐步显示的文字"
+  const first = nextPrefix(source, 0)
+  expect(first > 0 && first < source.length).toBe(true)
+  const emoji = "👨‍👩‍👧‍👦"
+  expect(nextPrefix(emoji, 0)).toBe(emoji.length)
+})
+
+const base = "http://127.0.0.1:19321"
+const endpoint = base + "/api/v1/sessions/one"
+const session = {
+  id: "one",
+  title: "初始标题",
+  kind: "root",
+  activity: "terminal",
+  is_running: false,
+  thinking_mode: "standard",
+  root_orchestration_only: false,
+  permission_mode: "auto",
+  has_pending_question: false,
+  execution_compatibility: { execution_allowed: true },
+}
+function routes(): Exclude<NonNullable<OpenOptions["network"]>, string> {
+  return {
+    [base + "/api/v1/sessions?kind=root&limit=60&offset=0"]: { body: { sessions: [session], total: 1 } },
+    [base + "/api/v1/execute/defaults"]: { body: { provider: "local", model: "alpha" } },
+    [base + "/v1/bamboo/provider-catalog"]: { body: { providers: [], models: [] } },
+    [endpoint]: { headers: { etag: '"5"' }, body: { session } },
+    [base + "/api/v1/history/one"]: { status: 404 },
+    [endpoint + "/history?projection=messages"]: {
+      body: {
+        session_id: "one",
+        projection: "messages",
+        is_delta: false,
+        truncated: false,
+        total_message_count: 1,
+        messages: [{ id: "reply", role: "assistant", content: "生成完成", created_at }],
+      },
+    },
+  }
+}
+
+test("one chat admission starts a turn and reconciles its history without a second execute", async () => {
+  const network = routes()
+  network["POST " + base + "/api/v1/chat"] = (request) => {
+    const body = JSON.parse(request.body!)
+    expect(body.message).toBe("只提交一次")
+    expect(new Headers(request.headers).get("idempotency-key")).toBe(body.message_id)
+    return { body: { session_id: "one", message_id: body.message_id, status: "started" } }
+  }
+  const app = await open("./ChatFixture.tsx", { platform: "macos", network, storage: { "lotus.backend": base } })
+  await app.waitFor("text:" + base)
+  await app.press("id:submit")
+  await app.waitFor("text:生成完成")
+  expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
+})
+
+test("work replies require owner and retry the original delivery after a missing receipt", async () => {
+  const network = routes()
+  const ids: string[] = []
+  network["POST " + base + "/api/v1/chat"] = (request) => {
+    const body = JSON.parse(request.body!)
+    expect(body.message).toBe("回复请求")
+    expect(body.session_id).toBe("one")
+    expect(body.thread_id).toBe("work-1")
+    expect(body.in_reply_to).toBe("request-2")
+    expect(body.correlation_id).toBe(body.message_id)
+    expect(new Headers(request.headers).get("idempotency-key")).toBe(body.message_id)
+    ids.push(body.message_id)
+    return {
+      body: {
+        session_id: "one",
+        message_id: body.message_id,
+        status: "accepted",
+        ...(ids.length > 1 ? { ingress_seq: 2 } : {}),
+      },
+    }
+  }
+  const app = await open("./ChatFixture.tsx", {
+    platform: "macos",
+    network,
+    storage: { "lotus.backend": base, ["lotus.session." + base]: "one" },
+  })
+  await app.waitFor("text:auto")
+  await app.press("id:reference-work")
+  await app.waitFor("text:核对工单")
+  await app.press("id:owner")
+  await app.waitFor("text:无管理权限")
+  await app.press("id:submit-work")
+  expect(app.requests().filter((r) => r.method === "POST").length).toBe(0)
+  await app.press("id:owner")
+  await app.press("id:submit-work")
+  await app.waitFor("text:工单回复尚未确认，请核对会话后使用同一草稿重试")
+  expect(app.shows("text:核对工单")).toBe(true)
+  await app.press("id:submit-work")
+  await app.waitFor("text:未引用工单")
+  expect(ids.length).toBe(2)
+  expect(ids[0]).toBe(ids[1])
+})
+
+test("permission write uses only the observed revision and never replays a conflict", async () => {
+  const network = routes()
+  network["PATCH " + endpoint] = (request) => {
+    expect(JSON.parse(request.body!)).toEqual({ permission_mode: "default" })
+    expect(new Headers(request.headers).get("if-match")).toBe('"5"')
+    return { status: 412 }
+  }
+  const app = await open("./ChatFixture.tsx", {
+    platform: "macos",
+    network,
+    storage: { "lotus.backend": base, ["lotus.session." + base]: "one" },
+  })
+  await app.waitFor("text:auto")
+  await app.press("id:restore")
+  await app.waitFor("text:会话已变更，请核对最新设置后重试")
+  await app.waitFor("text:auto")
+  expect(app.requests().filter((r) => r.method === "PATCH").length).toBe(1)
+})
+
+test("permission revisions must fit unsigned 64-bit and keep exact quotation", () => {
+  expect(validRevision('"18446744073709551615"')).toBe(true)
+  for (const revision of ['"18446744073709551616"', 'W/"1"', "1", '"-1"', null]) {
+    expect(validRevision(revision)).toBe(false)
+  }
+})
+
+test("malformed supervisor permission inheritance remains read-only", async () => {
+  const network = routes()
+  network[endpoint] = {
+    headers: { etag: '"4"' },
+    body: { session: { ...session, supervisor_dispatch_inherits_permission_mode: "true" } },
+  }
+  const app = await open("./ChatFixture.tsx", {
+    platform: "macos",
+    network,
+    storage: { "lotus.backend": base, ["lotus.session." + base]: "one" },
+  })
+  await app.waitFor("text:初始标题")
+  await app.waitFor("text:只读")
+  await app.press("id:restore")
+  expect(app.requests().filter((r) => r.method === "PATCH").length).toBe(0)
+})
+
+test("failed starts keep the admitted input and never resume another turn", async () => {
+  const network = routes()
+  network["POST " + base + "/api/v1/chat"] = (r) => ({
+    body: { session_id: "one", message_id: JSON.parse(r.body!).message_id, status: "start_failed" },
+  })
+  const app = await open("./ChatFixture.tsx", { platform: "macos", network, storage: { "lotus.backend": base } })
+  await app.waitFor("text:" + base)
+  await app.press("id:submit")
+  await app.waitFor("text:消息已接收，运行未启动。请核对会话后再操作。")
+  await app.waitFor("text:生成完成")
+  expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
+})
+
+for (const action of ["reload-session", "restore", "pin-session", "change-model"])
+  test("a recycled Actor cannot inherit an unsent work reply or block input after " + action, async () => {
+    let replaced = false
+    const network = routes()
+    network[endpoint] = () => ({
+      headers: { etag: '"5"' },
+      body: {
+        session: {
+          ...session,
+          title: replaced ? "New actor" : "Old actor",
+          root_mode_birth_token: (replaced ? "ab" : "cd").repeat(32),
+          root_mode_transition_epoch: 0,
+        },
+      },
+    })
+    const app = await open("./ChatFixture.tsx", {
+      platform: "macos",
+      network,
+      storage: {
+        "lotus.backend": base,
+        ["lotus.session." + base]: "one",
+      },
+    })
+    await app.waitFor("text:Old actor")
+    await app.press("id:reference-work")
+    await app.waitFor("text:核对工单")
+    replaced = true
+    await app.press("id:" + action)
+    await app.waitFor("text:New actor")
+    await app.waitFor("text:旧稿已隔离")
+    expect(app.shows("text:进行中")).toBe(false)
+    expect(app.requests().some((req) => req.method === "PATCH")).toBe(false)
+    expect(app.shows("text:未引用工单")).toBe(true)
+    await app.press("id:submit-work")
+    expect(app.requests().filter((r) => r.method === "POST")).toEqual([])
+  })
+
+test("pin cannot promote a replacement over a restored work draft after the first read fails", async () => {
+  let replaced = false
+  let failNext = false
+  const network = routes()
+  const actor = () => ({
+    ...session,
+    title: replaced ? "New actor" : "Old actor",
+    root_mode_birth_token: (replaced ? "ab" : "cd").repeat(32),
+    root_mode_transition_epoch: 0,
+    created_at: replaced ? "2026-12-20T03:00:00Z" : created_at,
+  })
+  network[base + "/api/v1/sessions?kind=root&limit=60&offset=0"] = () => ({ body: { sessions: [actor()], total: 1 } })
+  network[endpoint] = () => {
+    if (failNext) {
+      failNext = false
+      return { status: 503 }
+    }
+    return { headers: { etag: '"5"' }, body: { session: actor() } }
+  }
+  network["PATCH " + endpoint] = { body: {} }
+  const app = await open("./ChatFixture.tsx", {
+    platform: "macos",
+    network,
+    storage: { "lotus.backend": base, ["lotus.session." + base]: "one" },
+  })
+  await app.waitFor("text:Old actor")
+  await app.press("id:reference-work")
+  await app.waitFor("text:核对工单")
+  replaced = true
+  await app.press("id:leave-session")
+  await app.waitFor("text:New actor")
+  failNext = true
+  await app.press("id:return-session")
+  await app.waitFor("text:Bamboo 返回 HTTP 503")
+  await app.press("id:pin-session")
+  await app.waitFor("text:New actor")
+  expect(app.requests().some((req) => req.method === "PATCH")).toBe(false)
+  await app.waitFor("text:旧稿已隔离")
+  await app.waitFor("text:未引用工单")
+  await app.press("id:submit-work")
+  expect(app.requests().filter((r) => r.method === "POST")).toEqual([])
+})
+
+test("reloading the selected row keeps the calling menu busy through its list refresh", async () => {
+  const app = await open("./ChatFixture.tsx", {
+    platform: "macos",
+    network: routes(),
+    storage: { "lotus.backend": base, ["lotus.session." + base]: "one" },
+  })
+  await app.waitFor("text:初始标题")
+  await app.press("id:begin-reload")
+  await app.waitFor("text:初始标题")
+  expect(app.shows("text:进行中")).toBe(true)
+  await app.press("id:pin-session")
+  expect(app.requests().some((req) => req.method === "PATCH")).toBe(false)
+  await app.press("id:end-reload")
+  await app.waitFor("text:发送工单回复")
+})

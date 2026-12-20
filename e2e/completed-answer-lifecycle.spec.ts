@@ -1174,3 +1174,23 @@ test("returning to an idle chat reads its queue once until execution starts", as
     firstQueueResponse.release()
   }
 })
+
+test("a saved answer gains and clears its output limit notice without changing the text", async ({ page }, info) => {
+  const f = await prepare(page)
+  const answer = item("limit-answer", "assistant", "A saved answer.")
+  f.persistResponse(answer)
+  f.notifyCanonical(answer.id)
+  const row = page.locator('[data-message-row="limit-answer"]')
+  await expect(row).toContainText("A saved answer.")
+  const notice = row.getByText(/回答已达到输出上限/)
+  await expect(notice).toHaveCount(0)
+
+  f.persistResponse({ ...answer, metadata: { output_truncated: true } })
+  f.notifyCanonical(answer.id)
+  await expect(notice).toBeVisible()
+  await info.attach("Saved output limit notice", { body: await row.screenshot(), contentType: "image/png" })
+  f.persistResponse(answer)
+  f.notifyCanonical(answer.id)
+  await expect(notice).toHaveCount(0)
+  await expect(row).toContainText("A saved answer.")
+})

@@ -365,6 +365,16 @@ describe("English UI localization", () => {
     expect(uiText("model_limits_unsaved_draft")).toBe(draft)
     expect(uiText("model_limits_saved_unverified")).toBe(pending)
     expect(uiText("model_limits_current_context", { tokens: "72K" })).toBe(current)
+    const caps = [
+      uiText("model_limits_output_configured", { tokens: "8K" }),
+      uiText("model_limits_output_reported", { tokens: "8K" }),
+      uiText("model_limits_output_both", { tokens: "8K" }),
+    ]
+    expect(new Set(caps).size).toBe(3)
+    for (const cap of caps) expect(cap).toContain("8K")
+    if (locale !== "en-US") {
+      expect(uiText("model_limits_output_unknown")).not.toBe(uiEnUs.model_limits_output_unknown)
+    }
     expect(uiText("safety_margin_40253c60")).toBe(margin)
   })
 

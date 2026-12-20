@@ -1,0 +1,521 @@
+import { Button, Modal, SelectField, TextField } from "../lotus-kit"
+import { cleanup, computed, effect, signal, untracked, Text, View } from "nsh"
+import { Attachments, Reasoning, ToolCard } from "./HistoryCards"
+import type { InteractiveConversation } from "./ChatView"
+import {
+  sessionActions,
+  childKey,
+  hiddenChild,
+  type Choice,
+  type Timing,
+  type ChildRequest,
+  type Question,
+  type Guidance,
+} from "./SessionActions"
+import type { SessionSnapshot } from "./BambooSession"
+import { SessionAutomation } from "./SessionAutomation"
+
+type Details = SessionSnapshot & { birth?: string; planStatus?: string; executionAllowed?: boolean }
+function context(c: InteractiveConversation) {
+  const target = { base: c.base(), session: c.selected() }
+  const info = () => c.info() as Details | null
+  const birth = info()?.birth
+  let alive = true
+  cleanup(() => {
+    alive = false
+  })
+  const active = () =>
+    alive && c.base() === target.base && c.selected() === target.session && (!birth || birth === info()?.birth)
+  const api = sessionActions(target, active)
+  const revision = signal(0),
+    error = signal("")
+  const refresh = () => {
+    if (active()) {
+      revision.update((v) => v + 1)
+      c.refreshCurrent?.()
+    }
+  }
+  const disabled = () => c.busy() || c.connecting() || !active() || info()?.executionAllowed !== true
+  async function write(fn: () => Promise<void>) {
+    if (disabled()) return
+    error.set("")
+    c.busy.set(true)
+    try {
+      await fn()
+    } catch {
+      if (active()) error.set("操作未确认，请核对最新状态后再试。")
+    } finally {
+      c.busy.set(false)
+      refresh()
+    }
+  }
+  const changed = computed(() => [revision(), c.running(), info()?.waiting, c.lines().activity?.revision].join("/"))
+  const approvalsChanged = computed(() =>
+    [revision(), c.online?.(), c.lines().activity?.approvalRevision ?? 0].join("/"),
+  )
+  return { c, target, active, info, api, disabled, refresh, write, error, changed, approvalsChanged }
+}
+export type ActionContext = ReturnType<typeof context>
+const labels = { allow_once: "允许一次", allow_session: "本会话允许", deny_once: "拒绝" }
+type Approval = { question: Question; decision: Choice } | { child: ChildRequest; approved: boolean }
+const planLabels: Record<string, string> = {
+  exploring: "正在调研",
+  designing: "正在设计",
+  reviewing: "正在检查",
+  finalizing: "正在整理",
+  awaiting_approval: "等待审批",
+}
+function Questions(props: { ctx: ActionContext }) {
+  const { info, c, active, api, disabled, write, changed, refresh } = props.ctx
+  const pending = signal<Question | null>(null),
+    draft = signal(""),
+    confirmation = signal<Approval | null>(null),
+    children = signal<ChildRequest[]>([]),
+    unavailable = signal(false),
+    failed = signal(false)
+  const submitted = new Set<string>()
+  const waiting = () => info()?.waiting || info()?.planStatus === "awaiting_approval"
+  let childEpoch = 0
+  effect(() => {
+    props.ctx.approvalsChanged()
+    const version = ++childEpoch
+    untracked(() => {
+      if (!active()) return
+      // An older response cannot restore a resolved approval after a stream
+      // update. No event carries sufficient authority to approve on its own.
+      void api
+        .children()
+        .then((items) => {
+          if (!active() || version !== childEpoch) return
+          const open = confirmation()
+          if (open && "child" in open && !items.some((x) => JSON.stringify(x) === JSON.stringify(open.child)))
+            confirmation.set(null)
+          unavailable.set(false)
+          children.set(items.filter((x) => !submitted.has(JSON.stringify(x))))
+        })
+        .catch(() => {
+          if (!active() || version !== childEpoch) return
+          const open = confirmation()
+          if (open && "child" in open) confirmation.set(null)
+          if (children().length || c.lines().activity?.approvalRevision) unavailable.set(true)
+          children.set([])
+        })
+    })
+  })
+  let epoch = 0
+  effect(() => {
+    changed()
+    const version = ++epoch
+    if (!waiting() && !untracked(() => c.lines().activity?.revision)) {
+      pending.set(null)
+      const open = untracked(confirmation)
+      if (open && "question" in open) confirmation.set(null)
+      return
+    }
+    untracked(() => {
+      if (!active()) return
+      void api
+        .pending(info()?.workspace)
+        .then((question) => {
+          if (!active() || version !== epoch) return
+          failed.set(false)
+          if (question && submitted.has(JSON.stringify(question))) question = null
+          if (JSON.stringify(question) !== JSON.stringify(pending())) {
+            pending.set(question)
+            draft.set("")
+            const open = confirmation()
+            if (open && "question" in open) confirmation.set(null)
+          }
+        })
+        .catch(() => {
+          if (active() && version === epoch) {
+            pending.set(null)
+            failed.set(true)
+          }
+        })
+    })
+  })
+  function answer(q: Question, value: string) {
+    void write(async () => {
+      const resumed = await api.answer(q, value, info()?.birth)
+      if (active()) {
+        submitted.add(JSON.stringify(q))
+        pending.set(null)
+        draft.set("")
+        if (!resumed) c.notice.set("已提交回复，尚未确认恢复运行。")
+      }
+    })
+  }
+  function confirm() {
+    const item = confirmation()
+    if (!item) return
+    confirmation.set(null)
+    if ("question" in item && pending() === item.question) answer(item.question, item.decision)
+    else if ("child" in item && children().some((x) => JSON.stringify(x) === JSON.stringify(item.child))) {
+      void write(async () => {
+        await api.child(item.child, item.approved, info()?.birth)
+        if (active()) {
+          submitted.add(JSON.stringify(item.child))
+          children.update((items) => items.filter((x) => childKey(x) !== childKey(item.child)))
+        }
+      })
+    }
+  }
+  function childDescription(item: ChildRequest) {
+    const details = hiddenChild(item)
+      ? ["敏感操作详情已隐藏，仅可拒绝。"]
+      : [item.tool, item.permission, "授权资源 · " + item.resource]
+    return ["子任务 · " + item.session + " · 第 " + item.attempt + " 次尝试", ...details].join("\n")
+  }
+  function description() {
+    const item = confirmation()
+    if (!item) return ""
+    if ("child" in item) return childDescription(item.child)
+    const p = item.question.permission
+    return [
+      p?.tool,
+      p?.operation,
+      p?.workdir ? "工作目录 · " + p.workdir : "",
+      p?.resource ? "授权资源 · " + p.resource : "",
+      item.decision === "allow_session" ? "本会话中与该资源完全匹配的后续请求将获准执行。" : "",
+    ]
+      .filter(Boolean)
+      .join("\n")
+  }
+  function action() {
+    const item = confirmation()
+    return !item ? "确认" : "child" in item ? (item.approved ? "允许一次" : "拒绝") : labels[item.decision]
+  }
+  return (
+    <View class="gap-2">
+      <If when={!!info()?.planStatus && !!planLabels[info()!.planStatus!]}>
+        <Text class="text-sm font-medium text-foreground">{"计划 · " + planLabels[info()!.planStatus!]}</Text>
+      </If>
+      <If when={!!waiting() && !pending()}>
+        <View class="flex-row flex-wrap items-center gap-2">
+          <Text class="text-sm text-muted-foreground">
+            {failed()
+              ? "无法读取待处理请求"
+              : info()?.planStatus === "awaiting_approval"
+                ? "尚未收到可提交的审批请求"
+                : "等待用户回复"}
+          </Text>
+          <Button id="check-request" compact label="重新读取" onPress={refresh} />
+        </View>
+      </If>
+      <Each of={pending() ? [pending()!] : []} key={(q) => JSON.stringify(q)}>
+        {(q) => (
+          <View class="gap-3 rounded-xl border border-border bg-card p-4">
+            <Text class="text-sm font-semibold text-foreground">{q().question}</Text>
+            <If
+              when={!!q().permission}
+              else={
+                <View class="gap-2">
+                  <View class="flex-row flex-wrap gap-2">
+                    <Each of={q().options} key={(_opt, i) => i}>
+                      {(option, i) => (
+                        <Button
+                          compact
+                          id={"answer-" + i()}
+                          label={option()}
+                          disabled={disabled()}
+                          onPress={() => answer(q(), option())}
+                        />
+                      )}
+                    </Each>
+                  </View>
+                  <If when={q().custom}>
+                    <TextField
+                      testID="custom-answer"
+                      variant="compact"
+                      class="w-full"
+                      accessibilityLabel="自定义回复"
+                      placeholder="输入回复"
+                      value={draft()}
+                      readonly={c.busy()}
+                      onChange={(e) => draft.set(e.value)}
+                    />
+                    <View class="items-end">
+                      <Button
+                        id="answer-custom"
+                        variant="primary"
+                        compact
+                        label="提交回复"
+                        disabled={disabled() || !draft().trim()}
+                        onPress={() => answer(q(), draft())}
+                      />
+                    </View>
+                  </If>
+                </View>
+              }
+            >
+              <View selectable class="gap-2">
+                <Text class="text-sm text-foreground">{q().permission?.tool}</Text>
+                <Text class="font-mono text-xs text-foreground">{q().permission?.operation}</Text>
+                <If when={!!q().permission?.workdir}>
+                  <Text class="text-xs text-muted-foreground">{"工作目录 · " + q().permission?.workdir}</Text>
+                </If>
+                <If when={!!q().permission?.resource}>
+                  <Text class="text-xs text-muted-foreground">{"授权资源 · " + q().permission?.resource}</Text>
+                </If>
+              </View>
+              <View class="flex-row flex-wrap gap-2">
+                <Each of={q().permission?.choices ?? []} key={(v) => v}>
+                  {(choice) => (
+                    <Button
+                      id={"permission-" + choice()}
+                      label={labels[choice()]}
+                      compact
+                      disabled={disabled()}
+                      onPress={() => confirmation.set({ question: q(), decision: choice() })}
+                    />
+                  )}
+                </Each>
+              </View>
+            </If>
+          </View>
+        )}
+      </Each>
+      <If when={unavailable()}>
+        <View class="flex-row items-center gap-2">
+          <Text class="text-sm text-muted-foreground">无法读取子任务审批</Text>
+          <Button id="check-children" compact label="重新读取" onPress={refresh} />
+        </View>
+      </If>
+      <Each of={children()} key={childKey}>
+        {(child) => (
+          <View class="gap-2 rounded-xl border border-border bg-card p-3">
+            <Text class="text-sm font-medium text-foreground">子任务审批</Text>
+            <Text class="text-xs text-muted-foreground">{childDescription(child())}</Text>
+            <View class="flex-row gap-2">
+              <Button
+                id={"approve-" + childKey(child())}
+                label="允许一次"
+                compact
+                disabled={disabled() || hiddenChild(child())}
+                onPress={() => confirmation.set({ child: child(), approved: true })}
+              />
+              <Button
+                id={"decline-" + childKey(child())}
+                label="拒绝"
+                compact
+                disabled={disabled()}
+                onPress={() => confirmation.set({ child: child(), approved: false })}
+              />
+            </View>
+          </View>
+        )}
+      </Each>
+      <If when={!!confirmation()}>
+        <Modal
+          title="确认审批决定"
+          description={description()}
+          action={action()}
+          disabled={disabled()}
+          cancel={() => confirmation.set(null)}
+          confirm={confirm}
+        />
+      </If>
+    </View>
+  )
+}
+const retries = new WeakMap<InteractiveConversation, Map<string, { id: string; signature: string }>>()
+function GuidancePanel(props: { ctx: ActionContext }) {
+  const { c, info, active, api, disabled, write, refresh, changed, target } = props.ctx
+  const extras = () =>
+    Boolean(
+      c.workReference?.() ||
+      c.prompt?.() ||
+      c.skillIds?.().length ||
+      /^\/(?:goal|loop|side|compact|workflow)(?:\s|$)/i.test(c.draft().trim()),
+    )
+  const cache = retries.get(c) ?? new Map<string, { id: string; signature: string }>()
+  retries.set(c, cache)
+  const key = JSON.stringify([target, info()?.birth])
+  const mode = signal<Timing>("after_round"),
+    queued = signal<Guidance[]>([]),
+    failed = signal(false),
+    accepted = signal<Guidance[]>([])
+  const saved = computed(() => c.lines().history)
+  effect(() => {
+    const history = saved()
+    untracked(() => {
+      if (!accepted().length) return
+      const delivered = new Set(history.filter((m) => m.role === "user").map((m) => m.id))
+      accepted.update((items) => items.filter((m) => !delivered.has(m.id)))
+    })
+  })
+  const visible = computed(() => {
+    const received = new Set(
+      c
+        .rows()
+        .filter((m) => m.role === "user")
+        .map((m) => m.id),
+    )
+    const pending = queued()
+    return [
+      ...pending,
+      ...accepted().filter(
+        (item) => !pending.some((m) => m.id === item.id) && !received.has(item.id) && item.mode === "after_round",
+      ),
+    ]
+  })
+  const canGuide = () => c.running() && !info()?.waiting
+  let epoch = 0
+  effect(() => {
+    changed()
+    const version = ++epoch
+    untracked(() => {
+      if (!active()) return
+      void api
+        .queue()
+        .then((items) => {
+          if (active() && version === epoch) {
+            queued.set(items)
+            failed.set(false)
+            // Queue visibility alone cannot prove activation. Keep an ambiguous retry ID.
+          }
+        })
+        .catch(() => {
+          if (active() && version === epoch) failed.set(true)
+        })
+    })
+  })
+  function signature() {
+    return JSON.stringify([c.draft(), mode(), c.images?.items().map((i) => i.id) ?? []])
+  }
+  const ready = () =>
+    canGuide() &&
+    !c.routingStale?.() &&
+    !disabled() &&
+    !failed() &&
+    !extras() &&
+    !c.images?.loading() &&
+    !!(c.draft().trim() || c.images?.items().length)
+  function enqueue() {
+    if (!ready()) return
+    const sig = signature(),
+      previous = cache.get(key)
+    const images = (c.images?.items() ?? []).map(({ name, base64, type, size }) => ({ name, base64, type, size }))
+    const item = {
+      text: c.draft(),
+      mode: mode(),
+      id: previous?.signature === sig ? previous.id : crypto.randomUUID(),
+      images,
+    }
+    cache.set(key, { id: item.id, signature: sig })
+    void write(async () => {
+      if (c.routingStale?.()) throw Error()
+      await api.guide(item, info()?.birth)
+      if (active()) {
+        cache.delete(key)
+        if (sig === signature() && !extras()) {
+          c.draft.set("")
+          c.images?.replace([])
+        }
+        const visible = { ...item, images: images.map((file) => "data:" + file.type + ";base64," + file.base64) }
+        if (item.mode === "after_round") accepted.update((items) => [...items.slice(-7), visible])
+        queued.update((items) => [...items.filter((m) => m.id !== item.id), visible])
+      }
+    })
+  }
+  function withdraw(id: string) {
+    void write(async () => {
+      await api.withdraw(id, info()?.birth)
+      if (active()) {
+        if (cache.get(key)?.id === id) cache.delete(key)
+        queued.update((items) => items.filter((m) => m.id !== id))
+        accepted.update((items) => items.filter((m) => m.id !== id))
+      }
+    })
+  }
+  return (
+    <View class="gap-2">
+      <Each of={visible()} key={(item) => item.id}>
+        {(item) => (
+          <View class="self-end gap-2 rounded-xl border border-border bg-card px-3 py-2" style={{ maxWidth: "85%" }}>
+            <If when={!c.rows().some((r) => r.role === "user" && r.id === item().id)}>
+              <If when={!!item().images.length}>
+                <Attachments images={item().images} />
+              </If>
+              <Text class="text-sm text-foreground">{item().text}</Text>
+            </If>
+            <View class="flex-row flex-wrap items-center justify-end gap-2">
+              <Text class="text-xs text-muted-foreground">
+                {item().mode === "after_run"
+                  ? "运行结束后发送"
+                  : queued().some((m) => m.id === item().id)
+                    ? "本轮结束后补充"
+                    : "已发送"}
+              </Text>
+              <If when={queued().some((m) => m.id === item().id)}>
+                <Button
+                  id={"withdraw-" + item().id}
+                  label="撤回"
+                  compact
+                  disabled={disabled() || failed()}
+                  onPress={() => withdraw(item().id)}
+                />
+              </If>
+            </View>
+          </View>
+        )}
+      </Each>
+      <If when={canGuide()}>
+        <View class="gap-2 rounded-xl border border-border p-3">
+          <If when={extras()}>
+            <Text class="text-xs text-muted-foreground">补充消息仅支持文字和图片。请先移除技能、提示词或命令。</Text>
+          </If>
+          <View class="flex-row flex-wrap items-center justify-end gap-2">
+            <SelectField
+              width={190}
+              id="guide-mode"
+              label="发送时机"
+              disabled={disabled()}
+              value={mode()}
+              options={[
+                { value: "after_round", label: "本轮结束后补充" },
+                { value: "after_run", label: "运行结束后发送" },
+              ]}
+              onChange={(v) => mode.set(v === "after_run" ? "after_run" : "after_round")}
+            />
+            <Button id="guide-send" label="加入队列" variant="primary" compact disabled={!ready()} onPress={enqueue} />
+          </View>
+        </View>
+      </If>
+      <If when={failed() && (canGuide() || !!queued().length)}>
+        <Button id="queue-refresh" label="重试读取队列" compact onPress={refresh} />
+      </If>
+    </View>
+  )
+}
+
+export function ConversationActions(props: { chat: InteractiveConversation }) {
+  const c = props.chat
+  const ctx = context(c)
+  const tools = computed(() => {
+    const seen = new Set(c.rows().flatMap((m) => m.tools?.map((t) => t.id) ?? []))
+    return (c.lines().activity?.tools ?? []).filter((t) => !seen.has(t.id))
+  })
+  return (
+    <View class="gap-2">
+      <If when={c.running() && !!c.lines().activity?.reasoning}>
+        <Reasoning
+          target={ctx.target}
+          row={{ role: "assistant", id: "live", content: "", created_at: "", reasoning: c.lines().activity?.reasoning }}
+        />
+      </If>
+      <Each of={tools()} key={(t) => t.id}>
+        {(tool) => <ToolCard call={tool()} />}
+      </Each>
+      <Questions ctx={ctx} />
+      <GuidancePanel ctx={ctx} />
+      <If when={ctx.target.session !== "bamboo-default-supervisor"}>
+        <SessionAutomation ctx={ctx} />
+      </If>
+      <If when={!!ctx.error()}>
+        <Text class="text-xs text-destructive">{ctx.error()}</Text>
+      </If>
+    </View>
+  )
+}

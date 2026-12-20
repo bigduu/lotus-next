@@ -245,10 +245,13 @@ describe("public Actor interest", () => {
 
     await mount("root", true, "actor-1")
     expect(snapshotView.state().loading).toBe(true)
+    expect(snapshotView.statusReady()).toBe(false)
     expect(snapshotView.state().gapActorId).toBe("actor-0")
     expect(subscribeActor).toHaveBeenLastCalledWith("actor-1", expect.any(Object))
     const coveredTree = actorSnapshotFixture("root", 128, `at1-${"a".repeat(64)}-8`)
     await settle(async () => pending.resolve(coveredTree))
+    expect(snapshotView.statusReady()).toBe(true)
+    expect(snapshotView.motionReady()).toBe(false)
     expect(snapshotView.state().loading).toBe(false)
     expect(snapshotView.state().gapReason).toBe("transport_gap")
     expect(snapshotView.state().gapActorId).toBe("actor-0")

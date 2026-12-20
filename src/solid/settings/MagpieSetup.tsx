@@ -1,10 +1,11 @@
-import { createEffect, createSignal, createUniqueId, For, onSettled, Show } from "solid-js"
+import { createEffect, createSignal, createUniqueId, For, onSettled, Show, useContext } from "solid-js"
 import { getBackendStorageScope, isApiError } from "@services/api"
 import {
-  MAGPIE_PROTOCOLS, magpieHandoffService, magpieOutputCap, magpieProtocol,
+  MAGPIE_PROTOCOLS, magpieChatBinding, magpieFollowStatus, magpieHandoffService, magpieOutputCap, magpieProtocol,
   type MagpieHandoff, type MagpieProtocol, type MagpieReceipt,
 } from "@services/config/MagpieHandoffService"
 import { createUiText } from "../shell/uiText"
+import { MagpieStatus } from "../shell/magpieStatus"
 import { Button } from "../ui/button"
 import { Input } from "../ui/input"
 
@@ -22,6 +23,7 @@ export function MagpieSetup(props: {
   const text = createUiText()
   const heading = createUniqueId()
   const scope = getBackendStorageScope()
+  const latest = useContext(MagpieStatus)
   const [review, setReview] = createSignal<MagpieHandoff | undefined>(props.initialReview)
   const [loading, setLoading] = createSignal(false)
   const [saving, setSaving] = createSignal(false)
@@ -46,6 +48,23 @@ export function MagpieSetup(props: {
     const value = review()
     return value?.available ? value : undefined
   }
+  const followStatus = () => magpieFollowStatus(review())
+  createEffect(() => latest?.(), (value) => {
+    // Only update the read-only status. Leave a manual review and an open
+    // removal confirmation pinned to the exact state the user inspected.
+    if (!value || !sameScope() || loading() || saving() || confirmDisconnect() || error()) return
+    const current = review()
+    if (current && !magpieFollowStatus(current)) return
+    if (current?.host_incarnation === value.host_incarnation && current.provider_revision > value.provider_revision) return
+    const receipt = confirmed()
+    if (receipt && (receipt.chat_binding !== "bound" || value.provider_revision < receipt.revision)) return
+    if (magpieFollowStatus(value)) {
+      setConfirmed(undefined)
+      setReview(value)
+    } else if (current) {
+      setReview(undefined)
+    }
+  })
   createEffect(() => [props.currentDigest, selection()?.handoff_digest] as const, ([digest, reviewed]) => {
     if (digest !== undefined && reviewed && digest !== reviewed) {
       setReview(undefined)
@@ -127,13 +146,13 @@ export function MagpieSetup(props: {
   const apply = () => {
     const value = selection()
     const selected = protocol()
-    if (!value || !selected || blocked() || !sameScope() || !ready()) return
+    if (!value || !selected || followStatus() || blocked() || !sameScope() || !ready()) return
     const max = output()
     const request = {
       host_incarnation: value.host_incarnation, expected_revision: value.provider_revision,
       handoff_digest: value.handoff_digest, protocol: selected,
       ...(selected === "anthropic" && magpieOutputCap(max) ? { max_output_tokens: max } : {}),
-      use_for_chat: forChat(), allow_translation: translated() && translate(),
+      ...magpieChatBinding(value, forChat()), allow_translation: translated() && translate(),
     }
     return finish(() => magpieHandoffService.apply(request))
   }
@@ -172,48 +191,54 @@ export function MagpieSetup(props: {
           <p role="alert" class="text-xs text-destructive">{text("magpie_invalid_selection")}</p>
         </Show>
       </Show>
+      <Show when={followStatus()}>{(key) => <p role="status" class="text-sm">{text(key())}</p>}</Show>
       <Show when={selection()}>{(value) =>
         <div class="space-y-2">
           <p class="break-words text-sm">{text("magpie_selected_model", { v0: value().model })}</p>
           <p class="break-words text-xs text-muted-foreground">{text("magpie_selected_gateway", { v0: value().gateway })}</p>
-          <label class="grid gap-1.5 text-sm">{text("magpie_protocol")}
-            <select class="settings-select" value={protocol() ?? ""} disabled={blocked()}
-              onChange={(event) => {
-                const next = event.currentTarget.value
-                choose(magpieProtocol(next) ? next : undefined, value().output_cap)
-              }}>
-              <option value="">{text("magpie_choose_protocol")}</option>
-              <For each={MAGPIE_PROTOCOLS}>{(item) =>
-                <option value={item}>{text(value().native_protocols.includes(item)
-                  ? "magpie_native_protocol" : "magpie_translated_protocol", { v0: labels[item] })}</option>
-              }</For>
-            </select>
-          </label>
-          <Show when={protocol() === "anthropic"}>
-            <label class="grid gap-1.5 text-sm">{text("magpie_required_cap")}
-              <Input type="text" inputmode="numeric" value={cap()} disabled={blocked()}
-                aria-invalid={cap() && !capValid() ? "true" : undefined} onInput={(e) => setCap(e.currentTarget.value)} />
+          <Show when={!followStatus()}>
+            <label class="grid gap-1.5 text-sm">{text("magpie_protocol")}
+              <select class="settings-select" value={protocol() ?? ""} disabled={blocked()}
+                onChange={(event) => {
+                  const next = event.currentTarget.value
+                  choose(magpieProtocol(next) ? next : undefined, value().output_cap)
+                }}>
+                <option value="">{text("magpie_choose_protocol")}</option>
+                <For each={MAGPIE_PROTOCOLS}>{(item) =>
+                  <option value={item}>{text(value().native_protocols.includes(item)
+                    ? "magpie_native_protocol" : "magpie_translated_protocol", { v0: labels[item] })}</option>
+                }</For>
+              </select>
             </label>
-          </Show>
-          <Show when={translated()}>
+            <Show when={protocol() === "anthropic"}>
+              <label class="grid gap-1.5 text-sm">{text("magpie_required_cap")}
+                <Input type="text" inputmode="numeric" value={cap()} disabled={blocked()}
+                  aria-invalid={cap() && !capValid() ? "true" : undefined} onInput={(e) => setCap(e.currentTarget.value)} />
+              </label>
+            </Show>
+            <Show when={translated()}>
+              <label class="flex items-start gap-2 text-sm">
+                <input type="checkbox" checked={translate()} disabled={blocked()} onChange={(e) => setTranslate(e.currentTarget.checked)} />
+                <span>{text("magpie_allow_translation")}</span>
+              </label>
+            </Show>
             <label class="flex items-start gap-2 text-sm">
-              <input type="checkbox" checked={translate()} disabled={blocked()} onChange={(e) => setTranslate(e.currentTarget.checked)} />
-              <span>{text("magpie_allow_translation")}</span>
+              <input type="checkbox" checked={forChat()} disabled={blocked()} onChange={(e) => setForChat(e.currentTarget.checked)} />
+              <span>{text(value().follow_supported ? "magpie_follow_for_chat" : "magpie_use_for_chat")}</span>
             </label>
+            <Show when={value().follow_supported && forChat()}>
+              <p class="text-xs text-muted-foreground">{text("magpie_follow_description")}</p>
+            </Show>
+            <Button type="button" size="sm" disabled={blocked() || !ready()} onClick={() => void apply()}>
+              {text("magpie_apply")}
+            </Button>
           </Show>
-          <label class="flex items-start gap-2 text-sm">
-            <input type="checkbox" checked={forChat()} disabled={blocked()} onChange={(e) => setForChat(e.currentTarget.checked)} />
-            <span>{text("magpie_use_for_chat")}</span>
-          </label>
-          <Button type="button" size="sm" disabled={blocked() || !ready()} onClick={() => void apply()}>
-            {text("magpie_apply")}
-          </Button>
         </div>
       }</Show>
       <Show when={review()?.active_provider_instance_id}>
         <Show when={confirmDisconnect()} fallback={
           <Button type="button" size="sm" variant="outline" disabled={blocked()} onClick={() => setConfirmDisconnect(true)}>
-            {text("magpie_disconnect")}
+            {text(review()?.following ? "magpie_stop_following" : "magpie_disconnect")}
           </Button>
         }>
           <div class="space-y-2">

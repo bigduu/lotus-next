@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
@@ -8,7 +8,7 @@ import { featureSource, requireFeatureResults, verifyFeatureSource } from "./fea
 
 const directories = []
 afterEach(() => { for (const root of directories.splice(0)) rmSync(root, { recursive: true, force: true }) })
-const fixture = () => {
+const fixture = (workflows) => {
   const directory = realpathSync(mkdtempSync(path.join(tmpdir(), "lotus-feature-source-")))
   directories.push(directory)
   const root = path.join(directory, "source")
@@ -19,6 +19,14 @@ const fixture = () => {
   git("config", "commit.gpgSign", "false"); git("config", "core.hooksPath", "/dev/null")
   writeFileSync(path.join(root, "common"), "common\n"); git("add", "."); git("commit", "-qm", "common")
   git("checkout", "-qb", "feature/example")
+  if (workflows) {
+    mkdirSync(path.join(root, ".github/workflows"), { recursive: true })
+    writeFileSync(path.join(root, ".github/release-workflows.json"), readFileSync(".github/release-workflows.json"))
+    for (const file of ["ci.yml", "publish-npm.yml"]) {
+      const workflow = path.join(".github/workflows", file)
+      writeFileSync(path.join(root, workflow), workflows[file] ?? readFileSync(workflow))
+    }
+  }
   writeFileSync(path.join(root, "feature"), "feature\n"); git("add", "."); git("commit", "-qm", "feature")
   const head = git("rev-parse", "HEAD")
   git("checkout", "-q", "dev")
@@ -96,8 +104,33 @@ describe("feature merge snapshot admission", () => {
     }
   })
 
+  it.each([
+    ["extra publisher step", "publish-npm.yml", source => source.replace(
+      "      - name: Resolve the reviewed immutable release candidate",
+      "      - run: fixture-replace scripts/release-source.mjs\n      - name: Resolve the reviewed immutable release candidate")],
+    ["edited publisher step", "publish-npm.yml", source => source.replace(
+      "run: node scripts/release-source.mjs reserve", "run: echo fixture")],
+    ["extra runtime step", "ci.yml", source => source.replace(
+      "      - name: Verify a real chat round trip",
+      "      - run: fixture-replace e2e/support/realBambooRuntime.ts\n      - name: Verify a real chat round trip")],
+    ["archived feature workflow", "ci.yml", () => readFileSync("scripts/fixtures/ci-dev-feature-v1.yml", "utf8")],
+  ])("rejects %s at PR admission before writing source outputs", (_case, file, edit) => {
+    const original = readFileSync(path.join(".github/workflows", file), "utf8")
+    const changed = edit(original)
+    expect(changed).not.toBe(original)
+    const f = fixture({ [file]: changed })
+    const receipt = path.join(f.directory, "receipt"), outputs = path.join(f.directory, "outputs")
+    const result = spawnSync(process.execPath, [path.resolve("scripts/feature-acceptance.mjs"), "source"], {
+      cwd: f.root, encoding: "utf8", env: { ...process.env, ...f.environment, FEATURE_RECEIPT_PATH: receipt, GITHUB_OUTPUT: outputs },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain(file === "ci.yml" ? "Review the complete feature" : "Review the complete publication")
+    expect(existsSync(receipt)).toBe(false)
+    expect(existsSync(outputs)).toBe(false)
+  })
+
   it("executes receipt creation and the final aggregate without installing project dependencies", () => {
-    const f = fixture(), sourcePath = path.join(f.directory, "feature-source.json"), acceptedPath = path.join(f.directory, "accepted.json")
+    const f = fixture({}), sourcePath = path.join(f.directory, "feature-source.json"), acceptedPath = path.join(f.directory, "accepted.json")
     const cli = path.resolve("scripts/feature-acceptance.mjs")
     const environment = { ...process.env, ...f.environment, FEATURE_RECEIPT_PATH: sourcePath,
       FEATURE_ACCEPTANCE_PATH: acceptedPath, GITHUB_OUTPUT: path.join(f.directory, "outputs"),

@@ -3,6 +3,7 @@ import { appendFileSync, readFileSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { featureSource } from "./verification-browser.mjs"
+import { verifyControllerRevision } from "./release-source.mjs"
 
 export { featureSource }
 
@@ -28,6 +29,8 @@ const main = () => {
   const command = process.argv[2]
   if (command === "source") {
     const receipt = featureSource()
+    // Reject unreviewed sibling steps before any dependent job runs.
+    verifyControllerRevision(receipt.testedSnapshot)
     writeReceipt(process.env.FEATURE_RECEIPT_PATH, receipt)
     appendFileSync(process.env.GITHUB_OUTPUT, `tested_snapshot=${receipt.testedSnapshot}\ntested_tree=${receipt.testedTree}\n`)
     console.log(`Feature PR ${receipt.pullRequest}: base=${receipt.baseSha} head=${receipt.headSha} snapshot=${receipt.testedSnapshot} tree=${receipt.testedTree}`)

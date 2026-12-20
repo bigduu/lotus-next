@@ -2,6 +2,9 @@ import { getErrorMessage } from "@services/api"
 import type { uiText as translate } from "@shared/i18n/text"
 import { getRuntimeModelIds, PROVIDER_LABELS, type ProviderInstance, type ProviderKind, type UpdateProviderInstanceRequest } from "@shared/types/providerConfig"
 import { credentialChange, isMaskedSecret } from "@/lib/maskedSettingsValue"
+import { openAiProtocol, type OpenAiProtocol } from "@/lib/providerProtocol"
+
+export { openAiProtocol, openAiProtocolCapability, openAiProtocols, protocolLabel } from "@/lib/providerProtocol"
 
 export interface InstanceSavePayload {
   type: ProviderKind
@@ -25,6 +28,7 @@ export interface Draft {
   runtimeModels: string[]
   modelCapabilities: NonNullable<ProviderInstance["config"]["model_capabilities"]>
   reasoningEffort: string
+  openaiProtocol: OpenAiProtocol | null
   responsesOnlyModels: string
   targetProvider: string
   requestOverridesJson: string
@@ -48,6 +52,7 @@ export function draftFromInstance(inst: ProviderInstance | null): Draft {
     runtimeModels: inst ? getRuntimeModelIds(inst) : [],
     modelCapabilities: structuredClone(inst?.config.model_capabilities ?? {}),
     reasoningEffort: str(cfg.reasoning_effort),
+    openaiProtocol: openAiProtocol(cfg.openai_wire_protocol),
     responsesOnlyModels: Array.isArray(cfg.responses_only_models)
       ? (cfg.responses_only_models as unknown[]).map(str).filter(Boolean).join("\n")
       : "",
@@ -66,6 +71,7 @@ export function draftFromInstance(inst: ProviderInstance | null): Draft {
  */
 export function buildPayload(
   draft: Draft,
+  initial: Draft,
   isEdit: boolean,
   hasStoredApiKey: boolean,
   text: typeof translate,
@@ -108,7 +114,11 @@ export function buildPayload(
   // projection hardcodes it to None (bamboo provider_registry.rs), so an
   // instance-level max_tokens would be accepted but silently inert.
 
-  if (type === "openai") {
+  // An omitted protocol keeps an existing pin. Only an explicit change back to legacy clears it.
+  if (type === "openai" && draft.openaiProtocol && draft.openaiProtocol !== initial.openaiProtocol) {
+    config.openai_wire_protocol = draft.openaiProtocol
+  }
+  if (type === "openai" && draft.responsesOnlyModels !== initial.responsesOnlyModels) {
     const models = draft.responsesOnlyModels
       .split(/[\s,]+/)
       .map((m) => m.trim())

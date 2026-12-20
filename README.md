@@ -19,6 +19,12 @@ Use the browser interface when you already run Bamboo, or install [Bodhi](https:
 
 These describe the source checkout, not a guarantee that every connected backend or older packaged app has the same capabilities. Settings screens do not themselves supply provider credentials, an MCP server or a running scheduler.
 
+## Follow a local Magpie model
+
+Select a model in Magpie’s Bamboo plugin on the computer running Bamboo. Open **Settings → Provider → Review Magpie selection**, check the gateway and protocol, and apply. Leaving the default checkbox clear saves a provider without changing your chat default.
+
+When Bamboo offers **Set as the chat default and follow model changes in Magpie**, checking it also lets Bamboo switch the default for new chats when you select another compatible model. Existing chats keep their models. Change the default manually or choose **Stop following Magpie** in Provider settings to stop. Older hosts apply a single selection.
+
 ## Browse with your agent
 
 Open **Side panel → Browser** in a chat. On a CEF-enabled macOS Bodhi build connected to its local Bamboo sidecar, both shared and clean tabs display the same Chromium page the agent controls. The tab strip and address bar stay in Lotus. Standalone web clients and remote servers use Bamboo's frame stream when available.
@@ -50,6 +56,24 @@ npm run dev -- --host 127.0.0.1
 Open **http://127.0.0.1:9563**. On a fresh backend, finish `bamboo init` first; the initial setup gate directs you to backend/desktop configuration. Open **Settings → Provider** to configure a provider if your Bamboo instance does not already have one. Start with a small task in a sample workspace, then follow the tool activity and any approval prompts.
 
 The explicit host option keeps this development server on loopback; the repository's unqualified `npm run dev` listens on the network. Vite proxies `/api` and `/v2` to Bamboo on port `9562`. An unavailable backend cannot execute tasks or provide server-backed settings.
+
+### macOS native preview
+
+Lotus Native uses NSH 0.10.1 and AppKit. It runs without Node, npm packages, a frontend server or a WebView. Keep `native` and `src` in the checkout, install [NSH and its matching macOS runtime](https://github.com/longbridge/nsh/releases/tag/v0.10.1), then run `nsh run --target macos` from `native/lotus`. Choose **设置服务地址** to connect to your separately running Bamboo server. Use localhost, 127.0.0.1 or a trusted HTTPS server. Passwords and device tokens stay in memory.
+
+The preview includes streamed conversations, native menus and dialogs, image attachments, existing-session Ultra switching, tool activity and approvals, side chat, search, split views, projects, worktrees, discussions and a workbench. The project board and list support Sprint and backlog views. On compatible hosts, choose a sort order, priority or overdue filter across all pages. Text search and the status selector apply to loaded tickets. The seven settings groups contain the same 18 destinations as Lotus. Changes to providers, permissions, MCP, plugins or configuration sharing can modify the connected server. Enabling draft prediction lets Bamboo send draft text and session context to its Fast model.
+
+Run `nsh check`, `nsh test` and `nsh test --target macos` in the same directory. From the repository root use `python3 native/package-macos.py "/tmp/Lotus Native.app"` for the complete local preview. Use a new output path, Rust with Cargo, NSH and Xcode Command Line Tools. This adds a PDFKit page renderer and a Rust Mermaid renderer. Bare NSH runs retain file saving and diagram source when these helpers are missing. The `--managed` option produces an input for [Bodhi's separate native development assembly](https://github.com/bigduu/Bodhi-AI/blob/dev/docs/development.md). Assemble it with the pinned engine before use. Neither option changes your installed Bodhi or its updater. The npm package continues to ship the web client.
+
+Availability depends on Bamboo and your access. Discussion rooms support owner controls and separate guest access. Open Work from Supervisor or a project manager to inspect the appropriate tickets, approvals, delivery and budget. The workbench also supports task graphs, descendant files, streamed child messages and workflow runs. Reopen a session to restore its tool tabs. Switching sessions restores your place in the current window. Eligible local text drafts and discussion read markers can survive restarts. Do not rely on draft recovery for attachments, private messages or remote sessions. Explicitly disconnecting clears local drafts for that origin. Remote access requires authentication and a fresh sign-in. Pinned plugin versions may include prerelease or build suffixes. Archive sources require HTTPS and a digest. Configuration exports exclude sensitive data by default. Including credentials requires selecting individual entries, setting a passphrase and reviewing the export before copying. The client rechecks identity and status before deleting a session, but the host API cannot prevent concurrent changes.
+
+When connected to a browser-enabled Bamboo server, the standalone client can use an isolated or shared browser profile. The panel scales the stream locally by default. **Fit the page to this panel** resizes the host viewport for everyone using that page, including the agent. If the stream stalls at the first frame, the client requests one more image of the current page. The external service can require Node and Chromium. The bundled preview omits that service. Native clients cannot import cookies or manage extensions.
+
+The sidebar, command palette, project work, workbench and Lotus Kit controls support Simplified and Traditional Chinese, English, Japanese, French and Hindi. Some settings and older error messages still appear in Chinese or English.
+
+### Native component gallery
+
+[Lotus Kit](docs/demos/README.md#lotus-kit) provides the controls used in Lotus Native. Run `nsh run --target macos` from `native/lotus-gallery` to try the controls, switch themes and resize the window. The gallery runs locally without a Bamboo connection. Use `nsh check` and `nsh test` in the same directory to verify it.
 
 ### Solid 2 component gallery
 

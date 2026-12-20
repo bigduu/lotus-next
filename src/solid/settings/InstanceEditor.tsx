@@ -11,6 +11,7 @@ import { validateProviderBaseUrl, type ProviderBaseUrlIssue } from "@services/co
 import { restoreCommandFocus } from "@/lib/commandFocusReturn"
 import { VENDOR_PRESETS } from "@/lib/providerPresets"
 import { watchProviderDraft } from "../shell/settingsLeave"
+import { useBambooCapabilities } from "../bootstrap/Root"
 import { createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
 import { Input } from "../ui/input"
@@ -18,7 +19,10 @@ import { Switch } from "../ui/switch"
 import { Textarea } from "../ui/textarea"
 import { Select } from "../ui/select"
 import { EditableModelCombobox } from "./EditableModelCombobox"
-import { buildPayload, instanceEdit, draftFromInstance, redactProviderError, str, type Draft, type InstanceSavePayload } from "./instanceDraft"
+import {
+  openAiProtocol, openAiProtocolCapability, openAiProtocols, protocolLabel,
+  buildPayload, instanceEdit, draftFromInstance, redactProviderError, str, type Draft, type InstanceSavePayload,
+} from "./instanceDraft"
 import { RuntimeModelsEditor, type ModelDiscoveryNotice } from "./RuntimeModelsEditor"
 
 const UNSET = "__unset__"
@@ -127,6 +131,9 @@ export function InstanceEditor(props: InstanceEditorProps) {
   }
   const preset = createMemo(() => VENDOR_PRESETS.find((candidate) => candidate.id === presetId()))
   const hasStoredKey = () => props.instance?.config.api_key_configured === true
+  const protocolSupported = useBambooCapabilities().includes(openAiProtocolCapability)
+  const protocolConfirmed = () => protocolSupported && draft().openaiProtocol !== null
+  const automatic = () => draft().openaiProtocol === "legacy"
   const litellmWireTypes = () => props.instance?.experiments?.litellm_wire_types
   const connectionChanged = createMemo(() => {
     const config = props.instance?.config
@@ -188,7 +195,7 @@ export function InstanceEditor(props: InstanceEditorProps) {
         return
       }
     }
-    const result = buildPayload(value, edit(), hasStoredKey(), text)
+    const result = buildPayload(value, initial, edit(), hasStoredKey(), text)
     if ("error" in result) { setError(result.error); return }
     setSaving(true)
     try {
@@ -295,6 +302,24 @@ export function InstanceEditor(props: InstanceEditorProps) {
             )}</Show>
           </div>
         </div>
+        <Show when={type() === "openai"}>
+          <Show when={protocolConfirmed()} fallback={
+            <Show when={!automatic()}>
+              <p class="text-xs text-muted-foreground">{text("provider_protocol_unconfirmed")}</p>
+            </Show>
+          }>
+            <div>
+              <span class="mb-1 block text-xs text-muted-foreground">{text("provider_protocol")}</span>
+              <Select selectOnly label={text("provider_protocol")} class="w-full"
+                value={draft().openaiProtocol ?? ""} disabled={locked()}
+                options={openAiProtocols.map((value) => ({ value, label: protocolLabel(value, text) }))}
+                onValueChange={(value) => patch({ openaiProtocol: openAiProtocol(value) })} />
+              <Show when={automatic() && initial.openaiProtocol !== "legacy"}>
+                <p role="status" class="mt-1 text-xs text-muted-foreground">{text("provider_protocol_reactivate")}</p>
+              </Show>
+            </div>
+          </Show>
+        </Show>
         <Show when={type() === "bodhi"}>
           <div>
             <span class="mb-1 block text-xs text-muted-foreground">{text("upstream_target_optional_df6cf793")}</span>
@@ -359,10 +384,14 @@ export function InstanceEditor(props: InstanceEditorProps) {
                 </Show>
               </fieldset>
             </Show>
-            <Show when={type() === "openai"}>
+            <Show when={type() === "openai" && (automatic() || draft().responsesOnlyModels)}>
               <label class="block">
                 <span class="mb-1 block text-xs text-muted-foreground">{text("responses_only_models_optional_separate_with_spaces_com_ff7e394c")}</span>
+                <Show when={!automatic() && protocolConfirmed()}>
+                  <span class="mb-1 block text-xs text-muted-foreground">{text("provider_protocol_inactive")}</span>
+                </Show>
                 <Textarea class="min-h-14 resize-y font-mono text-xs" value={draft().responsesOnlyModels}
+                  readonly={!automatic()}
                   placeholder={"gpt-5.3-codex\ngpt-5*"}
                   onInput={(event) => patch({ responsesOnlyModels: event.currentTarget.value })} />
               </label>

@@ -1,0 +1,811 @@
+import { ticketSummary, projectText, type ProjectMessage } from "./locales/project"
+import { supervisorLabels } from "./SupervisorLabels"
+import { text } from "./preferences"
+import { SupervisorWork } from "./SupervisorWork"
+import { ProjectHistory } from "./ProjectHistory"
+import { Button, Card, Checkbox, Modal, SelectField, TextField } from "../lotus-kit"
+import { localClaim, outputPaths, registeredPaths, validDeadline, validOutputs } from "./ProjectDelivery"
+import { initialization, initializeScope } from "./ProjectScope"
+import { boardView, priorities, ProjectBoard } from "./ProjectBoard"
+import { ProjectSprints, projectSprintClient } from "./ProjectSprints"
+import type { SprintPage } from "../../src/services/tickets/sprintProtocol"
+import { reviewable, type RequestDecision } from "./ProjectReview"
+import { Clipboard, Text, View, signal, computed, cleanup, untracked } from "nsh"
+import {
+  projectErrorKey,
+  supervisorId,
+  type ProjectClient,
+  type ProjectManifest,
+  type ProjectSession,
+} from "./ProjectService"
+import {
+  labels,
+  legacyBoard,
+  projectTickets,
+  ticketActions,
+  workUnavailable,
+  workUnavailableKey,
+  type TicketScope,
+  type Command,
+  type BoardPage,
+  type Details,
+  type RunPlan,
+} from "./ProjectTickets"
+
+const muted = "text-sm text-muted-foreground"
+const title = "text-base font-medium text-foreground"
+interface Props {
+  pending?: (id: string, birth: string) => void
+  api: ProjectClient
+  origin: string
+  project?: ProjectManifest
+  sessionId: string
+  allowBind: boolean
+  global?: boolean
+  reference?: (request: { work_id: string; id: string; title: string }) => void
+  initialTicketId?: string
+  locked: boolean
+  lock: (v: boolean) => void
+}
+export function ProjectWork(props: Props) {
+  if (!props.project) return <Supervisor {...props} />
+  const p = props.project,
+    api = props.api,
+    service = projectTickets(api, p, props.origin)
+  const scope = signal<TicketScope | null>(null),
+    notice = signal<ProjectMessage>("")
+  const page = signal<BoardPage | null>(null),
+    selected = signal(""),
+    view = signal<Details | null>(null),
+    error = signal<ProjectMessage>(""),
+    message = signal<ProjectMessage>("")
+  const row = computed(() => page()?.data.rows.find((r) => r.ticket.id === selected())?.ticket)
+  const board = boardView()
+  const sprintClient = projectSprintClient(api)
+  const sprints = signal<SprintPage | null>(null)
+  const sprintError = signal<ProjectMessage>("")
+  const busy = signal(false),
+    session = signal<ProjectSession | null>(null)
+  const commands = computed(() => {
+    const t = row(),
+      current = page(),
+      s = session()
+    if (
+      !current ||
+      !t ||
+      !view() ||
+      p.status !== "active" ||
+      scope()?.health !== "writable" ||
+      scope()?.mutation_enabled !== true
+    )
+      return []
+    const options = ticketActions(current, t, view()!, api.version())
+    if (props.allowBind && s && s.id === props.sessionId && service.bindable(current, t, s)) options.push("bind")
+    return options.filter((command) =>
+      command === "associate"
+        ? !!localClaim(props.origin) && registeredPaths(p).length > 0
+        : command !== "codex" || !!localClaim(props.origin),
+    )
+  })
+  let alive = true
+  cleanup(() => {
+    alive = false
+  })
+  const action = signal<Command | null>(null),
+    draft = signal(""),
+    deadline = signal(""),
+    consent = signal(false),
+    command = signal(""),
+    plan = signal<RunPlan | null>(null),
+    section = signal("")
+  let sprintCommit = 0
+  const sprintMode = signal(false)
+  const replyAllowed = (req: RequestDecision["request"]) =>
+    p.status === "active" &&
+    scope()?.health === "writable" &&
+    scope()?.mutation_enabled === true &&
+    !!row() &&
+    reviewable(scope()!, row()!, req)
+  function sendReply(decision: RequestDecision) {
+    if (disabled() || !replyAllowed(decision.request)) return
+    void run(async () => {
+      const seq = await service.respond(page()!, row()!, decision, scope()!)
+      if (!alive) return
+      await load()
+      if (alive && page()) message.set(page()!.snapshot.seq >= seq ? "processed" : "refreshResult")
+    }, true)
+  }
+  const disabled = () => busy() || props.locked
+  const hide = () => {
+    command.set("")
+    selected.set("")
+    view.set(null)
+    action.set(null)
+    session.set(null)
+  }
+  async function run(work: () => Promise<void>, write = false) {
+    if (!alive || busy() || props.locked) return
+    busy.set(true)
+    props.lock(true)
+    error.set("")
+    message.set("")
+    try {
+      await work()
+    } catch (e) {
+      if (alive) {
+        if (write || (e instanceof Error && e.message === "forbidden")) {
+          hideBoard()
+        }
+        error.set(projectErrorKey(e, write))
+      }
+    } finally {
+      if (alive) {
+        busy.set(false)
+        props.lock(false)
+      }
+    }
+  }
+  function hideBoard() {
+    hide()
+    page.set(null)
+    scope.set(null)
+    sprints.set(null)
+    sprintError.set("")
+  }
+  async function loadSprints(snapshot: BoardPage["snapshot"], more = false) {
+    try {
+      const next = await sprintClient.list(p.id, more ? (sprints() ?? undefined) : undefined, snapshot)
+      if (alive) sprints.set(next)
+    } catch (e) {
+      // Older hosts may have a board without Sprints. Never publish a board
+      // following an access denial or an unverifiable Sprint selection.
+      if (more || board.criteria().sprintFilter || (e instanceof Error && e.message === "forbidden")) throw e
+      if (alive) sprintError.set(projectErrorKey(e))
+    }
+  }
+  async function load(more = false) {
+    if (!more) {
+      hideBoard()
+      board.asOf.set(board.criteria().overdueAsOf ?? new Date().toISOString())
+      notice.set("")
+      const status = await api.call<TicketScope>("tickets/scope")
+      if (!alive) return
+      const unavailable = workUnavailableKey(status)
+      if (unavailable) {
+        notice.set(unavailable)
+        return
+      }
+      scope.set(status)
+      if (status.health !== "writable" || status.mutation_enabled !== true) notice.set("readOnly")
+    }
+    const next = await service.read(more && page() ? page()! : undefined, board.criteria())
+    if (alive && next.data.rows.some((r) => r.ticket.scope_id !== scope()?.binding?.scope_id)) throw Error("invalid")
+    if (next.snapshot.seq < sprintCommit) {
+      if (alive) message.set("sprintSent")
+      return
+    }
+    if (alive && !more) await loadSprints(next.snapshot)
+    if (alive) page.set(next)
+  }
+  // Mounting may happen while the owning page is finishing a manifest load.
+  untracked(() => {
+    busy.set(true)
+    void load()
+      .then(() => {
+        if (
+          alive &&
+          props.initialTicketId &&
+          page()?.data.rows.some(({ ticket }) => ticket.id === props.initialTicketId)
+        )
+          return showDetails(props.initialTicketId)
+      })
+      .catch((e) => {
+        if (alive) error.set(projectErrorKey(e))
+      })
+      .finally(() => {
+        if (alive) busy.set(false)
+      })
+  })
+  function inspect(ticketId: string) {
+    void run(() => showDetails(ticketId))
+  }
+  async function showDetails(ticketId: string) {
+    selected.set(ticketId)
+    view.set(null)
+    session.set(null)
+    const result = await service.inspect(page()!, row()!)
+    if (!alive) return
+    if (
+      props.allowBind &&
+      props.sessionId &&
+      page()?.bind_execution_session_available === true &&
+      props.sessionId !== p.project_manager_session_id &&
+      props.sessionId !== supervisorId
+    ) {
+      try {
+        const s = await api.session(props.sessionId, p.id)
+        if (alive) session.set(s)
+      } catch (e) {
+        // A missing or unrelated session only removes the bind action.
+        if (e instanceof Error && e.message === "forbidden") throw e
+      }
+    }
+    if (alive) view.set(result)
+  }
+  function edit(cmd: Command) {
+    if (!commands().includes(cmd) || disabled()) return
+    draft.set(
+      cmd === "planning"
+        ? (row()?.priority ?? "medium")
+        : cmd === "outputs"
+          ? (row()?.required_new_files ?? []).join("\n")
+          : "",
+    )
+    if (cmd === "associate") draft.set(registeredPaths(p)[0] ?? "")
+    deadline.set(row()?.expected_completion_at ?? "")
+    consent.set(false)
+    command.set("")
+    section.set("")
+    plan.set(null)
+    if (cmd !== "start") {
+      action.set(cmd)
+      return
+    }
+    void run(async () => {
+      const options = await service.plan(page()!, row()!)
+      if (!alive) return
+      if (!options.worktrees.length) {
+        error.set("linkTreeFirst")
+        return
+      }
+      plan.set(options)
+      action.set(cmd)
+    })
+  }
+  const ok = () =>
+    !disabled() &&
+    !!action() &&
+    commands().includes(action()!) &&
+    (action() !== "start" || (!!draft() && (!plan()?.sections.length || !!section()))) &&
+    (!["pause", "resolve_draft_questions"].includes(action()!) || !!draft().trim()) &&
+    (action() !== "reject" || (!!draft().trim() && draft().trim().length <= 512)) &&
+    (action() !== "associate" || registeredPaths(p).includes(draft())) &&
+    (action() !== "outputs" || (consent() && validOutputs(outputPaths(draft())))) &&
+    (action() !== "planning" ||
+      (validDeadline(deadline()) &&
+        (draft() !== (row()?.priority ?? "medium") || deadline().trim() !== (row()?.expected_completion_at ?? ""))))
+  function submit() {
+    if (!ok()) return
+    const cmd = action()!,
+      t = row()!,
+      snapshot = page()!
+    action.set(null)
+    void run(async () => {
+      let outcome: ProjectMessage = "ticketUpdated",
+        seq = 0
+      if (cmd === "codex") {
+        const prepared = await service.handoff(snapshot, t, scope()!)
+        if (alive) command.set(prepared)
+        return
+      }
+      if (cmd === "start") outcome = await service.start(snapshot, t, plan()!, draft(), section())
+      else if (cmd === "bind") outcome = await service.bind(snapshot, t, session()!)
+      else seq = await service.update(snapshot, t, cmd, draft(), view()!, scope()!, deadline())
+      if (!alive) return
+      await load()
+      if (alive && cmd === "associate" && page() && page()!.snapshot.seq >= seq) {
+        const next = page()!.data.rows.find((r) => r.ticket.id === t.id)
+        const context = next?.context
+        if (
+          !context ||
+          context.project_id !== p.id ||
+          context.project_revision !== p.revision ||
+          context.resource_revision !== p.resource_revision ||
+          context.contract_revision !== t.contract_revision ||
+          context.workspace_binding.path !== draft()
+        )
+          throw Error("conflict")
+        await showDetails(t.id)
+        outcome = "linkedFolder"
+      }
+      if (alive && page()) message.set(page()!.snapshot.seq >= seq ? outcome : "ticketSent")
+    }, true)
+  }
+  return (
+    <View class="gap-3">
+      <View class="flex-row items-center gap-2">
+        <Text class="min-w-0 flex-1 text-sm font-medium text-foreground">
+          {page() ? ticketSummary(page()!.data.counts) : projectText("projectTickets")}
+        </Text>
+        <If when={!!page() && !selected()}>
+          <Button
+            id="work-sprints"
+            compact
+            label={sprintMode() ? projectText("backTickets") : projectText("sprint")}
+            disabled={disabled()}
+            onPress={() => sprintMode.set(!sprintMode())}
+          />
+        </If>
+        <Button
+          id="work-refresh"
+          compact
+          label={supervisorLabels.refresh}
+          onPress={() =>
+            void run(async () => {
+              await api.owner()
+              if (!alive) return
+              const query = board.criteria()
+              if (query.overdueAsOf) board.criteria.set({ ...query, overdueAsOf: new Date().toISOString() })
+              await load()
+            })
+          }
+          disabled={disabled()}
+        />
+      </View>
+      <If when={busy()}>
+        <Text class={muted}>{projectText("reading")}</Text>
+      </If>
+      <If when={!!page() && legacyBoard(page()!, api.version())}>
+        <Text testID="work-version" class={muted}>
+          {projectText("legacy")}
+        </Text>
+      </If>
+      <If when={!!notice()}>
+        <Card>
+          <Text testID="work-status" class={muted}>
+            {projectText(notice())}
+          </Text>
+        </Card>
+      </If>
+      <If when={!!error()}>
+        <Text testID="work-error" class="text-sm text-destructive">
+          {projectText(error())}
+        </Text>
+      </If>
+      <If
+        when={
+          !page() &&
+          !busy() &&
+          !!error() &&
+          !!(
+            board.criteria().includeCancelled ||
+            board.criteria().priority ||
+            board.criteria().order ||
+            board.criteria().sprintFilter ||
+            board.criteria().overdueAsOf
+          )
+        }
+      >
+        <Button
+          id="work-reset"
+          label={projectText("resetFilters")}
+          disabled={disabled()}
+          onPress={() =>
+            void run(async () => {
+              board.criteria.set({ includeCancelled: false })
+              board.reset()
+              await api.owner()
+              await load()
+            })
+          }
+        />
+      </If>
+      <If when={!!message()}>
+        <Text class={muted}>{projectText(message())}</Text>
+      </If>
+      <If when={!!selected()}>
+        <Button
+          id="work-back"
+          compact
+          label={projectText("backList")}
+          disabled={disabled()}
+          onPress={() => {
+            hide()
+            error.set("")
+          }}
+        />
+        <Card>
+          <Text class={title}>{row()?.contract.title}</Text>
+          <Text class={muted}>{row()?.contract.objective}</Text>
+          <If when={!!row()?.blocked?.reason}>
+            <Text class="text-sm text-destructive">{row()?.blocked?.reason}</Text>
+          </If>
+          <If when={!!row()?.contract.constraints?.length}>
+            <Text class={muted}>{projectText("constraints") + " · " + row()?.contract.constraints.join(" · ")}</Text>
+          </If>
+          <If when={!!row()?.contract.acceptance?.length}>
+            <Text class={muted}>{projectText("acceptance") + " · " + row()?.contract.acceptance.join(" · ")}</Text>
+          </If>
+          <If when={!!row()?.draft_brief?.open_questions?.length}>
+            <Text class={muted}>{row()?.draft_brief?.open_questions.join("\n")}</Text>
+          </If>
+          <If when={!!commands().length}>
+            <View class="flex-row flex-wrap gap-2">
+              <Each of={commands()} key={(cmd) => cmd}>
+                {(cmd) => (
+                  <Button
+                    id={"work-" + cmd()}
+                    compact
+                    label={labels[cmd()]}
+                    disabled={disabled()}
+                    onPress={() => edit(cmd())}
+                  />
+                )}
+              </Each>
+            </View>
+          </If>
+        </Card>
+        <If when={!!command()}>
+          <Card>
+            <Text class={title}>{projectText("localCodex")}</Text>
+            <Text class={muted}>{projectText("codexSecret")}</Text>
+            <View selectable>
+              <Text class="font-mono text-xs text-foreground">{command()}</Text>
+            </View>
+            <Button
+              id="work-codex-copy"
+              label={projectText("copyCodex")}
+              disabled={disabled()}
+              onPress={() =>
+                void run(async () => {
+                  await api.owner()
+                  if (!alive || !command()) return
+                  const status = await Clipboard.writeText(command())
+                  if (status === "failed") throw Error("copy")
+                  command.set("")
+                  message.set(status === "written" ? "copied" : "copyAsked")
+                })
+              }
+            />
+          </Card>
+        </If>
+        <If when={!!view()}>
+          <Card>
+            <Text class={title}>{projectText("runHistory")}</Text>
+            <ProjectHistory
+              data={view()!}
+              api={api}
+              origin={props.origin}
+              disabled={disabled()}
+              replyAllowed={replyAllowed}
+              respond={sendReply}
+            />
+          </Card>
+        </If>
+      </If>
+      <If when={!!page() && !selected() && sprintMode()}>
+        <ProjectSprints
+          api={api}
+          scope={scope()!}
+          board={page()!}
+          initial={sprints()}
+          initialError={sprintError()}
+          read={(work) => void run(work)}
+          project={p}
+          disabled={disabled()}
+          write={(work) =>
+            void run(async () => {
+              const committed = await work()
+              sprintCommit = committed
+              if (!alive) return
+              await load()
+              if (alive && page()) message.set(page()!.snapshot.seq >= committed ? "sprintUpdated" : "sprintSent")
+            }, true)
+          }
+        />
+      </If>
+      <If when={!!page() && !selected() && !sprintMode()}>
+        <ProjectBoard
+          page={page()!}
+          project={p}
+          sprints={sprints()}
+          moreSprints={() => void run(() => loadSprints(page()!.snapshot, true))}
+          view={board}
+          legacy={legacyBoard(page()!, api.version())}
+          disabled={disabled()}
+          inspect={inspect}
+          more={() => void run(() => load(true))}
+          apply={(next) =>
+            void run(async () => {
+              hideBoard()
+              board.criteria.set(next)
+              await api.owner()
+              await load()
+            })
+          }
+        />
+      </If>
+      <If when={!!action()}>
+        <Modal
+          title={labels[action()!]}
+          subject={row()?.contract.title}
+          description={
+            action() === "associate"
+              ? projectText("linkFolderHint")
+              : action() === "codex"
+                ? projectText("codexHint")
+                : action() === "outputs"
+                  ? projectText("outputHint")
+                  : action() === "bind"
+                    ? projectText("bindHint") + session()?.title
+                    : action() === "start"
+                      ? projectText("runHint")
+                      : action() === "cancel"
+                        ? projectText("cancelHint")
+                        : projectText("confirmEdit")
+          }
+          cancel={() => action.set(null)}
+          confirm={submit}
+          action={labels[action()!]}
+          disabled={!ok()}
+          danger={action() === "cancel" || action() === "accept" || action() === "reject"}
+        >
+          <If when={action() === "accept" || action() === "reject"}>
+            <Text class={muted}>{text("project_work_controls_submission") + " · " + row()?.current_submission}</Text>
+            <Text class={muted}>
+              {view()
+                ?.submissions.find((s) => s.id === row()?.current_submission)
+                ?.evidence.join("\n")}
+            </Text>
+            <If when={action() === "reject"}>
+              <TextField
+                testID="work-feedback"
+                accessibilityLabel={projectText("rejectReason")}
+                placeholder={projectText("rejectHint")}
+                value={draft()}
+                onChange={(e) => draft.set(e.value)}
+              />
+            </If>
+          </If>
+          <If when={action() === "associate"}>
+            <Text class={muted}>{projectText("workingFolder")}</Text>
+            <SelectField
+              id="work-associate-path"
+              label={projectText("workingFolder")}
+              value={draft()}
+              options={registeredPaths(p).map((path) => ({ label: path, value: path }))}
+              onChange={draft.set}
+            />
+            <Text class={muted}>{draft()}</Text>
+          </If>
+          <If when={action() === "planning"}>
+            <Text class={muted}>{text("project_work_controls_priority")}</Text>
+            <SelectField
+              id="work-priority"
+              label={text("project_work_controls_priority")}
+              value={draft()}
+              options={priorities}
+              onChange={draft.set}
+            />
+            <Text class={muted}>{projectText("deadlineLabel")}</Text>
+            <TextField
+              testID="work-deadline"
+              accessibilityLabel={projectText("deadline")}
+              placeholder="2026-12-31T18:00:00+08:00"
+              value={deadline()}
+              onChange={(e) => deadline.set(e.value)}
+            />
+            <If when={!validDeadline(deadline())}>
+              <Text class="text-sm text-destructive">{projectText("deadlineError")}</Text>
+            </If>
+            <Button
+              id="work-deadline-clear"
+              compact
+              label={projectText("clearTime")}
+              disabled={!deadline()}
+              onPress={() => deadline.set("")}
+            />
+          </If>
+          <If when={action() === "outputs"}>
+            <TextField
+              testID="work-output-paths"
+              variant="textarea"
+              class="h-24 font-mono"
+              accessibilityLabel={projectText("files")}
+              placeholder="reports/summary.md"
+              value={draft()}
+              onChange={(e) => {
+                draft.set(e.value)
+                consent.set(false)
+              }}
+            />
+            <If when={!!draft() && !validOutputs(outputPaths(draft()))}>
+              <Text class="text-sm text-destructive">{projectText("invalidFiles")}</Text>
+            </If>
+            <Checkbox
+              id="work-outputs-consent"
+              label={projectText("fileConsent")}
+              checked={consent()}
+              onChange={consent.set}
+            />
+          </If>
+          <If when={action() === "start"}>
+            <SelectField
+              id="work-tree"
+              label={projectText("tree")}
+              placeholder={projectText("pickTree")}
+              options={
+                plan()?.worktrees.map((t) => ({ value: t.worktree, label: t.branch + " · " + t.worktree })) ?? []
+              }
+              value={draft()}
+              onChange={draft.set}
+              searchable
+            />
+            <If when={!!plan()?.sections.length}>
+              <SelectField
+                id="work-section"
+                label={text("org_plan_group")}
+                placeholder={projectText("pickSection")}
+                options={plan()?.sections.map((s) => ({ value: s.id, label: s.name })) ?? []}
+                value={section()}
+                onChange={section.set}
+              />
+            </If>
+          </If>
+          <If when={action() === "pause" || action() === "resolve_draft_questions"}>
+            <TextField
+              testID="work-reason"
+              accessibilityLabel={projectText("notes")}
+              placeholder={action() === "pause" ? projectText("pauseHint") : projectText("answerHint")}
+              value={draft()}
+              onChange={(e) => draft.set(e.value)}
+            />
+          </If>
+        </Modal>
+      </If>
+    </View>
+  )
+}
+
+function Supervisor(props: Props) {
+  const approvals = signal<Awaited<ReturnType<ProjectClient["approvals"]>> | null>(null)
+  const scope = signal<TicketScope | null>(null),
+    loading = signal(true),
+    error = signal<ProjectMessage>("")
+  const eligible = signal<ReturnType<typeof initialization>>(null),
+    confirm = signal(false)
+  async function initialize() {
+    const proof = eligible()
+    if (!proof || loading() || props.locked || !confirm()) return
+    confirm.set(false)
+    eligible.set(null)
+    loading.set(true)
+    props.lock(true)
+    error.set("")
+    try {
+      const verified = await initializeScope(props.api, proof)
+      if (alive) scope.set(verified)
+    } catch (e) {
+      if (alive) error.set(projectErrorKey(e, true))
+    } finally {
+      if (alive) {
+        props.lock(false)
+        loading.set(false)
+      }
+    }
+  }
+  const stats = () => scope()?.overview?.data
+  let alive = true
+  cleanup(() => {
+    alive = false
+  })
+  untracked(
+    () =>
+      void props.api
+        .approvals()
+        .then((items) => {
+          if (alive) approvals.set(items)
+        })
+        .catch(() => {}),
+  )
+  untracked(
+    () =>
+      void props.api
+        .call<TicketScope>("tickets/scope")
+        .then((s) => {
+          if (!alive) return
+          if (
+            !workUnavailable(s) &&
+            s.readable === true &&
+            s.binding?.supervisor_session_id === supervisorId &&
+            s.overview &&
+            ["complete", "authoritative_scope"].includes(s.overview.coverage) &&
+            s.overview.index_seq >= s.overview.snapshot.seq &&
+            !s.overview.truncated &&
+            !s.overview.omitted_count
+          )
+            scope.set(s)
+          else {
+            eligible.set(initialization(s))
+            error.set(eligible() ? "uninitialized" : workUnavailableKey(s) || "incomplete")
+          }
+        })
+        .catch((e) => {
+          if (alive) error.set(projectErrorKey(e))
+        })
+        .finally(() => {
+          if (alive) loading.set(false)
+        }),
+  )
+  return (
+    <View class="gap-2">
+      <Card>
+        <If when={!!approvals()?.length}>
+          <Text class={title}>{projectText("pendingSessions")}</Text>
+          <Each of={approvals() ?? []} key={(item) => item.session_id}>
+            {(item) => (
+              <Button
+                id={"pending-" + item().session_id}
+                disabled={props.locked}
+                label={item().title || projectText("unnamed")}
+                onPress={() => props.pending?.(item().session_id, item().created_at)}
+              />
+            )}
+          </Each>
+        </If>
+        <Text class={title}>{projectText("overview")}</Text>
+        <If when={!!eligible()}>
+          <Button
+            id="scope-initialize"
+            label={projectText("initScope")}
+            disabled={loading() || props.locked}
+            onPress={() => confirm.set(true)}
+          />
+          <If when={confirm()}>
+            <Modal
+              title={projectText("initSupervisor")}
+              description={projectText("initHint")}
+              action={projectText("confirmInit")}
+              danger
+              cancel={() => confirm.set(false)}
+              confirm={() => void initialize()}
+              disabled={loading() || props.locked}
+            >
+              <Text class={muted}>{projectText("supervisorId") + " · " + eligible()?.incarnation_id}</Text>
+              <Text class={muted}>{projectText("bindingRevision") + " · " + eligible()?.binding_revision}</Text>
+            </Modal>
+          </If>
+        </If>
+        <If
+          when={!!stats()}
+          else={<Text class={muted}>{loading() ? projectText("loading") : projectText(error())}</Text>}
+        >
+          <Text class={muted}>
+            {text("project_work_title") +
+              " " +
+              stats()?.work_count +
+              " · " +
+              supervisorLabels.submitted +
+              " " +
+              stats()?.needs_acceptance}
+          </Text>
+          <Text class={muted}>
+            {projectText("pendingAnswer") +
+              " " +
+              stats()?.open_questions +
+              " · " +
+              text("project_work_approval") +
+              " " +
+              stats()?.open_approvals}
+          </Text>
+          <Text class={muted}>
+            {scope()?.dispatch_enabled ? projectText("dispatchOn") : projectText("dispatchOff")}
+          </Text>
+        </If>
+      </Card>
+      <If when={!!scope()}>
+        <SupervisorWork
+          api={props.api}
+          origin={props.origin}
+          initial={scope()!}
+          updated={scope.set}
+          initialOpen={props.global}
+          focus={props.initialTicketId}
+          locked={props.locked}
+          lock={props.lock}
+          reference={props.reference}
+        />
+      </If>
+    </View>
+  )
+}

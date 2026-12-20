@@ -15,14 +15,17 @@ import { SettingsTasks, TaskLink } from "./SettingsTasks"
 import { EditableModelCombobox } from "./EditableModelCombobox"
 import {
   ADVANCED_ROLES,
+  ChatDefaultConflict,
   PRIMARY_ROLES,
   draftFromDefaults,
   emptyRef,
   hasCompatibilityRouteIssue,
   hasRoleIssue,
   hasSubagentIssue,
+  sameRef,
   saveDefaults,
   validateDefaults,
+  withChat,
   type DraftRef,
 } from "./providerDefaults"
 
@@ -58,6 +61,7 @@ interface ModelFieldsProps {
 
 function ModelFields(props: ModelFieldsProps) {
   const text = createUiText()
+  const selectedProvider = () => props.value.provider || (props.canUnset ? UNSET : undefined)
 
   const providerOptions = createMemo(() => {
     const current = props.value.provider
@@ -83,13 +87,15 @@ function ModelFields(props: ModelFieldsProps) {
         <Show when={props.primary}><span aria-hidden="true" class="mb-1 block text-xs text-muted-foreground">{text("provider_9e218722")}</span></Show>
         <Select selectOnly class="w-full"
           label={props.providerLabel}
-          value={props.value.provider || (props.canUnset ? UNSET : undefined)}
+          value={selectedProvider()}
           disabled={props.disabled}
           options={providerOptions()}
           placeholder={text("provider_9e218722")}
           onValueChange={(value) => {
-            if (value === UNSET) props.update(emptyRef())
-            else props.update({ provider: value, model: value === props.value.provider ? props.value.model : "" })
+            // Rebuilding the option list can echo the still-rendered selection
+            // while a new Host default is queued. Only user changes reset a model.
+            if (value === selectedProvider()) return
+            props.update(value === UNSET ? emptyRef() : { provider: value, model: "" })
           }}
         />
       </div>
@@ -149,6 +155,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
   let routes!: HTMLDetailsElement
   const [saving, setSaving] = createSignal(false)
   const [error, setError] = createSignal<string | null>(null)
+  const [chatConflict, setChatConflict] = createSignal(false)
   const [saved, setSaved] = createSignal(false)
   const [resolvedModels, setResolvedModels] = createSignal<ResolvedFields>({})
   let resolvedRead = 0
@@ -165,9 +172,22 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
     return !!current?.defaults?.chat.provider &&
       current.defaults.chat.provider !== (current.default_provider_instance_id ?? "")
   })
+  const adoptChat = (chat: DraftRef) => {
+    setBaseline((current) => withChat(current, chat))
+    setDraft((current) => withChat(current, chat))
+    setChatConflict(false)
+    setError(null)
+  }
   createEffect(() => [snapshot(), firstSetup()] as const, ([value, setup]) => {
-    if (!value || untrack(() => dirty() || saving())) return
+    if (!value || untrack(saving)) return
     const next = draftFromDefaults(value.defaults, value.features?.chat_ultra_by_default === true)
+    if (untrack(dirty)) {
+      const original = untrack(baseline).roles.chat
+      if (sameRef(untrack(draft).roles.chat, original) && !sameRef(next.roles.chat, original)) {
+        adoptChat(next.roles.chat)
+      }
+      return
+    }
     setBaseline(next)
     const candidates = setup ? value.instances.filter((instance) => instance.enabled)
       .flatMap((instance) => getRuntimeModelIds(instance).map((model) => ({ provider: instance.id, model }))) : []
@@ -209,17 +229,37 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
 
   const modelsFor = (provider: string) => provider && state().catalog
     ? state().getModelsForProvider(provider) : []
+  const reloadChat = async () => {
+    if (saving()) return
+    setSaving(true)
+    try {
+      const latest = await providerStore.getState().loadProviderInstances(true)
+      if (!disposed) adoptChat(draftFromDefaults(latest.defaults, false).roles.chat)
+    } catch (caught) {
+      if (!disposed) setError(getErrorMessage(caught))
+    } finally {
+      if (!disposed) setSaving(false)
+    }
+  }
   const save = async () => {
     const current = snapshot()
     if (!current || saving()) return
     const selected = draft()
+    const previous = baseline()
+    const existing = draftFromDefaults(current.defaults, false).roles.chat
+    if (!sameRef(selected.roles.chat, previous.roles.chat) && !sameRef(existing, previous.roles.chat)) {
+      setChatConflict(true)
+      setError(text("settings_field_conflict"))
+      return
+    }
     const invalid = validateDefaults(current, selected, state().providerRepairIssues, text)
     if (invalid) { routes.open = true; setError(invalid); return }
 
-    const previous = baseline()
     const verify = firstSetup()
+    const sync = compatibilitySync()
     setSaving(true)
     setError(null)
+    setChatConflict(false)
     setSaved(false)
     clearTimeout(savedTimer)
     try {
@@ -234,7 +274,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
           throw new Error(text(PROBE_ERRORS[response.status] ?? "model_probe_request_failed"))
         }
       }
-      const { confirmed, remainingIssues } = await saveDefaults(selected, previous, text)
+      const { confirmed, remainingIssues } = await saveDefaults(selected, previous, text, sync)
       if (disposed) return
       // onModelReady may return to chat before the batched signal updates.
       displayed = selected
@@ -248,7 +288,10 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
         if (verify) props.onModelReady?.()
       }
     } catch (caught) {
-      if (!disposed) setError(getErrorMessage(caught))
+      if (!disposed) {
+        setChatConflict(caught instanceof ChatDefaultConflict)
+        setError(getErrorMessage(caught))
+      }
     } finally {
       if (!disposed) setSaving(false)
     }
@@ -352,6 +395,11 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
         </details>
         <Show when={error()}>
           <p role="alert" class="mt-2 text-xs text-destructive">{error()}</p>
+          <Show when={chatConflict()}>
+            <Button size="sm" disabled={saving()} onClick={() => void reloadChat()}>
+              {text("settings_reload_chat_default")}
+            </Button>
+          </Show>
         </Show>
         <div class="mt-2.5 flex items-center justify-end gap-2" hidden={!dirty() && !compatibilitySync() && !saving() && !saved() && !firstSetup()}>
           <Show when={saved()}><span class="text-xs text-emerald-500">{text("saved_1bd91a7d")}</span></Show>

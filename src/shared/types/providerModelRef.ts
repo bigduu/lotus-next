@@ -1,4 +1,4 @@
-import type { ReasoningEffort } from "@services/chat/AgentService";
+export type ReasoningEffort = "none" | "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface ProviderModelRef {
   provider: string;

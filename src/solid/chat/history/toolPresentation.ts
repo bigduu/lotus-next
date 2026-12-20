@@ -302,7 +302,7 @@ const readableToolName = (toolName: string) =>
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .trim() || uiText("tool_calls_a8ca3c13")
 
-export function presentTool(entry: Entry): ToolPresentation {
+export function presentTool(entry: Pick<Entry, "toolName"> & Partial<Entry>): ToolPresentation {
   const message = sessionMessagePresentation(entry.toolName, entry.params, entry.result)
   if (message) return { label: message.label, detail: message.status, icon: MessageSquare }
   if (entry.browserEvalTool) return { label: uiText("execute_web_script_f9a5ccf3"), icon: Globe }

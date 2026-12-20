@@ -452,15 +452,16 @@ export function createChat(
     }
     const session = selectSessionById(sessionId)(state)
     const sessionRef = session?.config?.model_ref
-    const sessionModel = sessionRef?.model || session?.config?.model || ""
+    // A missing model in an existing session summary is not permission to
+    // rebind it. Bamboo owns the saved route even after a default switch.
+    const legacyModel = session?.config?.model?.trim()
+    const sessionModel = sessionRef?.model || (legacyModel === "unknown" ? "" : legacyModel) || ""
     let modelRef: ProviderModelRef | undefined
     if (sessionRef?.provider?.trim() && sessionRef.model?.trim()) {
       modelRef = { provider: sessionRef.provider, model: sessionRef.model }
-    } else if (!sessionModel && chatDefault?.provider?.trim() && chatDefault.model) {
-      modelRef = { provider: chatDefault.provider, model: chatDefault.model }
     }
     return {
-      model: sessionModel || chatDefault?.model || "",
+      model: sessionModel,
       modelRef,
       reasoningEffort: session?.config?.reasoningEffort ?? sessionRef?.reasoning_effort
         ?? getReasoningEffortForProvider(providerSnapshot, sessionRef?.provider || modelRef?.provider),
@@ -2787,7 +2788,7 @@ export function createChat(
         const request: ChatRequest = {
           message: body,
           session_id: startSid ?? undefined,
-          model: submittedModel,
+          model: submittedModel || undefined,
           // Complete provider+model ref: a bare `model` alone is outranked by
           // the server's `defaults.chat` under `features.provider_model_ref`.
           model_ref: submittedModelRef,

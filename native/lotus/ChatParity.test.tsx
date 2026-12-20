@@ -1,0 +1,476 @@
+import { expect, open, test, type OpenOptions } from "nsh/test"
+import { linkAddress } from "./LinkActions"
+import { sentMessages } from "./ComposerHistory"
+import { parseConversationHistory } from "./ConversationHistory"
+
+const base = "http://127.0.0.1:19369",
+  api = base + "/api/v1/",
+  endpoint = api + "sessions/one",
+  history = api + "history/one"
+const created_at = "2026-04-19T12:00:00Z",
+  birth = "bc".repeat(32)
+const root = {
+  id: "one",
+  kind: "root",
+  title: "界面设计",
+  created_at,
+  activity: "idle",
+  is_running: false,
+  thinking_mode: "standard",
+  root_orchestration_only: false,
+  root_mode_birth_token: birth,
+  root_mode_transition_epoch: 0,
+  permission_mode: "default",
+  has_pending_question: false,
+  execution_compatibility: { execution_allowed: true },
+  model: "alpha",
+  provider: "local",
+}
+const other = { ...root, id: "other-ID-234", title: "测试记录", root_mode_birth_token: "12".repeat(32) }
+const answer = { id: "reply", role: "assistant", content: "结果已生成", created_at }
+const user = { id: "u1", role: "user", content: "请核对", created_at }
+const detail = (update = {}) => ({ headers: { etag: '"3"' }, body: { session: { ...root, ...update } } })
+const page = (messages: unknown[], start = 0, cursor: string | null = null) => ({
+  body: {
+    session_id: "one",
+    messages,
+    is_delta: false,
+    next_before_message_id: cursor,
+    total_message_count: start + messages.length,
+    history_start_index: start,
+  },
+})
+const list = api + "sessions?kind=root&limit=60&offset=0"
+type Network = Exclude<NonNullable<OpenOptions["network"]>, string>
+function start(extra: Network = {}, storage: Record<string, string> = {}, width = 1180) {
+  return open("./App.tsx", {
+    platform: "macos",
+    width,
+    height: 812,
+    storage: { ...storage, "lotus.backend": base, ["lotus.session." + base]: "one" },
+    network: {
+      [list]: { body: { sessions: [root, other], total: 2 } },
+      [api + "execute/defaults"]: { body: { provider: "local", model: "alpha" } },
+      [base + "/v1/bamboo/provider-catalog"]: { body: { providers: [], models: [] } },
+      [endpoint]: detail(),
+      [history]: page([user, answer]),
+      [api + "sessions/" + other.id]: detail(other),
+      [api + "history/" + other.id]: {
+        body: { session_id: other.id, messages: [{ ...answer, content: "第二个会话" }] },
+      },
+      [api + "respond/one/pending"]: { body: { has_pending_question: false } },
+      [api + "respond/" + other.id + "/pending"]: { body: { has_pending_question: false } },
+      ...extra,
+    },
+  })
+}
+
+const command = "654321ab-1234-4abc-9d78-1234567890ab"
+const observation = endpoint + "/runs/active/background-commands/" + command
+const cancel = endpoint + "/background-command-wait/cancel"
+const waitRow = {
+  ...answer,
+  content: "Moved command `" + command + "` to background monitoring.",
+  metadata: {
+    source: "runtime",
+    runtime_kind: "background_exec_wait",
+    exec_session_id: command,
+    run_id: "active",
+    background_exec_summary: { kind: "test", name: "单元测试" },
+  },
+}
+const waiting = { activity: "waiting_bash", last_run_status: "suspended" }
+test("the welcome and restored session respect English preferences from first load", async () => {
+  const storage = { "lotus.preferences.v1": JSON.stringify({ locale: "en-US" }) }
+  const welcome = await open("./App.tsx", { platform: "macos", width: 1180, height: 812, storage })
+  await welcome.waitFor("text:Quick task")
+  expect(welcome.shows("text:Recent sessions")).toBe(true)
+  expect(welcome.texts().some((line) => /[\u3400-\u9fff]/.test(line))).toBe(false)
+  const app = await start({}, storage)
+  await app.waitFor("text:结果已生成")
+  await app.waitFor("text:Working directory")
+  expect(app.shows("text:Recent sessions")).toBe(true)
+  expect(app.texts().some((line) => /实时连接中断|工作目录|快速任务/.test(line))).toBe(false)
+})
+test("background commands are observed only on demand, scoped to one lifetime, and stopped independently", async () => {
+  const app = await start({
+    [endpoint]: detail(waiting),
+    [history]: page([user, waitRow]),
+    [observation]: (req) => {
+      expect(new Headers(req.headers).get("Bamboo-Session-Created-At")).toBe(created_at)
+      return {
+        body: {
+          schema_version: 1,
+          session_id: "one",
+          run_id: "active",
+          command_id: command,
+          session_created_at: created_at,
+          observed_at: created_at,
+          invocation: { summary: { kind: "test" }, command: "cargo test", script: null },
+          observation: {
+            status: "running",
+            last_output_at: created_at,
+            finished_at: null,
+            exit_code: null,
+            output: "正在编译",
+            output_truncated: true,
+            error: null,
+          },
+        },
+      }
+    },
+    ["POST " + cancel]: (req) => {
+      expect(JSON.parse(req.body!)).toEqual({ exec_session_id: command })
+      return { body: { status: "cancelled", exec_session_id: command } }
+    },
+  })
+  await app.waitFor("id:stop-background-command")
+  expect(app.requests().some((req) => req.url === observation)).toBe(false)
+  await app.press("id:command-details-reply")
+  await app.waitFor("text:正在编译")
+  expect(app.shows("text:cargo test")).toBe(true)
+  await app.press("id:command-close")
+  await app.press("id:stop-background-command")
+  await app.waitFor("text:后台命令已停止")
+  expect(
+    app
+      .requests()
+      .filter((req) => req.method === "POST")
+      .map((req) => req.url),
+  ).toEqual([cancel])
+})
+test("a replaced session cannot receive a stale command cancellation", async () => {
+  let changed = false
+  const app = await start({
+    [endpoint]: () => detail({ ...waiting, root_mode_birth_token: changed ? "a".repeat(64) : birth }),
+    [history]: page([waitRow]),
+  })
+  await app.waitFor("id:stop-background-command")
+  changed = true
+  await app.press("id:stop-background-command")
+  await app.waitFor("text:后台命令状态已变化，请刷新后重试")
+  expect(app.requests().some((req) => req.method === "POST")).toBe(false)
+})
+
+const migration = endpoint + "/version-migration"
+const legacy = { execution_compatibility: { session_version: 1, status: "legacy_compatible", execution_allowed: true } }
+const assessment = {
+  session_id: "one",
+  birth_token: birth,
+  session_version: 1,
+  current_session_version: 2,
+  metadata_version: 4,
+  snapshot_sha256: "d".repeat(64),
+  eligible: true,
+  blockers: [],
+}
+test("legacy migration requires confirmation and retries the frozen operation after a missing receipt", async () => {
+  let previous = "",
+    migrated = false
+  const app = await start({
+    [endpoint]: () =>
+      detail(
+        migrated
+          ? { execution_compatibility: { session_version: 2, status: "current", execution_allowed: true } }
+          : legacy,
+      ),
+    [migration]: { body: assessment },
+    ["POST " + migration]: (req) => {
+      const data = JSON.parse(req.body!)
+      expect(data.expected_snapshot_sha256).toBe(assessment.snapshot_sha256)
+      expect(data.expected_metadata_version).toBe(4)
+      expect(data.birth_token).toBe(birth)
+      if (!previous) {
+        previous = req.body!
+        return { status: 503 }
+      }
+      expect(req.body).toBe(previous)
+      migrated = true
+      return {
+        body: {
+          status: "committed",
+          session_id: "one",
+          source_version: 1,
+          target_version: 2,
+          operation_id: data.operation_id,
+          birth_token: birth,
+          before_sha256: assessment.snapshot_sha256,
+          after_sha256: "e".repeat(64),
+        },
+      }
+    },
+  })
+  await app.waitFor("id:migration-start")
+  await app.press("id:migration-start")
+  await app.press("id:cancel")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+  await app.press("id:migration-start")
+  await app.press("id:confirm")
+  await app.waitFor("text:核实迁移结果")
+  await app.press("id:migration-start")
+  await app.press("id:confirm")
+  await app.waitFor("text:会话已迁移到版本 2")
+  await app.waitUntil(() => app.count("id:migration-start") === 0)
+  expect(app.requests().filter((r) => r.method === "POST").length).toBe(2)
+})
+test("legacy blockers leave the history readable without exposing a migration write", async () => {
+  const app = await start({
+    [endpoint]: detail(legacy),
+    [migration]: {
+      body: { ...assessment, eligible: false, blockers: [{ code: "active", message: "请结束活动运行" }] },
+    },
+  })
+  await app.waitFor("text:请结束活动运行")
+  expect(app.shows("text:结果已生成")).toBe(true)
+  expect(app.count("id:migration-start")).toBe(0)
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+})
+
+test("history selection includes missing pages, preserves the previous draft and never sends it", async () => {
+  const older = history + "?limit=100&before_message_id=reply"
+  const app = await start({ [history]: page([answer], 1, "reply"), [older]: page([user]) }, {}, 430)
+  await app.waitFor("text:结果已生成")
+  await app.type("id:message-input", "正在编辑")
+  await app.press("id:sent")
+  await app.waitFor("id:history-entry-0")
+  await app.press("id:history-entry-0")
+  expect(app.value("id:message-input")).toBe("请核对")
+  await app.press("id:sent")
+  await app.press("id:history-restore")
+  expect(app.value("id:message-input")).toBe("正在编辑")
+  expect(app.count("id:user-u1")).toBe(0)
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+})
+test("sent history omits inherited, delivered, failed and scheduled rows unless a user envelope proves origin", () => {
+  const messages = [
+    user,
+    { ...user, id: "inherited", created_at: "2026-04-19T11:00:00Z" },
+    { ...user, id: "delivered", metadata: { session_message: { kind: "notice" } } },
+    { ...user, id: "failed", is_error: true },
+    {
+      ...user,
+      id: "verified",
+      metadata: {
+        session_message: {
+          id: "verified",
+          target_session_id: "one",
+          source: { type: "user" },
+          kind: "user_input",
+          body: { type: "content" },
+        },
+      },
+    },
+  ]
+  const rows = parseConversationHistory({ base, session: "one" }, page(messages).body).messages
+  expect(sentMessages(rows, created_at).map((m) => m.id)).toEqual(["verified", "u1"])
+  expect(sentMessages(rows, created_at, true).map((m) => m.id)).toEqual(["verified"])
+})
+
+test("draft recovery is scoped to local Actor births and persists original text during a recall", async () => {
+  const key = "lotus.composer.recovery.v1"
+  const app = await start()
+  await app.waitFor("text:结果已生成")
+  await app.type("id:message-input", "未发出的内容")
+  await app.press("id:sent")
+  await app.press("id:history-entry-0")
+  await app.waitUntil(() => !!app.storage()[key])
+  expect(JSON.parse(app.storage()[key])[0].value).toBe("未发出的内容")
+  const next = await start({}, app.storage())
+  await next.waitFor("text:结果已生成")
+  await next.waitUntil(() => next.value("id:message-input") === "未发出的内容")
+  const recycled = await start({ [endpoint]: detail({ root_mode_birth_token: "1".repeat(64) }) }, app.storage())
+  await recycled.waitUntil(() => recycled.enabled("id:permission"))
+  expect(recycled.value("id:message-input")).toBe("")
+  expect(next.requests().some((r) => r.method === "POST")).toBe(false)
+})
+test("disconnect removes local chat and discussion drafts only for the detached origin", async () => {
+  const chat = "lotus.composer.recovery.v1"
+  const rooms = "lotus.discussion.drafts.v1"
+  const at = Date.now()
+  const room = { origin: base, actor: "owner", resource: "group", value: { text: "草稿", ids: [] }, at }
+  const elsewhere = { ...room, origin: "http://127.0.0.1:19370" }
+  const app = await start({}, { [rooms]: JSON.stringify([room, elsewhere]) })
+  await app.waitFor("text:结果已生成")
+  await app.type("id:message-input", "未发出的私密内容")
+  await app.waitUntil(() => !!app.storage()[chat])
+  await app.press("id:more-chat")
+  await app.press("id:chat-menu-settings")
+  await app.type("id:settings-search", "system")
+  await app.press("id:tab-system")
+  await app.waitFor("id:disconnect")
+  await app.press("id:disconnect")
+  await app.press("id:confirm")
+  await app.waitUntil(
+    () => !app.shows("id:disconnect") && !app.storage()[chat] && JSON.parse(app.storage()[rooms] || "[]").length === 1,
+  )
+  expect(JSON.parse(app.storage()[rooms])).toEqual([elsewhere])
+})
+test("session activity and both search surfaces match IDs without changing the active conversation", async () => {
+  const app = await start({ [list]: { body: { sessions: [root, { ...other, is_running: true }], total: 2 } } })
+  await app.waitFor("id:activity-running")
+  await app.press("id:activity-running")
+  expect(app.count("id:session-one")).toBe(0)
+  expect(app.shows("id:session-" + other.id)).toBe(true)
+  await app.press("id:activity-running")
+  await app.type("id:search-sessions", "id-234")
+  expect(app.count("id:session-one")).toBe(0)
+  expect(app.shows("id:session-" + other.id)).toBe(true)
+  await app.press("id:clear-search")
+  await app.press("id:open-palette")
+  await app.type("id:command-query", "id-234")
+  await app.keyboard.press("enter")
+  await app.waitFor("text:第二个会话")
+})
+test("switching sessions restores the same historical row and its offset", async () => {
+  const many = Array.from({ length: 32 }, (_, n) => ({ ...answer, id: "m" + n, content: "第 " + n + " 条记录" }))
+  const app = await start({ [history]: page(many) })
+  await app.waitFor("id:assistant-m31")
+  await app.scroll("id:transcript", -760)
+  const viewport = app.layout("id:transcript")!
+  const found = many.find((row) => {
+    const y = app.layout("id:assistant-" + row.id)?.y ?? -1
+    return y >= viewport.y + 24 && y < viewport.y + viewport.height - 30
+  })!
+  const selector = "id:assistant-" + found.id
+  const y = app.layout(selector)!.y
+  await app.press("id:session-" + other.id)
+  await app.waitFor("text:第二个会话")
+  await app.press("id:session-one")
+  await app.waitUntil(() => Math.abs((app.layout(selector)?.y ?? -100) - y) < 2)
+})
+test("link choices normalize web addresses and block credentials, deceptive controls and unsafe schemes", () => {
+  expect(linkAddress("https://example.org/docs")?.web).toBe(true)
+  expect(linkAddress("mailto:contact@example.org")?.web).toBe(false)
+  for (const bad of [
+    "file:///tmp/a",
+    "https://name:secret@example.org",
+    "javascript:alert(1)",
+    "https://example.org/\ninvalid",
+    "mailto:me@example.org?subject=x%0aBCC:test",
+  ])
+    expect(linkAddress(bad)).toBe(null)
+})
+test("a chat link waits for an explicit destination and cancel leaves the conversation untouched", async () => {
+  const app = await start({ [history]: page([{ ...answer, content: "[查看网页](https://example.org/docs)" }]) })
+  await app.waitFor("id:assistant-reply")
+  await app.press("text:查看网页", { position: { x: 22, y: 10 } })
+  await app.waitFor("id:link-open")
+  await app.press("id:link-open")
+  await app.waitFor("id:link-internal")
+  expect(app.shows("id:link-external")).toBe(true)
+  await app.keyboard.press("escape")
+  await app.waitUntil(() => !app.shows("id:link-internal"))
+  await app.press("id:link-cancel")
+  expect(app.requests().some((req) => req.url.includes("browser/sessions"))).toBe(false)
+})
+
+test("explicit external and Lotus link destinations invoke only the chosen transport", async () => {
+  const url = "https://example.org/docs"
+  const browser = api + "browser/sessions/one"
+  const first = {
+    url: "about:blank",
+    page_epoch: 13,
+    active_tab_id: "start",
+    profile_mode: "clean",
+    storage_shared: false,
+  }
+  const app = await start({
+    [history]: page([{ ...answer, content: "[查看文档](" + url + ")" }]),
+    ["PUT " + browser]: { body: first },
+    ["POST " + browser + "/tabs"]: (request) => {
+      expect(JSON.parse(request.body!)).toEqual({ expected_epoch: 13, url })
+      return { body: { ...first, url, page_epoch: 14, active_tab_id: "opened" } }
+    },
+  })
+  await app.waitFor("text:查看文档")
+  await app.press("text:查看文档", { position: { x: 18, y: 8 } })
+  await app.press("id:link-open")
+  await app.press("id:link-external")
+  await app.waitUntil(() => app.openedUrls().length === 1)
+  expect(app.openedUrls()).toEqual([url])
+  expect(app.requests().some((r) => r.url.startsWith(browser))).toBe(false)
+  await app.press("text:查看文档", { position: { x: 18, y: 8 } })
+  await app.press("id:link-open")
+  await app.press("id:link-internal")
+  await app.waitFor("id:browser-url")
+  await app.waitUntil(() => app.value("id:browser-url") === url)
+  expect(app.openedUrls()).toEqual([url])
+  expect(app.requests().filter((r) => r.method === "POST" && r.url === browser + "/tabs").length).toBe(1)
+})
+
+test("untrusted command observations cannot display output or degrade to a generic stop", async () => {
+  const app = await start({
+    [endpoint]: detail(waiting),
+    [history]: page([waitRow]),
+    [observation]: {
+      body: {
+        schema_version: 1,
+        session_id: "one",
+        run_id: "active",
+        command_id: command,
+        session_created_at: "2026-04-19T12:00:00.000000001Z",
+        observed_at: created_at,
+        observation: {
+          status: "running",
+          last_output_at: created_at,
+          finished_at: null,
+          exit_code: null,
+          output: "不属于此会话",
+          output_truncated: false,
+          error: null,
+        },
+      },
+    },
+    ["POST " + cancel]: { body: { status: "cancelled", exec_session_id: "another" } },
+  })
+  await app.waitFor("id:command-details-reply")
+  await app.press("id:command-details-reply")
+  await app.waitFor("text:无法确认这条命令的详情，请刷新重试")
+  expect(app.count("text:不属于此会话")).toBe(0)
+  await app.press("id:command-close")
+  await app.press("id:stop-background-command")
+  await app.waitFor("text:未确认后台命令已停止，请刷新状态")
+  expect(
+    app
+      .requests()
+      .filter((r) => r.method === "POST")
+      .map((r) => r.url),
+  ).toEqual([cancel])
+})
+
+test("a migration receipt for the expected snapshot cannot approve a replaced Actor", async () => {
+  let committed = false
+  const app = await start({
+    [endpoint]: () =>
+      detail(
+        committed
+          ? {
+              root_mode_birth_token: "e".repeat(64),
+              execution_compatibility: { session_version: 2, status: "current", execution_allowed: true },
+            }
+          : legacy,
+      ),
+    [migration]: { body: assessment },
+    ["POST " + migration]: (req) => {
+      committed = true
+      return {
+        body: {
+          status: "committed",
+          session_id: "one",
+          source_version: 1,
+          target_version: 2,
+          operation_id: JSON.parse(req.body!).operation_id,
+          birth_token: birth,
+          before_sha256: assessment.snapshot_sha256,
+          after_sha256: "e".repeat(64),
+        },
+      }
+    },
+  })
+  await app.waitFor("id:migration-start")
+  await app.press("id:migration-start")
+  await app.press("id:confirm")
+  await app.waitFor("text:核实迁移结果")
+  expect(app.shows("text:会话已迁移到版本 2")).toBe(false)
+  expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
+})

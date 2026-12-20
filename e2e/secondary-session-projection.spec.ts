@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page, type WebSocketRoute } from "@playwright/test"
 import { actorSnapshotFixture } from "../src/test/fixtures/actorSnapshot.js"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
@@ -27,7 +27,7 @@ const sessions = snapshots.flatMap(({ nodes }) => nodes.map((node) => ({
   root_mode_transition_epoch: 0, root_mode_birth_token: "a".repeat(64),
 })))
 
-async function prepare(page: Page, legacyTarget?: string, content: "short" | "history" | "wide" = "short", initialId = rootId) {
+async function prepare(page: Page, legacyTarget?: string, content: "short" | "history" | "wide" = "short", initialId = rootId, onSocket?: (socket: WebSocketRoute) => void) {
   await page.addInitScript(({ rootId, initialId, legacyTarget, origin }) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_next_last_session", initialId)
@@ -86,6 +86,16 @@ async function prepare(page: Page, legacyTarget?: string, content: "short" | "hi
       } })
     }
     return route.fallback()
+  })
+  if (onSocket) await page.routeWebSocket(/.*/, ws => {
+    onSocket(ws)
+    observation.webSocketUrls.push(ws.url())
+    ws.onMessage(raw => {
+      const message = JSON.parse(String(raw))
+      observation.clientFrames.push(message)
+      if (message.type === "hello") ws.send(JSON.stringify({ type: "welcome" }))
+      if (message.type === "ping") ws.send(JSON.stringify({ type: "pong" }))
+    })
   })
   await page.goto(standaloneScenario.entryUrl)
   return { observation, projected, releaseNested }
@@ -271,4 +281,262 @@ test("narrow tree and transcript fit the workbench while wide blocks scroll loca
   }
   expect(observation.pageErrors).toEqual([])
   await info.attach("narrow-subagent-transcript", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
+})
+
+test("selected child activity stays compact through tool bursts and terminal state without text", async ({ page }, info) => {
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  let socket!: WebSocketRoute
+  const { observation } = await prepare(page, undefined, "short", rootId, ws => { socket = ws })
+  const current = structuredClone(activeSnapshot)
+  const node = current.nodes[1]
+  const activity = "activity." + childId
+  const actor = "actor." + childId
+  const sent = (type: string, ch = activity) => observation.clientFrames.filter(raw =>
+    frame(raw).type === type && frame(raw).ch === ch).length
+  let snapshots = 0
+  let histories = 0
+  await page.route("**/api/v1/actors/all-surface-session/snapshot?*", route => {
+    snapshots++
+    return route.fulfill({ json: current })
+  })
+  await page.route("**/api/v1/sessions/branch-child/history?*", route => {
+    histories++
+    expect(new URL(route.request().url()).search).toBe("?projection=messages")
+    return route.fulfill({ json: { session_id: childId, projection: "messages", is_delta: false,
+      truncated: false, total_message_count: 0, messages: [] } })
+  })
+  await page.getByRole("button", { name: "查看子代理树", exact: true }).click()
+  const panel = page.locator("#right-workbench")
+  await panel.getByRole("treeitem", { name: /Search branch/ }).click()
+  const strip = panel.locator("[data-child-activity]")
+  const status = strip.locator("[data-child-summary]")
+  const toggle = strip.getByRole("button", { name: /活动记录/ })
+  const list = strip.locator("[data-child-tool-list]")
+  await expect(status).toHaveText("运行中 · 等待输出")
+  await expect.poll(() => sent("subscribe")).toBe(1)
+  await expect.poll(() => histories).toBe(1)
+  await expect(toggle).toHaveAttribute("aria-expanded", "false")
+  await page.screenshot({ path: info.outputPath("before-output.png"), animations: "disabled" })
+  let seq = 0
+  const send = (value: unknown) => socket.send(JSON.stringify(value))
+  const call = (n: number, label: string, status = "running") => ({
+    id: "aaaaaaaa-aaaa-4aaa-8aaa-" + n.toString().padStart(12, "0"),
+    label, status, duration_ms: status === "running" ? null : 42,
+  })
+  const update = (calls: ReturnType<typeof call>[], activation = node.activation!) => send({
+    ch: activity, seq: ++seq, event: { type: "child_activity", actor_id: childId, root_actor_id: rootId,
+      parent_actor_id: rootId, activation_id: activation.activation_id, attempt: activation.attempt, truncated: false, calls },
+  })
+  const before = snapshots
+  for (let i = 0; i < 80; i++) update([call(i, i % 2 ? "Read" : "Write")])
+  await expect(status).toHaveText("运行中 · 读取文件")
+  await expect(list).toHaveCount(0)
+  await toggle.press("Enter")
+  await expect(list.locator("[data-child-tool]")).toHaveCount(1)
+  const started = call(79, "Read", "completed")
+  const failed = call(80, "Grep", "failed")
+  for (let i = 0; i < 80; i++) update([started, call(i + 100, i % 2 ? "Grep" : "Write")])
+  update([started, failed, call(81, "exec_command")])
+  await expect(list.locator("[data-child-tool=running]")).toHaveCount(1)
+  await expect(list.locator("[data-child-tool=failed]")).toContainText("失败")
+  await list.locator("summary").first().press("Space")
+  await expect(list).toContainText("耗时 42 毫秒")
+  await expect(list.locator("details[open]")).toHaveCount(1)
+  // Global keyboard focus extends 7px outside a summary. Leave space
+  // within the scroller and above the disclosed timing information.
+  expect(await list.evaluate(element => {
+    const bounds = element.getBoundingClientRect()
+    const summary = element.querySelector("details[open] summary")!
+    const box = summary.getBoundingClientRect()
+    return Math.min(box.top - bounds.top, box.left - bounds.left, bounds.right - box.right,
+      summary.nextElementSibling!.querySelector("code")!.getBoundingClientRect().top - box.bottom)
+  })).toBeGreaterThanOrEqual(7)
+  await page.screenshot({ path: info.outputPath("expanded.png"), animations: "disabled" })
+  expect(histories).toBe(1)
+  expect(snapshots).toBe(before)
+  send({ ch: "message." + childId, seq: 1, event: { type: "snapshot", version: 1, history_committed: false, messages: [] } })
+  send({ ch: "message." + childId, seq: 2, event: { type: "started", version: 2, message_id: "answer", created_at: at } })
+  send({ ch: "message." + childId, seq: 3, event: { type: "delta", version: 3, message_id: "answer", offset: 0, content: "Visible answer", created_at: at } })
+  await expect(panel.getByText("Visible answer")).toBeVisible()
+  update([started, failed, call(81, "exec_command", "completed")])
+  await expect(status).toHaveText("运行中 · 正在回答…")
+  await expect(list.locator("details[open]")).toHaveCount(1)
+  current.snapshot_id = "as1-" + "b".repeat(64)
+  node.logical_state = "cold"
+  node.activation!.status = "succeeded"
+  node.revision.actor_directory_revision = 3
+  send({ ch: actor, seq: 1, control: { type: "actor_snapshot_required", reason: "initial", cursor: 1 } })
+  await expect(status).toHaveText("已完成")
+  await expect(list.locator("[data-child-tool=completed]")).toHaveCount(2)
+  await page.screenshot({ path: info.outputPath("completed.png"), animations: "disabled" })
+  expect(observation.webSocketUrls).toHaveLength(1)
+  expect(sent("subscribe", "agent." + childId)).toBe(0)
+  await panel.getByRole("button", { name: "返回树", exact: true }).click()
+  await expect.poll(() => sent("unsubscribe")).toBe(1)
+  await expect(strip).toHaveCount(0)
+  await panel.getByRole("treeitem", { name: /Search branch/ }).click()
+  await expect.poll(() => sent("subscribe")).toBe(2)
+  await expect(toggle).toHaveAttribute("aria-expanded", "true")
+  await expect(list.locator("[data-child-tool]")).toHaveCount(0)
+  update([failed]) // late tail of the previous subscription
+  seq = 0
+  update([started])
+  await expect(list.locator("[data-child-tool=completed]")).toHaveCount(1)
+  await expect(list.locator("[data-child-tool]")).toHaveCount(1)
+  // A late visible replay may still be present when the actor advances.
+  send({ ch: "message." + childId, seq: 1, event: { type: "snapshot", version: 1, history_committed: false,
+    messages: [{ id: "earlier", content: "Earlier activation", created_at: at }] } })
+  await expect(panel.getByText("Earlier activation")).toBeVisible()
+  const previous = node.activation!
+  current.snapshot_id = "as1-" + "c".repeat(64)
+  node.logical_state = "active"
+  node.revision.actor_directory_revision = 4
+  node.activation = { activation_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", attempt: 2, status: "reserved" }
+  send({ ch: actor, seq: 2, event: {
+    type: "actor_changed", actor_id: childId, root_actor_id: rootId, parent_actor_id: rootId,
+    activation_id: node.activation.activation_id, attempt: 2, event_id: "ae1-" + "b".repeat(64), class: "lifecycle",
+  } })
+  const gap = panel.locator(`[data-actor-gap-origin="${childId}"]`)
+  await expect(gap).toBeVisible()
+  await expect(status).toHaveText("排队中")
+  await expect.poll(() => sent("subscribe")).toBe(3)
+  await expect(list.locator("[data-child-tool]")).toHaveCount(0)
+  update([started], previous)
+  seq = 0
+  update([failed])
+  await expect(list.locator("[data-child-tool=failed]")).toHaveCount(1)
+  await expect(list.locator("[data-child-tool=completed]")).toHaveCount(0)
+
+  node.activation.status = "running"
+  node.revision.actor_directory_revision = 5
+  current.snapshot_id = "as1-" + "9".repeat(64)
+  send({ ch: actor, seq: 3, control: { type: "actor_snapshot_required", reason: "initial", cursor: 3 } })
+  await expect(status).toHaveText("运行中 · 等待输出")
+  send({ ch: "message." + childId, seq: 2, event: { type: "started", version: 2, message_id: "second", created_at: at } })
+  send({ ch: "message." + childId, seq: 3, event: { type: "delta", version: 3, message_id: "second", offset: 0, content: "New response", created_at: at } })
+  await expect(status).toHaveText("运行中 · 正在回答…")
+
+  // Replay for the previous Child remains unproven, even after a fresh
+  // authorized tree establishes another Child's lifecycle.
+  const nested = current.nodes[2]
+  nested.activation = { activation_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", attempt: 1, status: "running" }
+  nested.logical_state = "active"
+  nested.revision.actor_directory_revision = 1
+  current.snapshot_id = "as1-" + "d".repeat(64)
+  await panel.getByRole("button", { name: "切换子代理", exact: true }).click()
+  await page.getByRole("option", { name: /Nested writer/ }).click()
+  await expect.poll(() => sent("subscribe", "actor." + nestedId)).toBe(1)
+  const refresh = (seq: number) => send({ ch: "actor." + nestedId, seq,
+    control: { type: "actor_snapshot_required", reason: "initial", cursor: seq } })
+  refresh(1)
+  await expect.poll(() => sent("subscribe", "activity." + nestedId)).toBe(1)
+  send({ ch: "activity." + nestedId, seq: 1, event: { type: "child_activity", actor_id: nestedId,
+    root_actor_id: rootId, parent_actor_id: childId, activation_id: nested.activation.activation_id,
+    attempt: 1, truncated: false, calls: [call(90, "Read")] } })
+  await expect(status).toHaveText("运行中 · 读取文件")
+  await expect(toggle).toHaveAttribute("aria-expanded", "false")
+  nested.logical_state = "cold"
+  nested.activation.status = "succeeded"
+  nested.revision.actor_directory_revision = 2
+  current.snapshot_id = "as1-" + "e".repeat(64)
+  refresh(2)
+  await expect(status).toHaveText("已完成")
+  await expect(gap).toBeVisible()
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("activity updates preserve child reading position and release interests when hidden", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "uses the desktop history wheel and workbench toggle")
+  let socket!: WebSocketRoute
+  const { observation, projected } = await prepare(page, undefined, "history", rootId, ws => { socket = ws })
+  const channel = "activity." + childId
+  const count = (type: string) => observation.clientFrames.filter(value => frame(value).type === type && frame(value).ch === channel).length
+  await page.getByRole("button", { name: "查看子代理树", exact: true }).click()
+  const panel = page.locator("#right-workbench")
+  await panel.getByRole("treeitem", { name: /Search branch/ }).click()
+  const transcript = panel.locator("[data-subagent-transcript-pane] .overflow-y-auto")
+  const strip = panel.locator("[data-child-activity]")
+  const toggle = strip.getByRole("button")
+  await expect(transcript.getByText(/Search branch message 63/)).toBeVisible()
+  await toggle.click()
+  await transcript.hover()
+  await page.mouse.wheel(0, -1200)
+  await expect(panel.getByRole("button", { name: "滚动到底部", exact: true })).toBeVisible()
+  const position = () => transcript.evaluate(element => {
+    const top = element.getBoundingClientRect().top
+    const row = [...element.querySelectorAll("[data-history-entry-key]")].find(item => item.getBoundingClientRect().bottom > top + 4)
+    return [row?.getAttribute("data-history-entry-key"), Math.round((row?.getBoundingClientRect().top ?? 0) - top)]
+  })
+  const anchor = await position()
+  expect(anchor[0]).toBeTruthy()
+  const update = (seq: number) => socket.send(JSON.stringify({ ch: channel, seq, event: {
+    type: "child_activity", actor_id: childId, parent_actor_id: rootId, root_actor_id: rootId,
+    activation_id: activeSnapshot.nodes[1].activation!.activation_id, attempt: 1, truncated: false,
+    calls: [{ id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", label: "Read", status: "running", duration_ms: null }],
+  } }))
+  update(1)
+  await expect(strip.locator("[data-child-tool]")).toHaveCount(1)
+  expect(await position()).toEqual(anchor)
+  await panel.getByRole("button", { name: "收起工作面板", exact: true }).click()
+  await expect.poll(() => count("unsubscribe")).toBe(1)
+  await expect(strip).toHaveCount(0)
+  update(2)
+  await page.getByRole("button", { name: "打开侧边面板", exact: true }).click()
+  await expect.poll(() => count("subscribe")).toBe(2)
+  await expect(toggle).toHaveAttribute("aria-expanded", "true")
+  await expect(strip.locator("[data-child-tool]")).toHaveCount(0)
+  await expect(transcript.locator("[data-history-entry-key=" + JSON.stringify(anchor[0]) + "]")).toBeInViewport()
+  expect(projected).toEqual([childId, childId])
+  update(1)
+  await expect(strip.locator("[data-child-tool]")).toHaveCount(1)
+  await socket.close({ code: 1012, reason: "fixture Child reconnect" })
+  await expect.poll(() => count("subscribe")).toBe(3)
+  await expect(toggle).toHaveAttribute("aria-expanded", "true")
+  await expect(strip.locator("[data-child-tool]")).toHaveCount(0)
+  update(1)
+  await expect(strip.locator("[data-child-tool]")).toHaveCount(1)
+  expect(observation.webSocketUrls).toHaveLength(2)
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("a live answer can overtake the next activation snapshot", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "wire ordering is independent of viewport")
+  let socket!: WebSocketRoute
+  const { observation } = await prepare(page, undefined, "history", rootId, ws => { socket = ws })
+  await page.getByRole("button", { name: "查看子代理树", exact: true }).click()
+  const panel = page.locator("#right-workbench")
+  await panel.getByRole("treeitem", { name: /Search branch/ }).click()
+  const status = panel.locator("[data-child-summary]")
+  await expect(status).toHaveText("运行中 · 等待输出")
+  const send = (value: unknown) => socket.send(JSON.stringify(value))
+  const ch = "message." + childId
+  const current = structuredClone(activeSnapshot)
+  const activation_id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+  current.snapshot_id = "as1-" + "b".repeat(64)
+  current.nodes[1].activation = { activation_id, attempt: 2, status: "running" }
+  current.nodes[1].revision.actor_directory_revision = 3
+  let release!: () => void
+  const blocked = new Promise<void>(resolve => { release = resolve })
+  await page.route("**/api/v1/actors/all-surface-session/snapshot?*", async route => {
+    await blocked
+    await route.fulfill({ json: current })
+  })
+  send({ ch: "actor." + childId, seq: 1, event: {
+    type: "actor_changed", actor_id: childId, root_actor_id: rootId, parent_actor_id: rootId,
+    activation_id, attempt: 2, event_id: "ae1-" + "c".repeat(64), class: "lifecycle",
+  } })
+  await expect(status).toHaveText("未确认")
+  send({ ch, seq: 1, event: { type: "snapshot", version: 1, history_committed: false, messages: [] } })
+  send({ ch, seq: 2, event: { type: "started", version: 2, message_id: "next", created_at: at } })
+  const append = (seq: number, offset: number, content: string) => send({ ch, seq,
+    event: { type: "delta", version: seq, message_id: "next", offset, content, created_at: at } })
+  append(3, 0, "Next")
+  await expect(panel.getByText("Next", { exact: true })).toBeVisible()
+  release()
+  await expect.poll(() => observation.clientFrames.filter(value =>
+    frame(value).type === "subscribe" && frame(value).ch === "activity." + childId).length).toBe(2)
+  append(4, 4, " answer")
+  await expect(panel.getByText("Next answer", { exact: true })).toBeVisible()
+  await expect(status).toHaveText("运行中 · 正在回答…")
+  expect(observation.pageErrors).toEqual([])
 })

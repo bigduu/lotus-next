@@ -1,0 +1,271 @@
+import { projectText, type ProjectMessage } from "./locales/project"
+import { text as tr } from "./preferences"
+import { supervisorLabels as labels, ticketState } from "./SupervisorLabels"
+import { cleanup, signal, Text, untracked, View } from "nsh"
+import { Button, Card } from "../lotus-kit"
+import {
+  ensure,
+  projectClient,
+  projectErrorKey,
+  supervisorId,
+  type ProjectManifest,
+  type ProjectSession,
+} from "./ProjectService"
+import { projectBoardReader, type BoardPage } from "./ProjectTickets"
+import { ProjectWork } from "./ProjectWork"
+
+interface Host {
+  base(): string
+  selected(): string
+  owner(): boolean
+  features(): string[]
+  connecting(): boolean
+  busy(): boolean
+  info(): { created?: string; projectId?: string } | null
+  select?(sessionId: string): void
+  openWork?(ticketId?: string): void
+}
+interface WorkHost extends Host {
+  select(sessionId: string): void
+  workFocus(): string
+  referenceWork(request: { work_id: string; id: string; title: string }): void
+}
+
+function binding(c: Host) {
+  const base = c.base(),
+    id = c.selected(),
+    birth = c.info()?.created,
+    projectId = c.info()?.projectId
+  let live = true
+  cleanup(() => {
+    live = false
+  })
+  const current = () =>
+    live &&
+    c.owner() &&
+    !c.connecting() &&
+    base === c.base() &&
+    c.selected() === id &&
+    birth === c.info()?.created &&
+    projectId === c.info()?.projectId
+  const api = projectClient(base, current)
+  async function connect() {
+    ensure(birth && Number.isFinite(Date.parse(birth)))
+    await api.owner()
+    if (id === supervisorId) {
+      await api.pending(id, birth)
+      return
+    }
+    ensure(projectId)
+    const session = await api.session(id, projectId, birth)
+    ensure(!session.parent_session_id)
+    return api.manifest(projectId)
+  }
+  return { api, current, connect, base, id }
+}
+
+export function ProjectWorkbench(props: { chat: WorkHost }) {
+  const c = props.chat
+  return (
+    <If when={c.owner() && !!c.base() && !c.connecting() && !!c.selected() && !!c.info()?.created}>
+      <Each
+        of={[JSON.stringify([c.base(), c.selected(), c.info()?.created, c.info()?.projectId, c.workFocus()])]}
+        key={(k) => k}
+      >
+        {() => <Work chat={c} />}
+      </Each>
+    </If>
+  )
+}
+
+function Work(props: { chat: WorkHost }) {
+  const c = props.chat
+  const { api, base, current, connect, id } = binding(c)
+  const project = signal<ProjectManifest | undefined>(undefined)
+  const ready = signal(false),
+    locked = signal(false),
+    error = signal<ProjectMessage>("")
+  async function action(fn: () => Promise<void>) {
+    if (locked() || !current()) return
+    locked.set(true)
+    error.set("")
+    try {
+      await fn()
+    } catch (e) {
+      if (current()) error.set(projectErrorKey(e))
+    } finally {
+      if (current()) locked.set(false)
+    }
+  }
+  const load = () =>
+    action(async () => {
+      const manifest = await connect()
+      if (!current()) return
+      project.set(manifest)
+      ready.set(true)
+    })
+  untracked(() => void load())
+  return (
+    <View class="gap-2">
+      <If when={!!error()}>
+        <Text class="text-sm text-destructive">{projectText(error())}</Text>
+        <If when={!ready()}>
+          <Button id="work-reconnect" label={tr("mcp_reconnect")} disabled={locked()} onPress={() => void load()} />
+        </If>
+      </If>
+      <If
+        when={ready()}
+        else={<Text class="text-sm text-muted-foreground">{locked() ? labels.checkingScope : ""}</Text>}
+      >
+        <Text class="text-base font-medium text-foreground">
+          {project()?.name || "Supervisor · " + labels.allTickets}
+        </Text>
+        <ProjectWork
+          api={api}
+          origin={base}
+          sessionId={id}
+          project={project()}
+          initialTicketId={c.workFocus()}
+          global={id === supervisorId}
+          allowBind={c.features().includes("work_session_binding")}
+          reference={c.referenceWork}
+          locked={locked() || c.busy()}
+          lock={locked.set}
+          pending={(target, birth) =>
+            void action(async () => {
+              await api.owner()
+              await api.pending(target, birth)
+              if (current() && !c.busy()) c.select(target)
+            })
+          }
+        />
+      </If>
+    </View>
+  )
+}
+
+export function ManagerInspector(props: { chat: Host }) {
+  const c = props.chat
+  const { api, current, connect, id } = binding(c)
+  const manager = signal(false)
+  const workers = signal<ProjectSession[]>([]),
+    offset = signal(0),
+    more = signal(false)
+  const board = signal<BoardPage | null>(null)
+  const busy = signal(false),
+    error = signal<{ key: ProjectMessage; overview?: boolean } | null>(null)
+  const disabled = () => busy() || c.busy() || !current()
+  const isWorker = (s: ProjectSession) =>
+    s.id !== id &&
+    !s.parent_session_id &&
+    s.worker_origin === "project_manager" &&
+    Number.isFinite(Date.parse(s.created_at))
+  async function run(mode: "refresh" | "more" | "jump", worker?: ProjectSession) {
+    if (!current() || busy()) return
+    busy.set(true)
+    error.set(null)
+    try {
+      const p = await connect()
+      if (!current()) return
+      manager.set(p?.status === "active" && p.project_manager_session_id === id)
+      if (!manager() || !p) return
+      if (worker) {
+        const session = await api.session(worker.id, p.id, worker.created_at)
+        ensure(isWorker(session))
+        if (current() && !c.busy()) c.select?.(session.id)
+        return
+      }
+      if (mode === "refresh") {
+        board.set(null)
+        workers.set([])
+        offset.set(0)
+        more.set(false)
+        try {
+          const snapshot = await projectBoardReader(api.call, p.id)(undefined, { includeCancelled: false })
+          if (current()) board.set(snapshot)
+        } catch (e) {
+          if (current()) error.set({ key: projectErrorKey(e), overview: true })
+        }
+      }
+      const result = await api.sessions(p.id, offset())
+      if (!current()) return
+      const updated = [...workers(), ...result.sessions.filter(isWorker)]
+      ensure(new Set(updated.map((w) => w.id)).size === updated.length)
+      workers.set(updated)
+      offset.set(offset() + result.sessions.length)
+      more.set(result.sessions.length > 0 && offset() < result.total)
+    } catch (e) {
+      if (current()) error.set({ key: projectErrorKey(e) })
+    } finally {
+      if (current()) busy.set(false)
+    }
+  }
+  untracked(() => void run("refresh"))
+  return (
+    <If when={manager()}>
+      <Card>
+        <Text class="text-base font-medium text-foreground">{labels.manager}</Text>
+        <View class="flex-row flex-wrap gap-2">
+          <Button id="manager-board" label={labels.board} disabled={disabled()} onPress={() => c.openWork?.()} />
+          <Button
+            id="manager-refresh"
+            label={labels.refresh}
+            disabled={disabled()}
+            onPress={() => void run("refresh")}
+          />
+        </View>
+        <If when={!!error()}>
+          <Text class="text-sm text-destructive">
+            {(error()?.overview ? labels.overview + " · " : "") + projectText(error()?.key || "")}
+          </Text>
+        </If>
+        <If when={!!board()}>
+          <Text class="text-sm text-muted-foreground">
+            {tr("project_work_title") +
+              " " +
+              board()?.data.counts.total +
+              " · " +
+              labels.active +
+              " " +
+              board()?.data.counts.doing +
+              " · " +
+              labels.blocked +
+              " " +
+              board()?.data.counts.blocked}
+          </Text>
+          <Each of={board()?.data.rows.slice(0, 6) ?? []} key={(row) => row.ticket.id}>
+            {(row) => (
+              <Button
+                id={"manager-ticket-" + row().ticket.id}
+                disabled={disabled()}
+                label={row().ticket.contract.title + " · " + ticketState(row().ticket.state)}
+                onPress={() => c.openWork?.(row().ticket.id)}
+              />
+            )}
+          </Each>
+        </If>
+        <If when={!!workers().length}>
+          <Text class="text-sm font-medium text-foreground">{labels.workers}</Text>
+          <Each of={workers()} key={(w) => w.id}>
+            {(w) => (
+              <Button
+                id={"manager-worker-" + w().id}
+                disabled={disabled()}
+                label={(w().title || w().id) + (w().is_running ? " · " + tr("workflow_run_status_running") : "")}
+                onPress={() => void run("jump", w())}
+              />
+            )}
+          </Each>
+        </If>
+        <If when={more()}>
+          <Button
+            id="manager-more"
+            label={labels.moreSessions}
+            disabled={disabled()}
+            onPress={() => void run("more")}
+          />
+        </If>
+      </Card>
+    </If>
+  )
+}

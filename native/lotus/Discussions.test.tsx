@@ -1,0 +1,397 @@
+import { open, test, expect, type OpenOptions } from "nsh/test"
+const api = "http://127.0.0.1:19321/api/v1/",
+  list = api + "discussions",
+  group = list + "/room",
+  messages = group + "/messages"
+const owner = {
+  schema_version: 1,
+  server: { product: "bamboo" },
+  api: { canonical_base_path: "/api/v1" },
+  auth: { password_enabled: false, device_auth_enabled: false, policy: "open", request_state: "local_bypass" },
+}
+const primary = { id: "owner", name: "设计", role: "交互设计" },
+  agent = { id: "agent", name: "测试", role: "验证" },
+  guest = { id: "visitor", name: "来宾", role: "观察", guest_kind: "human" }
+const born = "2026-12-01T10:00:00.000Z"
+const room = {
+  group_id: "room",
+  title: "体验设计",
+  revision: 3,
+  member: primary,
+  local_members: [
+    { member_id: "owner", session_id: "s1", session_birth: born },
+    { member_id: "agent", session_id: "s2", session_birth: born },
+  ],
+  can_manage_members: true,
+  can_add_members: true,
+}
+const second = { ...room, group_id: "second", title: "发布" }
+const message = (sequence: number) => ({
+  sequence,
+  author: agent,
+  kind: "agent",
+  created_at: born,
+  post: { text: "讨论消息 " + sequence, operation_id: "op" + sequence, mention: null },
+})
+const page = {
+  group_id: room.group_id,
+  title: room.title,
+  members: [primary, agent, guest],
+  last_sequence: 1,
+  messages: [message(1)],
+}
+const start = (
+  more: Exclude<OpenOptions["network"], string | undefined | null> = {},
+  width = 1180,
+  storage?: Record<string, string>,
+) =>
+  open("./DiscussionsFixture.tsx", {
+    platform: "macos",
+    width,
+    storage,
+    height: 812,
+    network: {
+      [api + "bootstrap"]: { body: owner },
+      [list]: { body: [room] },
+      [group]: { body: page },
+      [api + "sessions?kind=root&limit=60&offset=0"]: {
+        body: { total: 1, sessions: [{ id: "s1", kind: "root", title: "设计讨论", created_at: born }] },
+      },
+      [api + "sessions/s1"]: { body: { session: { id: "s1", kind: "root", created_at: born } } },
+      ...more,
+    },
+  })
+test("owner access is checked before reading any discussion", async () => {
+  const app = await start({
+    [api + "bootstrap"]: { body: { ...owner, auth: { ...owner.auth, request_state: "unauthenticated" } } },
+  })
+  await app.waitFor("id:discussion-error")
+  expect(app.requests().length).toBe(1)
+  expect(app.count("text:体验设计")).toBe(0)
+})
+test("switching rooms keeps separate drafts and leaving asks before discard", async () => {
+  const app = await start({
+    [list]: { body: [room, second] },
+    [list + "/second"]: { body: { ...page, group_id: "second", title: "发布", messages: [], last_sequence: 0 } },
+  })
+  await app.waitFor("text:讨论消息 1")
+  await app.type("id:room-body", "不要丢失")
+  await app.press("id:room-second")
+  await app.waitFor("text:还没有消息，发送第一条消息开始讨论。")
+  expect(app.value("id:room-body")).toBe("")
+  await app.press("id:room-room")
+  await app.waitFor("text:讨论消息 1")
+  expect(app.value("id:room-body")).toBe("不要丢失")
+  await app.press("id:discussion-back")
+  await app.waitFor("text:离开讨论组？")
+  await app.press("id:cancel")
+  expect(app.value("id:room-body")).toBe("不要丢失")
+})
+test("multiple recipients and an ambiguous send use one operation ID through explicit retry", async () => {
+  let attempts = 0,
+    previous = ""
+  let receipt: unknown
+  const app = await start({
+    ["POST " + messages]: (r) => {
+      const post = JSON.parse(r.body!)
+      expect(post.mention).toBe(null)
+      expect(post.mentions).toEqual(["agent", "visitor"])
+      if (!attempts++) {
+        previous = post.operation_id
+        return { status: 503 }
+      }
+      expect(post.operation_id).toBe(previous)
+      receipt = { sequence: 2, created_at: born, post, author: primary, kind: "human" }
+      return { body: receipt }
+    },
+    [group + "?after=1"]: () => ({ body: { ...page, last_sequence: 2, messages: [receipt] } }),
+  })
+  await app.waitFor("text:讨论消息 1")
+  await app.press("id:room-mention")
+  await app.press("role:option[@测试 · 验证]")
+  await app.press("id:room-mention")
+  await app.press("role:option[@来宾 · 观察]")
+  await app.type("id:room-body", "请核对交互")
+  await app.press("id:room-send")
+  await app.waitFor("id:discussion-error")
+  expect(app.value("id:room-body")).toBe("请核对交互")
+  await app.press("id:room-send")
+  await app.waitFor("text:请核对交互")
+  expect(app.value("id:room-body")).toBe("")
+  expect(attempts).toBe(2)
+})
+test("a non-contiguous page cannot replace discussion history", async () => {
+  const app = await start({ [group]: { body: { ...page, messages: [message(1), message(3)], last_sequence: 3 } } })
+  await app.waitFor("id:discussion-error")
+  expect(app.count("text:讨论消息 3")).toBe(0)
+  expect(app.enabled("id:room-send")).toBe(false)
+})
+test("earlier pages prepend only the missing range", async () => {
+  const app = await start(
+    {
+      [group]: { body: { ...page, messages: [message(3)], last_sequence: 3 } },
+      [group + "?after=0"]: { body: { ...page, messages: [message(1), message(2), message(3)], last_sequence: 3 } },
+    },
+    495,
+  )
+  await app.waitFor("text:讨论消息 3")
+  await app.press("id:room-older")
+  await app.waitFor("text:讨论消息 1")
+  expect(app.count("text:讨论消息 3")).toBe(1)
+})
+test("management submits the observed revision once on conflict", async () => {
+  const app = await start({ ["POST " + group + "/manage"]: { status: 409 } })
+  await app.waitFor("text:讨论消息 1")
+  await app.press("id:room-menu")
+  await app.waitFor("id:room-actions-archive")
+  await app.press("id:room-actions-archive")
+  await app.press("id:confirm")
+  await app.waitFor("id:room-editor-error")
+  const requests = app.requests().filter((r) => r.method === "POST")
+  expect(requests.length).toBe(1)
+  expect(JSON.parse(requests[0].body!)).toEqual({ revision: 3, operation: { action: "archive" } })
+})
+test("member management excludes the primary and validates member session birth", async () => {
+  const app = await start({
+    [api + "sessions/s2"]: { body: { session: { id: "s2", kind: "root", created_at: "new" } } },
+  })
+  await app.waitFor("text:讨论消息 1")
+  await app.press("id:room-roster")
+  await app.waitFor("id:room-remove-agent")
+  expect(app.count("id:room-remove-owner")).toBe(0)
+  await app.press("id:room-open-agent")
+  await app.waitFor("id:discussion-error")
+  expect(app.count("text:chat s2")).toBe(0)
+})
+test("guest invitation rejects an insecure remote URL without exposing the code", async () => {
+  const secret = "b".repeat(64)
+  const app = await start({
+    ["POST " + group + "/guest-invites"]: {
+      body: { code: secret, expires_at: "2099-01-01T00:00:00Z", origin: "http://example.test" },
+    },
+  })
+  await app.waitFor("text:讨论消息 1")
+  await app.press("id:room-roster")
+  await app.press("id:room-invite")
+  await app.press("id:confirm")
+  await app.waitFor("text:邀请链接要求 HTTPS 或本机回环地址。")
+  expect(app.texts().join("").includes(secret)).toBe(false)
+  expect(JSON.parse(app.requests().find((r) => r.method === "POST")!.body!)).toEqual({
+    permissions: { read: true, post: true, invite: false },
+  })
+})
+test("joined guest update preserves permissions not changed by the user", async () => {
+  const info = { member: guest, permissions: { read: true, post: true, invite: false } }
+  const app = await start({
+    [group + "/guests"]: { body: [info] },
+    ["PATCH " + group + "/guests/visitor"]: { body: { ...info, permissions: { ...info.permissions, post: false } } },
+  })
+  await app.waitFor("text:讨论消息 1")
+  await app.press("id:room-roster")
+  await app.press("id:room-guest-visitor")
+  await app.waitFor("id:guest-post")
+  await app.press("id:guest-post")
+  await app.press("id:confirm")
+  await app.waitFor("text:讨论消息 1")
+  expect(JSON.parse(app.requests().find((r) => r.method === "PATCH")!.body!)).toEqual({
+    role: "观察",
+    permissions: { read: true, post: false, invite: false },
+  })
+})
+test("new discussion checks the selected Root and retains its operation on manual retry", async () => {
+  let op = "",
+    count = 0
+  const app = await start({
+    ["POST " + list]: (r) => {
+      const body = JSON.parse(r.body!)
+      expect(body.settings).toEqual({
+        session_id: "s1",
+        name: "设计",
+        role: "交互设计",
+        wake_on_mention: true,
+        auto_participate: false,
+      })
+      if (!count++) {
+        op = body.operation_id
+        return { status: 503 }
+      }
+      expect(body.operation_id).toBe(op)
+      return { body: room }
+    },
+  })
+  await app.waitFor("text:讨论消息 1")
+  await app.press("id:discussion-create")
+  await app.waitFor("text:设计讨论")
+  await app.type("id:room-title", "体验设计")
+  await app.type("id:room-name", "设计")
+  await app.type("id:room-role", "交互设计")
+  await app.press("id:confirm")
+  await app.waitFor("id:room-editor-error")
+  await app.press("id:confirm")
+  await app.waitUntil(() => app.count("id:modal") === 0)
+  expect(count).toBe(2)
+})
+test("archived rooms are restored with a matching revision and active group receipt", async () => {
+  let saved = false
+  const app = await start({
+    [list]: () => ({ body: saved ? [{ ...room, revision: 5 }] : [] }),
+    [list + "/archived"]: { body: [{ ...room, revision: 4, archived: true }] },
+    ["POST " + group + "/manage"]: (r) => {
+      expect(JSON.parse(r.body!)).toEqual({ revision: 4, operation: { action: "restore" } })
+      saved = true
+      return { body: { ...room, revision: 5, archived: false } }
+    },
+  })
+  await app.waitUntil(() => app.enabled("id:discussion-archive"))
+  await app.press("id:discussion-archive")
+  await app.waitFor("id:room-restore")
+  await app.press("id:room-restore")
+  await app.press("id:confirm")
+  await app.waitFor("text:讨论消息 1")
+  expect(saved).toBe(true)
+})
+test("delete requires the exact group title and is cancelled without a request", async () => {
+  const app = await start()
+  await app.waitFor("text:讨论消息 1")
+  await app.press("id:room-menu")
+  await app.press("id:room-actions-delete")
+  expect(app.enabled("id:confirm")).toBe(false)
+  await app.type("id:room-title", "体验设计")
+  expect(app.enabled("id:confirm")).toBe(true)
+  await app.press("id:cancel")
+  expect(app.requests().filter((r) => r.method !== "GET").length).toBe(0)
+})
+
+test("inline mentions handle full-width triggers, keyboard selection and addresses without altering message attribution", async () => {
+  const app = await start()
+  await app.waitFor("id:room-message-1")
+  await app.type("id:room-body", "user@example")
+  expect(app.count("id:room-body-suggest-agent")).toBe(0)
+  await app.type("id:room-body", " ＠验证")
+  await app.waitFor("id:room-body-suggest-agent")
+  await app.keyboard.press("enter")
+  await app.waitFor("id:room-unmention-agent")
+  expect(app.value("id:room-body")).toBe("user@example ")
+  await app.type("id:room-body", "@")
+  await app.waitFor("id:room-body-suggest-visitor")
+  expect(app.count("id:room-body-suggest-agent")).toBe(0)
+  await app.press("id:room-body-suggest-visitor")
+  await app.waitFor("id:room-unmention-visitor")
+  expect(app.requests().filter((r) => r.method === "POST").length).toBe(0)
+})
+
+test("discussion Markdown keeps third-party images offline and recovers drafts with pending identities for the bound reader", async () => {
+  const postUrl = "POST " + messages
+  const text = "**讨论主题** ![外部图片](https://images.example/item.png)"
+  const source = { ...page, messages: [{ ...message(1), post: { ...message(1).post, text } }] }
+  const app = await start({ [group]: { body: source }, [postUrl]: { status: 503 } })
+  await app.waitFor("id:room-message-1")
+  expect(app.requests().some((r) => r.url.includes("images.example"))).toBe(false)
+  await app.type("id:room-body", "请跟进 @测试")
+  await app.waitFor("id:room-body-suggest-agent")
+  await app.press("id:room-body-suggest-agent")
+  await app.press("id:room-send")
+  await app.waitFor("id:discussion-error")
+  const op = JSON.parse(app.requests().find((r) => r.method === "POST")!.body!).operation_id
+  const key = "lotus.discussion.drafts.v1"
+  await app.waitUntil(() => !!app.storage()[key]?.includes(op))
+  await app.press("id:discussion-back")
+  await app.press("id:discussion-keep")
+  await app.waitFor("text:chat s1")
+  const next = await start({ [postUrl]: { status: 503 } }, 1180, app.storage())
+  await next.waitFor("id:room-unmention-agent")
+  expect(next.value("id:room-body")?.trim()).toBe("请跟进")
+  expect(next.requests().some((r) => r.method === "POST")).toBe(false)
+  await next.press("id:room-send")
+  await next.waitFor("id:discussion-error")
+  expect(JSON.parse(next.requests().find((r) => r.method === "POST")!.body!).operation_id).toBe(op)
+  const other = await start({ [list]: { body: [{ ...room, member: agent }] } }, 1180, app.storage())
+  await other.waitFor("id:room-message-1")
+  expect(other.value("id:room-body")).toBe("")
+  await next.press("id:discussion-back")
+  await next.press("id:confirm")
+  await next.waitUntil(() => !next.storage()[key])
+})
+
+test("keeping an oversized draft stays in the room until it can be saved in full", async () => {
+  const key = "lotus.discussion.drafts.v1"
+  const value = "x".repeat(8192)
+  const app = await start({}, 1180, {
+    [key]: JSON.stringify([
+      {
+        origin: "http://127.0.0.1:19321",
+        resource: "room",
+        actor: "owner",
+        value: { text: value, ids: [] },
+        at: Date.now(),
+      },
+    ]),
+  })
+  await app.waitFor("id:room-message-1")
+  await app.type("id:room-body", "x")
+  await app.press("id:discussion-back")
+  await app.press("id:discussion-keep")
+  await app.waitFor("id:discussion-error")
+  expect(app.value("id:room-body")).toBe(value + "x")
+  expect(app.shows("text:chat s1")).toBe(false)
+  await app.clear("id:room-body")
+  await app.type("id:room-body", "缩短后的内容")
+  await app.press("id:discussion-back")
+  await app.press("id:discussion-keep")
+  await app.waitFor("text:chat s1")
+  const next = await start({}, 1180, app.storage())
+  await next.waitFor("id:room-message-1")
+  expect(next.value("id:room-body")).toBe("缩短后的内容")
+})
+
+test("a full discussion store never evicts other rooms or exits on a failed keep", async () => {
+  const key = "lotus.discussion.drafts.v1"
+  const saved = Array.from({ length: 16 }, (_, index) => ({
+    origin: "http://127.0.0.1:19370",
+    resource: "previous-" + index,
+    actor: "owner",
+    value: { text: "保留 " + index, ids: [] },
+    at: Date.now() - 100,
+  }))
+  const app = await start({}, 1180, { [key]: JSON.stringify(saved) })
+  await app.waitFor("id:room-message-1")
+  await app.type("id:room-body", "第十七份草稿")
+  await app.press("id:discussion-back")
+  await app.press("id:discussion-keep")
+  await app.waitFor("id:discussion-error")
+  expect(app.value("id:room-body")).toBe("第十七份草稿")
+  expect(JSON.parse(app.storage()[key])).toEqual(saved)
+  await app.press("id:discussion-back")
+  await app.press("id:confirm")
+  await app.waitFor("text:chat s1")
+  expect(JSON.parse(app.storage()[key])).toEqual(saved)
+})
+
+test("a returning reader sees newer incoming sequences even when the room list has advanced", async () => {
+  const app = await start(
+    {
+      [list]: { body: [room, { ...second, last_sequence: 3 }] },
+      [list + "/activity"]: {
+        body: [{ group_id: "second", member_id: "owner", last_sequence: 3, last_incoming_sequence: 3 }],
+      },
+      [list + "/second"]: {
+        body: { ...page, group_id: "second", title: "发布", last_sequence: 3, messages: [message(3)] },
+      },
+    },
+    1180,
+    {
+      "lotus.discussion.seen.v1": JSON.stringify([
+        { origin: "http://127.0.0.1:19321", resource: "second", actor: "owner", value: 1, at: Date.now() - 100 },
+      ]),
+    },
+  )
+  await app.waitFor("id:room-unread-second")
+  await app.press("id:room-second")
+  await app.waitFor("id:room-message-3")
+  await app.waitUntil(() => !app.count("id:room-unread-second"))
+  await app.waitUntil(() =>
+    JSON.parse(app.storage()["lotus.discussion.seen.v1"]).some(
+      (row: { resource: string; value: number }) => row.resource === "second" && row.value === 3,
+    ),
+  )
+})

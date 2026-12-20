@@ -12,6 +12,9 @@ const repository = "bigduu/lotus-next"
 const version = "2026.10.12"
 const sourceSha = "d8b0eb6cad98ec53afe8dc4f6aeaa35ef050ec9f"
 const sourceTree = "116eff816bc810e65e254d8051b0641a47e27cd1"
+// The frozen controller permits only the four recovery files to change. Its
+// original release-source helper predates the Dev workflow policy.
+const recoveryControlsSha256 = "ea070b470d280dd2141994f81659998b4b53a3c1974b679ecb53cc554aa4ff44"
 const tagObjectSha = "059e718f234acd7911f6a5822f5d43cf1e423f1e"
 const controller = "c50e0805a83c5e1cbcd6b37a07ca8646c23d2f9e"
 const runId = 38228276879
@@ -361,8 +364,14 @@ const readPublicJson = async (url, fetchImpl) => {
   return { value: JSON.parse(bytes), sha256: digest(bytes) }
 }
 
-export const verifyPublishedNpm = async ({ environment = process.env, cwd = process.cwd(), fetchImpl = fetch, exec = execFileSync, now = () => new Date() } = {}) => {
-  const git = (args) => exec("git", args, { cwd, encoding: "utf8", timeout: 60000 }).trim()
+export const verifyPublishedNpm = async ({
+  environment = process.env, cwd = process.cwd(), fetchImpl = fetch, exec = execFileSync,
+  now = () => new Date(), expectedControls = recoveryControlsSha256,
+} = {}) => {
+  const git = (args) => {
+    const value = exec("git", ["--no-replace-objects", ...args], { cwd, encoding: "utf8", timeout: 60000 })
+    return args[0] === "show" ? value : value.trim()
+  }
   verifyRecoveryContext(environment, git)
   assert.ok(isAbsolute(environment.RUNNER_TEMP))
   const output = resolve(environment.RECOVERY_RECEIPT_PATH)
@@ -380,10 +389,13 @@ export const verifyPublishedNpm = async ({ environment = process.env, cwd = proc
   assert.equal(git(["rev-parse", `${candidate.sourceSha}^{tree}`]), candidate.sourceTree)
   git(["fetch", "--no-tags", "origin", candidate.productMergeSha])
   assert.equal(git(["rev-parse", `${candidate.productMergeSha}^{tree}`]), candidate.sourceTree)
-  verifyCandidateBackendPins(candidate, {
+  const files = {
     ci: git(["show", `${sourceSha}:.github/workflows/ci.yml`]), publication: git(["show", `${sourceSha}:${publishPath}`]),
     runtime: git(["show", `${sourceSha}:e2e/support/realBambooRuntime.ts`]), acceptanceTest: git(["show", `${sourceSha}:scripts/published-real-bamboo-acceptance.test.mjs`]),
-  })
+  }
+  const controls = [sourceTree, files.ci, files.publication, files.runtime, files.acceptanceTest]
+  assert.equal(digest(JSON.stringify(controls)), expectedControls, "Unreviewed historical recovery controls")
+  verifyCandidateBackendPins(candidate, files, { historical: { [sourceSha]: expectedControls } })
   const api = `https://api.github.com/repos/${repository}/actions/runs/${runId}`
   const [run, attempt, jobs, artifacts] = await Promise.all([api, `${api}/attempts/1`, `${api}/attempts/1/jobs?per_page=100`, `${api}/artifacts?per_page=100`].map((url) => readPublicJson(url, fetchImpl)))
   const originalPublication = verifyOriginalPublication(record, run.value, attempt.value, jobs.value, artifacts.value, now())
