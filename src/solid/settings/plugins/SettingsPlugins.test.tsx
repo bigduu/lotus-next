@@ -68,6 +68,20 @@ const jianduReport = (ready = false): JianduSetupReport => ({
   installed: { state: ready ? "ready" : "missing", version: ready ? "0.3.2" : null, reason: null },
   external_client: ready ? { command: "/fixture/jiandu/bin/linux/jiandu", args: ["--data-dir", '/srv/custom memory/"active"'] } : null,
 })
+const jianduDesktop = (version?: string): JianduSetupReport => {
+  const path = "/Applications/Jiandu.app"
+  const update = Boolean(version && version !== "0.10.2")
+  return {
+    ...jianduReport(), host: { os: "macos", arch: "x86_64", libc: null, supported: true, reason: null },
+    desktop: {
+      artifact: { artifact_id: "desktop-release", version: "0.10.2", url: "https://fixture.invalid/Jiandu.zip",
+        sha256: "f".repeat(64), signing: "ad_hoc", install_mode: "local_ad_hoc", development: true },
+      app: version ? { state: "installed", path, version, signing: "ad_hoc", development: true } : { state: "missing", path },
+      install: { available: !version, reason: version ? "app_not_missing" : null },
+      update: { available: update, reason: update ? null : version ? "app_not_older" : "app_not_installed" },
+    },
+  }
+}
 const novaAppReport = (installed = false): NovaAppSetupReport => ({
   plugin_id: "nova", host: { os: "macos", arch: "aarch64", supported: true, reason: null },
   connector: { state: "verified", version: "0.3.1", reason: null }, capability: { supported: true, reason: null },
@@ -642,6 +656,88 @@ describe("official plugin center", () => {
     await fill(url, "https://example.test/update.zip")
     await clickElement([...document.querySelectorAll<HTMLButtonElement>("button")].filter((item) => item.textContent?.trim() === "更新").at(-1)!)
     expect(post).toHaveBeenLastCalledWith("plugins/nova/update", { source: { type: "url", url: "https://example.test/update.zip", sha256: undefined } })
+  })
+
+  it("installs Jiandu.app independently of inventory and never installs the npm package", async () => {
+    jianduSetup = jianduDesktop()
+    get.mockImplementation(async path => {
+      if (path === "plugins") throw new Error("unavailable")
+      return path === "plugins/jiandu/setup" ? jianduSetup : { servers }
+    })
+    const pending = deferred<unknown>()
+    post.mockReturnValueOnce(pending.promise)
+    await mount()
+    expect(document.body.textContent).toContain("无需接入 Bamboo")
+    expect(button("安装 Jiandu.app").disabled).toBe(false)
+    expect(button("更新 Jiandu.app")).toBeUndefined()
+    await click("安装 Jiandu.app")
+    expect(button("正在安装 Jiandu.app…").disabled).toBe(true)
+    expect(button("接入 Jiandu").disabled).toBe(true)
+    await settle(() => { jianduSetup = jianduDesktop("0.10.2"); pending.reject(new Error("response lost")) })
+    expect(document.body.textContent).toContain("无需更新")
+    expect(document.body.textContent).not.toContain("尚未确认 Jiandu.app")
+    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/jiandu/app/install", { artifact_id: "desktop-release" })
+  })
+
+  it("updates the desktop build from the added view and waits for the exact receipt", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    jianduSetup = jianduDesktop("0.9.8")
+    inventory = [{ ...nova(), id: "jiandu", source: officialSource("jiandu", "0.3.2")! }]
+    post.mockResolvedValueOnce(jianduDesktop("0.10.2"))
+    await mount()
+    expect(button("更新 Jiandu.app").disabled).toBe(false)
+    await click("管理 Jiandu")
+    expect(document.body.textContent).toContain("v0.9.8 → v0.10.2")
+    expect(document.body.textContent).toContain("请先退出 Jiandu.app")
+    await click("更新 Jiandu.app")
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("尚未确认 Jiandu.app")
+    jianduSetup = jianduDesktop("0.10.2")
+    jianduSetup.desktop!.app!.path = "/different/Jiandu.app"
+    await settle(() => { vi.advanceTimersByTime(10_000) })
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("尚未确认 Jiandu.app")
+    jianduSetup = jianduDesktop("0.10.2")
+    await settle(() => { vi.advanceTimersByTime(10_000) })
+    expect(document.querySelector('[role="alert"]')).toBeNull()
+    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/jiandu/app/update", { artifact_id: "desktop-release", app_version: "0.9.8" })
+  })
+
+  it.each(["artifact", "checksum", "app", "version", "disabled", "legacy"])("blocks stale Jiandu.app %s", async change => {
+    jianduSetup = jianduDesktop("0.9.8")
+    await mount()
+    jianduSetup = jianduDesktop("0.9.8")
+    const desktop = jianduSetup.desktop!
+    if (change === "artifact") desktop.artifact!.artifact_id = "changed"
+    if (change === "checksum") desktop.artifact!.sha256 = "0".repeat(64)
+    if (change === "app") desktop.app!.path = "/other/Jiandu.app"
+    if (change === "version") desktop.app!.version = "0.9.9"
+    if (change === "disabled") desktop.update = { available: false, reason: "app_running" }
+    if (change === "legacy") delete jianduSetup.desktop
+    await click("更新 Jiandu.app")
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(change === "disabled" ? "正在运行" : "安装包已变化")
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["app_not_managed", "原安装来源"], ["app_running", "正在运行"],
+    ["source_not_trusted", "下载来源"], ["publisher_not_trusted", "发布者"],
+  ])("keeps Jiandu.app inactive for %s", async (reason, hint) => {
+    jianduSetup = jianduDesktop("0.9.8")
+    jianduSetup.desktop!.update = { available: false, reason }
+    await mount()
+    expect(document.body.textContent).toContain(hint)
+    expect(button("更新 Jiandu.app")).toBeUndefined()
+    expect(button("安装 Jiandu.app")).toBeUndefined()
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it("reports Jiandu.app checksum rejection without an automatic retry", async () => {
+    jianduSetup = jianduDesktop()
+    post.mockRejectedValueOnce(new ApiError("Conflict", 409, "Conflict", JSON.stringify({
+      error: { type: "official_jiandu_unavailable", reason: "archive_checksum_mismatch" },
+    })))
+    await mount(); await click("安装 Jiandu.app")
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Jiandu.app 安装包校验和不一致")
+    expect(post).toHaveBeenCalledTimes(1)
   })
 
   it("points Jiandu.app to the verified Bamboo memory folder on macOS", async () => {
