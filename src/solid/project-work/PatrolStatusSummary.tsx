@@ -31,6 +31,20 @@ const blockReasons = new Map(Object.entries({
   "attempt_limit": "patrol_block_attempt_limit",
 } as const))
 
+const escalationReasons = new Map(Object.entries({
+  reconcile_receipt: "patrol_escalation_reconcile_receipt",
+  deterministic_anomaly: "patrol_escalation_deterministic_anomaly",
+  replan: "patrol_escalation_replan",
+  resource_conflict: "patrol_escalation_resource_conflict",
+  acceptance_dispute: "patrol_escalation_acceptance_dispute",
+  uncertain: "patrol_escalation_uncertain",
+  persistent_anomaly: "patrol_escalation_persistent_anomaly",
+  diagnostic_timeout: "patrol_escalation_diagnostic_timeout",
+  diagnostic_unavailable: "patrol_escalation_diagnostic_unavailable",
+  budget_blocked: "patrol_escalation_budget_blocked",
+  invalid_diagnostic: "patrol_escalation_invalid_diagnostic",
+} as const))
+
 export function PatrolStatusSummary(props: { read: PatrolStatusRead; locale?: string }) {
   const uiText = createUiText()
   const checkpoint = () => "checkpoint" in props.read ? props.read.checkpoint : undefined
@@ -45,6 +59,7 @@ export function PatrolStatusSummary(props: { read: PatrolStatusRead; locale?: st
     const escalation = incident?.escalation
     const block = incident?.blockedReason
     const blockLabel = block && blockReasons.get(block)
+    const escalationLabel = escalation && escalationReasons.get(escalation.reason)
     return sample ? [
       ["patrol_status_last_check", time(sample.lastCheck)],
       ["patrol_status_next_check", time(sample.nextCheck)],
@@ -59,7 +74,7 @@ export function PatrolStatusSummary(props: { read: PatrolStatusRead; locale?: st
       ...(block ? [["patrol_status_block_reason", blockLabel ? uiText(blockLabel) : <code>{block}</code>]] as const : []),
       ...(escalation ? [
         ["assignment_health_escalation", uiText(escalation.queued ? "patrol_status_escalation_queued" : "patrol_status_escalation_unconfirmed")],
-        ["patrol_status_escalation_reason", <code>{escalation.reason}</code>],
+        ["patrol_status_escalation_reason", escalationLabel ? uiText(escalationLabel) : <code>{escalation.reason}</code>],
         ["patrol_status_escalation_attempts", escalation.deliveries],
       ] as const : []),
       ...(escalation && !escalation.queued ? [["patrol_status_escalation_next", time(escalation.nextDelivery)]] as const : []),
