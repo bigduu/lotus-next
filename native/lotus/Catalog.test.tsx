@@ -815,3 +815,36 @@ test("MiniLM install is explicit and checks the server state before issuing a si
   await app.waitUntil(() => current.status === "ready" && !app.shows("id:model-install"))
   expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
 })
+
+test("MCP and plugin statuses translate while keeping diagnostics out of the UI", async () => {
+  const app = await start({
+    ...routes(),
+    [api + "plugins"]: {
+      body: {
+        plugins: [
+          {
+            id: "demo",
+            name: "Demo",
+            version: "1.0",
+            status: "installed",
+            source: { type: "npm" },
+            service_status: [
+              { id: "agent", state: "crashed", restart_count: 2 },
+              { id: "bridge", state: "private-state", restart_count: 0 },
+            ],
+          },
+        ],
+      },
+    },
+  })
+  await app.waitFor("text:标准输入输出 · 已停止")
+  await app.press("id:catalog-english")
+  await app.waitFor("text:Standard I/O · Stopped")
+  await app.press("id:tab-plugins")
+  await app.waitFor("id:catalog-card-0")
+  await app.press("id:catalog-card-0")
+  await app.waitFor("id:catalog-detail")
+  expect(app.texts().join("\n").includes("agent · Crashed · Restarts: 2\nbridge · Unknown · Restarts: 0")).toBe(true)
+  expect(app.texts().join().includes("private-state")).toBe(false)
+  expect(app.requests().every((r) => r.method === "GET")).toBe(true)
+})

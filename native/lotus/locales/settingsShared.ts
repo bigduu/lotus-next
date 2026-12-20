@@ -1,6 +1,9 @@
 import type { LabelKey } from "../preferences"
 
 export const settingsShared = {
+  plugin_connected: ["已連線", "接続済み", "Connecté", "कनेक्ट है"],
+  ticket_starting: ["正在啟動", "起動中", "Démarrage", "शुरू हो रहा है"],
+  assignment_health_unknown: ["未知", "不明", "Inconnu", "अज्ञात"],
   retry_max_attempts: ["最大嘗試次數", "最大試行回数", "Nombre maximal de tentatives", "अधिकतम प्रयास"],
   retry_max_attempts_hint: [
     "包含首次在內共 1–12 次。設為 1 即不重試。",
