@@ -124,7 +124,7 @@ describe("Nova app setup authority", () => {
   it.each([false, true])("accepts passive status with optional fields omitted (installed=%s)", async (installed) => {
     const value = novaReport(installed); get.mockResolvedValue(value)
     expect(await service.getNovaAppSetup()).toEqual(value)
-    expect(get).toHaveBeenCalledExactlyOnceWith("plugins/nova/app")
+    expect(get).toHaveBeenCalledExactlyOnceWith("plugins/nova/app", { cache: "no-store" })
   })
   it("preserves an existing older incompatible app instead of treating it as missing", async () => {
     const value = novaReport(true)
@@ -193,6 +193,54 @@ describe("Nova app setup authority", () => {
   })
 })
 
+
+const novaUpdateReport = (): NovaAppSetupReport => {
+  const report = novaReport(true)
+  report.app = { ...report.app!, connector_compatible: false, version: "0.2.10" }
+  report.update = { available: true, reason: null }
+  return report
+}
+
+describe("Nova desktop update authority", () => {
+  it("binds only the approved artifact and installed version to a one-shot POST", async () => {
+    const report = novaUpdateReport()
+    get.mockResolvedValue(report)
+    const post = vi.spyOn(apiClient, "postOnce").mockResolvedValue(novaReport(true))
+    await service.updateNovaApp(await service.getNovaAppSetup())
+    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/nova/app/update",
+      { artifact_id: "fixture-reviewed-app", app_version: "0.2.10" }, { logicalTimeoutMs: 180_000 })
+  })
+
+  it.each([undefined, { available: false, reason: "app_running" }])("respects absent or disabled update capability", async update => {
+    const report = { ...novaUpdateReport(), update }
+    get.mockResolvedValue(report)
+    const post = vi.spyOn(apiClient, "postOnce")
+    await expect(service.getNovaAppSetup()).resolves.toEqual(report)
+    await expect(service.updateNovaApp(report)).rejects.toThrow("could not be verified")
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["invalid capability", r => ({ ...r, update: { available: "yes", reason: null } })],
+    ["contradictory reason", r => ({ ...r, update: { available: true, reason: "app_running" } })],
+    ["unsupported host", r => ({ ...r, host: { ...r.host, os: "windows" } })],
+    ["unsupported architecture", r => ({ ...r, host: { ...r.host, arch: "i386" } })],
+    ["unverified integration", r => ({ ...r, connector: { ...r.connector, state: "unverified" } })],
+    ["simultaneous install", r => ({ ...r, install: { available: true, reason: null } })],
+    ["missing app", r => ({ ...novaReport(), update: r.update })],
+    ["nondevelopment app", r => ({ ...r, app: { ...r.app, development: false } })],
+    ["developer ID", r => ({ ...r, app: { ...r.app, signing: "developer_id" } })],
+    ["missing artifact", r => ({ ...r, artifact: null })],
+    ["different target", r => ({ ...r, artifact: { ...r.artifact, version: "1.0.0" } })],
+    ["unstable target", r => ({ ...r, artifact: { ...r.artifact, version: "0.4.0-rc" }, connector: { ...r.connector, version: "0.4.0-rc" } })],
+    ["same version", r => ({ ...r, app: { ...r.app, version: "0.3.1" } })],
+    ["downgrade", r => ({ ...r, app: { ...r.app, version: "0.10.0" } })],
+    ["invalid version", r => ({ ...r, app: { ...r.app, version: "0.02.1" } })],
+  ] satisfies [string, (r: NovaAppSetupReport) => unknown][])("rejects update with %s", async (_name, alter) => {
+    get.mockResolvedValue(alter(novaUpdateReport()))
+    await expect(service.getNovaAppSetup()).rejects.toThrow("could not be verified")
+  })
+})
 
 const novaLifecycleReport = (): NovaAppSetupReport => ({
   ...novaReport(true),
