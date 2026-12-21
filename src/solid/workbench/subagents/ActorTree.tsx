@@ -429,7 +429,7 @@ function ActorRow(props: {
         aria-description={description()}
         data-actor-id={node().actorId}
         class={cn(
-          "absolute left-0 top-0 flex w-full cursor-pointer items-center gap-1.5 overflow-hidden border-b px-2 text-left text-sm hover:bg-accent/50",
+          "absolute left-0 top-0 flex w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-lg px-2 text-left text-sm hover:bg-accent/50",
           props.selected && "bg-accent text-accent-foreground",
           !props.selected && props.active && "bg-primary/10",
         )}

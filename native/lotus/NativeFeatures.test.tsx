@@ -284,7 +284,7 @@ for (const [width, height] of [
   [400, 732],
   [1000, 720],
 ]) {
-  test(`browser fits a ${width}x${height} viewport above the input row and maps clicks to the host`, async () => {
+  test(`browser fits a ${width}x${height} viewport to the full panel and maps clicks to the host`, async () => {
     const endpoint = api + "browser/sessions/one"
     const tab = { tab_id: "main", active: true, title: "测试页面", url: "https://example.test/" }
     const page = {
@@ -321,21 +321,21 @@ for (const [width, height] of [
     await app.press("id:more-chat")
     await app.press("id:chat-menu-browser")
     await app.press("id:browser-clean")
-    await app.waitUntil(() => app.enabled("id:browser-enter"))
+    await app.waitFor("id:browser-frame")
     const surface = app.layout("id:browser-surface")!
-    const enter = app.layout("id:browser-enter")!
+    for (const id of ["browser-type", "browser-write", "browser-enter"]) expect(app.shows("id:" + id)).toBe(false)
     const viewport = app.layout("id:browser-viewport")!
     expect(viewport.y).toBe(80)
-    expect(viewport.height).toBe(812 - 80 - 44)
+    expect(viewport.height).toBe(812 - 80)
     expect(viewport.width).toBe(app.layout("id:right-panel")!.width - 1)
     expect(app.shows("id:browser-dom")).toBe(false)
     expect(app.shows("id:open-tools")).toBe(false)
-    for (const frame of [surface, enter]) {
+    for (const frame of [surface, viewport]) {
       expect(frame.hidden || frame.clipped).toBe(false)
       expect(frame.width > 0 && frame.height > 0 && frame.x >= 0 && frame.y >= 0).toBe(true)
       expect(frame.x + frame.width <= 1180 && frame.y + frame.height <= 812).toBe(true)
     }
-    expect(surface.y + surface.height <= enter.y).toBe(true)
+    expect(surface.y + surface.height <= viewport.y + viewport.height).toBe(true)
     expect(Math.abs(surface.width / surface.height - width / height) < 0.005).toBe(true)
     const x = Math.round(surface.width * 0.73)
     const y = Math.round(surface.height * 0.39)
@@ -1177,12 +1177,12 @@ test("an idle first browser frame is checked once and fitting the host is an exp
   await app.press("id:more-chat")
   await app.press("id:chat-menu-browser")
   await app.press("id:browser-clean")
-  await app.waitUntil(() => app.enabled("id:browser-enter"))
+  await app.waitFor("id:browser-frame")
   await app.waitUntil(() => count("/screenshot").length === 1)
   await app.wait(700)
   expect(count("/screenshot").length).toBe(1)
   expect(count("/viewport").length).toBe(0)
-  expect(app.enabled("id:browser-enter")).toBe(true)
+  expect(app.shows("id:browser-frame")).toBe(true)
   await app.press("id:browser-more")
   await app.waitUntil(() => app.enabled("id:browser-fit"))
   await app.press("id:browser-fit")
@@ -1288,7 +1288,7 @@ test("only the host can resize its attached native browser view", async () => {
   await app.press("id:more-chat")
   await app.press("id:chat-menu-browser")
   await app.press("id:browser-clean")
-  await app.waitUntil(() => app.enabled("id:browser-enter"))
+  await app.waitFor("id:browser-frame")
   await app.press("id:browser-more")
   await app.waitFor("id:browser-fit")
   expect(app.enabled("id:browser-fit")).toBe(false)
@@ -1370,9 +1370,6 @@ test("a narrow browser keeps real tabs separate from the workbench and reattache
     "browser-go",
     "browser-profile",
     "browser-more",
-    "browser-type",
-    "browser-write",
-    "browser-enter",
   ]) {
     const item = app.layout("id:" + id)!
     expect(
@@ -1425,7 +1422,7 @@ test("a narrow browser keeps real tabs separate from the workbench and reattache
   expect(app.shows("id:browser-url")).toBe(false)
 })
 
-test("the managed browser fits its first verified frame once and never loops on the same size", async () => {
+test("the managed browser positions its editor, handles keyboard and clipboard edits, and fits once per size", async () => {
   const endpoint = "http://127.0.0.1:49562/api/v1/browser/sessions/one"
   const response = {
     body: {
@@ -1434,17 +1431,21 @@ test("the managed browser fits its first verified frame once and never loops on 
       active_tab_id: "main",
       page_epoch: 17,
       frame_seq: 1,
+      text_caret: { x: 250, y: 360, height: 30 },
       viewport: { width: 1000, height: 720 },
       profile_mode: "clean",
       storage_shared: false,
     },
   }
   const app = await open("./ManagedBrowserFixture.tsx", {
-    platform: "macos",
+    // The platform-neutral runner exposes raw keyboard events on Linux.
+    platform: "linux",
+    clipboard: "initial",
     width: 480,
     height: 940,
     network: {
       ["PUT " + endpoint]: response,
+      ["POST " + endpoint + "/input"]: response,
       [endpoint]: response,
       [endpoint + "/frame?after=0&wait_ms=1500"]: {
         headers: {
@@ -1464,20 +1465,43 @@ test("the managed browser fits its first verified frame once and never loops on 
     },
   })
   await app.press("id:browser-clean")
-  await app.waitUntil(() => app.enabled("id:browser-enter"))
+  await app.waitFor("id:browser-frame")
   const sizes = () => app.requests().filter((r) => r.url === endpoint + "/viewport")
   await app.waitUntil(() => sizes().length > 0, { timeout: 2500 })
   const box = app.layout("id:browser-viewport")!
   expect(JSON.parse(sizes()[0].body!)).toEqual({ expected_epoch: 17, width: box.width, height: box.height })
   await app.wait(700)
   expect(sizes().length).toBe(1)
-  await app.type("id:browser-type", "Draft")
+  const surface = app.layout("id:browser-surface")!
+  const anchor = app.layout("id:browser-surface-ime")!
+  expect(Math.abs(anchor.x - surface.x - surface.width / 4) < 2).toBe(true)
+  expect(Math.abs(anchor.y - surface.y - surface.height / 2) < 2).toBe(true)
   await app.press("id:resize")
   await app.wait(450)
   expect(app.layout("id:browser-viewport")!.height).toBeLessThan(box.height)
-  expect(sizes().length).toBe(1)
-  expect(app.value("id:browser-type")).toBe("Draft")
-  await app.clear("id:browser-type")
   await app.waitUntil(() => sizes().length === 2)
   expect(JSON.parse(sizes()[1].body!).height).toBe(app.layout("id:browser-viewport")!.height)
+  const edits = () => app.requests().filter((r) => r.url === endpoint + "/input").map((r) => JSON.parse(r.body!))
+  await app.type("id:browser-url", "draft")
+  await app.press("id:browser-surface")
+  for (const key of ["tab", "a", "b", "left", "backspace", "meta+a", "meta+c", "meta+v", "enter"]) {
+    await app.keyboard.press(key)
+  }
+  await app.waitUntil(() => edits().length >= 9)
+  expect(app.clipboard()).toBe("中文 Lotus")
+  expect(edits().slice(1)).toEqual([
+    { kind: "key", key: "Tab", expected_epoch: 17 },
+    { kind: "type", text: "a", expected_epoch: 17 },
+    { kind: "type", text: "b", expected_epoch: 17 },
+    { kind: "key", key: "ArrowLeft", expected_epoch: 17 },
+    { kind: "key", key: "Backspace", expected_epoch: 17 },
+    { kind: "key", key: "Meta+a", expected_epoch: 17 },
+    { kind: "type", text: "中文 Lotus", expected_epoch: 17 },
+    { kind: "key", key: "Enter", expected_epoch: 17 },
+  ])
+  // Leaving the page during the second (delayed) copy cancels it.
+  await app.keyboard.press("meta+c")
+  await app.type("id:browser-url", "x")
+  await app.wait(550)
+  expect(app.clipboard()).toBe("中文 Lotus")
 })

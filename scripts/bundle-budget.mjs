@@ -125,6 +125,10 @@ export const CODE_HIGHLIGHTING_BUDGET = Object.freeze({ rawBytes: 200_000, gzipB
 
 const optionalFeatureEntries = Object.freeze([
   { label: "ProjectWorkBoard", source: "src/solid/project-work/ProjectWorkBoard.tsx" },
+  { label: "ReviewPane", source: "src/solid/workbench/ReviewPane.tsx" },
+  { label: "ProjectManagerModal", source: "src/solid/shell/ProjectManagerModal.tsx" },
+  { label: "BackgroundCommandDetails", source: "src/solid/chat/status/BackgroundCommandDetails.tsx" },
+  { label: "ImagePreviewDialog", source: "src/solid/shell/ImagePreviewDialog.tsx" },
   { label: "BrowserPane", source: "src/solid/workbench/browser/BrowserPane.tsx" },
   { label: "ComposerEditor", source: "src/solid/composer/ComposerEditor.tsx" },
   { label: "Settings", source: "src/solid/settings/SettingsPage.tsx" },

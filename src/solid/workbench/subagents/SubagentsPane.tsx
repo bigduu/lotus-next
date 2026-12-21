@@ -182,7 +182,7 @@ export function SubagentsPane(props: SubagentsPaneProps) {
       <section ref={(element) => { pane = element }} class="flex min-h-0 min-w-0 flex-1 flex-col" data-subagents-pane=""
         aria-busy={loading() ? "true" : "false"}>
         <Show when={reading() && child()}>{(selected) => (
-          <div class="shrink-0 space-y-1 border-b px-3 py-2">
+          <div class="shrink-0 space-y-1 px-3 py-2">
             <div class="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
               <Button size="sm" variant="ghost" data-return-to-tree="" onClick={() => {
                 nextFocus = "tree"
@@ -202,7 +202,7 @@ export function SubagentsPane(props: SubagentsPaneProps) {
         )}</Show>
         <div hidden={reading()} class={cn("min-h-0 min-w-0 flex-1 flex-col", reading() ? "hidden" : "flex")}>
           <Show when={showRefresh() || state().gapReason}>
-            <div class="flex shrink-0 items-center gap-2 border-b px-3 py-2">
+            <div class="flex shrink-0 items-center gap-2 px-3 py-2">
               <Show when={snapshot()}>{confirmed => (
                 <p class="text-sm text-muted-foreground">{confirmed().nodes.length === 1
                   ? text("no_subagents_in_session") : text("select_a_subagent_to_load_its_message_history_d73b4879")}</p>

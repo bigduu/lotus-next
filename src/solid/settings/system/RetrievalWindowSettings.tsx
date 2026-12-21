@@ -55,7 +55,7 @@ export function RetrievalWindowSettings(props: {
   const text = createUiText()
   const draft = props.draft
   return (
-    <div class="space-y-3 rounded-lg border p-3">
+    <div class="space-y-3 py-3">
       <SettingToggle label={text("context_adaptive_label")} description={text("context_adaptive_description")}
         checked={draft.adaptive()} disabled={props.disabled}
         onChange={(enabled) => {

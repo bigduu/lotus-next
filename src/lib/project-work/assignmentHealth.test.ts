@@ -1,6 +1,8 @@
+import type { BoardWorkView, OwnerTicket } from "@services/tickets/projectBoard"
+import { ticketSnapshot } from "@services/tickets/testFixtures"
 import { describe, expect, it } from "vitest"
 import {
-  currentAssignment, healthReadStatus, recoveryState, sessionAccess, timestampMs, verifiedObservation,
+  controlStopStatus, currentAssignment, healthReadStatus, recoveryState, sessionAccess, timestampMs, verifiedObservation,
   type AssignmentAttempt, type AssignmentObservation, type HealthRead, type PatrolIncident,
 } from "./assignmentHealth"
 
@@ -89,5 +91,27 @@ describe("recovery evidence contract", () => {
     expect(recoveryState(incident({ recovery: requested }), observation({ terminal: { at: "2026-10-17T17:29:00Z", state: "failed", evidence_ref: "terminal-receipt" } }), now)).toBe("terminal_observed")
     expect(recoveryState(incident({ recovery: { acknowledged_at: requested.acknowledged_at } }), observation(), now)).toBe("unconfirmed")
     expect(recoveryState(incident({ recovery: { ...requested, acknowledged_at: "2026-10-17T17:24:00Z" } }), observation(), now)).toBe("unconfirmed")
+  })
+})
+
+describe("Owner controls and runtime stop", () => {
+  const work = { ...ticketSnapshot().views[0].ticket, scope_id: "scope", id: "work", state: "cancelled" as const, generation: 2, active_assignment: null }
+  const stopped = attempt({ contract_revision: 1, state: "cancelled", process_stopped: true })
+  const pinned = (attempts: AssignmentAttempt[], ticket: OwnerTicket = work): BoardWorkView => ({
+    ticket, assignments: attempts, sections: ["assignments"], requests: [], submissions: [],
+  })
+  it("separates waiting, a stopped process retaining the slot and a confirmed stop after release", () => {
+    const active = { ...work, active_assignment: stopped.id }
+    expect(controlStopStatus(active, pinned([attempt({ state: "cancelling", contract_revision: 1 })], active), 3)).toBe("waiting")
+    expect(controlStopStatus(active, pinned([stopped], active), 3)).toBe("held")
+    expect(controlStopStatus(work, pinned([stopped]), 3)).toBe("stopped")
+    expect(controlStopStatus(work, pinned([{ ...stopped, state: "outcome_unknown" }]), 3)).toBe("unresolved")
+  })
+  it("does not infer a stop from absent, failed, previous or mismatched attempts", () => {
+    for (const view of [null, pinned([]), pinned([stopped, stopped]), pinned([{ ...stopped, generation: 1 }]),
+      pinned([attempt({ state: "failed", contract_revision: 1 })]), pinned([{ ...stopped, authority_epoch: 4 }]),
+      pinned([stopped], { ...work, record_revision: 1 })]) {
+      expect(controlStopStatus(work, view, 3)).toBe("unconfirmed")
+    }
   })
 })

@@ -185,7 +185,7 @@ function SprintOwnerEditor(props: SprintOwnerControlsProps) {
   }
 
   return (
-    <section aria-labelledby={`${id}-title`} class="min-w-0 space-y-3 rounded-xl border bg-background p-4 text-sm" data-testid="sprint-owner-controls">
+    <section aria-labelledby={`${id}-title`} class="min-w-0 space-y-3 py-2 text-sm" data-testid="sprint-owner-controls">
       <h3 id={`${id}-title`} class="font-semibold">{copy().title}</h3>
       <p class="text-xs text-muted-foreground">{copy().planningHelp}</p>
       <Show when={!props.canWrite || !matchingView()}><p role="status" class="text-muted-foreground">{copy().ownerRequired}</p></Show>
@@ -234,7 +234,7 @@ function SprintOwnerEditor(props: SprintOwnerControlsProps) {
           </div>
         )}</Show>
         <Show when={sprint()}>
-          <div class="min-w-0 space-y-2 border-t pt-3">
+          <div class="min-w-0 space-y-2 pt-3">
             <label class="block min-w-0 space-y-1"><span>{copy().workId}</span>
               <input class={inputClass} disabled={disabled()} value={workId()} aria-describedby={`${id}-work-help`}
                 onInput={(event) => setWorkId(event.currentTarget.value)} />
@@ -250,7 +250,7 @@ function SprintOwnerEditor(props: SprintOwnerControlsProps) {
           </div>
         </Show>
         <Show when={sprint()?.status === "active"}>
-          <div class="min-w-0 space-y-3 border-t pt-3">
+          <div class="min-w-0 space-y-3 pt-3">
             <p class="text-xs text-muted-foreground">{copy().closeHelp}</p>
             <Show when={inspectComplete()} fallback={<p role="status">{copy().incompleteInspect}</p>}>
               <For each={unfinished()}>{(memberId) => {

@@ -10,12 +10,15 @@ interface SavedIncident {
   phase: typeof phases[number]
   attempts: number
   lastDiagnosis: number | null
+  cooldownUntil: number | null
   blockedReason: string | null
   accountingPending: boolean
   escalation: { reason: string; deliveries: number; queued: boolean; nextDelivery: number } | null
 }
 
 interface SavedCheckpoint {
+  checkedRevision: number
+  currentRevision: number
   lastCheck: number
   nextCheck: number
   incident: SavedIncident | null
@@ -41,6 +44,9 @@ function decodeIncident(value: unknown, target: PatrolReadTarget, cursor: number
     || typeof item.accounting_pending !== "boolean"
     || (item.attempts === 0 && (item.phase === "diagnosing" || item.last_diagnosis_at_ms !== null || item.accounting_pending))) return
 
+  const cooldownUntil = item.cooldown_until_ms ?? null
+  if (cooldownUntil !== null && (item.phase !== "cooldown" || !timestamp(cooldownUntil))) return
+
   const block = item.blocked_reason
   const budget = object(block)?.budget
   const blockedReason = reasonCode(block) ? block : reasonCode(budget) ? `budget/${budget}` : null
@@ -59,7 +65,7 @@ function decodeIncident(value: unknown, target: PatrolReadTarget, cursor: number
 
   return {
     assignmentId: target.assignmentId, progressSequence: sequence, reason: item.reason, phase: item.phase,
-    attempts: item.attempts, lastDiagnosis: item.last_diagnosis_at_ms, blockedReason,
+    attempts: item.attempts, lastDiagnosis: item.last_diagnosis_at_ms, cooldownUntil, blockedReason,
     accountingPending: item.accounting_pending, escalation,
   }
 }
@@ -82,7 +88,10 @@ function decode(value: unknown, target: PatrolReadTarget): PatrolStatusRead {
 
   const incident = cp.incident === null ? null : decodeIncident(cp.incident, target, cp.cursor, cp.last_check_ms)
   if (incident === undefined) return { status: "unknown" }
-  return { status, checkpoint: { lastCheck: cp.last_check_ms, nextCheck: cp.next_check_ms, incident } }
+  return { status, checkpoint: {
+    checkedRevision: cp.source_revision, currentRevision: data.execution_facts_revision,
+    lastCheck: cp.last_check_ms, nextCheck: cp.next_check_ms, incident,
+  } }
 }
 
 export function readPatrolStatus(target: PatrolReadTarget, signal: AbortSignal): Promise<PatrolStatusRead> {

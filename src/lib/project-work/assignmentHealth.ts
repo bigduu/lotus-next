@@ -1,4 +1,4 @@
-import type { BoardAssignment, BoardWorkView } from "@services/tickets/projectBoard"
+import type { BoardAssignment, BoardWorkView, OwnerTicket } from "@services/tickets/projectBoard"
 import type { RuntimeObservationMode } from "@services/tickets/runtimeObservation"
 import type { Work } from "@services/tickets/types"
 
@@ -126,6 +126,29 @@ function scopedAttempts(work: Work, view: BoardWorkView, authorityEpoch: number)
     && attempt.contract_revision === work.contract_revision
     && typeof attempt.authority_epoch === "number" && Number.isSafeInteger(attempt.authority_epoch)
     && attempt.authority_epoch >= 1 && attempt.authority_epoch <= authorityEpoch)
+}
+
+// The Ticket can be paused or cancelled before the runtime releases the
+// active slot. Use only the pinned, current attempt for this summary.
+export function controlStopStatus(work: OwnerTicket, view: BoardWorkView | null, authorityEpoch: number):
+  "unconfirmed" | "unresolved" | "stopped" | "held" | "waiting" | undefined {
+  if (!work.paused && work.state !== "cancelled") return
+  if (work.generation === 0 && work.active_assignment === null && !work.current_submission) return
+  if (!view || !matchesPinnedWork(work, view) || view.ticket.record_revision !== work.record_revision
+    || view.ticket.scope_id !== work.scope_id || !view.sections?.includes("assignments")) return "unconfirmed"
+  const exact = scopedAttempts(work, view, authorityEpoch)
+  if (exact.length !== 1 || !exact[0].id || view.assignments.filter(a => a.id === exact[0].id).length !== 1) return "unconfirmed"
+  const attempt = exact[0]
+  if (work.active_assignment !== null && work.active_assignment !== attempt.id) return "unconfirmed"
+  if (work.current_submission !== null) {
+    const submitted = view.submissions.filter(s => s.id === work.current_submission)
+    if (submitted.length !== 1 || submitted[0].assignment_id !== attempt.id || submitted[0].stale !== false
+      || submitted[0].work_id !== work.id || submitted[0].generation !== work.generation
+      || submitted[0].contract_revision !== work.contract_revision) return "unconfirmed"
+  }
+  if (attempt.state === "outcome_unknown") return "unresolved"
+  if (attempt.process_stopped === true) return work.active_assignment === null ? "stopped" : "held"
+  return attempt.state === "cancelling" ? "waiting" : "unconfirmed"
 }
 
 export function runtimeObservationTarget(

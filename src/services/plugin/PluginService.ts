@@ -7,6 +7,7 @@
  */
 import { isRecord, nonemptyString, parseJianduSetup, parseNovaAppSetup } from "./setupValidation";
 export { parseJianduSetup, parseNovaAppSetup } from "./setupValidation";
+import { isStableVersion } from "../../lib/settings/officialPlugins";
 import { isRegistryName } from "./npmSource";
 import { apiClient, isApiError } from "../api";
 import type {
@@ -82,19 +83,25 @@ const normalizePlugin = (record: PluginApiRecord): InstalledPluginView => ({
 });
 
 /**
- * Extract the backend's finite failure reason from an official-Nova rejection.
+ * Extract the backend's finite failure reason from an official desktop rejection.
  *
- * The server answers `409 {"error":{"type":"official_nova_unavailable","reason":"…"}}`.
+ * The server normally answers `409 {"error":{"type":"official_nova_unavailable","reason":"…"}}`.
  * `ApiError.message` only carries the generic HTTP status text for that shape, so
  * the reason has to be read from the preserved raw body. Without it the UI can
  * only say "not confirmed", which hides the one actionable fact — e.g. a release
  * asset whose bytes no longer match the accepted checksum.
  */
-export const novaInstallReason = (error: unknown): string | null => {
+export const desktopActionReason = (app: "nova" | "jiandu", error: unknown): string | null => {
   if (!isApiError(error) || typeof error.body !== "string") return null;
   try {
-    const body = JSON.parse(error.body) as { error?: { reason?: unknown } };
-    const reason = body.error?.reason;
+    const body = JSON.parse(error.body) as { error?: { type?: unknown; reason?: unknown } };
+    // Older Nova installers sent only the checksum reason on conflict.
+    if (app === "nova" && error.status === 409 && body.error?.type === undefined
+        && body.error?.reason === "archive_checksum_mismatch") return body.error.reason;
+    if (body.error?.type !== `official_${app}_unavailable`) return null;
+    const reason = body.error.reason;
+    // The Nova installer returns 400 for an artifact that changed before submission.
+    if (error.status !== 409 && !(app === "nova" && error.status === 400 && reason === "artifact_changed")) return null;
     // Reasons are short, stable identifiers — never render arbitrary server text.
     return typeof reason === "string" && /^[a-z0-9_]{1,64}$/.test(reason) ? reason : null;
   } catch {
@@ -104,11 +111,17 @@ export const novaInstallReason = (error: unknown): string | null => {
 
 // Three authorized mirrors can take 110s plus probes and staging. Never replay a POST.
 const installOptions = { logicalTimeoutMs: 180_000 };
+// Desktop staging may also include launch verification, one repair and rollback.
+const desktopOptions = { logicalTimeoutMs: 360_000 };
+
+function novaLaunchReceipt(value: unknown) {
+  return isRecord(value) && value.launch_result !== undefined ? parseNovaAppSetup(value) : undefined;
+}
 
 export class PluginService {
   async getOfficialVersion(id: "nova" | "jiandu"): Promise<string> {
     const result = await apiClient.getOnce<unknown>(`plugins/official/${id}/release`, { cache: "no-store" });
-    if (!isRecord(result) || result.id !== id || typeof result.version !== "string" || !/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(result.version)) {
+    if (!isRecord(result) || result.id !== id || !isStableVersion(result.version)) {
       throw new Error("Invalid plugin release");
     }
     return result.version;
@@ -124,7 +137,7 @@ export class PluginService {
   }
 
   async getNovaAppSetup(): Promise<NovaAppSetupReport> {
-    return parseNovaAppSetup(await apiClient.get<unknown>("plugins/nova/app"));
+    return parseNovaAppSetup(await apiClient.get<unknown>("plugins/nova/app", { cache: "no-store" }));
   }
 
   async startNovaApp(report: NovaAppSetupReport): Promise<void> {
@@ -141,14 +154,40 @@ export class PluginService {
     parseNovaAppSetup(result.setup);
   }
 
-  async installNovaApp(artifactId: string): Promise<void> {
-    // The fixed backend catalogue owns URL/hash/signing. Ignore the POST report;
-    // a separate fresh GET reconciles even a lost installation response.
-    await apiClient.post<unknown>("plugins/nova/app/install", { artifact_id: artifactId });
+  async installNovaApp(artifactId: string) {
+    const result = await apiClient.postOnce<unknown>("plugins/nova/app/install", { artifact_id: artifactId }, desktopOptions);
+    return novaLaunchReceipt(result);
+  }
+
+  async updateNovaApp(report: NovaAppSetupReport) {
+    const { update, app, artifact } = parseNovaAppSetup(report);
+    if (!update?.available || !app?.version || !artifact) {
+      throw new Error("Nova app update could not be verified.");
+    }
+    // The host must compare these with its own current state before replacing the app.
+    const result = await apiClient.postOnce<unknown>("plugins/nova/app/update", {
+      artifact_id: artifact.artifact_id,
+      app_version: app.version,
+    }, desktopOptions);
+    return novaLaunchReceipt(result);
   }
 
   async getJianduSetup(): Promise<JianduSetupReport> {
-    return parseJianduSetup(await apiClient.get<unknown>("plugins/jiandu/setup"));
+    return parseJianduSetup(await apiClient.get<unknown>("plugins/jiandu/setup", { cache: "no-store" }));
+  }
+
+  async changeJianduApp(report: JianduSetupReport, action: "install" | "update") {
+    const { desktop } = parseJianduSetup(report);
+    if (!desktop?.[action]?.available || !desktop.artifact || !desktop.app) {
+      throw new Error("Jiandu app action could not be verified.");
+    }
+    // Never use the npm installer or forward paths, download locations or signing options.
+    const result = await apiClient.postOnce<unknown>(`plugins/jiandu/app/${action}`, {
+      artifact_id: desktop.artifact.artifact_id,
+      ...(action === "update" ? { app_version: desktop.app.version } : {}),
+    }, desktopOptions);
+    return isRecord(result) && isRecord(result.desktop) && result.desktop.launch_result !== undefined
+      ? parseJianduSetup(result).desktop : undefined;
   }
 
   async installOfficialJiandu(version: string): Promise<void> {

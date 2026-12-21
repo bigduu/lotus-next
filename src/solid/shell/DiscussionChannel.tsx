@@ -348,7 +348,7 @@ export function DiscussionChannel(props: {
   }
 
   return <main class="discussion-pane relative flex min-h-0 min-w-0 flex-1 flex-col bg-background" aria-label={props.binding.title} data-discussion-channel>
-    <header role="banner" class="flex min-h-14 min-w-0 shrink-0 items-center gap-2 border-b px-3 py-2">
+    <header role="banner" class="flex min-h-14 min-w-0 shrink-0 items-center gap-2 px-3 py-2">
       <Button type="button" size="icon" variant="ghost" class={props.sidebarCollapsed ? "" : "md:hidden"}
         aria-label={text("menu_4ce4cafd")} onClick={(event) => props.onOpenSidebar(event.currentTarget)}><PanelLeftOpen class="size-4" /></Button>
       <Hash class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -479,7 +479,7 @@ export function DiscussionChannel(props: {
           const mine = () => !agent() && primary(message().author.id)
           const author = () => mine() ? text("discussion_you") : message().author.name
           const avatar = () => <Avatar name={author()} human={!agent()} primary={primary(message().author.id)} />
-          return <article class={cn("min-w-0 py-4", !entry().newDay && "border-t border-border/70")} data-discussion-message={message().sequence}>
+          return <article class="min-w-0 py-4" data-discussion-message={message().sequence}>
             <Show when={entry().newDay}>
               <div class="mb-4 flex items-center gap-3 text-xs text-muted-foreground">
                 <span class="h-px flex-1 bg-border" aria-hidden="true" />

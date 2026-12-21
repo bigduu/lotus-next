@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { apiClient, ApiError } from "@services/api"
-import { PluginService, novaInstallReason } from "./PluginService"
+import { PluginService, desktopActionReason } from "./PluginService"
 import type { JianduSetupReport, NovaAppSetupReport } from "./types"
 
 const service = new PluginService()
@@ -59,7 +59,7 @@ describe("Jiandu setup authority", () => {
     const value = report(ready)
     get.mockResolvedValue(value)
     expect(await service.getJianduSetup()).toEqual(value)
-    expect(get).toHaveBeenCalledExactlyOnceWith("plugins/jiandu/setup")
+    expect(get).toHaveBeenCalledExactlyOnceWith("plugins/jiandu/setup", { cache: "no-store" })
   })
   it("accepts absolute Windows paths from a Windows Bamboo host", async () => {
     const value = report(true)
@@ -110,6 +110,67 @@ describe("Jiandu setup authority", () => {
   })
 })
 
+const desktopReport = (installed: boolean): JianduSetupReport => {
+  const path = "/Applications/Jiandu.app"
+  return {
+    ...report(), host: { os: "macos", arch: "aarch64", libc: null, supported: true, reason: null },
+    release: null, install: { available: false, reason: "artifact_unavailable" },
+    desktop: {
+      artifact: { artifact_id: "desktop-0.10.2", version: "0.10.2", url: "https://fixture.invalid/Jiandu.zip",
+        sha256: "f".repeat(64), signing: "ad_hoc", install_mode: "local_ad_hoc", development: true },
+      app: installed ? { state: "installed", path, version: "0.9.9", signing: "ad_hoc", development: true }
+        : { state: "missing", path },
+      install: { available: !installed, reason: installed ? "app_not_missing" : null },
+      update: { available: installed, reason: installed ? null : "app_not_installed" },
+    },
+  }
+}
+
+describe("Jiandu desktop app authority", () => {
+  it.each(["install", "update"] as const)("sends only the reviewed %s payload without requiring an npm release", async action => {
+    get.mockResolvedValue(desktopReport(action === "update"))
+    const post = vi.spyOn(apiClient, "postOnce").mockResolvedValue(undefined)
+    const setup = await service.getJianduSetup()
+    await service.changeJianduApp(setup, action)
+    expect(post).toHaveBeenCalledExactlyOnceWith(`plugins/jiandu/app/${action}`,
+      { artifact_id: "desktop-0.10.2", ...(action === "update" ? { app_version: "0.9.9" } : {}) },
+      { logicalTimeoutMs: 360_000 })
+    await expect(service.changeJianduApp(setup, action === "install" ? "update" : "install")).rejects.toThrow("could not be verified")
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ["unsupported host", r => { r.host.os = "linux" }],
+    ["unknown architecture", r => { r.host.arch = "armv7" }],
+    ["disabled host", r => { r.host.supported = false }],
+    ["contradictory reason", r => { r.desktop!.update.reason = "app_running" }],
+    ["simultaneous actions", r => { r.desktop!.install = { available: true, reason: null } }],
+    ["unknown installation", r => { r.desktop!.app = null }],
+    ["wrong path", r => { r.desktop!.app!.path = "Jiandu.app" }],
+    ["invalid launch flag", r => { Object.assign(r.desktop!, { launch_verification: "true" }) }],
+    ["invalid local signing flag", r => { Object.assign(r.desktop!, { local_signing: "true" }) }],
+    ["unsigned installation", r => { delete r.desktop!.app!.signing }],
+    ["non-development build", r => { r.desktop!.app!.development = false }],
+    ["equal version", r => { r.desktop!.app!.version = "0.10.2" }],
+    ["downgrade", r => { r.desktop!.app!.version = "0.11.0" }],
+    ["invalid current version", r => { r.desktop!.app!.version = "0.01.1" }],
+    ["malformed target", r => { r.desktop!.artifact!.version = "latest" }],
+    ["missing artifact", r => { r.desktop!.artifact = null }],
+    ["invalid checksum", r => { r.desktop!.artifact!.sha256 = "unknown" }],
+  ] satisfies [string, (r: JianduSetupReport) => void][])("rejects %s", async (_name, change) => {
+    const value = desktopReport(true)
+    change(value)
+    get.mockResolvedValue(value)
+    await expect(service.getJianduSetup()).rejects.toThrow("could not be verified")
+  })
+
+  it("does not infer desktop install authority from integration setup on older hosts", async () => {
+    const post = vi.spyOn(apiClient, "postOnce")
+    await expect(service.changeJianduApp(report(), "install")).rejects.toThrow("could not be verified")
+    expect(post).not.toHaveBeenCalled()
+  })
+})
+
 const novaReport = (installed = false): NovaAppSetupReport => ({
   plugin_id: "nova", host: { os: "macos", arch: "aarch64", supported: true, reason: null },
   connector: { state: "verified", version: "0.3.1", reason: null }, capability: { supported: true, reason: null },
@@ -124,7 +185,7 @@ describe("Nova app setup authority", () => {
   it.each([false, true])("accepts passive status with optional fields omitted (installed=%s)", async (installed) => {
     const value = novaReport(installed); get.mockResolvedValue(value)
     expect(await service.getNovaAppSetup()).toEqual(value)
-    expect(get).toHaveBeenCalledExactlyOnceWith("plugins/nova/app")
+    expect(get).toHaveBeenCalledExactlyOnceWith("plugins/nova/app", { cache: "no-store" })
   })
   it("preserves an existing older incompatible app instead of treating it as missing", async () => {
     const value = novaReport(true)
@@ -187,12 +248,61 @@ describe("Nova app setup authority", () => {
   })
   it("binds explicit installation only to the GET artifact ID, with no download or signing fields", async () => {
     const value = novaReport(); get.mockResolvedValue(value)
-    const post = vi.spyOn(apiClient, "post").mockResolvedValue(novaReport(true))
+    const post = vi.spyOn(apiClient, "postOnce").mockResolvedValue(novaReport(true))
     await service.installNovaApp((await service.getNovaAppSetup()).artifact!.artifact_id)
-    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/nova/app/install", { artifact_id: "fixture-reviewed-app" })
+    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/nova/app/install", { artifact_id: "fixture-reviewed-app" },
+      { logicalTimeoutMs: 360_000 })
   })
 })
 
+
+const novaUpdateReport = (): NovaAppSetupReport => {
+  const report = novaReport(true)
+  report.app = { ...report.app!, connector_compatible: false, version: "0.2.10" }
+  report.update = { available: true, reason: null }
+  return report
+}
+
+describe("Nova desktop update authority", () => {
+  it("binds only the approved artifact and installed version to a one-shot POST", async () => {
+    const report = novaUpdateReport()
+    get.mockResolvedValue(report)
+    const post = vi.spyOn(apiClient, "postOnce").mockResolvedValue(novaReport(true))
+    await service.updateNovaApp(await service.getNovaAppSetup())
+    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/nova/app/update",
+      { artifact_id: "fixture-reviewed-app", app_version: "0.2.10" }, { logicalTimeoutMs: 360_000 })
+  })
+
+  it.each([undefined, { available: false, reason: "app_running" }])("respects absent or disabled update capability", async update => {
+    const report = { ...novaUpdateReport(), update }
+    get.mockResolvedValue(report)
+    const post = vi.spyOn(apiClient, "postOnce")
+    await expect(service.getNovaAppSetup()).resolves.toEqual(report)
+    await expect(service.updateNovaApp(report)).rejects.toThrow("could not be verified")
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["invalid capability", r => ({ ...r, update: { available: "yes", reason: null } })],
+    ["contradictory reason", r => ({ ...r, update: { available: true, reason: "app_running" } })],
+    ["unsupported host", r => ({ ...r, host: { ...r.host, os: "windows" } })],
+    ["unsupported architecture", r => ({ ...r, host: { ...r.host, arch: "i386" } })],
+    ["unverified integration", r => ({ ...r, connector: { ...r.connector, state: "unverified" } })],
+    ["simultaneous install", r => ({ ...r, install: { available: true, reason: null } })],
+    ["missing app", r => ({ ...novaReport(), update: r.update })],
+    ["nondevelopment app", r => ({ ...r, app: { ...r.app, development: false } })],
+    ["developer ID", r => ({ ...r, app: { ...r.app, signing: "developer_id" } })],
+    ["missing artifact", r => ({ ...r, artifact: null })],
+    ["different target", r => ({ ...r, artifact: { ...r.artifact, version: "1.0.0" } })],
+    ["unstable target", r => ({ ...r, artifact: { ...r.artifact, version: "0.4.0-rc" }, connector: { ...r.connector, version: "0.4.0-rc" } })],
+    ["same version", r => ({ ...r, app: { ...r.app, version: "0.3.1" } })],
+    ["downgrade", r => ({ ...r, app: { ...r.app, version: "0.10.0" } })],
+    ["invalid version", r => ({ ...r, app: { ...r.app, version: "0.02.1" } })],
+  ] satisfies [string, (r: NovaAppSetupReport) => unknown][])("rejects update with %s", async (_name, alter) => {
+    get.mockResolvedValue(alter(novaUpdateReport()))
+    await expect(service.getNovaAppSetup()).rejects.toThrow("could not be verified")
+  })
+})
 
 const novaLifecycleReport = (): NovaAppSetupReport => ({
   ...novaReport(true),
@@ -245,32 +355,48 @@ describe("Nova explicit lifecycle contract", () => {
   })
 })
 
-describe("official Nova install rejection reasons", () => {
+describe("official desktop rejection reasons", () => {
   const rejected = (body?: string) => new ApiError("Conflict", 409, "Conflict", body)
 
+  it("recognizes an untyped checksum conflict only for legacy Nova installs", () => {
+    const body = JSON.stringify({ error: { reason: "archive_checksum_mismatch" } })
+    expect(desktopActionReason("nova", rejected(body))).toBe("archive_checksum_mismatch")
+    expect(desktopActionReason("jiandu", rejected(body))).toBeNull()
+    expect(desktopActionReason("nova", new ApiError("Bad Request", 400, "Bad Request", body))).toBeNull()
+    expect(desktopActionReason("nova", rejected(JSON.stringify({ error: { reason: "local_sign_failed" } })))).toBeNull()
+  })
+
   it("reads the finite reason from the preserved error body", () => {
-    expect(novaInstallReason(rejected(JSON.stringify({
+    expect(desktopActionReason("nova", rejected(JSON.stringify({
       error: { type: "official_nova_unavailable", reason: "archive_checksum_mismatch" },
     })))).toBe("archive_checksum_mismatch")
   })
 
   it.each([
+    ["other app", JSON.stringify({ error: { type: "official_jiandu_unavailable", reason: "local_sign_failed" } })],
     ["no body", undefined],
     ["non-JSON body", "not json"],
     ["missing error object", JSON.stringify({ message: "Conflict" })],
     ["missing reason", JSON.stringify({ error: { type: "official_nova_unavailable" } })],
-    ["non-string reason", JSON.stringify({ error: { reason: 42 } })],
+    ["non-string reason", JSON.stringify({ error: { type: "official_nova_unavailable", reason: 42 } })],
     // Only stable identifier shapes are surfaced; arbitrary server text must
     // never reach the UI through this helper.
-    ["prose reason", JSON.stringify({ error: { reason: "Nova.app failed to install!" } })],
-    ["over-long reason", JSON.stringify({ error: { reason: "a".repeat(65) } })],
+    ["prose reason", JSON.stringify({ error: { type: "official_nova_unavailable", reason: "Nova.app failed to install!" } })],
+    ["over-long reason", JSON.stringify({ error: { type: "official_nova_unavailable", reason: "a".repeat(65) } })],
   ])("falls back to null for %s", (_label, body) => {
-    expect(novaInstallReason(rejected(body))).toBeNull()
+    expect(desktopActionReason("nova", rejected(body))).toBeNull()
+  })
+
+  it("preserves the Nova install endpoint's stale artifact response", () => {
+    const error = new ApiError("Bad Request", 400, "Bad Request", JSON.stringify({
+      error: { type: "official_nova_unavailable", reason: "artifact_changed" },
+    }))
+    expect(desktopActionReason("nova", error)).toBe("artifact_changed")
   })
 
   it("ignores non-HTTP failures that carry no server reason", () => {
-    expect(novaInstallReason(new Error("network exploded"))).toBeNull()
-    expect(novaInstallReason(undefined)).toBeNull()
+    expect(desktopActionReason("nova", new Error("network exploded"))).toBeNull()
+    expect(desktopActionReason("nova", undefined)).toBeNull()
   })
 })
 

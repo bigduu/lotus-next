@@ -335,7 +335,7 @@ export function SettingsMcp() {
         </div>
       </div>
       <Show when={skills.mode()}>{(mode) =>
-        <div class="flex items-center justify-between gap-4 rounded-lg border bg-muted/30 p-3">
+        <div class="flex items-center justify-between gap-4 py-3">
           <div>
             <p class="text-sm font-medium">Skill over MCP</p>
             <p id={skillHelpId} class="mt-1 text-xs text-muted-foreground">{text("mcp_skill_help")}</p>
@@ -370,7 +370,7 @@ export function SettingsMcp() {
                 const hint = () => inventory().confirmed && !pending() && runtimeHint(server())
                 const controlsLocked = () => writing() || !inventory().confirmed || importOpen() || Boolean(form() || deleting())
                 return (
-                  <li class="rounded-lg border p-3">
+                  <li class="py-3">
                     <div class="flex flex-wrap items-center gap-2">
                       <button type="button" onClick={() => {
                         const id = server().id
@@ -414,7 +414,7 @@ export function SettingsMcp() {
                       </div>
                     </div>
                     <Show when={skills.mode()}>{(mode) =>
-                      <div class="mt-2 flex items-center justify-between gap-2 border-t pt-2 text-xs text-muted-foreground">
+                      <div class="mt-2 flex items-center justify-between gap-2 pt-2 text-xs text-muted-foreground">
                         <span>
                           {text("mcp_skill_use")}
                           <Show when={!mode().enabled && mode().servers.includes(server().id)}>
@@ -437,7 +437,7 @@ export function SettingsMcp() {
                       </div>
                     </Show>
                     <Show when={isOpen()}>
-                      <div class="mt-2 border-t pt-2"><McpToolList serverId={server().id} version={toolsVersion()[server().id] ?? 0} /></div>
+                      <div class="mt-2 pt-2"><McpToolList serverId={server().id} version={toolsVersion()[server().id] ?? 0} /></div>
                     </Show>
                   </li>
                 )

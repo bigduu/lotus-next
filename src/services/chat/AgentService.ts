@@ -229,6 +229,18 @@ export interface TaskItem {
   depends_on: string[];
   parent_id?: string | null;
   notes: string;
+  active_form?: string | null;
+  priority?: "low" | "medium" | "high" | "critical";
+  phase?: "planning" | "execution" | "verification" | "handoff";
+  evidence?: { kind: string; summary: string }[];
+  blockers?: { kind: string; summary: string; waiting_on?: string }[];
+  transitions?: {
+    from_status: TaskItemStatus;
+    to_status: TaskItemStatus;
+    changed_at: string;
+    reason?: string;
+    round?: number;
+  }[];
 }
 
 export interface TaskList {
@@ -257,6 +269,7 @@ interface TaskListSnapshotResponse {
 export interface TaskListDelta {
   session_id: string;
   item_id: string;
+  item?: TaskItem;
   status: TaskItemStatus;
   tool_calls_count: number;
   version: number;
@@ -301,6 +314,7 @@ export interface AgentEvent {
   // Goal status event: full runtime goal state (status, continuation count, eval trail).
   goal_state?: GoalState | null;
   item_id?: string;
+  item?: TaskItem;
   status?:
     | TaskItemStatus
     | "exploring"
@@ -402,14 +416,40 @@ export interface ChangeEvent {
   event: AgentEvent;
 }
 
+function taskStatus(value: unknown): value is TaskItemStatus {
+  return value === "pending" || value === "in_progress" || value === "completed" || value === "blocked";
+}
+
+function taskCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+// A rich progress event carries an entire TaskItem, not a patch. Check the
+// envelope against it before the event can advance the observed version.
+export function validTaskProgressItem(item: TaskItem, id: string, status: TaskItemStatus): boolean {
+  return item?.id === id && item.status === status && typeof item.description === "string" &&
+    typeof item.notes === "string" && (item.parent_id == null || typeof item.parent_id === "string") &&
+    Array.isArray(item.depends_on) && item.depends_on.every(key => typeof key === "string") &&
+    (item.evidence === undefined || (Array.isArray(item.evidence) && item.evidence.every(entry =>
+      typeof entry?.kind === "string" && typeof entry.summary === "string"))) &&
+    (item.blockers === undefined || (Array.isArray(item.blockers) && item.blockers.every(entry =>
+      typeof entry?.kind === "string" && typeof entry.summary === "string" &&
+      (entry.waiting_on === undefined || typeof entry.waiting_on === "string")))) &&
+    (item.transitions === undefined || (Array.isArray(item.transitions) && item.transitions.every(entry =>
+      taskStatus(entry?.from_status) && taskStatus(entry.to_status) && typeof entry.changed_at === "string" &&
+      (entry.reason === undefined || typeof entry.reason === "string") &&
+      (entry.round === undefined || taskCount(entry.round)))));
+}
+
 export function readTaskListDelta(event: AgentEvent): TaskListDelta | null {
-  const { session_id, item_id, status, tool_calls_count, version } = event;
-  if (event.type !== "task_list_item_progress" || !session_id || !item_id ||
-    typeof tool_calls_count !== "number" || typeof version !== "number" ||
-    (status !== "pending" && status !== "in_progress" && status !== "completed" && status !== "blocked")) {
+  const { session_id, item_id, item, status, tool_calls_count, version } = event;
+  if (event.type !== "task_list_item_progress" || typeof session_id !== "string" || !session_id.trim() ||
+    typeof item_id !== "string" || !item_id.trim() || !taskCount(tool_calls_count) ||
+    !taskCount(version) || !taskStatus(status) ||
+    (item !== undefined && !validTaskProgressItem(item, item_id, status))) {
     return null;
   }
-  return { session_id, item_id, status, tool_calls_count, version };
+  return { session_id, item_id, status, tool_calls_count, version, ...(item && { item }) };
 }
 
 function readTaskEvaluationGeneration(value: unknown): number | undefined {
@@ -2129,7 +2169,7 @@ export class AgentClient {
         handlers.onToolError?.(event.tool_call_id || "", event.error || "");
         break;
       case "task_list_updated":
-        if (event.task_list) {
+        if (event.task_list?.session_id === sessionId) {
           handlers.onTaskListUpdated?.(
             event.version !== undefined ? { ...event.task_list, version: event.version } : event.task_list,
           );
@@ -2137,7 +2177,7 @@ export class AgentClient {
         break;
       case "task_list_item_progress": {
         const delta = readTaskListDelta(event);
-        if (delta) handlers.onTaskListItemProgress?.(delta);
+        if (delta?.session_id === sessionId) handlers.onTaskListItemProgress?.(delta);
         break;
       }
       case "task_list_completed":

@@ -19,8 +19,13 @@ const failures = [
 ] as const
 type Failure = (typeof failures)[number]
 export type ToolResult =
-  { ok: false; code: Failure } | { ok: true; count: number } | { ok: true; extensions: Extension[]; restart: boolean }
-export type BrowserCommand = { action: "list" | "install" | "import" } | { action: "remove"; extension_id: string }
+  | { ok: false; code: Failure }
+  | { ok: true; text: string }
+  | { ok: true; count: number }
+  | { ok: true; extensions: Extension[]; restart: boolean }
+export type BrowserCommand =
+  | { action: "copy" | "list" | "install" | "import" }
+  | { action: "remove"; extension_id: string }
 
 export type BrowserBridge = (
   session: string,
@@ -42,7 +47,7 @@ function clean(value: unknown, max: number): value is string {
 }
 
 // A browser tab, unlike a session id, also has to attest its current profile and site.
-export function browserTarget(session: string, page: BrowserState | null) {
+export function browserTarget(session: string, page: BrowserState | null, action: BrowserCommand["action"] = "list") {
   if (
     !page ||
     !clean(session, 256) ||
@@ -58,7 +63,7 @@ export function browserTarget(session: string, page: BrowserState | null) {
   )
     return null
   const profile = readBrowserProfileReport(page)
-  if (profile.kind !== "reported" || profile.mode !== "shared") return null
+  if (profile.kind !== "reported" || (action !== "copy" && profile.mode !== "shared")) return null
   try {
     const url = new URL(page.url)
     if (
@@ -66,7 +71,10 @@ export function browserTarget(session: string, page: BrowserState | null) {
       url.password ||
       !url.hostname ||
       (url.protocol !== "https:" &&
-        !(url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)))
+        !(
+          url.protocol === "http:" &&
+          (action === "copy" || ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))
+        ))
     )
       return null
     return { session_id: session, active_tab_id: page.active_tab_id, page_epoch: page.page_epoch, url: page.url }
@@ -80,6 +88,10 @@ function decode(line: string, command: BrowserCommand): ToolResult {
   const reply = JSON.parse(line)
   if (reply?.ok === false) return { ok: false, code: failures.find((code) => code === reply.code) ?? "failed" }
   if (reply?.ok !== true) return unavailable
+  if (command.action === "copy")
+    return typeof reply.text === "string" && new TextEncoder().encode(reply.text).length <= 16384
+      ? { ok: true, text: reply.text }
+      : unavailable
   if (command.action === "import")
     return Number.isSafeInteger(reply.count) && reply.count > 0 && reply.count <= 180
       ? { ok: true, count: reply.count }
@@ -142,7 +154,7 @@ function exchange(input: string, signal: AbortSignal) {
 // owns the file picker, trust dialog and cookie bytes. Never log its output.
 export function browserBridge(token: string, socket: string, run = exchange): BrowserBridge {
   return async (session, page, command, locale, signal) => {
-    const target = browserTarget(session, page)
+    const target = browserTarget(session, page, command.action)
     if (!target || signal.aborted || (command.action === "remove" && !hexId.test(command.extension_id)))
       return { ok: false, code: "stale" }
     try {

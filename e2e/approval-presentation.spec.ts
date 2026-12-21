@@ -16,7 +16,8 @@ const session = (id: string) => ({
 })
 
 async function prepare(page: Page, target: string, childApproval = false,
-  compatibility?: { parentBlocked?: boolean; childBlocked?: boolean; parentQuestion?: boolean; rejectChildOnce?: "conflict" | "undelivered" },
+  compatibility?: { parentBlocked?: boolean; childBlocked?: boolean; parentQuestion?: boolean; rejectChildOnce?: "conflict" | "undelivered"
+    taskReview?: "success" | "conflict" },
   beforeOpen?: () => Promise<void>) {
   let childBlocked = compatibility?.childBlocked === true
   let rejectChildOnce = compatibility?.rejectChildOnce
@@ -31,6 +32,14 @@ async function prepare(page: Page, target: string, childApproval = false,
   let generation = 1
   const decisions: unknown[] = []
   const receiptHistory: unknown[] = []
+  const conflict = compatibility?.taskReview === "conflict"
+  if (compatibility?.taskReview) {
+    const layout = { version: 2, source: "session.tasks", blocks: [{ type: "progress" }, { type: "tasks" }] }
+    receiptHistory.push(
+      { id: "task-request", role: "user", content: "Show my task list", created_at: at },
+      { id: "task-answer", role: "assistant", content: "```lotus-ui\n" + JSON.stringify(layout) + "\n```", created_at: at },
+    )
+  }
   const childDecisions: unknown[] = []
   let socket: WebSocketRoute | undefined
   const channels = new Set<string>()
@@ -43,16 +52,18 @@ async function prepare(page: Page, target: string, childApproval = false,
       if (frame.type === "subscribe" && frame.ch) channels.add(frame.ch)
     })
   })
+  const requestId = () => conflict ? "approval-1" : `approval-${generation}`
   const pending = () => ({
     has_pending_question: true, interaction_kind: "permission",
     question: `Fixture approval ${generation}: allow this harmless command?`,
     options: ["Approve", "Deny", "Remember forever"], allow_custom: true,
-    tool_call_id: `approval-${generation}`,
+    tool_call_id: requestId(),
     permission_request: {
-      session_id: target, request_id: `approval-${generation}`, request_generation: `generation-${generation}`,
-      policy_revision: 7, tool_name: "Bash", permission_type: "execute_command", resource: "echo fixture",
+      session_id: target, request_id: requestId(), request_generation: `generation-${generation}`,
+      policy_revision: conflict && generation === 2 ? 8 : 7, tool_name: "Bash", permission_type: "execute_command", resource: "echo fixture",
       operation_summary: "Print a fixture message",
-      allowed_decisions: generation === 1 ? ["allow_once", "allow_session", "deny_once", "allow_global"] : ["allow_once", "deny_once"],
+      allowed_decisions: generation === 1 ? ["allow_once", "allow_session", "deny_once", "allow_global"]
+        : conflict ? ["deny_once"] : ["allow_once", "deny_once"],
       suggested_matchers: [{ id: "exact_resource", kind: "exact_resource" }],
     },
   })
@@ -82,6 +93,10 @@ async function prepare(page: Page, target: string, childApproval = false,
     if (path === `/api/v1/sessions/${target}/permission-decisions`) {
       const decision = request.postDataJSON()
       decisions.push(decision)
+      if (conflict && generation === 1) {
+        generation += 1
+        return route.fulfill({ status: 409, json: { error: "Permission policy changed" } })
+      }
       const receipt = { session_id: target, decision }
       receiptHistory.push({ id: "receipt-" + generation, role: "tool", tool_call_id: decision.request_id,
         created_at: at, content: "Fixture result", metadata: {
@@ -319,6 +334,62 @@ for (const target of [mainId, sideId]) {
     }
     expect(fixture.observation.pageErrors).toEqual([])
     expect(await page.locator("html").evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
+  })
+}
+
+for (const taskReview of ["success", "conflict"] as const) {
+  test(`task answer requires fresh host review after a permission ${taskReview}`, async ({ page }, info) => {
+    test.skip(info.project.name === "tablet-chromium", "Covered on desktop and phone")
+    const fixture = await prepare(page, mainId, false, { taskReview })
+    const task = page.locator(".task-view")
+    const review = task.locator("[data-task-review] button")
+    const timeline = page.locator("[data-message-list-content] [data-approval-presentation]").filter({ hasText: "Fixture approval" })
+    const dialog = page.getByRole("dialog")
+    const card = dialog.locator("[data-approval-presentation]")
+    const allow = card.getByRole("button", { name: "仅本次允许", exact: true })
+    const deny = card.getByRole("button", { name: "仅本次拒绝", exact: true })
+    const sessionGrant = card.getByRole("button", { name: /本会话临时允许/ })
+    await expect(task).toContainText("当前会话暂无可显示的任务列表")
+    await expect(review).toBeEnabled()
+    await expect(dialog).toHaveCount(0)
+    await expect(timeline.getByRole("button", { name: /本会话临时允许/ })).toBeEnabled()
+    await review.press("Enter")
+    await expect(dialog).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(card).toContainText("echo fixture")
+    await expect(allow).toBeEnabled()
+    await expect(deny).toBeEnabled()
+    await expect(sessionGrant).toHaveCount(0)
+    expect(fixture.decisions).toEqual([])
+    await page.keyboard.press("Escape")
+    await expect(dialog).toHaveCount(0)
+    await review.click()
+    await expect(allow).toBeEnabled()
+    expect(fixture.decisions).toEqual([])
+    await allow.click()
+    await expect(dialog).toHaveCount(0)
+    await expect(timeline).toContainText("Fixture approval 2")
+    const first = { request_id: "approval-1", request_generation: "generation-1",
+      expected_policy_revision: 7, decision: "allow_once" }
+    expect(fixture.decisions).toEqual([first])
+    await review.click()
+    await expect(card).toContainText("echo fixture")
+    await expect(deny).toBeEnabled()
+    await expect(sessionGrant).toHaveCount(0)
+    if (taskReview === "conflict") await expect(allow).toHaveCount(0)
+    else await expect(allow).toBeEnabled()
+    expect(fixture.decisions).toEqual([first])
+    await deny.click()
+    await expect(dialog).toHaveCount(0)
+    await expect(timeline).toHaveCount(0)
+    await expect(task).toBeVisible()
+    await expect(review).toHaveCount(0)
+    expect(fixture.decisions).toEqual([first, {
+      request_id: taskReview === "conflict" ? "approval-1" : "approval-2", request_generation: "generation-2",
+      expected_policy_revision: taskReview === "conflict" ? 8 : 7, decision: "deny_once",
+    }])
+    expect(fixture.childDecisions).toEqual([])
+    expect(fixture.observation.pageErrors).toEqual([])
   })
 }
 

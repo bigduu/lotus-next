@@ -109,8 +109,16 @@ export function parseAssistantMarkdown(source: string, streaming: boolean, files
       else delete node.properties[name]
     }
 
-    if (streaming && node.tagName === "pre" && !endsWithClosingFence(node, markdown)) {
-      node.properties["data-incomplete"] = true
+    if (node.tagName === "pre") {
+      const layout = node.children.some(child => child.type === "element" &&
+        attribute(child, "className") === "language-lotus-ui")
+      // HAST offsets belong to the repaired Markdown, which can differ from
+      // source even before this fence. Check interrupted history too.
+      if (layout || streaming) {
+        const closed = endsWithClosingFence(node, markdown)
+        if (layout) node.properties["data-closed-fence"] = closed
+        if (streaming && !closed) node.properties["data-incomplete"] = true
+      }
     }
     node.children.forEach(protect)
   }

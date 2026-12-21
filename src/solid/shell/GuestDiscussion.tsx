@@ -224,7 +224,7 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
 
   return <Show when={member()} fallback={
     <main class="grid min-h-dvh place-items-center bg-muted/40 p-5">
-      <section class="w-full max-w-md space-y-4 rounded-2xl border bg-background p-6 shadow-sm" aria-labelledby="discussion-guest-title">
+      <section class="w-full max-w-md space-y-4 p-6" aria-labelledby="discussion-guest-title">
         <div class="flex items-center justify-between gap-3">
           <Hash class="size-6 text-muted-foreground" aria-hidden="true" />
           <LanguageSelect />
@@ -270,7 +270,7 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
             renderEntry={entry => {
               const message = () => entry().message
               const mine = () => message().author.id === current().member.id
-              return <article class={cn("min-w-0 py-4", entry().key !== entries()[0]?.key && "border-t border-border/70")}
+              return <article class="min-w-0 py-4"
                 data-discussion-guest-message={message().sequence}>
                 <div class={cn("min-w-0", mine() && "ml-auto w-fit max-w-[85%]")}>
                   <DiscussionMessageHeading author={mine() ? text("discussion_guest_you") : message().author.name} own={mine()}

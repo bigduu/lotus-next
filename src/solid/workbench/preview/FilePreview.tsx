@@ -50,7 +50,7 @@ function Pdf(props: { bytes: Uint8Array; fail: () => void }) {
   })
 
   return <>
-    <div class="flex items-center justify-center gap-3 border-b p-1">
+    <div class="flex items-center justify-center gap-3 p-1">
       <Button variant="ghost" size="icon" aria-label={text("subagent_previous_page")} disabled={page() <= 1 || rendered() !== page()}
         onClick={() => setPage(n => n - 1)}><ChevronLeft /></Button>
       <span role="status" class="text-xs tabular-nums">{rendered() === page() ? page() + " / " + pages() : text("loading_4927a53b")}</span>
@@ -97,7 +97,7 @@ export function FilePreview(props: { request: PreviewRequest; close: () => void 
   })
   return <section ref={el => { section = el }} tabindex={-1} data-file-preview="" aria-label={text("preview_read_only")} class="flex min-h-0 min-w-0 flex-1 flex-col"
     onKeyDown={e => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); props.close() } }}>
-    <header class="flex min-h-14 shrink-0 items-center gap-2 border-b px-3">
+    <header class="flex min-h-14 shrink-0 items-center gap-2 px-3">
       <FileText aria-hidden="true" class="size-5 shrink-0 text-muted-foreground" />
       <div class="min-w-0 flex-1">
         <h2 class="truncate text-sm font-medium" dir="auto">{name()}</h2>
@@ -105,12 +105,12 @@ export function FilePreview(props: { request: PreviewRequest; close: () => void 
       </div>
       <Button variant="ghost" size="icon" aria-label={text("close_preview_1eb05d31")} onClick={props.close}><X /></Button>
     </header>
-    <div class="flex shrink-0 items-center gap-2 border-b bg-muted/30 px-3 py-2 text-xs">
+    <div class="flex shrink-0 items-center gap-2 px-3 pb-3 text-xs">
       <div class="min-w-0 flex-1">
         <p class="mb-1 text-muted-foreground">{text(local ? "preview_here" : "preview_host")}</p>
         <p dir="ltr" class="max-h-20 select-text overflow-auto font-mono [overflow-wrap:anywhere]">{props.request.path}</p>
       </div>
-      <Button size="sm" variant="outline" class="shrink-0" onClick={() => {
+      <Button size="sm" variant="ghost" class="shrink-0" onClick={() => {
         void copyText(props.request.path).then(() => setCopy("copied_8f6f8d97"), () => setCopy("preview_copy_failed"))
       }}><Show when={copy() === "copied_8f6f8d97"} fallback={<Copy />}><Check /></Show>{text("preview_copy")}</Button>
     </div>

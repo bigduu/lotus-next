@@ -170,7 +170,7 @@ export function SupervisorManagedSessionsDialog(props: {
             <Show when={view().observation && !controller.rows().length}>
               <p class="text-sm text-muted-foreground">{text(controller.currentUser() ? "supervisor_sessions_current_user_empty" : "supervisor_sessions_empty")}</p>
             </Show>
-            <ul class="space-y-2"><For each={controller.rows()} keyed={(row) => row.session_id}>{(row) => <li data-managed-session={row().session_id} class="flex items-center gap-3 rounded-lg border p-3">
+            <ul class="space-y-2"><For each={controller.rows()} keyed={(row) => row.session_id}>{(row) => <li data-managed-session={row().session_id} class="flex items-center gap-3 py-2">
               <SessionLabel row={row()} />
               <Show when={!controller.currentUser()} fallback={
                 <Show when={props.onOpenSession}>
@@ -198,7 +198,7 @@ export function SupervisorManagedSessionsDialog(props: {
                 aria-disabled={pagingBlocked(view()) ? "true" : undefined} class="aria-disabled:opacity-50"
                 onClick={paging.loadMore}>{text("supervisor_sessions_more")}</Button>
             </Show>
-          </>}>{(intent) => <section class="space-y-3 rounded-lg border p-3" data-testid="managed-session-review">
+          </>}>{(intent) => <section class="space-y-3 py-3" data-testid="managed-session-review">
             <p class="text-sm">{text(intent().enabled ? "supervisor_sessions_review_attach" : "supervisor_sessions_review_detach", { title: reviewed()?.summary?.title || intent().target_session_id })}</p>
             <p class="text-xs text-muted-foreground">{text("supervisor_sessions_context_preserved")}</p>
             <div class="flex gap-2"><Button variant="outline" disabled={view().submitting} onClick={controller.cancelReview}>{text("cancel_2cd0f3be")}</Button>
@@ -256,7 +256,7 @@ export function SupervisorManagedSessionsPanel(props: {
     } catch { if (alive) setOpenFailed(true) }
     finally { openingNow = false; if (alive) setOpening(null) }
   }
-  return <section class="rounded-lg border p-3" data-testid="supervisor-managed-panel" aria-busy={view().loading ? "true" : "false"}>
+  return <section class="inspector-row py-3" data-testid="supervisor-managed-panel" aria-busy={view().loading ? "true" : "false"}>
     <div class="mb-2 flex items-center justify-between gap-2">
       <h3 class="shrink-0 text-sm font-medium">{text("supervisor_sessions_title")}</h3>
       <div class="flex min-w-0 items-center gap-2">

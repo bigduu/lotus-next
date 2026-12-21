@@ -4,6 +4,7 @@ import type { PermissionRequest } from "@services/chat/AgentService"
 import type { AssistantToolResultMessage } from "@shared/types/chatMessages"
 import { createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "../ui/dialog"
 import { Textarea } from "../ui/textarea"
 import type { createChat, PendingApproval, PendingQuestion } from "./createChat"
 import { ApprovalPresentation } from "./interactions/ApprovalPresentation"
@@ -55,7 +56,7 @@ function PermissionReceipt(props: OperationDetails & { decision: HistoryDecision
   </ApprovalPresentation>
 }
 
-function QuestionStatus(props: { chat: Chat; text: Text; retry: () => void; compact?: boolean }) {
+function QuestionStatus(props: { chat: Chat; text: Text; retry?: () => void; compact?: boolean }) {
   const waiting = () => props.chat.questionLoading || props.chat.questionSubmitting
   return <>
     <Show when={waiting()}>
@@ -73,7 +74,7 @@ function QuestionStatus(props: { chat: Chat; text: Text; retry: () => void; comp
         onClick={() => { void props.chat.refreshQuestion() }}>
         {props.text("refresh_request_0ab317cc")}
       </Button>
-      <Show when={props.chat.questionCanRetry}>
+      <Show when={props.chat.questionCanRetry && props.retry}>
         <Button type="button" variant="secondary" size={props.compact ? "sm" : undefined}
           disabled={waiting() || props.chat.modelSelectionPending} onClick={props.retry}>
           {props.text("retry_last_submission_2970e28a")}
@@ -90,11 +91,12 @@ function questionDisabled(chat: Chat) {
 
 function PermissionCard(props: {
   question: PermissionQuestion
+  onceOnly?: boolean
   workspace?: string | null
   chat: Chat
   text: Text
   answer: (choice: string) => void
-  retry: () => void
+  retry?: () => void
 }) {
   const operation = createMemo(() => permissionOperation(
     props.question.permission_request, props.question.tool_arguments, props.workspace,
@@ -107,7 +109,8 @@ function PermissionCard(props: {
       ["allow_once", "allow_once_390dd1fc"],
       ["allow_session", shell ? "permission_allow_command_for_session" : "permission_allow_resource_for_session"],
     ] as const
-    return choices.filter(([choice]) => permissionDecisionFor(request, choice) !== null)
+    return choices.filter(([choice]) => !(props.onceOnly && choice === "allow_session")
+      && permissionDecisionFor(request, choice) !== null)
       .map(([choice, label]) => ({
         id: choice,
         label: props.text(label),
@@ -204,7 +207,7 @@ function ChildApprovalCard(props: { request: PendingApproval; chat: Chat; text: 
           <p role="alert" class="mt-3 text-sm text-destructive">{props.chat.approvalError}</p>
         </Show>
       </>}>
-      <div class="mt-3 space-y-1 rounded-lg border p-3 text-sm">
+      <div class="mt-3 space-y-1 py-2 text-sm">
         <Show when={props.request.toolName}>
           <div><span class="text-muted-foreground">{props.text("tool_3e990ad5")}</span> {props.request.toolName}</div>
         </Show>
@@ -226,10 +229,69 @@ function visibleQuestion(chat: Chat) {
   return question
 }
 
-export function createRunInteractionTimeline(options: {
-  chat: Chat
-  workspace: Accessor<string | null | undefined>
-}): Accessor<TimelineAttachment[]> {
+function hasPermissionReceipt(chat: Chat, request: PermissionRequest) {
+  const recorded = chat.recordedPermission
+  return (recorded && permissionKey(recorded.question.permission_request) === permissionKey(request))
+    || chat.messages.some((message) => message.role === "assistant" && message.type === "tool_result"
+      && message.permissionHistory?.decision && message.permissionHistory.requestId === request.request_id
+      && message.permissionHistory.generation === request.request_generation)
+}
+
+type InteractionOwner = { chat: Chat; workspace: Accessor<string | null | undefined> }
+
+/** Only the pane owner can supply this slot. Markdown has no access to the decision callbacks. */
+export function createTaskPermissionReview({ chat, workspace }: InteractionOwner, sessionId: Accessor<string | null>) {
+  const text = createUiText()
+  const review = createMemo(() => {
+    const question = visibleQuestion(chat)
+    const session = chat.currentChat
+    if (question?.interaction_kind !== "permission" || !session?.createdAtExact ||
+        session.id !== sessionId() || session.id !== chat.currentSessionId ||
+        chat.questionUnavailable || chat.questionCanRetry) return null
+    const request = question.permission_request
+    if (request.session_id !== session.id || request.request_id !== question.tool_call_id ||
+        hasPermissionReceipt(chat, request) ||
+        !(permissionDecisionFor(request, "allow_once") || permissionDecisionFor(request, "deny_once"))) return null
+    const directory = workspace()
+    const details = permissionOperation(request, question.tool_arguments, directory)
+    if (!request.tool_name.trim() || !details.operation.trim()) return null
+    return {
+      key: JSON.stringify([session.createdAtExact, questionIdentity(chat, question), request.tool_name,
+        request.resource, request.permission_type, details, question.question, request.allowed_decisions]),
+      question, directory,
+    }
+  })
+  // A replacement must start closed, even when Bamboo reuses a tool call ID.
+  return () => <Show when={review()?.key} keyed>{key => {
+    let panel: HTMLDivElement | undefined
+    const current = () => review()?.key === key ? review() : null
+    const answer = untrack(() => chat.answerQuestion)
+    return <Show when={current()}>{entry =>
+      <Dialog>
+        <div data-task-review="">
+          <span>{text("task_review_pending")} · <bdi>{entry().question.permission_request.tool_name}</bdi></span>
+          <DialogTrigger type="button" disabled={questionDisabled(chat)}>{text("task_review_open")}</DialogTrigger>
+        </div>
+        <DialogContent class="max-h-[90dvh] overflow-auto" closeLabel={text("close_3fd47edc")}
+          ref={(element: HTMLDivElement) => { panel = element }} tabIndex={-1}
+          onOpenAutoFocus={(event: Event) => {
+            // Enter opens the review. A decision always requires selecting a choice first.
+            event.preventDefault()
+            panel?.focus({ preventScroll: true })
+          }}>
+          <DialogTitle>{text("task_review_title")}</DialogTitle>
+          <div class="break-all text-sm">{chat.currentChat?.title} · <bdi>{entry().question.permission_request.tool_name}</bdi></div>
+          <PermissionCard onceOnly question={entry().question} workspace={entry().directory} chat={chat} text={text}
+            answer={choice => {
+              if (current() && !questionDisabled(chat) && (choice === "allow_once" || choice === "deny_once")) void answer(choice)
+            }} />
+        </DialogContent>
+      </Dialog>
+    }</Show>
+  }}</Show>
+}
+
+export function createRunInteractionTimeline(options: InteractionOwner): Accessor<TimelineAttachment[]> {
   const text = createUiText()
   const chat = options.chat
   const history = createMemo(() => {
@@ -337,12 +399,7 @@ export function RunInteractions(props: { chat: Chat }) {
     const question = pending()
     if (!question) return true
     if (question.interaction_kind !== "permission") return false
-    const request = question.permission_request
-    const recorded = props.chat.recordedPermission
-    return (recorded && permissionKey(recorded.question.permission_request) === permissionKey(request))
-      || props.chat.messages.some((message) => message.role === "assistant" && message.type === "tool_result"
-        && message.permissionHistory?.decision && message.permissionHistory.requestId === request.request_id
-        && message.permissionHistory.generation === request.request_generation)
+    return hasPermissionReceipt(props.chat, question.permission_request)
   }
 
   return <>

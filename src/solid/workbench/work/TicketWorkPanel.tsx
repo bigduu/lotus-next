@@ -178,7 +178,7 @@ function WorkOverview(props: TicketWorkPanelProps & { state: TicketState }) {
     <Show when={scope().health !== "writable"}><p role="status" class="text-sm text-muted-foreground">{text(scope().health === "read_only" ? "supervisor_work_storage_read_only" : "supervisor_work_storage_unconfirmed")}</p></Show>
     <Show when={!scope().dispatch_enabled}><p role="status" class="text-sm text-muted-foreground">{text("supervisor_work_dispatch_disabled")}</p></Show>
     <Show when={(pending()?.count ?? 0) > 0}>
-      <div class="my-3 rounded-lg border bg-background p-3">
+      <div class="my-3 py-2">
         <p role="status" class="text-sm">{text("supervisor_work_pending_ingress", { count: pending()?.count })}</p>
         <Show when={oldestKey()} keyed>
           <Show when={pending()?.oldest}>{(oldest) => <IngressReview binding={binding()} oldest={oldest()} controller={props.controller} />}</Show>
@@ -191,7 +191,7 @@ function WorkOverview(props: TicketWorkPanelProps & { state: TicketState }) {
     <Show when={props.controller.error}><p role="alert" class="my-2 text-sm text-destructive">{props.controller.error}</p></Show>
     <div class="grid gap-3">
       <For each={works()} keyed={(view) => view.ticket.id}>{(view) => (
-        <section data-testid={"ticket-work-" + view().ticket.id} hidden={isHidden(view().ticket.id)} class="rounded-xl border bg-background p-3 text-sm">
+        <section data-testid={"ticket-work-" + view().ticket.id} hidden={isHidden(view().ticket.id)} class="min-w-0 py-3 text-sm">
           <div class="flex justify-between gap-2"><strong class="min-w-0 break-words">{view().ticket.contract.title}</strong><span class="shrink-0 text-xs text-muted-foreground">{statusLabel(view())}</span></div>
           <p class="mt-1 whitespace-pre-wrap break-words">{view().ticket.contract.objective}</p>
           <ExecutionRecord view={view()} />
@@ -212,7 +212,7 @@ function WorkOverview(props: TicketWorkPanelProps & { state: TicketState }) {
               </details>
             </div>
           }</For>
-          <Show when={view().ticket.kind === "work" && view().ticket.state === "submitted" && !isHidden(view().ticket.id)}>
+          <Show when={view().ticket.kind === "work" && !isHidden(view().ticket.id)}>
             <SupervisorSubmission view={view()} controller={props.controller} />
           </Show>
           <details class="mt-2 text-xs text-muted-foreground">

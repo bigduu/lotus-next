@@ -32,12 +32,12 @@ export function Process(props: { plan: ProcessPlan, snapshot: Orchestration }) {
     const fresh = row?.process_v1 && outlineIdentity(row, row.process_v1) === key
     setPreview({ identity: key, value: fresh ? outlineText(plan, row.review_outline) : undefined })
   }
-  return <details class="my-2 rounded border border-border p-2" data-process-plan>
+  return <details class="my-2" data-process-plan>
     <summary class="cursor-pointer font-medium">
       {text("org_plan", { version: props.plan.revision, count: props.plan.total })}
     </summary>
     <p class="mt-2 text-muted-foreground">{text("org_plan_help")}</p>
-    <ol class="my-2 max-h-80 divide-y divide-border overflow-y-auto">
+    <ol class="my-2 max-h-80 overflow-y-auto">
       <For each={props.plan.steps} keyed={step => step.id}>{step => <li class="space-y-0.5 py-1.5">
         <div class="flex flex-wrap items-baseline justify-between gap-x-2">
           <strong>{step().id}<Show when={step().group}> · {text("org_plan_group")}</Show></strong>

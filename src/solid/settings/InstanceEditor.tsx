@@ -225,7 +225,7 @@ export function InstanceEditor(props: InstanceEditorProps) {
   ))
 
   return (
-    <section aria-labelledby={titleId} class="connection-editor space-y-4 rounded-2xl bg-background p-4">
+    <section aria-labelledby={titleId} class="connection-editor space-y-4 py-3">
       <h3 id={titleId} ref={(element) => { heading = element }} tabindex={-1}
         class="w-fit max-w-full break-words rounded-sm text-sm font-semibold">
         {props.instance
@@ -266,7 +266,7 @@ export function InstanceEditor(props: InstanceEditorProps) {
         <div class="connection-fields">
           <Field label={text("name_d44e9b3d")} value={draft().label} onChange={changeName}
             placeholder={text("e_g_my_c85274e7", { v0: PROVIDER_LABELS[type()] })} />
-          <div class="flex items-center justify-between rounded-md border bg-background px-2.5 py-2">
+          <div class="flex items-center justify-between gap-2 py-2">
             <span class="text-sm">{text("enable_this_instance_271435c3")}</span>
             <Switch aria-label={text("enable_this_instance_271435c3")} checked={draft().enabled} disabled={locked()}
               onCheckedChange={(enabled) => patch({ enabled, clearKey: false })} />
@@ -371,8 +371,8 @@ export function InstanceEditor(props: InstanceEditorProps) {
                   ...REASONING.map(([value, label]) => ({ value, label: text(label) }))]} />
             </div>
             <Show when={draft().fastModel !== null || draft().visionModel !== null}>
-              <fieldset class="space-y-2 rounded-md border p-2.5">
-                <legend class="px-1 text-xs font-medium">{text("runtime_models_legacy_assignments")}</legend>
+              <fieldset class="space-y-2 py-2">
+                <legend class="text-xs font-medium">{text("runtime_models_legacy_assignments")}</legend>
                 <p class="text-xs text-muted-foreground">{text("runtime_models_legacy_assignments_hint")}</p>
                 <Show when={draft().fastModel !== null}>
                   <Field label={text("runtime_models_legacy_fast_model")} value={draft().fastModel ?? ""}
@@ -403,8 +403,8 @@ export function InstanceEditor(props: InstanceEditorProps) {
                 onInput={(event) => patch({ requestOverridesJson: event.currentTarget.value })} />
             </label>
             <Show when={typeof litellmWireTypes() === "boolean"}>
-              <fieldset class="rounded-md border p-2.5">
-                <legend class="px-1 text-xs font-medium">{text("provider_experiments")}</legend>
+              <fieldset class="py-2">
+                <legend class="text-xs font-medium">{text("provider_experiments")}</legend>
                 <div class="flex items-start justify-between gap-3">
                   <div class="min-w-0 space-y-1">
                     <label for={litellmId} class="block text-sm font-medium">{text("provider_experiments_litellm")}</label>

@@ -46,11 +46,11 @@ export function DiffBody(props: { value: string; path: string; wrap: boolean; sp
                   <tr><td colspan={4} class={cn("px-2 py-0.5", lineStyle[row().kind as DiffLineKind])}>{row().text}</td></tr>
                 }>
                   <tr class="align-top">
-                    <td class="w-8 select-none border-r px-1 text-right text-muted-foreground/60">{row().oldLineNumber}</td>
+                    <td class="w-8 select-none px-1 text-right text-muted-foreground/60">{row().oldLineNumber}</td>
                     <td class={cn("w-1/2 px-2", whitespace(), ["remove", "modified"].includes(row().kind) && lineStyle.remove)}>
                       {row().kind === "add" ? "" : row().oldText ?? row().text}
                     </td>
-                    <td class="w-8 select-none border-x px-1 text-right text-muted-foreground/60">{row().newLineNumber}</td>
+                    <td class="w-8 select-none px-1 text-right text-muted-foreground/60">{row().newLineNumber}</td>
                     <td class={cn("w-1/2 px-2", whitespace(), ["add", "modified"].includes(row().kind) && lineStyle.add)}>
                       {row().kind === "remove" ? "" : row().newText ?? row().text}
                     </td>
@@ -103,9 +103,8 @@ function FileChanges(props: {
   })
 
   return (
-    <details ref={(element) => { details = element }} open={open()} onToggle={(event) => setOpen(event.currentTarget.open)}
-      class="rounded-xl border bg-background/50">
-      <summary class="sticky top-0 z-20 flex cursor-pointer select-none items-center gap-2 rounded-t-lg bg-card px-3 py-2.5 text-sm hover:bg-accent [&::-webkit-details-marker]:hidden">
+    <details ref={(element) => { details = element }} open={open()} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary class="sticky top-0 z-20 flex cursor-pointer select-none items-center gap-2 rounded-md bg-background px-2 py-2.5 text-sm hover:bg-accent [&::-webkit-details-marker]:hidden">
         <Show when={props.reviewed} fallback={<FileDiff class="size-4 shrink-0 text-muted-foreground" />}>
           <Check class="size-4 shrink-0 text-green-700 dark:text-green-400" aria-label={text("review_seen")} />
         </Show>
@@ -125,8 +124,8 @@ function FileChanges(props: {
         <ChevronRight aria-hidden="true" class="file-disclosure size-3.5 shrink-0 text-muted-foreground" />
       </summary>
       <Show when={open()}>
-        <div class="border-t">
-          <div data-review-modes="" class="flex flex-wrap items-center gap-1 border-b bg-card px-2 py-1.5">
+        <div>
+          <div data-review-modes="" class="flex flex-wrap items-center gap-1 px-2 pb-2">
             <Show when={excerpt()}>
               <For each={["before", "after", "diff"] as const}>{item =>
                 <Button size="sm" variant={mode() === item ? "secondary" : "ghost"} class="h-7 px-2 text-xs"
@@ -152,7 +151,7 @@ function FileChanges(props: {
               </Button>
             </Show>
           </div>
-          <div style={{ "max-height": "min(50dvh, 32rem)" }} class="divide-y overflow-y-auto focus-visible:ring-2 focus-visible:ring-ring"
+          <div style={{ "max-height": "min(50dvh, 32rem)" }} class="space-y-2 overflow-y-auto focus-visible:ring-2 focus-visible:ring-ring"
             data-review-scroll tabindex={0} role="group" aria-label={path()}>
             <For each={props.group.changes} keyed={(change) => change.id}>{(change, index) => (
               <section aria-label={text("change_1d9f6496", { v0: path(), v1: index() + 1 })}>
@@ -187,7 +186,7 @@ function FileChanges(props: {
               </section>
             )}</For>
           </div>
-          <div class="flex flex-wrap items-center justify-between gap-1 border-t p-2">
+          <div class="flex flex-wrap items-center justify-between gap-1 p-2">
             <Show when={props.onDiscuss}>
               <Button size="sm" variant="ghost" class="text-xs text-muted-foreground" onClick={() => props.onDiscuss?.()}>
                 <MessageSquarePlus class="size-3.5" />{text("review_discuss")}
@@ -272,7 +271,7 @@ export function ReviewPane(props: {
             <p role="status" class="mb-3 text-xs text-muted-foreground">{props.historyStatus}</p>
           </Show>
           {props.status}
-          <div class="space-y-3">
+          <div class="space-y-1">
             <For each={props.groups} keyed={key}>{(group, index) => (
               <FileChanges group={group()} workspace={props.workspace ?? undefined}
                 reviewed={reviewed(group())} onToggleReviewed={() => toggle(group())}

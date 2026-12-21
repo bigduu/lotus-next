@@ -28,7 +28,7 @@ export function AnswerRetryDialog(props: { controller: ReturnType<typeof createM
         <ResponsiveDialogDescription>{text("answer_retry_description")}</ResponsiveDialogDescription>
         <Show when={draft()}>{(current) => (
           <>
-            <blockquote class="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-md border bg-muted/50 px-3 py-2 text-sm">
+            <blockquote class="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/50 px-3 py-2 text-sm">
               {current().excerpt}
             </blockquote>
             <div role="group" aria-label={text("answer_retry_rating")} class="flex flex-wrap gap-2">

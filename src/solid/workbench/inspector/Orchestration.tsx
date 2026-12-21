@@ -179,7 +179,7 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
   })
   const visible = () => !!data().process_v1 || actions().length > 0 || props.resumed || wait() || data().last_wait || next() || data().ready.length > 0 || data().blocked.length > 0 || status() !== "untracked"
   return <Show when={visible()}>
-    <div class="min-w-0 space-y-1.5 border-l-2 border-border pl-2 text-xs [overflow-wrap:anywhere]" data-orchestration>
+    <div class="min-w-0 space-y-1.5 py-2 text-xs [overflow-wrap:anywhere]" data-orchestration>
       <div class="flex flex-wrap items-center justify-between gap-1">
         <h4 class="font-semibold">{text("org_delivery")}</h4>
         <button type="button" class="rounded px-1 py-1 text-primary hover:underline focus-visible:ring-2" onClick={() => props.refresh()}>{text("refresh_aee88743")}</button>
@@ -239,7 +239,7 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
         const deployment = () => group().receipt?.evidence?.[0]?.deployment
         return <>
         <Show when={request().repository || request().delivery_v3}>
-          <p class="mt-2 font-mono font-medium" data-delivery-target={request().delivery_v3?.id}>{requirementTitle(request())}</p>
+          <p class="pt-3 font-mono font-medium" data-delivery-target={request().delivery_v3?.id}>{requirementTitle(request())}</p>
         </Show>
         <Show when={environment()}>{env =>
           <p class="text-muted-foreground">

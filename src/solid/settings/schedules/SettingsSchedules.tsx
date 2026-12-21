@@ -167,8 +167,8 @@ export function SettingsSchedules() {
             const state = () => item().state
             const editing = () => formTarget()?.id === item().id
             const showingRuns = () => expanded() === item().id
-            return <li class="rounded-lg border" data-schedule={item().id}>
-              <div class="space-y-1.5 p-3">
+            return <li data-schedule={item().id}>
+              <div class="space-y-1.5 py-3">
                 <div class="flex items-center gap-2">
                   <div class="min-w-0 flex-1 truncate text-sm font-medium">{item().name}</div>
                   <Badge variant={status().variant}>{status().label}</Badge>
@@ -231,8 +231,8 @@ export function SettingsSchedules() {
                   </div>
                 </Show>
               </div>
-              <Show when={editing()}><div class="border-t p-2">{editor(false)}</div></Show>
-              <Show when={showingRuns()}><div class="border-t px-2 py-1">
+              <Show when={editing()}>{editor(false)}</Show>
+              <Show when={showingRuns()}><div class="py-1">
                 <ScheduleRuns scheduleId={item().id} revision={runHistoryRevision()} />
               </div></Show>
             </li>

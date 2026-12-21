@@ -68,6 +68,20 @@ const jianduReport = (ready = false): JianduSetupReport => ({
   installed: { state: ready ? "ready" : "missing", version: ready ? "0.3.2" : null, reason: null },
   external_client: ready ? { command: "/fixture/jiandu/bin/linux/jiandu", args: ["--data-dir", '/srv/custom memory/"active"'] } : null,
 })
+const jianduDesktop = (version?: string): JianduSetupReport => {
+  const path = "/Applications/Jiandu.app"
+  const update = Boolean(version && version !== "0.10.2")
+  return {
+    ...jianduReport(), host: { os: "macos", arch: "x86_64", libc: null, supported: true, reason: null },
+    desktop: {
+      artifact: { artifact_id: "desktop-release", version: "0.10.2", url: "https://fixture.invalid/Jiandu.zip",
+        sha256: "f".repeat(64), signing: "ad_hoc", install_mode: "local_ad_hoc", development: true },
+      app: version ? { state: "installed", path, version, signing: "ad_hoc", development: true } : { state: "missing", path },
+      install: { available: !version, reason: version ? "app_not_missing" : null },
+      update: { available: update, reason: update ? null : version ? "app_not_older" : "app_not_installed" },
+    },
+  }
+}
 const novaAppReport = (installed = false): NovaAppSetupReport => ({
   plugin_id: "nova", host: { os: "macos", arch: "aarch64", supported: true, reason: null },
   connector: { state: "verified", version: "0.3.1", reason: null }, capability: { supported: true, reason: null },
@@ -78,6 +92,12 @@ const novaAppReport = (installed = false): NovaAppSetupReport => ({
   artifact: { artifact_id: "fixture-reviewed-app", version: "0.3.1", url: "https://fixture.invalid/app.zip", sha256: "a".repeat(64), signing: "ad_hoc", install_mode: "local_ad_hoc", development: true },
   manual_guidance: "Open the app and grant permissions manually", desktop_server_id: "nova", desktop_readiness: "not_tested",
 })
+const updatableNova = (): NovaAppSetupReport => {
+  const report = novaAppReport(true)
+  report.app = { ...report.app!, version: "0.3.0", connector_compatible: false }
+  report.update = { available: true, reason: null }
+  return report
+}
 const missingNovaPlugin = (): NovaAppSetupReport => ({
   ...novaAppReport(), app: null, desktop_server_id: null,
   connector: { state: "missing", version: null, reason: "connector_missing" },
@@ -148,7 +168,7 @@ beforeEach(() => {
     return { id, version: id === "nova" ? novaAppSetup?.npm_version ?? "0.3.2" : "0.3.2" }
   })
   vi.spyOn(apiClient, "postOnce").mockImplementation(async (path, body, options) => {
-    expect(options).toEqual({ logicalTimeoutMs: 180_000 })
+    expect(options).toEqual({ logicalTimeoutMs: path.includes("/app/") ? 360_000 : 180_000 })
     return post(path, body)
   })
   vi.spyOn(apiClient, "get").mockImplementation(get)
@@ -493,15 +513,51 @@ describe("official plugin center", () => {
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("安装结果尚未确认")
   })
 
-  it("uses the server pin for Nova and shows a compact npm receipt", async () => {
-    novaAppSetup = { ...missingNovaPlugin(), npm_version: "0.4.0" }
+  it.each([
+    ["0.3.7", "@bigduu/nova-plugin"],
+    ["0.3.8", "@bigduu/nova"],
+    ["0.3.10", "@bigduu/nova"],
+    ["0.4.0", "@bigduu/nova"],
+  ])("uses the matching Nova package for Bamboo's %s target and displays its receipt", async (version, pkg) => {
+    novaAppSetup = missingNovaPlugin()
+    vi.spyOn(apiClient, "getOnce").mockResolvedValue({ id: "nova", version })
+    const source = { type: "npm" as const, package: pkg, version }
+    post.mockImplementationOnce(async () => {
+      inventory = [{ ...nova(), version, source }]
+      return inventory[0]
+    })
     await mount()
     expect(document.querySelector('article[aria-label="Nova"] a')?.getAttribute("href")).toBe("https://github.com/bigduu/Nova/releases")
-    expect(document.querySelector('a[href*="npmjs.com/package/@bigduu/nova-plugin/v/0.4.0"]')).not.toBeNull()
+    expect(document.querySelector(`a[href="https://www.npmjs.com/package/${pkg}/v/${version}"]`)).not.toBeNull()
     await click("接入 Nova")
-    expect(post).toHaveBeenCalledWith("plugins/install", { source: { type: "npm", package: "@bigduu/nova-plugin", version: "0.4.0" } })
+    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/install", { source })
     await installed()
-    expect(document.body.textContent).toContain("npm · @bigduu/nova-plugin@0.3.2")
+    expect(document.body.textContent).toContain(`npm · ${pkg}@${version}`)
+    expect(button("更新").disabled).toBe(true)
+  })
+
+  it("moves legacy Nova installs to the unified package and waits for the updated receipt", async () => {
+    inventory = [nova()]
+    vi.spyOn(apiClient, "getOnce").mockResolvedValue({ id: "nova", version: "0.3.8" })
+    post.mockImplementationOnce(async () => {
+      // A matching version with a stale pre-migration source is insufficient.
+      inventory = [{ ...nova(), version: "0.3.8" }]
+      return inventory[0]
+    })
+    await mount(); await installed(); await click("更新")
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.querySelector("input")?.value).toBe("@bigduu/nova@0.3.8")
+    await clickElement([...dialog.querySelectorAll<HTMLButtonElement>("button")].at(-1)!)
+    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/nova/update", {
+      source: { type: "npm", package: "@bigduu/nova", version: "0.3.8" },
+    })
+    expect(dialog.textContent).toContain("未确认 nova v0.3.8")
+  })
+
+  it("does not mark a CLI-only Nova package as an official connector", async () => {
+    inventory = [{ ...nova(), name: "Legacy CLI", source: { ...fixtureSource, package: "@bigduu/nova" } }]
+    await mount()
+    expect(document.querySelector('article[aria-label="Legacy CLI"]')).not.toBeNull()
   })
 
   it.each(["0.3.2-beta.1", "0.3.2-rc.2+build.4", "0.3.1+build.1"])("offers stable updates to %s", async (version) => {
@@ -636,6 +692,207 @@ describe("official plugin center", () => {
     await fill(url, "https://example.test/update.zip")
     await clickElement([...document.querySelectorAll<HTMLButtonElement>("button")].filter((item) => item.textContent?.trim() === "更新").at(-1)!)
     expect(post).toHaveBeenLastCalledWith("plugins/nova/update", { source: { type: "url", url: "https://example.test/update.zip", sha256: undefined } })
+  })
+
+  it("installs Jiandu.app independently of inventory and never installs the npm package", async () => {
+    jianduSetup = jianduDesktop()
+    get.mockImplementation(async path => {
+      if (path === "plugins") throw new Error("unavailable")
+      return path === "plugins/jiandu/setup" ? jianduSetup : { servers }
+    })
+    const pending = deferred<unknown>()
+    post.mockReturnValueOnce(pending.promise)
+    await mount()
+    expect(document.body.textContent).toContain("无需接入 Bamboo")
+    expect(document.body.textContent).toContain("已签名的开发版")
+    expect(document.body.textContent).not.toContain("自动为开发版签名")
+    expect(button("安装 Jiandu.app").disabled).toBe(false)
+    expect(button("更新 Jiandu.app")).toBeUndefined()
+    await click("安装 Jiandu.app")
+    expect(button("正在安装 Jiandu.app…").disabled).toBe(true)
+    expect(button("接入 Jiandu").disabled).toBe(true)
+    await settle(() => { jianduSetup = jianduDesktop("0.10.2"); pending.reject(new Error("response lost")) })
+    expect(document.body.textContent).toContain("无需更新")
+    expect(document.body.textContent).not.toContain("尚未确认 Jiandu.app")
+    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/jiandu/app/install", { artifact_id: "desktop-release" })
+  })
+
+  it("updates the desktop build from the added view and waits for the exact receipt", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    jianduSetup = jianduDesktop("0.9.8")
+    inventory = [{ ...nova(), id: "jiandu", source: officialSource("jiandu", "0.3.2")! }]
+    post.mockResolvedValueOnce(jianduDesktop("0.10.2"))
+    await mount()
+    expect(button("更新 Jiandu.app").disabled).toBe(false)
+    await click("管理 Jiandu")
+    expect(document.body.textContent).toContain("v0.9.8 → v0.10.2")
+    expect(document.body.textContent).toContain("请先退出 Jiandu.app")
+    await click("更新 Jiandu.app")
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("尚未确认 Jiandu.app")
+    jianduSetup = jianduDesktop("0.10.2")
+    jianduSetup.desktop!.app!.path = "/different/Jiandu.app"
+    await settle(() => { vi.advanceTimersByTime(10_000) })
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("尚未确认 Jiandu.app")
+    jianduSetup = jianduDesktop("0.10.2")
+    await settle(() => { vi.advanceTimersByTime(10_000) })
+    expect(document.querySelector('[role="alert"]')).toBeNull()
+    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/jiandu/app/update", { artifact_id: "desktop-release", app_version: "0.9.8" })
+  })
+
+  it.each(["artifact", "checksum", "app", "version", "disabled", "signing", "legacy"])("blocks stale Jiandu.app %s", async change => {
+    jianduSetup = jianduDesktop("0.9.8")
+    await mount()
+    jianduSetup = jianduDesktop("0.9.8")
+    const desktop = jianduSetup.desktop!
+    if (change === "artifact") desktop.artifact!.artifact_id = "changed"
+    if (change === "checksum") desktop.artifact!.sha256 = "0".repeat(64)
+    if (change === "app") desktop.app!.path = "/other/Jiandu.app"
+    if (change === "version") desktop.app!.version = "0.9.9"
+    if (change === "disabled") desktop.update = { available: false, reason: "app_running" }
+    if (change === "signing") desktop.local_signing = true
+    if (change === "legacy") delete jianduSetup.desktop
+    await click("更新 Jiandu.app")
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(change === "disabled" ? "正在运行" : "安装包已变化")
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["app_not_managed", "原安装来源"], ["app_running", "正在运行"],
+    ["source_not_trusted", "下载来源"], ["publisher_not_trusted", "发布者"],
+  ])("keeps Jiandu.app inactive for %s", async (reason, hint) => {
+    jianduSetup = jianduDesktop("0.9.8")
+    jianduSetup.desktop!.update = { available: false, reason }
+    await mount()
+    expect(document.body.textContent).toContain(hint)
+    expect(button("更新 Jiandu.app")).toBeUndefined()
+    expect(button("安装 Jiandu.app")).toBeUndefined()
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["jiandu", "安装 Jiandu.app", false], ["jiandu", "更新 Jiandu.app", true],
+    ["nova", "安装 Nova.app（本地 ad-hoc）", false], ["nova", "更新 Nova.app", true],
+  ] as const)("explains automatic signing and a single failed %s request for %s", async (app, label, updating) => {
+    if (app === "jiandu") {
+      jianduSetup = jianduDesktop(updating ? "0.9.8" : undefined)
+      jianduSetup.desktop!.local_signing = true
+    } else novaAppSetup = updating ? updatableNova() : novaAppReport()
+    post.mockRejectedValueOnce(new ApiError("Conflict", 409, "Conflict", JSON.stringify({
+      error: { type: "official_" + app + "_unavailable", reason: "local_sign_failed" },
+    })))
+    await mount()
+    expect(document.body.textContent).toContain("运行 Bamboo 的 Mac 会自动为开发版签名")
+    expect(document.body.textContent).toContain("此签名不等于 Apple 公证，macOS 仍可能阻止打开应用")
+    await click(label)
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(app === "nova" ? "Nova.app 本地签名失败" : "Jiandu.app 本地签名失败")
+    expect(document.body.textContent).not.toContain("local_sign_failed")
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  describe.each(["nova", "jiandu"] as const)("%s launch verification", id => {
+    const isNova = id === "nova"
+    const name = isNova ? "Nova.app" : "Jiandu.app"
+    const install = isNova ? "安装 Nova.app（本地 ad-hoc）" : "安装 Jiandu.app"
+    const update = "更新 " + name
+    const setup = (state: "missing" | "older" | "installed", enabled = true) => {
+      if (isNova) {
+        novaAppSetup = state === "older" ? updatableNova() : state === "installed" ? startableNovaApp() : novaAppReport()
+        novaAppSetup.launch_verification = enabled
+        return novaAppSetup
+      }
+      jianduSetup = jianduDesktop(state === "older" ? "0.9.8" : state === "installed" ? "0.10.2" : undefined)
+      jianduSetup.desktop!.launch_verification = enabled
+      return jianduSetup
+    }
+
+    it.each(["opened", "repaired"] as const)("requires a matching receipt and independent GET for %s", async result => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+      const receipt = setup("installed")
+      const desktop = receipt.plugin_id === "nova" ? receipt : receipt.desktop!
+      desktop.launch_result = result
+      const updating = result === "repaired"
+      setup(updating ? "older" : "missing")
+      post.mockResolvedValueOnce(receipt)
+      await mount()
+      expect(document.body.textContent).toContain("自动打开应用")
+      expect(document.body.textContent).toContain("最多尝试修复一次")
+      expect(document.body.textContent).not.toContain("手动打开")
+      await click(updating ? update : install)
+      const message = updating ? "已修复应用并确认成功打开" : "已确认应用成功打开"
+      expect(document.body.textContent).not.toContain(message)
+      expect(document.querySelector('[role="alert"]')).not.toBeNull()
+      setup("installed")
+      await settle(() => { vi.advanceTimersByTime(10_000) })
+      expect(document.body.textContent).toContain(message)
+      if (isNova) {
+        expect(document.body.textContent).toContain("启动检查无法验证这些权限")
+        expect(document.body.textContent).toContain("此页面不会持续监测运行状态")
+        expect(document.body.textContent).not.toContain("应用运行与桌面权限尚未验证")
+      }
+      expect(document.querySelector('[role="alert"]')).toBeNull()
+      expect(post).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
+      ["launch_failed", "未能启动"],
+      ["launch_rolled_back", "已恢复旧版"],
+      ["launch_unconfirmed", "其他副本"],
+    ])("preserves %s after a setup refresh and never retries", async (reason, guidance) => {
+      const updating = reason === "launch_rolled_back"
+      setup(updating ? "older" : "missing")
+      post.mockImplementationOnce(async () => {
+        if (!updating) setup("installed")
+        throw new ApiError("Conflict", 409, "Conflict", JSON.stringify({
+          error: { type: "official_" + id + "_unavailable", reason },
+        }))
+      })
+      await mount()
+      await click(updating ? update : install)
+      await click("刷新")
+      const alert = document.querySelector('[role="alert"]')?.textContent
+      expect(alert).toContain(name)
+      expect(alert).toContain(guidance)
+      expect(alert).not.toContain(reason)
+      expect(post).toHaveBeenCalledTimes(1)
+    })
+
+    it.each(["lost", "wrong artifact", "unknown result"])("does not infer launch from installation when receipt is %s", async problem => {
+      setup("missing")
+      post.mockImplementationOnce(async () => {
+        const receipt = setup("installed")
+        const desktop = receipt.plugin_id === "nova" ? receipt : receipt.desktop!
+        setup("installed")
+        if (problem === "lost") throw new Error("timeout")
+        if (problem === "wrong artifact") desktop.artifact!.sha256 = "0".repeat(64)
+        Object.assign(desktop, { launch_result: problem === "unknown result" ? "started" : "opened" })
+        return receipt
+      })
+      await mount()
+      await click(install)
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain("无法确认 " + name + " 是否已打开")
+      expect(document.body.textContent).not.toContain("已确认应用成功打开")
+      expect(post).toHaveBeenCalledTimes(1)
+    })
+
+    it("stops when launch verification is newly enabled between review and submission", async () => {
+      setup("missing", false)
+      await mount()
+      expect(document.body.textContent).not.toContain("自动打开应用")
+      setup("missing")
+      await click(install)
+      expect(post).not.toHaveBeenCalled()
+      expect(document.body.textContent).toContain("自动打开应用")
+    })
+  })
+
+  it("reports Jiandu.app checksum rejection without an automatic retry", async () => {
+    jianduSetup = jianduDesktop()
+    post.mockRejectedValueOnce(new ApiError("Conflict", 409, "Conflict", JSON.stringify({
+      error: { type: "official_jiandu_unavailable", reason: "archive_checksum_mismatch" },
+    })))
+    await mount(); await click("安装 Jiandu.app")
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Jiandu.app 安装包校验和不一致")
+    expect(post).toHaveBeenCalledTimes(1)
   })
 
   it("points Jiandu.app to the verified Bamboo memory folder on macOS", async () => {
@@ -906,6 +1163,104 @@ describe("official plugin center", () => {
     expect(document.body.textContent).not.toContain("已复制配置")
   })
 
+  it("checks the reviewed Nova.app update again, posts once, and requires a fresh observation", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    novaAppSetup = updatableNova()
+    const pending = deferred<unknown>()
+    post.mockReturnValueOnce(pending.promise)
+    await mount()
+    expect(document.body.textContent).toContain("v0.3.0 → v0.3.1")
+    expect(document.body.textContent).toContain("请先退出 Nova.app")
+    expect(document.body.textContent).toContain("重新授予辅助功能和屏幕录制权限")
+    expect(document.body.textContent).not.toContain("请手动将 Nova.app 更新")
+    expect(button("安装 Nova.app（本地 ad-hoc）")).toBeUndefined()
+    expect(post).not.toHaveBeenCalled()
+    await click("更新 Nova.app")
+    expect(button("正在更新 Nova.app…").disabled).toBe(true)
+    await click("正在更新 Nova.app…")
+    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/nova/app/update", { artifact_id: "fixture-reviewed-app", app_version: "0.3.0" })
+    await settle(() => { pending.resolve(novaAppReport(true)) })
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("尚未确认 Nova.app 更新结果")
+    novaAppSetup = novaAppReport(true)
+    novaAppSetup.artifact!.sha256 = "b".repeat(64)
+    await settle(() => { vi.advanceTimersByTime(10_000) })
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("尚未确认 Nova.app 更新结果")
+    novaAppSetup = novaAppReport(true)
+    await settle(() => { vi.advanceTimersByTime(10_000) })
+    expect(document.querySelector('[role="alert"]')).toBeNull()
+    expect(document.body.textContent).toContain("已检测到 Nova.app")
+    expect(button("更新 Nova.app")).toBeUndefined()
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  it("offers a host-approved upgrade of an older compatible build", async () => {
+    novaAppSetup = updatableNova()
+    novaAppSetup.app!.connector_compatible = true
+    await mount()
+    expect(button("更新 Nova.app").disabled).toBe(false)
+    expect(document.body.textContent).toContain("请先退出 Nova.app")
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it("explains a blocked upgrade of a compatible older build", async () => {
+    novaAppSetup = updatableNova()
+    novaAppSetup.app!.connector_compatible = true
+    novaAppSetup.update = { available: false, reason: "app_running" }
+    await mount()
+    expect(button("更新 Nova.app")).toBeUndefined()
+    expect(document.body.textContent).toContain("仍在运行")
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it.each(["version", "path", "artifact", "checksum", "disabled", "legacy"])("does not update after a stale %s", async field => {
+    novaAppSetup = updatableNova()
+    await mount()
+    const changed = updatableNova()
+    if (field === "version") changed.app!.version = "0.2.9"
+    if (field === "path") changed.app!.path = "/new/Nova.app"
+    if (field === "artifact") changed.artifact!.artifact_id = "different"
+    if (field === "checksum") changed.artifact!.sha256 = "b".repeat(64)
+    if (field === "disabled") changed.update = { available: false, reason: "app_running" }
+    if (field === "legacy") delete changed.update
+    novaAppSetup = changed
+    await click("更新 Nova.app")
+    expect(post).not.toHaveBeenCalled()
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(field === "disabled" ? "仍在运行" : "更新包已变化")
+  })
+
+  it.each([
+    ["app_running", "仍在运行"],
+    ["app_not_managed", "原安装来源"],
+    ["app_not_older", "不低于可用版本"],
+    ["artifact_unavailable", "尚无已接受的匹配 Nova.app 安装包"],
+    ["connector_version_mismatch", "更新包与 Bamboo 集成版本不匹配"],
+  ])("withholds update and explains %s", async (reason, guidance) => {
+    novaAppSetup = { ...updatableNova(), update: { available: false, reason } }
+    await mount()
+    expect(document.body.textContent).toContain(guidance)
+    expect(button("更新 Nova.app")).toBeUndefined()
+    expect(button("安装 Nova.app（本地 ad-hoc）")).toBeUndefined()
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["app_running", "仍在运行"],
+    ["app_changed", "更新包已变化"],
+    ["artifact_changed", "更新包已变化"],
+    ["archive_checksum_mismatch", "校验和不一致"],
+    ["update_failed", "更新失败"],
+    ["update_unconfirmed", "尚未确认 Nova.app 更新结果"],
+    ["unrecognized", "尚未确认 Nova.app 更新结果"],
+  ])("explains the update refusal %s without retries or raw errors", async (reason, guidance) => {
+    novaAppSetup = updatableNova()
+    post.mockRejectedValueOnce(new ApiError("Conflict", 409, "Conflict",
+      JSON.stringify({ error: { type: "official_nova_unavailable", reason } })))
+    await mount(); await click("更新 Nova.app")
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(guidance)
+    expect(document.body.textContent).not.toContain(reason)
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
   it("installs the GET-selected Nova app explicitly and waits for fresh passive confirmation", async () => {
     novaAppSetup = novaAppReport()
     const pending = deferred<unknown>(); post.mockReturnValueOnce(pending.promise)
@@ -951,13 +1306,13 @@ describe("official plugin center", () => {
   it("reconciles a lost app install response only when a later fresh status verifies the captured artifact", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
     novaAppSetup = novaAppReport(); await mount()
-    let unavailable = true
+    let unavailable = false
     get.mockImplementation(async (path) => {
       if (path === "plugins/nova/app") { if (unavailable) throw new Error("status timeout"); return novaAppSetup }
       if (path === "plugins/jiandu/setup") throw new ApiError("Not Found", 404, "Not Found")
       return path === "plugins" ? { plugins: inventory } : { servers }
     })
-    post.mockRejectedValueOnce(new Error("response lost"))
+    post.mockImplementationOnce(async () => { unavailable = true; throw new Error("response lost") })
     await click("安装 Nova.app（本地 ad-hoc）")
     expect(button("安装 Nova.app（本地 ad-hoc）")).toBeUndefined()
     expect(document.body.textContent).toContain("尚未确认 Nova.app 安装结果")
@@ -988,8 +1343,7 @@ describe("official plugin center", () => {
     expect(document.body.textContent).toContain("已检测到 Nova.app")
     expect(document.body.textContent).toContain("尚未验证桌面权限")
     expect(document.body.textContent).toContain("请在系统设置中为 Nova 授予辅助功能与屏幕录制权限")
-    expect(document.body.textContent).not.toContain("这是开发构建")
-    expect(document.body.textContent).not.toContain("本机自签名")
+    expect(document.body.textContent).not.toContain("自动为开发版签名")
     expect(button("安装 Nova.app（本地 ad-hoc）")).toBeUndefined()
     expect(post).not.toHaveBeenCalled()
   })

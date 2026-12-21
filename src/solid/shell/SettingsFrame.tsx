@@ -20,13 +20,11 @@ export function SettingsFrame(props: { onClose: () => void; children: JSX.Elemen
         event.preventDefault()
         props.onClose()
       }}>
-      <header class="flex shrink-0 items-center gap-4 border-b p-4 sm:px-6"
-        style={{ "border-bottom-color": "color-mix(in oklab, var(--border) 70%, transparent)" }}>
+      <header class="flex shrink-0 items-center gap-4 p-4 sm:px-6">
         <Button type="button" size="sm" variant="ghost" onClick={props.onClose}>
           <ArrowLeft aria-hidden="true" />
           {text("back_to_chat_5b8ac6b1")}
         </Button>
-        <div class="h-5 w-px shrink-0 bg-border" aria-hidden="true" />
         <h1 id={titleId} ref={(element) => { title = element }} tabindex={-1}
           class="min-w-0 text-base font-semibold tracking-tight outline-none sm:text-lg">
           {text("system_settings_68ea5dd4")}

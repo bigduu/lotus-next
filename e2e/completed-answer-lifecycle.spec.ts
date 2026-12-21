@@ -224,6 +224,10 @@ async function prepare(page: Page, options: {
       heldWelcome = undefined
     },
     failCommandWhileAway() { commandFailed = true; waitingForCommand = false },
+    finishWithoutEvents() {
+      waitingForCommand = false
+      histories[primary].push(item("after-command", "assistant", "The monitored job reported failure."))
+    },
     get connections() { return connections },
     get delayedIndexRequests() { return delayedIndexRequests },
     holdSessionIndex() { holdIndex = true },
@@ -603,6 +607,79 @@ test("server-projected command wait keeps observation active and shows the right
   await expect.poll(() => f.channels.has(`agent.${primary}`)).toBe(true)
   expect(f.executions).toEqual([])
   await page.screenshot({ path: info.outputPath("waiting-for-command.png") })
+})
+
+test("an open background wait recovers missed completion without opening command details", async ({ page }) => {
+  await page.clock.install()
+  const f = await prepare(page, { commandOutput: "test" })
+  const wait = page.getByText("正在等待后台命令完成…", { exact: true })
+  await expect(wait).toBeVisible()
+  await expect.poll(() => f.channels.has(`agent.${primary}`)).toBe(true)
+  // Keep both WebSocket subscriptions open and silent during completion.
+  // Stall the periodic index refresh too, so only session detail can recover.
+  f.holdSessionIndex()
+  f.finishWithoutEvents()
+  await page.clock.fastForward(30_000)
+  await expect.poll(() => f.delayedIndexRequests).toBeGreaterThan(0)
+  await expect(wait).toHaveCount(0)
+  await expectAnswers(page, ["The monitored job reported failure."])
+  f.releaseSessionIndex()
+  expect(f.connections).toBe(1)
+  expect(f.commandReadBirths).toEqual([])
+  expect(f.executions).toEqual([])
+  expect(f.generationStops).toEqual([])
+})
+
+const commandChunk = "**/assets/BackgroundCommandDetails-*.js"
+
+test("closing delayed command details prevents a late observation and supports reopening", async ({ page }) => {
+  const f = await prepare(page, { commandOutput: "script" })
+  const hold = gate()
+  await page.route(commandChunk, async route => {
+    await hold.promise
+    await route.fallback()
+  })
+  const opener = page.getByRole("button", { name: "查看命令详情 · check-artifact.sh", exact: true })
+  const detail = page.getByRole("dialog", { name: "命令详情" })
+  const loaded = page.waitForResponse(commandChunk)
+  try {
+    await opener.press("Enter")
+    await expect(detail.getByRole("status")).toHaveText("加载中…")
+    await expect(detail.getByRole("button", { name: "关闭", exact: true })).toBeFocused()
+    await page.keyboard.press("Escape")
+    await expect(detail).toHaveCount(0)
+    await expect(opener).toBeFocused()
+  } finally {
+    hold.release()
+  }
+  await loaded
+  await expect(detail).toHaveCount(0)
+  expect(f.commandReadBirths).toEqual([])
+  await opener.press("Enter")
+  await expect(detail.locator("[data-background-command-output]")).toHaveText("checking build cache")
+  await expect(detail.locator(":focus")).toHaveCount(1)
+  await page.keyboard.press("Escape")
+  await expect(opener).toBeFocused()
+  expect(f.observation.pageErrors).toEqual([])
+})
+
+test("a failed command details download leaves the conversation usable", async ({ page }, info) => {
+  const f = await prepare(page, { commandOutput: "script" })
+  const navigations: string[] = []
+  page.on("framenavigated", frame => { if (frame === page.mainFrame()) navigations.push(frame.url()) })
+  await page.route(commandChunk, route => route.abort("failed"))
+  const opener = page.getByRole("button", { name: "查看命令详情 · check-artifact.sh", exact: true })
+  await opener.click()
+  const detail = page.getByRole("dialog", { name: "命令详情" })
+  await expect(detail.getByRole("alert")).toContainText("命令详情")
+  await info.attach("Command details download failed", { body: await detail.screenshot(), contentType: "image/png" })
+  await detail.getByRole("button", { name: "关闭", exact: true }).click()
+  await expect(detail).toHaveCount(0)
+  await expect(opener).toBeFocused()
+  await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
+  expect(navigations).toEqual([])
+  expect(f.commandReadBirths).toEqual([])
+  expect(f.observation.pageErrors).toEqual([])
 })
 
 test("an unconfirmed background command still shows the captured output and error", async ({ page }) => {

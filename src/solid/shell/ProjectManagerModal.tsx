@@ -180,7 +180,7 @@ export function ProjectManagerModal(props: {
           if (!props.open) props.onRestoreFocus(startedChat)
           startedChat = false
         }}>
-        <div class="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-3 sm:px-6">
+        <div class="flex shrink-0 items-center justify-between gap-3 px-4 pt-4 sm:px-6">
           <ResponsiveDialogTitle class="flex items-center gap-2"><Folders aria-hidden="true" class="size-5" />{text("manage_projects_302f96cf")}</ResponsiveDialogTitle>
           <Button size="icon" variant="ghost" aria-label={text("close_3fd47edc")} onClick={close}>
             <X />
@@ -230,7 +230,7 @@ export function ProjectManagerModal(props: {
             </form>
 
             <Show when={created()}>{(project) =>
-              <div class="space-y-3 rounded-xl border bg-muted/30 p-4">
+              <div class="space-y-3">
                 <div role="status" class="space-y-1">
                   <p class="text-sm font-medium">{text("project_creation_created", { name: project().name })}</p>
                   <Show when={project().project_path}>{(path) =>
@@ -251,10 +251,10 @@ export function ProjectManagerModal(props: {
               </div>
             }</Show>
           </section>
-          <section class={cn(managementPane, "border-t bg-muted/30 lg:border-t-0 lg:border-l")}>
+          <section class={cn(managementPane, "bg-muted/30")}>
             <h3 class="flex items-center gap-2 text-base font-semibold">
               {text("discussion_session_all_projects")}
-              <span class="rounded-full bg-muted px-2 text-xs font-medium tabular-nums">{sorted().length}</span>
+              <span class="text-sm font-normal text-muted-foreground tabular-nums">{sorted().length}</span>
             </h3>
             {projectsError() ? (
               <p class="rounded-md bg-destructive/10 px-2.5 py-2 text-xs text-destructive">
@@ -272,12 +272,12 @@ export function ProjectManagerModal(props: {
             ) : sorted().length === 0 ? (
               <p class="text-xs text-muted-foreground">{text("no_projects_yet_4550442e")}</p>
             ) : (
-              <ul class="space-y-3">
+              <ul class="space-y-6">
                 <For each={sorted()} keyed={(project) => project.id}>{(entry) => {
                   const project = entry
                   const archived = () => project().status === "archived"
                   return (
-                    <li class={cn("rounded-xl border bg-card p-4", archived() && "opacity-60")}>
+                    <li class={archived() ? "opacity-60" : undefined}>
                       <div class="flex items-start gap-2">
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-2">

@@ -137,9 +137,10 @@ for (const colorScheme of ["light", "dark"] as const) {
       return route.fulfill({ json: { ...base, state: stale ? "stale" : "available",
         checkpoint: { version: 1, cursor: 9, source_revision: stale ? 8 : 9, execution_facts_match: !stale,
           last_check_ms: at - 2000, next_check_ms: at + 28_000, incident: {
-            id, reason: "evidence_unknown", phase: "open", attempts: 0, last_diagnosis_at_ms: null,
-            accounting_pending: false, blocked_reason: null,
-            escalation: { operation: { kind: "escalation", incident: id }, reason: "uncertain", deliveries: 1, queued: true, next_delivery_ms: at },
+            id, reason: "evidence_unknown", phase: stale ? "blocked" : "cooldown", attempts: 1,
+            last_diagnosis_at_ms: at - 3000, ...(!stale ? { cooldown_until_ms: at + 118_000 } : {}),
+            accounting_pending: false, blocked_reason: stale ? { budget: "daily" } : null,
+            escalation: { operation: { kind: "escalation", incident: id }, reason: stale ? "budget_blocked" : "uncertain", deliveries: 1, queued: true, next_delivery_ms: at },
           },
         },
       } })
@@ -210,16 +211,21 @@ for (const colorScheme of ["light", "dark"] as const) {
     const viewport = page.viewportSize()!
     const columns = await pane.locator(".project-work-stages").evaluate((element) => element.ownerDocument.defaultView!.getComputedStyle(element).gridTemplateColumns.trim().split(/\s+/).length)
     const docked = info.project.name === "desktop-chromium"
-    expect(columns).toBe(phone ? 1 : 4)
+    expect(columns).toBe(phone ? 1 : 2)
+    expect(await pane.locator(".project-work-stages").evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
     await expect(page.getByRole("dialog")).toHaveCount(0)
     const chat = page.locator("#chat-panel > main")
+    const divider = page.locator('[role="separator"][aria-controls="project-work-pane"]')
     if (docked) {
       await expect(chat.getByText(conversation, { exact: true })).toBeInViewport()
-      const [chatBounds, boardBounds] = await Promise.all([chat.boundingBox(), pane.boundingBox()])
-      expect(boardBounds!.x).toBeCloseTo(chatBounds!.x + chatBounds!.width, 0)
-      expect(boardBounds!.width).toBeGreaterThan(chatBounds!.width)
+      await expect(divider).toBeVisible()
+      const [chatBounds, dividerBounds, boardBounds] = await Promise.all([chat.boundingBox(), divider.boundingBox(), pane.boundingBox()])
+      expect(dividerBounds!.x).toBeCloseTo(chatBounds!.x + chatBounds!.width, 0)
+      expect(boardBounds!.x).toBeCloseTo(dividerBounds!.x + dividerBounds!.width, 0)
+      expect(boardBounds!.width).toBeLessThanOrEqual(chatBounds!.width)
       expect(boardBounds!.height).toBeCloseTo(chatBounds!.height, 0)
     } else {
+      await expect(divider).toHaveCount(0)
       await expect(chat).toBeHidden()
       expect((await pane.boundingBox())!.width).toBeCloseTo((await page.locator("#chat-panel").boundingBox())!.width, 0)
       if (phone) expect((await pane.boundingBox())!.width).toBeCloseTo(viewport.width, 0)
@@ -255,9 +261,16 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(fact("最后心跳").locator("time")).toHaveAttribute("datetime", new Date(at).toISOString())
     await expect(fact("最后有效进展")).toHaveText("未知")
     expect(runtimeReads).toBe(1)
+    const revision = patrol.getByTestId("patrol-execution-revision")
     await expect(checkpointState).toHaveText("已保存检查点")
+    await expect(revision).toHaveText("巡检依据当前执行记录（第 9 版）。")
     await expect(patrol.getByText("已排入 Supervisor 收件箱", { exact: true })).toBeVisible()
+    await expect(patrol.getByText("诊断结论不确定", { exact: true })).toBeVisible()
     await expect(patrol.locator("time").first()).toHaveAttribute("datetime", new Date(at - 2000).toISOString())
+    const patrolTime = (label: string) => patrol.locator("dl > div")
+      .filter({ has: page.getByText(label, { exact: true }) }).locator("time")
+    await expect(patrolTime("记录的下次检查")).toHaveAttribute("datetime", new Date(at + 28_000).toISOString())
+    await expect(patrolTime("诊断冷却结束时间")).toHaveAttribute("datetime", new Date(at + 118_000).toISOString())
     await expect(patrol).not.toContainText("恢复成功")
     await info.attach(`project-work-patrol-queued-${colorScheme}`, { body: await patrol.screenshot(), contentType: "image/png" })
     await info.attach(`project-work-runtime-heartbeat-only-${colorScheme}`, { body: await runtime.screenshot(), contentType: "image/png" })
@@ -268,7 +281,11 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(fact("巡检诊断宽限至").locator("time")).toHaveAttribute("datetime", new Date(at + 300_000).toISOString())
     expect(runtimeReads).toBe(2)
     await expect(checkpointState).toHaveText("检查点已过期")
-    await expect(patrol).toContainText("以下字段显示历史记录")
+    await expect(revision).toHaveText("巡检时的执行记录为第 8 版，当前为第 9 版。以下字段显示历史记录。")
+    await expect(patrol.getByText("每日 Token 预算不足", { exact: true })).toBeVisible()
+    await expect(patrol.getByText("预算限制导致无法诊断", { exact: true })).toBeVisible()
+    await expect(patrol).not.toContainText("诊断结论不确定")
+    await expect(patrol).not.toContainText("诊断冷却结束时间")
     await info.attach(`project-work-patrol-stale-${colorScheme}`, { body: await patrol.screenshot(), contentType: "image/png" })
     await info.attach(`project-work-runtime-progress-and-wait-${colorScheme}`, { body: await runtime.screenshot(), contentType: "image/png" })
     await pane.getByRole("button", { name: "刷新", exact: true }).click()
@@ -277,8 +294,11 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(fact("最后有效进展")).toHaveText("未知")
     expect(runtimeReads).toBe(3)
     await expect(checkpointState).toHaveText("检查点暂时忙碌")
+    await expect(revision).toHaveCount(0)
     await expect(patrol.locator("time")).toHaveCount(0)
+    await expect(patrol).not.toContainText("每日 Token 预算不足")
     await expect(patrol).not.toContainText("已排入 Supervisor 收件箱")
+    await expect(patrol).not.toContainText("预算限制导致无法诊断")
     questionSnapshot = true
     await pane.getByRole("button", { name: "刷新", exact: true }).click()
     await expect(fact("等待原因")).toHaveText("等待用户输入")

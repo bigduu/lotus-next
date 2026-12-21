@@ -158,7 +158,7 @@ export function SettingsSkills() {
                   return result?.id === skill().id ? result.outcome : undefined
                 }
                 return (
-                  <li class="min-w-0 rounded-lg border p-3 [overflow-wrap:anywhere]">
+                  <li class="min-w-0 py-3 [overflow-wrap:anywhere]">
                     <div class="flex items-center gap-2">
                       <span class="min-w-0 flex-1 truncate font-medium">{skill().name}</span>
                       <Show when={availability() !== "view_only"}>

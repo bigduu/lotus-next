@@ -9,7 +9,7 @@ export function ProjectScanSummary({ scan }: { scan: ReturnType<typeof createPro
 
   return (
     <Show when={scan.status() || scan.error()}>
-      <section aria-label={text("project_scan_title")} class="mb-3 min-w-0 rounded-lg border px-3 py-2 text-sm">
+      <section aria-label={text("project_scan_title")} class="mb-4 min-w-0 text-sm">
         <Show when={scan.status()} fallback={<span class="font-medium">{text("project_scan_title")}</span>}>{(value) => {
           const activity = () => {
             if (value().mode !== "enabled") return null
@@ -45,7 +45,7 @@ export function ProjectScanSummary({ scan }: { scan: ReturnType<typeof createPro
                 </div>
               </div>
               <Show when={value().mode === "enabled" && value().available && value().last_check}>{(check) => (
-                <div class="mt-2 min-w-0 space-y-0.5 border-t pt-2 text-xs wrap-anywhere">
+                <div class="mt-2 min-w-0 space-y-0.5 text-xs wrap-anywhere">
                   <p class="font-medium" title={check().work_id}>{check().title}</p>
                   <Show when={check().blocker}>{(blocker) => {
                     const detail = () => {

@@ -34,7 +34,7 @@ function ProviderTool(props: AssistantMarkdownProps & {
       <ChevronRight class={cn("size-3 shrink-0 transition-transform", open() && "rotate-90")} aria-hidden="true" />
     </button>
     <Show when={open()}>
-      <div class="mt-1.5 overflow-x-auto rounded-lg border bg-card/50 p-2.5 text-xs">
+      <div class="mt-1.5 overflow-x-auto py-2.5 text-xs">
         <Show when={props.literal} fallback={<Prose {...props} linkCards={false} isStreaming={false} />}>
           <pre class="whitespace-pre-wrap font-mono [overflow-wrap:anywhere]">{props.children}</pre>
         </Show>

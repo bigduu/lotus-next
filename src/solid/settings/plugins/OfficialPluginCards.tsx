@@ -1,7 +1,7 @@
 import { Database, ExternalLink, Link2, Monitor, PackageCheck } from "@lucide/solid"
 import { createUiText } from "../../shell/uiText"
 import { isOfficialSource, pluginName } from "@/lib/settings/officialPlugins"
-import type { InstalledPluginView } from "@services/plugin"
+import type { InstalledPluginView, PluginSourceNpm } from "@services/plugin"
 import { Badge } from "../../ui/badge"
 import { Button } from "../../ui/button"
 import type { JSX } from "@solidjs/web"
@@ -24,12 +24,13 @@ function AppCard(props: {
   id: AppId
   integration?: InstalledPluginView
   onManage: (id: AppId) => void
+  desktop?: JSX.Element
   children: JSX.Element
 }) {
   const uiText = createUiText()
   const custom = () => props.integration && !isOfficialSource(props.integration)
   const title = () => props.integration ? pluginName(props.integration) : appNames[props.id]
-  return <article aria-label={title()} class="flex min-w-0 flex-col rounded-xl border bg-card p-4">
+  return <article aria-label={title()} class="flex min-w-0 flex-col py-3">
     <div class="flex items-start gap-3">
       <div class="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
         {props.id === "nova" ? <Monitor class="size-5" /> : <Database class="size-5" />}
@@ -45,14 +46,15 @@ function AppCard(props: {
     {custom() ? null : <div class="my-3 space-y-2">
       <p class="text-sm leading-relaxed text-muted-foreground">{uiText(props.id === "nova" ? "plugin_nova_description" : "plugin_jiandu_description")}</p>
       <DesktopReleases id={props.id} />
+      {props.desktop}
     </div>}
-    {props.integration ? <div class="mt-auto flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+    {props.integration ? <div class="mt-auto flex flex-wrap items-center justify-between gap-3 pt-3">
       <span class="text-xs text-muted-foreground">{uiText(props.integration.status === "installing"
         ? "installing_possibly_an_incomplete_installation_ce4290b2" : "plugin_integrated")} · v{props.integration.version}</span>
       <Button size="sm" variant="secondary" class="h-auto min-h-8 max-w-full whitespace-normal break-all" onClick={() => props.onManage(props.id)}>
         <PackageCheck class="size-4" />{uiText("plugin_manage_installed", { name: title() })}
       </Button>
-    </div> : <div class="flex flex-1 flex-col gap-3 border-t pt-3">
+    </div> : <div class="flex flex-1 flex-col gap-3 pt-3">
       <h4 class="text-xs font-medium">{uiText("app_integration")}</h4>
       {props.children}
     </div>}
@@ -61,7 +63,7 @@ function AppCard(props: {
 
 export function OfficialPluginCards(props: {
   nova?: InstalledPluginView
-  novaVersion?: string | null
+  novaSource?: PluginSourceNpm | null
   installing: boolean
   disabled: boolean
   onInstallNova: () => void
@@ -70,23 +72,24 @@ export function OfficialPluginCards(props: {
   novaSetup: JSX.Element
   novaVerified: boolean
   jianduSetup: JSX.Element
+  jianduDesktop: JSX.Element
 }) {
   const uiText = createUiText()
   return (
-    <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-3">
+    <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-6">
       <AppCard id="nova" integration={props.nova} onManage={props.onManage}>
         {props.novaVerified ? props.novaSetup : <>
           {props.novaSetup ?? <p class="text-xs leading-relaxed text-muted-foreground">{uiText("plugin_nova_setup_macos")}</p>}
           <div class="mt-auto flex flex-wrap items-center justify-between gap-3 pt-3">
-            {props.novaVersion ? <a class="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-              href={`https://www.npmjs.com/package/@bigduu/nova-plugin/v/${props.novaVersion}`} target="_blank" rel="noreferrer">npm · v{props.novaVersion}<ExternalLink class="size-3" /></a> : <span class="text-xs text-muted-foreground">{uiText(props.novaVersion === null ? "plugin_release_unknown" : "loading_4927a53b")}</span>}
-            <Button size="sm" onClick={props.onInstallNova} disabled={props.disabled || !props.novaVersion}>
+            {props.novaSource ? <a class="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+              href={`https://www.npmjs.com/package/${props.novaSource.package}/v/${props.novaSource.version}`} target="_blank" rel="noreferrer">npm · v{props.novaSource.version}<ExternalLink class="size-3" /></a> : <span class="text-xs text-muted-foreground">{uiText(props.novaSource === null ? "plugin_release_unknown" : "loading_4927a53b")}</span>}
+            <Button size="sm" onClick={props.onInstallNova} disabled={props.disabled || !props.novaSource}>
               <Link2 class="size-4" />{props.installing ? uiText("installing_19658d9f") : uiText("plugin_install_nova")}
             </Button>
           </div>
         </>}
       </AppCard>
-      <AppCard id="jiandu" integration={props.jiandu} onManage={props.onManage}>{props.jianduSetup}</AppCard>
+      <AppCard id="jiandu" desktop={props.jianduDesktop} integration={props.jiandu} onManage={props.onManage}>{props.jianduSetup}</AppCard>
     </div>
   )
 }

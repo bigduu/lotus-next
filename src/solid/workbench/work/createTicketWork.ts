@@ -415,6 +415,15 @@ export function createTicketWork(options: TicketWorkOptions) {
     },
     initialize,
     respond,
+    // The regular refresh may coalesce with another read or fail. Retry
+    // consent requires the complete inspection from this particular call.
+    reinspectSubmission: async () => {
+      const previous = mutableState()?.current
+      if (!previous) return
+      const next = (await refreshCurrent())?.current
+      // applyTicketSnapshot retains the previous object for a stale response.
+      return next !== previous ? next : undefined
+    },
     refresh: async () => { await refreshCurrent() },
   }
 }

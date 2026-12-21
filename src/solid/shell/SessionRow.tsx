@@ -234,7 +234,7 @@ export function SessionRow(props: {
             <span class="flex items-center gap-1.5">
               <span ref={animateTitle} data-session-title="" class="flex-1 truncate">{runTitle()?.name || props.chat.title || text("new_session_c57c30bc")}</span>
               <Show when={hasWorkerOrigin(props.chat.kind, props.chat.parentSessionId, props.chat.workerOrigin)}>
-                <span class="shrink-0 rounded border px-1 text-xs font-medium">{text("session_worker_role")}</span>
+                <span class="shrink-0 px-1 text-xs font-medium text-muted-foreground">{text("session_worker_role")}</span>
               </Show>
               <Show when={runTitle()}>{(run) => (
                 <time datetime={run().datetime} class="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">{run().clock}</time>

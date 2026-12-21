@@ -208,7 +208,7 @@ function MetricTimeline(props: PlotProps & { emptyText: string }) {
           </div>
         </div>
         <Show when={view() === "chart"} fallback={
-          <div class="max-h-56 overflow-auto rounded-md border">
+          <div class="max-h-56 overflow-auto">
             <table class="w-full min-w-[420px] text-xs">
               <thead class="sticky top-0 bg-background text-muted-foreground">
                 <tr class="[&>th]:px-2 [&>th]:py-1.5 [&>th]:font-medium">

@@ -7,8 +7,9 @@ import { isCommandComposing } from "@/lib/commandComposition"
 import type { WorkCommandContext, WorkPlanningQuery } from "@/lib/project-work/projectWorkControls"
 import { ticketWorkLabels } from "@services/tickets/ticketWorkLabels"
 import type { ProjectManifest } from "@services/project"
+import { isSubmission } from "@services/tickets/ownerControlReceipts"
 import { boardCountsKnown, projectBoardClient, type BindWorkSessionRequest, type BoardStage, type ProjectBoardPlanningQuery, type ProjectBoardRow, type WorkExecutionSession } from "@services/tickets/projectBoard"
-import { getErrorMessage, isApiError } from "@services/api"
+import { getBackendStorageScope, getErrorMessage, isApiError } from "@services/api"
 import type { SprintFilter } from "@services/tickets/sprints"
 import type { SnapshotRef } from "@services/tickets/types"
 import { clearWorkSessionBinding, readWorkSessionBinding, rememberWorkSessionBinding } from "@services/tickets/workSessionBindingReceipt"
@@ -18,6 +19,7 @@ import { Button } from "../ui/button"
 import { createProjectScan } from "./createProjectScan"
 import { createProjectWorkBoard } from "./createProjectWorkBoard"
 import { createWorkPlanning } from "./createWorkPlanning"
+import { bindingBlockedByControl, pendingOwnerControl, type ControlResult } from "./ownerControlState"
 import { ProjectScanSummary } from "./ProjectScanSummary"
 import { ProjectSprintPanel } from "./ProjectSprintPanel"
 import { ProjectWorkOwnerControls, ProjectWorkPlanningControls, ProjectWorkQueryFields, WorkRequestFeedback, type ProjectWorkOwnerControlsProps, type ProjectWorkPlanningControlsProps } from "./ProjectWorkControls"
@@ -155,20 +157,57 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
   // Capture board identity at send time. Closing details must not lose a
   // committed dispatch, and a different Project must never adopt its result.
   const refreshAfterCommand = () => {
-    const project = props.project.id, snapshot = page()?.snapshot
-    return () => board.refreshLoaded(() => props.ownerAccess && props.project.id === project
-      && page()?.snapshot.authority_epoch === snapshot?.authority_epoch)
+    const project = props.project.id, snapshot = page()?.snapshot, target = selected()?.ticket
+    const sameProject = () => props.ownerAccess && props.project.id === project
+      && page()?.snapshot.authority_epoch === snapshot?.authority_epoch
+    return async (includeCancelled = false) => {
+      // Keep the initiating detail visible while a cancelled Ticket's
+      // Assignment can still be awaiting runtime confirmation.
+      if (includeCancelled && !cancelled() && sameProject() && target && target.id === selectedId()
+        && target.generation === selected()?.ticket.generation && target.scope_id === selected()?.ticket.scope_id) {
+        linkedTicket = target.id
+        requestedOffset = 0
+        setCancelled(true)
+      } else await board.refreshLoaded(sameProject)
+    }
   }
+  const pendingControl = createMemo(() => {
+    const ticket = selected()?.ticket, snapshot = page()?.snapshot
+    return props.ownerAccess && !props.controls?.owner && ticket?.kind === "work" && snapshot
+      ? pendingOwnerControl(ticket, snapshot) : null
+  })
+  // Snapshot changes and a new action list remount the form. Keep the result
+  // with the same owner, project, ticket and generation across that readback.
+  const resultKey = createMemo(() => {
+    const ticket = selected()?.ticket
+    return props.ownerAccess && ticket && JSON.stringify([getBackendStorageScope(), props.project.id,
+      ticket.scope_id, page()?.snapshot.authority_epoch, ticket.id, ticket.generation])
+  })
+  const [feedback, setFeedback] = createSignal<{ key: string; result: ControlResult }>()
+  const reportResult = () => {
+    const key = resultKey()
+    return (result?: ControlResult) => {
+      if (key && key === resultKey()) setFeedback(result && { key, result })
+    }
+  }
+  const currentResult = () => feedback()?.key === resultKey() ? feedback()?.result : undefined
   const nativeTarget = () => {
     const ticket = selected()?.ticket
     return props.ownerAccess && props.project.status === "active" && !props.executionSession && !bindingToRecover()
       && (page()?.project_run_v1 === true || page()?.ticket_owner_actions_v1 === true)
-      && ticket?.kind === "work" && !ticket.archived && actions().length > 0
+      && ticket?.kind === "work" && !ticket.archived && (actions().length > 0 || pendingControl())
+  }
+  const pendingDecision = () => {
+    const item = pendingControl()
+    return !!item && item !== "unreadable" && isSubmission(item)
   }
   const acceptanceTarget = createMemo(() => {
     const ticket = selected()?.ticket
-    return !props.controls?.owner && props.ownerAccess && props.project.status === "active"
-      && ticket?.kind === "work" && (ticket.state === "submitted" || ticket.state === "accepted") ? ticket.id : null
+    if (props.controls?.owner || !props.ownerAccess || props.project.status !== "active" || ticket?.kind !== "work") return null
+    // After a lost Reject the Work may already be Ready. Keep the receipt
+    // accessible even though the original form has left the action list.
+    if (ticket.state !== "submitted" && ticket.state !== "accepted" && !pendingDecision()) return null
+    return JSON.stringify([resultKey(), ticket.contract_revision, ticket.current_submission])
   })
   const bindingTarget = () => {
     const session = props.executionSession
@@ -189,10 +228,14 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
     const attempt = binding()
     return attempt?.status === "uncertain" || (attempt?.status === "failed" && attempt.committed) ? attempt : undefined
   }
+  const bindingBlocked = (workId: string) => {
+    const snapshot = page()?.snapshot
+    return !snapshot || bindingBlockedByControl(workId, rows().find(row => row.ticket.id === workId)?.ticket, snapshot)
+  }
   const canBind = () => {
     const ticket = selected()?.ticket
     const active = binding(), attempt = matchingBinding()
-    if (!bindingTarget() || active?.status === "dispatched" || bindingToRecover()) return false
+    if (!bindingTarget() || active?.status === "dispatched" || bindingToRecover() || !ticket || bindingBlocked(ticket.id)) return false
     return Boolean(retryableBinding()) || (ticket?.kind === "work" && !ticket.active_assignment
         && !ticket.paused && !ticket.archived && (ticket.state === "draft" || ticket.state === "ready")
         && (attempt?.status !== "stale" || page()?.snapshot !== attempt.rejectedSnapshot))
@@ -203,7 +246,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
       && target.projectId === request.project_id && (!id || id === request.work_id)
   })
   const sendBinding = async (target: WorkExecutionSession, request: BindWorkSessionRequest, attempt?: WorkBindingAttempt) => {
-    if (board.busy() || binding()?.status === "sending" || !navigator.onLine) return
+    if (board.busy() || binding()?.status === "sending" || !navigator.onLine || bindingBlocked(request.work_id)) return
     const committed = attempt?.committed
     rememberWorkSessionBinding(target, request)
     setBinding({ request, status: "sending", committed })
@@ -341,16 +384,19 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
       <For each={items()} keyed={(row) => row.ticket.id}>{(row) => (
         <button type="button" aria-pressed={selectedId() === row().ticket.id ? "true" : "false"}
           onClick={() => openDetails(row().ticket.id)}
-          class="min-w-0 w-full rounded-md border bg-background p-2.5 text-start outline-none hover:border-muted-foreground/40 hover:bg-background/75"
+          class="min-w-0 w-full rounded-md p-2.5 text-start hover:bg-accent focus-visible:bg-accent"
           data-testid={`project-work-${row().ticket.id}`}>
           <span class="flex items-start justify-between gap-1.5">
             <span class="line-clamp-3 min-w-0 text-[13px] leading-snug font-semibold wrap-anywhere" title={row().ticket.contract.title}>{row().ticket.contract.title}</span>
             <ChevronRight class="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           </span>
-          <span class="mt-1.5 flex flex-wrap items-center gap-1">
+          <span class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
             <span class="project-work-status" data-state={row().ticket.state}>{workStatus(row())}</span>
             <Show when={actionLabel(row())}>{label => <span class="project-work-status" data-ticket-action>{label()}</span>}</Show>
             <Show when={row().ticket.paused}><span class="project-work-status" data-state="paused">{text("project_work_paused")}</span></Show>
+            <Show when={row().ticket.active_assignment && (row().ticket.paused || row().ticket.state === "cancelled")}>
+              <span class="project-work-status">{text("work_execution_cancelling")}</span>
+            </Show>
           </span>
           <ProjectWorkPlanningRead ticket={row().ticket} supported={board.supportsPlanning() === true}
             asOf={planningQuery().asOf} copy={controlsCopy()} compact />
@@ -397,7 +443,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
           }}><RefreshCw class="size-3.5" aria-hidden="true" />{text("refresh_aee88743")}</Button>
       </div>
       <Show when={workPlanning.otherAttempt()}>{(attempt) => (
-        <div class="mb-3 space-y-1 rounded-md border px-3 py-2 text-sm">
+        <div class="mb-4 space-y-1 text-sm">
           <p class="break-words font-medium">{attempt().title}</p>
           <WorkRequestFeedback status={attempt().status} copy={editorCopy()}
             onReconcile={attempt().status.phase === "outcome_unknown" && workPlanning.canReconcile() ? reconcilePlanning : undefined} />
@@ -414,7 +460,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
         <div class="mb-3 grid gap-2 text-sm">
           <p>{text("project_work_bind_retry_first", { work: rows().find((row) => row.ticket.id === pending().request.work_id)
             ?.ticket.contract.title ?? pending().request.work_id })}</p>
-          <Button type="button" class="justify-self-start" disabled={board.busy()} onClick={retryBinding}>
+          <Button type="button" class="justify-self-start" disabled={board.busy() || bindingBlocked(pending().request.work_id)} onClick={retryBinding}>
             {text("project_work_bind_retry")}
           </Button>
           <Show when={pending().error}>{(error) => (
@@ -485,7 +531,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
               <For each={stageNames}>{(stage) => {
                 const items = createMemo(() => rows().filter((row) => row.stage === stage))
                 return (
-                  <section aria-label={stageLabel(stage)} data-stage={stage} class="min-w-0 rounded-lg bg-muted/70 p-1.5">
+                  <section aria-label={stageLabel(stage)} data-stage={stage} class="min-w-0 rounded-lg bg-muted/50 p-1.5">
                     <h3 class="flex min-h-8 min-w-0 items-center gap-1.5 px-1.5 pb-1 text-xs font-semibold">
                       <Dynamic component={stages[stage].icon} class="project-work-stage-icon size-3.5 shrink-0" aria-hidden="true" />
                       <span class="min-w-0 flex-1">{stageLabel(stage)}</span>
@@ -523,7 +569,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
       </div>
       <Show when={board.busy()}><p role="status" class="mt-3 text-sm">{text("project_work_loading")}</p></Show>
       <Show when={!!detailKey()}>
-        <div class="min-w-0 space-y-3" data-project-work-task-detail="" role="group" aria-label={selected()!.ticket.contract.title}
+        <div class="min-w-0 space-y-6 pt-2" data-project-work-task-detail="" role="group" aria-label={selected()!.ticket.contract.title}
           tabindex={-1} onKeyDown={(event) => {
           if (event.key === "Escape" && !event.defaultPrevented && !isCommandComposing(event)) {
             event.preventDefault()
@@ -531,6 +577,17 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
             closeDetails()
           }
         }}>
+          <Show when={currentResult()}>{(result) => (
+            <div role={["project_work_change_sent", "project_work_rejected", "project_work_acceptance_recorded"].includes(result().message) ? "status" : "alert"} class="break-words text-sm">
+              <p>{text(result().message)}</p>
+              <Show when={result().operationId}>{(id) =>
+                <p class="break-all text-xs">{text("project_work_controls_operation")} · {id()}</p>
+              }</Show>
+            </div>
+          )}</Show>
+          <Show when={props.executionSession && pendingControl()}>
+            <p role="status" class="text-sm">{text("project_work_control_before_bind")}</p>
+          </Show>
           <Show when={detailKey()} keyed>{(_scope) => (
             <>
               <Show when={!bindingToRecover() && (canBind() || matchingBinding())}>
@@ -555,16 +612,16 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
                   canClarify={page()?.ticket_owner_actions_v1 === true && actions().includes("resolve_draft_questions")}
                   canConfigure={page()?.ticket_owner_actions_v1 === true && actions().includes("set_artifact_verification")}
                   maintenance={page()?.ticket_owner_actions_v1 && !props.controls?.owner ? actions() : []}
-                  boardBusy={board.busy()} onRefresh={refreshAfterCommand()} />
+                  boardBusy={board.busy()} onRefresh={refreshAfterCommand()} onResult={reportResult()} />
               </Show>
               <WorkDetails owner={props.ownerAccess && props.project.status === "active" && !props.executionSession} row={selected()!} snapshot={page()!.snapshot} projectId={props.project.id}
-                canHandoff={props.ownerAccess && props.project.status === "active" && page()?.codex_handoff_available === true
+                canHandoff={props.ownerAccess && !pendingControl() && props.project.status === "active" && page()?.codex_handoff_available === true
                   && (legacy() || actions().includes("start"))}
                 onOpenSession={props.onOpenSession} onClose={closeDetails} />
             </>
           )}</Show>
           <Show when={acceptanceTarget()} keyed>{(_workId) => (
-            <TicketSubmissionDecision ticket={selected()!.ticket} snapshot={page()!.snapshot} boardBusy={board.busy()}
+            <TicketSubmissionDecision ticket={selected()!.ticket} snapshot={page()!.snapshot} boardBusy={board.busy()} onResult={reportResult()}
               canReject={page()?.ticket_owner_actions_v1 === true && actions().includes("reject")}
               canAccept={legacy() || actions().includes("accept")} onRefresh={refreshAfterCommand()} />
           )}</Show>

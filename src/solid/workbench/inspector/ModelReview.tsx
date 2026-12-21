@@ -62,7 +62,7 @@ export function ModelReview(props: {
   }
 
   const findings = () => !failed() && !props.busy ? props.review.findings : undefined
-  const controls = () => <section data-model-review="" class="space-y-2 rounded-md border p-3">
+  const controls = () => <section data-model-review="" class="space-y-2 py-2">
     <div class="font-medium">{text("model_review_title")}</div>
     <div class="select-text">{props.review.provider} · {props.review.model}</div>
     <p class="text-muted-foreground">{text("model_review_scope", { count: props.review.sources })}</p>
