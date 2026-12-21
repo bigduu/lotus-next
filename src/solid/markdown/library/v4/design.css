@@ -28,7 +28,7 @@
 .lotus-composed .library-heading strong { font-size: .92rem; }
 .lotus-composed .library-lane { background: color-mix(in srgb, var(--muted-foreground) 7%, transparent); }
 .lotus-composed :is(.lu-stack,.lu-box,.lu-grid) { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--lu-gap); }
-.lotus-composed :is(.lu-grid,.lu-box,.lu-row,.lu-stack) { container-type: inline-size; }
+.lu-grid-slot { container-type: inline-size; min-width: 0; }
 .lotus-composed :is(.lu-grid,.lu-box,.lu-row,.lu-stack) > * { min-width: 0; }
 .lu-row { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem 1rem; }
 .lu-row > :not(.lu-badge, .lu-icon) { flex: 1 1 min(12rem, 100%); }

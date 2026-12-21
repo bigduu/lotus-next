@@ -27,9 +27,14 @@ function containsData(block: ComposedBlock): boolean {
 export function ComposedNode(props: Controls & { block: ComposedBlock; state: AnswerState }): JSX.Element {
   const { block, state } = props
   const host = useContext(TaskSource)
-  if ("children" in block) return <div class={"lu-" + block.type} data-tone={block.tone} data-columns={block.columns}>
-    <For each={block.children}>{child => <ComposedNode {...props} block={child} />}</For>
-  </div>
+  if ("children" in block) {
+    const children = () => <For each={block.children}>{child => <ComposedNode {...props} block={child} />}</For>
+    // A grid must query its own slot, even when the parent is itself a multi-column grid.
+    if (block.type === "grid") return <div class="lu-grid-slot">
+      <div class="lu-grid" data-columns={block.columns}>{children()}</div>
+    </div>
+    return <div class={"lu-" + block.type} data-tone={block.tone}>{children()}</div>
+  }
   if ("source" in block) {
     if (block.source === "answer.data") {
       const binding = "id" in block ? {

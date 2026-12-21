@@ -177,6 +177,9 @@ test("v4 links existing data controls and preserves access to the full recorded 
     { type: "form", source: "answer.data", title: "Order", fields: [{ type: "number", label: "Quantity", min: 1 }],
       id: "qty", field: "Quantity", value: 1 },
     { type: "value", label: "Total", expr: ["*", ["*", "factor", "rate"], ["*", "cost", "qty"]] },
+    { type: "grid", columns: 4, children: [{ type: "grid", columns: 4, children: [
+      { type: "slider", id: "size", label: "Size", min: 1, max: 9, value: 2 },
+    ] }] },
   ], pair("edit", "Edit", JSON.stringify({ operation: "edit", file_path: "app.ts", diff: { unified: patch } })), 4)
   const diff = f.block("diff")
   await expect(diff.locator(".lv-inline del")).toHaveText("1")
@@ -186,6 +189,8 @@ test("v4 links existing data controls and preserves access to the full recorded 
   await expect(diff.locator(".lv-lines")).toContainText("retries = 1")
   await diff.locator(".lv-inline summary").first().click()
   await expect(diff.locator(".lv-patch")).toBeVisible()
+  const width = await f.root.getByRole("slider", { name: "Size" }).evaluate(input => input.clientWidth)
+  expect(width).toBeGreaterThan(110)
   const answer = f.block("value").locator("output")
   await expect(answer).toHaveText("20")
   await f.block("segmented").getByText("B").click()
