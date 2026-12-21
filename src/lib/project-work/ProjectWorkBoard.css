@@ -18,7 +18,7 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
-@container project-work (width >= 24rem) {
+@container project-work (width >= 30rem) {
   .project-work-stages {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
