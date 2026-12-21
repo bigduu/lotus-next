@@ -152,6 +152,54 @@ async function settleTranscript(transcript: Locator) {
   })
 }
 
+test("dismissing a delayed image preview restores focus and keeps the late viewer closed", async ({ page }) => {
+  const chunk = "**/assets/ImagePreviewDialog-*.js"
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const observation = await openImageHistory(page)
+  await page.route(chunk, async route => {
+    await gate
+    await route.fallback()
+  })
+  const loaded = page.waitForResponse(chunk)
+  const opener = page.locator('[data-message-row="attached-image"] img').locator("..")
+  const dialog = page.getByRole("dialog")
+  try {
+    await opener.press("Enter")
+    await expect(dialog.getByRole("status")).toHaveText("加载中…")
+    await expect(dialog.getByRole("button", { name: "关闭", exact: true })).toBeFocused()
+    await page.keyboard.press("Escape")
+    await expect(dialog).toHaveCount(0)
+    await expect(opener).toBeFocused()
+  } finally {
+    release()
+  }
+  await loaded
+  await expect(dialog).toHaveCount(0)
+  await opener.press("Enter")
+  await expect(dialog.getByRole("button", { name: "放大", exact: true })).toBeEnabled()
+  await page.keyboard.press("Escape")
+  await expect(opener).toBeFocused()
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("a failed viewer download leaves the original chat and thumbnail usable", async ({ page }) => {
+  const observation = await openImageHistory(page)
+  const navigations: string[] = []
+  page.on("framenavigated", frame => { if (frame === page.mainFrame()) navigations.push(frame.url()) })
+  await page.route("**/assets/ImagePreviewDialog-*.js", route => route.abort("failed"))
+  const opener = page.locator('[data-message-row="attached-image"] img').locator("..")
+  await opener.press("Enter")
+  const dialog = page.getByRole("dialog")
+  await expect(dialog.getByRole("alert")).toContainText("图片查看区")
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(opener).toBeFocused()
+  await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
+  expect(navigations).toEqual([])
+  expect(observation.pageErrors).toEqual([])
+})
+
 for (const natural of [
   { width: 1616, height: 1085, minimum: [0.6, 0.75] },
   { width: 343, height: 180, minimum: [0.8, 0.8] },
