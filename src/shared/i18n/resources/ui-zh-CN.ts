@@ -1,5 +1,8 @@
 // Application-owned UI copy.
 export const uiZhCn = {
+  "ui_review_changes": "变化",
+  "ui_review_full": "完整差异",
+  "ui_value_unavailable": "暂时无法计算",
   "library_title": "交互视图",
   "library_command": "为回答组合多种交互组件",
   "library_model": "模型建议 · 尚未应用",
@@ -27,6 +30,8 @@ export const uiZhCn = {
   "library_loading": "正在载入视图…",
   "library_split": "左右对比",
   "library_unified": "统一视图",
+  "ui_composition_prompt": "使用版本 4，先写 version 再写 blocks。先说结论，只选需要的控件。相关数值并排放，避免重复标题。文字字段只用纯文本。先定义输入，再写结果，每个 ID 只能声明一次。只有示例中带 source 的类型才需要该字段。不要添加其他属性。",
+  "ui_expression_prompt": "使用数值表达式，字符串代表前面定义的 ID。选择数据点得到数值，双系列条形图得到两项之和。可绑定表格选中行的数值列，或表单的一个数值字段。交互计算仅在本地进行。按下列示例组合。",
   "library_prompt": "按我的需求组合视图。输出一个语言名为 lotus-ui 的代码块，块内只能有严格 JSON。只选相关组件。不要编造工具结果，也不要为了填充视图额外执行命令。turn.* 只显示本轮工具记录。下方是格式示例和可用类型。",
   "library_request": "我的需求",
   "activity_no_command": "这条回复没有命令输出。",

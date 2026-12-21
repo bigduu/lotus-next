@@ -678,7 +678,7 @@ it("keeps the /ui component request editable until explicitly resubmitted", asyn
   const view = await mount()
   await view.write("/ui show a board")
   expect(await view.submit()).toBe("handled")
-  expect(view.draft().content).toContain('"version":3')
+  expect(view.draft().content).toContain('"version":4')
   expect(view.draft().content).toContain("turn.fileChanges")
   expect(view.draft().content.endsWith("show a board")).toBe(true)
   expect(await view.submit()).toBe("pass")

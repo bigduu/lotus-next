@@ -6,6 +6,7 @@ import { DiffBody } from "../../../ui/DiffBody"
 import { FileReviewContext } from "../../../chat/history/fileReviewContext"
 import { turnCommands } from "../activity/evidence"
 import type { MarkdownText } from "../../text"
+import { InlineDiff, readInlineDiff } from "./InlineDiff"
 
 type Entry = {
   id: string
@@ -101,6 +102,7 @@ function displayPatch(entry: Entry) {
 
 export function Changes(props: {
   groups: SessionFileChangeGroup[]
+  compact?: boolean
   workspace?: string
   git?: Entry[]
   tree: boolean
@@ -123,15 +125,16 @@ export function Changes(props: {
     ? entries()[0] : entries().find(entry => entry.id === selected()))
   const toggle = (id: string) => select(current()?.id === id ? "" : id)
   const patch = createMemo(() => current() ? displayPatch(current()!) : null)
-  return <Show when={entries().length} fallback={
-    <span role="status">{props.text(props.git ? "ui_review_no_git" : "ui_review_no_files")}</span>
-  }>
-    <div class="lv-files">
-      <Entries node={directoryView()} open={current()?.id ?? ""} select={toggle} />
-      <Show when={entries().length > limit()}>
-        <button type="button" onClick={() => setLimit(value => value + 40)}>{props.text("ui_review_show_more")}</button>
-      </Show>
-    </div>
+  const inline = createMemo(() => {
+    if (!props.compact || props.tree || entries().length !== 1) return null
+    const group = current()?.group
+    const data = patch()
+    if (!group || group.changes.length !== 1 || group.addedLines !== 1 || group.removedLines !== 1 ||
+      !data || data.truncated || data.patches.length !== 1) return null
+    const diff = readInlineDiff(data.patches[0])
+    return diff && { diff, path: current()!.label }
+  })
+  const detail = () => (
     <Show when={current()}>{entry =>
       <div class="lv-detail">
         <div class="lv-controls">
@@ -158,5 +161,21 @@ export function Changes(props: {
         </div>
       </div>}
     </Show>
+  )
+  const files = () => <Show when={entries().length} fallback={
+    <span role="status">{props.text(props.git ? "ui_review_no_git" : "ui_review_no_files")}</span>
+  }>
+    <div class="lv-files">
+      <Entries node={directoryView()} open={current()?.id ?? ""} select={toggle} />
+      <Show when={entries().length > limit()}>
+        <button type="button" onClick={() => setLimit(value => value + 40)}>{props.text("ui_review_show_more")}</button>
+      </Show>
+    </div>
+    {detail()}
+  </Show>
+  return <Show when={inline()} fallback={files()}>{data =>
+    <InlineDiff data={data().diff} path={data().path} text={props.text}>
+      {detail()}
+    </InlineDiff>}
   </Show>
 }

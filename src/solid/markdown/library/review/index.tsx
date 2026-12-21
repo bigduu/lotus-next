@@ -80,6 +80,7 @@ function Gallery(props: {
 
 export function ReviewView(props: {
   block: ReviewBlock
+  compact?: boolean
   text: MarkdownText
   sources: Message[][]
   workspace?: string
@@ -94,6 +95,7 @@ export function ReviewView(props: {
     <Show when={props.block.type === "preview" && props.block} fallback={
       <Show when={props.block.type === "gallery"} fallback={
         <Changes groups={groups()} workspace={props.workspace} git={git()} tree={props.block.type === "fileTree"}
+          compact={props.compact && props.block.type === "diff"}
           split={props.block.type === "diff" && props.block.mode === "split"} text={props.text} />
       }>
         <Gallery images={images()} sessionId={props.sessionId} text={props.text} onPreviewImage={props.onPreviewImage} />

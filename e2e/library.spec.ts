@@ -5,7 +5,7 @@ const id = "all-surface-session"
 const at = "2026-10-07T00:00:00.000Z"
 const patch = "--- a/app.ts\n+++ b/app.ts\n@@ -1 +1 @@\n-const retries = 1\n+const retries = 3"
 const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFgAI/ScLruQAAAABJRU5ErkJggg=="
-const fence = (blocks: unknown[]) => "```lotus-ui\n" + JSON.stringify({ version: 3, blocks }) + "\n```"
+const fence = (blocks: unknown[], version: number) => "```lotus-ui\n" + JSON.stringify({ version, blocks }) + "\n```"
 
 function pair(key: string, name: string, content: string, cmd?: string) {
   return [
@@ -16,17 +16,18 @@ function pair(key: string, name: string, content: string, cmd?: string) {
   ]
 }
 
-async function open(page: Page, blocks: unknown[], tools: unknown[] = []) {
-  await page.addInitScript(session => {
+async function open(page: Page, blocks: unknown[], tools: unknown[] = [], version = 3) {
+  const narrow = (page.viewportSize()?.width ?? 1024) < 600
+  await page.addInitScript(({ session, narrow }) => {
     if (window !== window.top) return
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_next_last_session", session)
-    localStorage.setItem("copilot_ui_theme_v1", innerWidth < 600 ? "dark" : "light")
-  }, id)
+    localStorage.setItem("copilot_ui_theme_v1", narrow ? "dark" : "light")
+  }, { session: id, narrow })
   const observation = await installArtifactRuntime(page, standaloneScenario, [
     { id: "request", role: "user", content: "Release checks", created_at: at },
     ...tools,
-    { id: "answer", role: "assistant", content: fence(blocks), created_at: "2026-10-07T00:00:12.000Z" },
+    { id: "answer", role: "assistant", content: fence(blocks, version), created_at: "2026-10-07T00:00:12.000Z" },
   ])
   await page.route("**/api/v1/task/" + id, route => route.fulfill({ json: {
     session_id: id, title: "Review", version: 2, created_at: at, updated_at: at,
@@ -42,6 +43,7 @@ async function open(page: Page, blocks: unknown[], tools: unknown[] = []) {
   await page.goto(standaloneScenario.entryUrl)
   const root = page.locator(".lotus-library")
   await expect(root).toBeVisible()
+  if (narrow) await expect(page.locator("html")).toHaveClass(/dark/)
   // Detach the reader from the live bottom before inspecting tall cards.
   const viewport = page.locator("[data-history-viewport]").first()
   await viewport.dispatchEvent("wheel", { deltaY: -1000 })
@@ -135,5 +137,63 @@ test("keeps answer data and static HTML local and stages reviewed form values wi
   await editor.fill("/ui")
   await page.getByRole("option").filter({ hasText: "/ui" }).click()
   await expect(editor).toContainText("turn.fileChanges")
+  await f.check()
+})
+
+test("links v4 selections and a reserve slider to a local order estimate", async ({ page }, info) => {
+  const f = await open(page, [
+    { type: "heading", text: "Saturday led with 119 cups" },
+    { type: "text", text: "Choose a day and allow for extra demand." },
+    { type: "bars", id: "cups", label: "Daily sales", selected: 1, series: ["Latte", "Americano"],
+      points: [["Fri", 42, 30], ["Sat", 68, 51], ["Sun", 57, 43]] },
+    { type: "divider" },
+    { type: "slider", id: "extra", label: "Reserve", min: 0, max: 50, step: 5, value: 10, unit: "%" },
+    { type: "grid", columns: 2, children: [
+      { type: "value", label: "Required", id: "need", expr: ["ceil", ["/", ["*", "cups", ["+", 100, "extra"]], 100]], unit: "cups" },
+      { type: "value", label: "Cost", prefix: "¥", expr: ["if", [">", "need", 100], 650, 360] },
+    ] },
+    { type: "box", tone: "warm", children: [{ type: "row", children: [
+      { type: "icon", name: "package" }, { type: "text", text: "Buy whole bags." }, { type: "badge", text: "Estimate" },
+    ] }] },
+  ], [], 4)
+  const totals = f.block("value").locator("output")
+  await expect(totals).toHaveText(["131cups", "¥650"])
+  await expect(f.root.locator(".library-heading")).toHaveCount(0)
+  await f.root.screenshot({ path: info.outputPath("calculator.png") })
+  await f.block("bars").getByText("Fri").click()
+  await expect(totals).toHaveText(["80cups", "¥360"])
+  await f.root.getByRole("slider").press("End")
+  await expect(totals).toHaveText(["108cups", "¥650"])
+  await f.check()
+})
+
+test("v4 links existing data controls and preserves access to the full recorded patch", async ({ page }, info) => {
+  const f = await open(page, [
+    { type: "diff", source: "turn.fileChanges" },
+    { type: "segmented", id: "factor", label: "Plan", points: [["A", 1], ["B", 2]] },
+    { type: "chart", source: "answer.data", id: "rate", kind: "bar", title: "Rate", points: [["X", 2], ["Y", 5]] },
+    { type: "table", source: "answer.data", id: "cost", title: "Packages", field: "Cost",
+      columns: ["Name", "Cost"], rows: [["One", 10], ["Two", 20]] },
+    { type: "form", source: "answer.data", title: "Order", fields: [{ type: "number", label: "Quantity", min: 1 }],
+      id: "qty", field: "Quantity", value: 1 },
+    { type: "value", label: "Total", expr: ["*", ["*", "factor", "rate"], ["*", "cost", "qty"]] },
+  ], pair("edit", "Edit", JSON.stringify({ operation: "edit", file_path: "app.ts", diff: { unified: patch } })), 4)
+  const diff = f.block("diff")
+  await expect(diff.locator(".lv-inline del")).toHaveText("1")
+  await expect(diff.locator(".lv-inline ins")).toHaveText("3")
+  await diff.screenshot({ path: info.outputPath("inline.png") })
+  await diff.locator(".lv-inline header button").nth(1).click()
+  await expect(diff.locator(".lv-lines")).toContainText("retries = 1")
+  await diff.locator(".lv-inline summary").first().click()
+  await expect(diff.locator(".lv-patch")).toBeVisible()
+  const answer = f.block("value").locator("output")
+  await expect(answer).toHaveText("20")
+  await f.block("segmented").getByText("B").click()
+  await f.block("chart").locator(".answer-legend button").last().click()
+  await f.block("table").locator("tbody button").last().click()
+  await f.block("form").getByRole("spinbutton").fill("3")
+  await expect(answer).toHaveText("600")
+  await f.block("form").getByRole("spinbutton").fill("0")
+  await expect(answer).toHaveText("—")
   await f.check()
 })

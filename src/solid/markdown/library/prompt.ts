@@ -25,10 +25,33 @@ export const examples = [
   ] },
 ]
 
+export const composition = [
+  { type: "heading", text: "Plan supplies" },
+  { type: "bars", id: "cups", label: "Sales", series: ["A", "B"], points: [["Fri", 40, 20], ["Sat", 60, 30]], selected: 1 },
+  { type: "slider", id: "extra", label: "Reserve", min: 0, max: 50, step: 5, value: 10, unit: "%" },
+  { type: "grid", columns: 2, children: [
+    { type: "value", id: "target", label: "Required", expr: ["ceil", ["/", ["*", "cups", ["+", 100, "extra"]], 100]], unit: "cups" },
+    { type: "value", label: "Budget", prefix: "$", expr: ["*", "target", 2], digits: 2 },
+  ] },
+] as const
+
+export const primitives = [
+  { type: "box", tone: "warm", children: [{ type: "row", children: [
+    { type: "icon", name: "package" }, { type: "text", text: "Note" }, { type: "badge", text: "Estimate", tone: "accent" },
+  ] }] },
+  { type: "divider" },
+  { type: "segmented", id: "price", label: "Size", points: [["S", 4], ["M", 6]] },
+  { type: "chart", source: "answer.data", title: "Day", kind: "line", points: [["A", 1], ["B", 3]], id: "day" },
+  { type: "table", source: "answer.data", title: "Packages", columns: ["Size", "Cost"], rows: [["A", 20]], id: "cost", field: "Cost" },
+  { type: "form", source: "answer.data", title: "Order", fields: [{ type: "number", label: "Count" }], id: "qty", field: "Count", value: 1 },
+] as const
+
 export function libraryPrompt() {
-  return [uiText("library_prompt"), JSON.stringify({ version: 3, blocks: [
-    { type: "row", children: examples.slice(0, 2) }, examples[2],
-  ] }), "row | stack (children), max 16 blocks, depth 3, up to 4 per row. No extra fields.",
-  "chart.kind = line | bar | pie. diff.mode = unified | split. metric.field = total | pending | blocked | in_progress | completed.",
-  ...examples.map(block => JSON.stringify(block)), "", uiText("library_request")].join("\n")
+  return [uiText("library_prompt"), uiText("ui_composition_prompt"),
+    JSON.stringify({ version: 4, blocks: composition }), uiText("ui_expression_prompt"),
+    'expr = number | id | [op,a,b] (+ - * / % min max < > <= >= ==) | [op,a] (ceil floor round abs) | ["if",condition,a,b].',
+    "row | stack | grid | box (children), max 32 blocks, depth 4, up to 4 per row. tone = neutral | accent | warm.",
+    "icon.name = coffee | clock | package | info | chart | trend | calendar. selected = index from 0. Single series bars omit series and use [label,value].",
+    "chart.kind = line | bar | pie. diff.mode = unified | split. metric.field = total | pending | blocked | in_progress | completed.",
+    ...[...primitives, ...examples].map(block => JSON.stringify(block)), "", uiText("library_request")].join("\n")
 }

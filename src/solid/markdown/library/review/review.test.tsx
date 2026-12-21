@@ -8,6 +8,7 @@ import { FileReviewContext } from "../../../chat/history/fileReviewContext"
 import { englishMarkdownText as text } from "../../text"
 import type { ReviewBlock } from "../schema"
 import { ReviewView } from "./index"
+import { readInlineDiff } from "./InlineDiff"
 import { previewDocument } from "./preview"
 
 const created_at = "2026-12-01T00:00:00Z"
@@ -26,13 +27,13 @@ const edit = (file_path: string, unified = patch) =>
 const dispose: (() => void)[] = []
 afterEach(() => { for (const cleanup of dispose.splice(0)) cleanup() })
 
-function mount(block: ReviewBlock, initial: Message[][] = [], sessionId?: string) {
+function mount(block: ReviewBlock, initial: Message[][] = [], sessionId?: string, compact = false) {
   const host = document.body.appendChild(document.createElement("div"))
   const [sources, change] = createSignal(initial)
   const review = vi.fn()
   const preview = vi.fn()
   const unmount = render(() => <FileReviewContext value={review}>
-    <ReviewView text={text} block={block} workspace="/repo" sources={sources()} sessionId={sessionId} onPreviewImage={preview} />
+    <ReviewView text={text} block={block} compact={compact} workspace="/repo" sources={sources()} sessionId={sessionId} onPreviewImage={preview} />
   </FileReviewContext>, host)
   dispose.push(() => { unmount(); host.remove() })
   flush()
@@ -66,6 +67,52 @@ it("shows only this reply and switches split, wrap and unified modes, preserving
   expect(view.host.querySelector(".lv-patch")).toBeNull()
   view.update([])
   expect(view.host.textContent).toBe(text("ui_review_no_files"))
+})
+
+it("highlights only changed words in compact mode and keeps full review available", () => {
+  const path = "/repo/src/app.ts"
+  const unified = [
+    "--- a/" + path, "+++ b/" + path, "@@ -9,3 +9,3 @@", " const timeout = 1500;",
+    "-const retries = [2, 120];", "+const retries = [4, 130];", " const copy = '<img src=x>';", "",
+  ].join("\n")
+  const block = { type: "diff", source: "turn.fileChanges", mode: "split" } as const
+  const files = [edit(path, unified)]
+  expect(mount(block, files).host.querySelector(".lv-inline")).toBeNull()
+  const view = mount(block, files, undefined, true)
+  const lines = view.host.querySelector(".lv-lines")!
+  expect([...lines.querySelectorAll("del")].map(mark => mark.textContent)).toEqual(["2", "120"])
+  expect([...lines.querySelectorAll("ins")].map(mark => mark.textContent)).toEqual(["4", "130"])
+  expect(lines.querySelector("[data-change] > span")?.textContent).toBe("10")
+  expect(view.host.querySelector("img")).toBeNull()
+  const content = () => lines.querySelector("[data-change] code")?.textContent
+  view.click("Before")
+  expect(content()).toBe("const retries = [2, 120];")
+  view.click("After")
+  expect(content()).toBe("const retries = [4, 130];")
+  view.click(text("ui_review_changes"))
+  expect(lines.querySelector("del")).not.toBeNull()
+  view.host.querySelector("summary")!.click()
+  view.click("Open in Review")
+  expect(view.review).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ file_path: path }))
+  view.update([...files, edit(path, unified)])
+  expect(view.host.querySelector(".lv-inline")).toBeNull()
+  expect(view.host.querySelectorAll("table")).toHaveLength(2)
+  view.update(files)
+  expect(view.host.querySelector(".lv-inline")).not.toBeNull()
+  view.update([])
+  expect(view.host.textContent).toBe(text("ui_review_no_files"))
+})
+
+it("does not compact truncated evidence or ambiguous replacements", () => {
+  const file = pair("Edit", JSON.stringify({ operation: "Edit", file_path: "a.ts", diff: { unified: patch, truncated: true } }))
+  const view = mount({ type: "diff", source: "turn.fileChanges" }, [file], undefined, true)
+  expect(view.host.querySelector(".lv-inline")).toBeNull()
+  expect(view.host.textContent).toContain(text("truncated_4fb9aa6e"))
+  for (const value of [
+    patch + "\n" + patch, patch + "\n+extra", patch.replace("-1", "-2"), patch.replace("-1", "-1,3"),
+    "@@ -1,2 +1,2 @@\n-a\n context\n+b", "@@ -1 +1 @@\n-a b\n+a  b",
+    "@@ -1 +1 @@\n--- old\n+++ new", "@@ -1 +1 @@\n-" + "a.".repeat(80) + "\n+b",
+  ]) expect(readInlineDiff(value)).toBeNull()
 })
 
 it("opens the full file from a nested path and labels capped display", () => {
