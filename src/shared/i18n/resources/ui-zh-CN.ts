@@ -2330,6 +2330,7 @@ export const uiZhCn = {
   "create_cde2cd07": "创建",
   "operation_failed_0c3b4cf7": "操作失败",
   "manage_projects_302f96cf": "管理项目",
+  "sidebar_session_pin_failed": "未能保存会话置顶设置，请重试。",
   "loading_4927a53b": "加载中…",
   "no_projects_yet_4550442e": "暂无项目",
   "archived_82395d42": "已归档",

@@ -1840,8 +1840,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           titleGenerating={(id) => generatingTitles().has(id)}
           onTogglePin={(entry, onPersisted) => {
             const state = appStore.getState()
-            if (entry.pinned) state.unpinSession(entry.id, onPersisted)
-            else state.pinSession(entry.id, onPersisted)
+            const save = entry.pinned ? state.unpinSession : state.pinSession
+            void save(entry.id).then(
+              saved => { if (saved) onPersisted() },
+              () => reportNotice({ text: text("sidebar_session_pin_failed"), error: true }),
+            )
           }}
           onCopySessionId={copySessionId}
           onClear={setSessionToClear}

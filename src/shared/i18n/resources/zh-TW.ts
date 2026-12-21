@@ -90,6 +90,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     "sessions_with_existing_summaries_are_not_converted_auto_d1b0f8c0": "Bamboo 會先檢查原始記錄。若舊摘要關聯的訊息數量與記錄不符，Bamboo 會保留已有摘要，後續訊息使用原文檢索視窗。",
     "reasoning_a62acb18": "思考過程",
     "could_not_load_content_1df3cf32": "無法載入「{{v0}}」。",
+    "sidebar_session_pin_failed": "無法儲存對話的置頂設定，請再試一次。",
     "loading_4927a53b": "載入中…",
     "reply_output_limit": "回覆已達輸出上限，內容可能不完整。你可以請助理繼續。",
     "plugin_npm_source": "外掛下載來源",

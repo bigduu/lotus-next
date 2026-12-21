@@ -2332,6 +2332,7 @@ export const uiEnUs = {
   "create_cde2cd07": "Create",
   "operation_failed_0c3b4cf7": "Operation failed",
   "manage_projects_302f96cf": "Manage projects",
+  "sidebar_session_pin_failed": "Couldn’t save the session’s pin setting. Try again.",
   "loading_4927a53b": "Loading…",
   "no_projects_yet_4550442e": "No projects yet",
   "archived_82395d42": "Archived",

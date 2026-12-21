@@ -96,6 +96,61 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
   const deferredClears = new Set<string>();
   const replacementRequired = new Set<string>();
   const earlierHistoryReads = new Map<string, object>();
+  // Publish clicks immediately, but write them in order per session. A failed
+  // toggle must restore the last confirmed value, even after several clicks.
+  const pendingPins = new Map<string, {
+    birth: string | number;
+    saved: Pick<ChatItem, "pinned" | "updatedAt">;
+    optimisticAt: string;
+    tail: Promise<void>;
+  }>();
+  const savePin = async (id: string, pinned: boolean) => {
+    const chat = get().chats.find((item) => item.id === id);
+    if (!chat) return false;
+    const birth = chat.createdAtExact ?? chat.createdAt;
+    const pending = pendingPins.get(id);
+    const queue = pending?.birth === birth ? pending : {
+      birth, saved: { pinned: chat.pinned, updatedAt: chat.updatedAt },
+      optimisticAt: "", tail: Promise.resolve(),
+    };
+    const sameSession = (item: ChatItem) => item.id === id && (item.createdAtExact ?? item.createdAt) === birth;
+    const optimisticAt = new Date().toISOString();
+    if (chat.updatedAt !== queue.optimisticAt) queue.saved.updatedAt = chat.updatedAt;
+    queue.optimisticAt = optimisticAt;
+    const write = queue.tail.then(async () => {
+      if (pendingPins.get(id) !== queue || !get().chats.some(sameSession)) return false;
+      await agentClient.patchSession(id, { pinned });
+      queue.saved.pinned = pinned;
+      if (!queue.saved.updatedAt || Date.parse(queue.saved.updatedAt) < Date.parse(optimisticAt)) {
+        queue.saved.updatedAt = optimisticAt;
+      }
+      return true;
+    });
+    const tail = write.then(() => undefined, () => undefined);
+    queue.tail = tail;
+    pendingPins.set(id, queue);
+    set((state) => ({
+      chats: state.chats.map((item) => item.id === id ? { ...item, pinned, updatedAt: optimisticAt } : item),
+    }));
+
+    const latest = () => pendingPins.get(id) === queue && queue.tail === tail && get().chats.some(sameSession);
+    try {
+      return (await write) && latest();
+    } catch (error) {
+      if (!latest()) return false;
+      set((state) => ({
+        chats: state.chats.map((item) => sameSession(item) && item.pinned === pinned
+          ? {
+              ...item, pinned: queue.saved.pinned,
+              updatedAt: item.updatedAt === optimisticAt ? queue.saved.updatedAt : item.updatedAt,
+            }
+          : item),
+      }));
+      throw error;
+    } finally {
+      if (pendingPins.get(id) === queue && queue.tail === tail) pendingPins.delete(id);
+    }
+  };
   const pendingTitleRenames = new Map<string, {
     baselineTitle: string; title: string; version: number; createdAt: string | number;
   }>();
@@ -402,7 +457,7 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
       // `title_version` (and any other authoritative server fields) is not
       // available here. The backend emits SSE events (e.g. `session_title_updated`)
       // that `applyServerTitle` reconciles into local state.
-      agentClient.patchSession(sessionId, patch).then(options?.onPersisted, (e) => {
+      agentClient.patchSession(sessionId, patch).catch((e) => {
         console.warn(`[ChatSlice] Failed to patch session ${sessionId}:`, e);
       });
     }
@@ -557,6 +612,14 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
       if (Number.isFinite(incoming) && Number.isFinite(local) && incoming < local) {
         return state;
       }
+      const pending = pendingPins.get(sessionId);
+      if (pending && pending.birth === (existing.createdAtExact ?? existing.createdAt)) {
+        // A previous click can be confirmed while the next write is queued.
+        if (!pending.saved.updatedAt || !(incoming < Date.parse(pending.saved.updatedAt))) {
+          pending.saved = { pinned, updatedAt };
+        }
+        return state;
+      }
       // Idempotent — skip the re-render if nothing actually changed.
       if (existing.pinned === pinned) return state;
       return {
@@ -567,13 +630,8 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
       };
     }),
 
-  pinSession: (sessionId, onPersisted) => {
-    get().updateSession(sessionId, { pinned: true }, { onPersisted });
-  },
-
-  unpinSession: (sessionId, onPersisted) => {
-    get().updateSession(sessionId, { pinned: false }, { onPersisted });
-  },
+  pinSession: (sessionId) => savePin(sessionId, true),
+  unpinSession: (sessionId) => savePin(sessionId, false),
 
   setMessages: (sessionId, messages) => {
     const chat = get().chats.find((c) => c.id === sessionId);
