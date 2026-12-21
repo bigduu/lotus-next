@@ -19,6 +19,7 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     "patrol_status_stale": "पुराना चेकपॉइंट",
     "patrol_status_hint": "निगरानी के रिकॉर्ड में जाँच और Supervisor के इनबॉक्स में संदेश की डिलीवरी की जानकारी मिलती है। निष्पादन के प्रमाण और स्वामी की स्वीकृति अलग से दर्ज होती हैं।",
     "patrol_status_last_check": "पिछली स्वचालित जाँच",
+    "patrol_status_cooldown_end": "निदान के बीच का विराम समाप्त होने का समय",
     "patrol_status_next_check": "दर्ज की गई अगली जाँच",
     "patrol_block_budget_work": "इस कार्य के लिए टोकन बजट अपर्याप्त है",
     "patrol_block_budget_daily": "दैनिक टोकन बजट अपर्याप्त है",
