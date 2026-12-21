@@ -64,7 +64,10 @@ export function PatrolStatusSummary(props: { read: PatrolStatusRead; locale?: st
       ["patrol_status_last_check", time(sample.lastCheck)],
       ["patrol_status_next_check", time(sample.nextCheck)],
       ...(incident ? [
+        ["patrol_status_project_id", <code class="break-all text-xs">{incident.projectId}</code>],
+        ["patrol_status_work_id", <code class="break-all text-xs">{incident.workId}</code>],
         ["assignment_health_assignment", <code class="break-all text-xs">{incident.assignmentId}</code>],
+        ["assignment_health_generation", incident.generation],
         ["patrol_status_incident_sequence", incident.progressSequence],
         ["patrol_status_incident_reason", uiText(reasons[incident.reason])],
         ["patrol_status_incident_phase", uiText(phases[incident.phase])],

@@ -37,7 +37,8 @@ type Checkpoint = Extract<PatrolStatusRead, { checkpoint: unknown }>["checkpoint
 const checkpoint = (incident: Partial<NonNullable<Checkpoint["incident"]>> = {}): Checkpoint => ({
   checkedRevision: 19, currentRevision: 19, lastCheck: now - 1000, nextCheck: now + 60_000,
   incident: {
-    assignmentId: target.assignmentId, progressSequence: 8, reason: "repeated_errors", phase: "open",
+    projectId: target.projectId, workId: target.workId, assignmentId: target.assignmentId, generation: target.generation,
+    progressSequence: 8, reason: "repeated_errors", phase: "open",
     attempts: 0, lastDiagnosis: null, cooldownUntil: null, blockedReason: null, accountingPending: false, escalation: null,
     ...incident,
   },
@@ -214,6 +215,24 @@ it.each([
   expect(content("assignment-patrol")).toContain(label)
   update({ patrolStatus: { status: "busy" } })
   expect(content("assignment-patrol")).not.toContain(label)
+})
+
+it("distinguishes saved incidents with the same assignment and sequence across work and generation changes", () => {
+  const identity = () => [...host.querySelectorAll("[data-testid='assignment-patrol'] dt")]
+    .filter((term) => ["Project ID", "Work ID", "Assignment", "Generation", "Incident progress boundary"].includes(term.textContent ?? ""))
+    .map((term) => term.nextElementSibling?.textContent)
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint() } })
+  expect(identity()).toEqual(["project", "work", "assignment-current", "2", "8"])
+
+  const next = { projectId: "other-project", workId: "other-work", generation: 3 }
+  update({ workId: next.workId, generation: next.generation,
+    patrolStatus: { status: "stale", checkpoint: staleCheckpoint(next) } })
+  expect(identity()).toEqual(["other-project", "other-work", "assignment-current", "3", "8"])
+
+  update({ patrolStatus: { status: "available", checkpoint: { ...checkpoint(), incident: null } } })
+  expect(identity()).toEqual([])
+  update({ patrolStatus: { status: "busy" } })
+  expect(identity()).toEqual([])
 })
 
 it("shows a separate saved cooldown end and clears it on phase or checkpoint changes", async () => {

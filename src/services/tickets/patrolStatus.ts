@@ -3,8 +3,7 @@ import { matchesPatrolScope, nonNegativeInteger, object, readPatrol, timestamp, 
 const phases = ["open", "diagnosing", "cooldown", "blocked", "resolved"] as const
 const reasons = ["no_progress", "repeated_errors", "missing_heartbeat", "wait_expired", "execution_unknown", "evidence_unknown"] as const
 
-interface SavedIncident {
-  assignmentId: string
+interface SavedIncident extends Pick<PatrolReadTarget, "projectId" | "workId" | "assignmentId" | "generation"> {
   progressSequence: number
   reason: typeof reasons[number]
   phase: typeof phases[number]
@@ -64,7 +63,8 @@ function decodeIncident(value: unknown, target: PatrolReadTarget, cursor: number
   }
 
   return {
-    assignmentId: target.assignmentId, progressSequence: sequence, reason: item.reason, phase: item.phase,
+    projectId: target.projectId, workId: target.workId, assignmentId: target.assignmentId, generation: target.generation,
+    progressSequence: sequence, reason: item.reason, phase: item.phase,
     attempts: item.attempts, lastDiagnosis: item.last_diagnosis_at_ms, cooldownUntil, blockedReason,
     accountingPending: item.accounting_pending, escalation,
   }

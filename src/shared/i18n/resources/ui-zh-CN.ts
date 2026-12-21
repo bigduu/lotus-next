@@ -582,6 +582,8 @@ export const uiZhCn = {
   "patrol_status_last_check": "上次程序检查",
   "patrol_status_cooldown_end": "诊断冷却结束时间",
   "patrol_status_next_check": "记录的下次检查",
+  "patrol_status_project_id": "项目 ID",
+  "patrol_status_work_id": "工单 ID",
   "patrol_status_incident_sequence": "异常基准序号",
   "patrol_status_incident_reason": "异常原因",
   "patrol_status_incident_phase": "记录的异常阶段",
