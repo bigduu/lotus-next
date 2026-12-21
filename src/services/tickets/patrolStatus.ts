@@ -16,6 +16,8 @@ interface SavedIncident {
 }
 
 interface SavedCheckpoint {
+  checkedRevision: number
+  currentRevision: number
   lastCheck: number
   nextCheck: number
   incident: SavedIncident | null
@@ -82,7 +84,10 @@ function decode(value: unknown, target: PatrolReadTarget): PatrolStatusRead {
 
   const incident = cp.incident === null ? null : decodeIncident(cp.incident, target, cp.cursor, cp.last_check_ms)
   if (incident === undefined) return { status: "unknown" }
-  return { status, checkpoint: { lastCheck: cp.last_check_ms, nextCheck: cp.next_check_ms, incident } }
+  return { status, checkpoint: {
+    checkedRevision: cp.source_revision, currentRevision: data.execution_facts_revision,
+    lastCheck: cp.last_check_ms, nextCheck: cp.next_check_ms, incident,
+  } }
 }
 
 export function readPatrolStatus(target: PatrolReadTarget, signal: AbortSignal): Promise<PatrolStatusRead> {
