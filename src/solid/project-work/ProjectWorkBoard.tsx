@@ -7,6 +7,7 @@ import { isCommandComposing } from "@/lib/commandComposition"
 import type { WorkCommandContext, WorkPlanningQuery } from "@/lib/project-work/projectWorkControls"
 import { ticketWorkLabels } from "@services/tickets/ticketWorkLabels"
 import type { ProjectManifest } from "@services/project"
+import { isSubmission } from "@services/tickets/ownerControlReceipts"
 import { boardCountsKnown, projectBoardClient, type BindWorkSessionRequest, type BoardStage, type ProjectBoardPlanningQuery, type ProjectBoardRow, type WorkExecutionSession } from "@services/tickets/projectBoard"
 import { getBackendStorageScope, getErrorMessage, isApiError } from "@services/api"
 import type { SprintFilter } from "@services/tickets/sprints"
@@ -18,7 +19,7 @@ import { Button } from "../ui/button"
 import { createProjectScan } from "./createProjectScan"
 import { createProjectWorkBoard } from "./createProjectWorkBoard"
 import { createWorkPlanning } from "./createWorkPlanning"
-import { bindingBlockedByControl, pendingMaintenance, type ControlResult } from "./createTicketMaintenance"
+import { bindingBlockedByControl, pendingOwnerControl, type ControlResult } from "./ownerControlState"
 import { ProjectScanSummary } from "./ProjectScanSummary"
 import { ProjectSprintPanel } from "./ProjectSprintPanel"
 import { ProjectWorkOwnerControls, ProjectWorkPlanningControls, ProjectWorkQueryFields, WorkRequestFeedback, type ProjectWorkOwnerControlsProps, type ProjectWorkPlanningControlsProps } from "./ProjectWorkControls"
@@ -173,7 +174,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
   const pendingControl = createMemo(() => {
     const ticket = selected()?.ticket, snapshot = page()?.snapshot
     return props.ownerAccess && !props.controls?.owner && ticket?.kind === "work" && snapshot
-      ? !!pendingMaintenance(ticket, snapshot) : false
+      ? pendingOwnerControl(ticket, snapshot) : null
   })
   // Snapshot changes and a new action list remount the form. Keep the result
   // with the same owner, project, ticket and generation across that readback.
@@ -196,10 +197,17 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
       && (page()?.project_run_v1 === true || page()?.ticket_owner_actions_v1 === true)
       && ticket?.kind === "work" && !ticket.archived && (actions().length > 0 || pendingControl())
   }
+  const pendingDecision = () => {
+    const item = pendingControl()
+    return !!item && item !== "unreadable" && isSubmission(item)
+  }
   const acceptanceTarget = createMemo(() => {
     const ticket = selected()?.ticket
-    return !props.controls?.owner && props.ownerAccess && props.project.status === "active"
-      && ticket?.kind === "work" && (ticket.state === "submitted" || ticket.state === "accepted") ? ticket.id : null
+    if (props.controls?.owner || !props.ownerAccess || props.project.status !== "active" || ticket?.kind !== "work") return null
+    // After a lost Reject the Work may already be Ready. Keep the receipt
+    // accessible even though the original form has left the action list.
+    if (ticket.state !== "submitted" && ticket.state !== "accepted" && !pendingDecision()) return null
+    return JSON.stringify([resultKey(), ticket.contract_revision, ticket.current_submission])
   })
   const bindingTarget = () => {
     const session = props.executionSession
@@ -570,7 +578,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
           }
         }}>
           <Show when={currentResult()}>{(result) => (
-            <div role={result().message === "project_work_change_sent" ? "status" : "alert"} class="break-words text-sm">
+            <div role={["project_work_change_sent", "project_work_rejected", "project_work_acceptance_recorded"].includes(result().message) ? "status" : "alert"} class="break-words text-sm">
               <p>{text(result().message)}</p>
               <Show when={result().operationId}>{(id) =>
                 <p class="break-all text-xs">{text("project_work_controls_operation")} · {id()}</p>
@@ -613,7 +621,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
             </>
           )}</Show>
           <Show when={acceptanceTarget()} keyed>{(_workId) => (
-            <TicketSubmissionDecision ticket={selected()!.ticket} snapshot={page()!.snapshot} boardBusy={board.busy() || pendingControl()}
+            <TicketSubmissionDecision ticket={selected()!.ticket} snapshot={page()!.snapshot} boardBusy={board.busy()} onResult={reportResult()}
               canReject={page()?.ticket_owner_actions_v1 === true && actions().includes("reject")}
               canAccept={legacy() || actions().includes("accept")} onRefresh={refreshAfterCommand()} />
           )}</Show>

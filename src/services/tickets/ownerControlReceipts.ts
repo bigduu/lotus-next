@@ -5,13 +5,23 @@ import type { ScopeBinding, SnapshotRef } from "./types"
 
 export type Maintenance = "pause" | "resume" | "cancel" | "reopen"
 export type MaintenanceDecision = { kind: Maintenance; reason: string }
+export type SubmissionDecision = { kind: "accept"; submissionId: string }
+  | { kind: "reject"; submissionId: string; reason: string }
+type Decision = MaintenanceDecision | SubmissionDecision
+
+export function submissionOperation(workId: string, decision: SubmissionDecision) {
+  const target = { work_id: workId, submission_id: decision.submissionId }
+  return decision.kind === "accept"
+    ? { op: "accept", ...target, evidence: ["The User reviewed and accepted this exact submission."] }
+    : { op: "reject", ...target, reason: decision.reason.trim() }
+}
 
 export function maintenanceOperation(workId: string, { kind, reason }: MaintenanceDecision) {
   return { op: kind === "resume" ? "ready" : kind, work_id: workId,
     ...(kind === "pause" ? { reason: reason.trim() } : {}) }
 }
 
-export interface PendingControl {
+export interface PendingControl<D extends Decision = Decision> {
   operationId: string
   binding: ScopeBinding
   snapshot: SnapshotRef
@@ -20,7 +30,15 @@ export interface PendingControl {
   contractRevision: number
   recordRevision: number
   assignmentId: string | null
-  decision: MaintenanceDecision
+  decision: D
+}
+
+export function isSubmission(item: PendingControl): item is PendingControl<SubmissionDecision> {
+  return item.decision.kind === "accept" || item.decision.kind === "reject"
+}
+
+export function isMaintenance(item: PendingControl): item is PendingControl<MaintenanceDecision> {
+  return !isSubmission(item)
 }
 
 function inconsistent(): never { throw new Error(uiText("project_work_inconsistent")) }
@@ -39,6 +57,15 @@ export function pendingOutsidePage(workId: string, snapshot: SnapshotRef) {
 const validId = (value: unknown) => typeof value === "string" && !!value.trim() && value.length <= 512
 const revision = (value: number, min = 1) => Number.isSafeInteger(value) && value >= min
 
+function validDecision(decision: Decision) {
+  if (!decision) return false
+  if (decision.kind === "accept") return validId(decision.submissionId)
+  if (typeof decision.reason !== "string" || decision.reason.length > 512) return false
+  if (decision.kind === "reject") return validId(decision.submissionId) && !!decision.reason.trim()
+  return decision.kind === "pause" ? !!decision.reason.trim()
+    : ["resume", "cancel", "reopen"].includes(decision.kind) && !decision.reason
+}
+
 // A tab can lose an HTTP response while the Host still has the command.
 // Only the exact original control is retained. No snapshot or stored input grants write access.
 export function readPendingControl(ticket: OwnerTicket, snapshot: SnapshotRef): PendingControl | null {
@@ -52,16 +79,14 @@ export function readPendingControl(ticket: OwnerTicket, snapshot: SnapshotRef): 
     || !revision(item.snapshot.seq, 0) || !validId(item.snapshot.commit) || !revision(item.generation, 0)
     || !revision(item.recordRevision) || !revision(item.contractRevision)
     || !(item.assignmentId === null || validId(item.assignmentId))
-    || !["pause", "resume", "cancel", "reopen"].includes(item.decision?.kind)
-    || typeof item.decision.reason !== "string" || item.decision.reason.length > 512
-    || (item.decision.kind === "pause" ? !item.decision.reason.trim() : !!item.decision.reason)) inconsistent()
+    || !validDecision(item.decision)) inconsistent()
   return item
 }
 
-export function reserveControl(ticket: OwnerTicket, snapshot: SnapshotRef, binding: ScopeBinding,
-  decision: MaintenanceDecision, operationId: string) {
-  if (readPendingControl(ticket, snapshot) || binding.scope_id !== ticket.scope_id) inconsistent()
-  const item: PendingControl = {
+export function reserveControl<D extends Decision>(ticket: OwnerTicket, snapshot: SnapshotRef, binding: ScopeBinding,
+  decision: D, operationId: string) {
+  if (!validDecision(decision) || readPendingControl(ticket, snapshot) || binding.scope_id !== ticket.scope_id) inconsistent()
+  const item: PendingControl<D> = {
     operationId, binding, snapshot, workId: ticket.id, generation: ticket.generation,
     recordRevision: ticket.record_revision, contractRevision: ticket.contract_revision,
     assignmentId: ticket.active_assignment, decision,
@@ -84,6 +109,7 @@ export function sameControlTarget(ticket: OwnerTicket, snapshot: SnapshotRef, it
     && snapshot.commit === item.snapshot.commit && ticket.generation === item.generation
     && ticket.record_revision === item.recordRevision && ticket.contract_revision === item.contractRevision
     && ticket.active_assignment === item.assignmentId
+    && (!isSubmission(item) || ticket.current_submission === item.decision.submissionId)
 }
 
 // Never use the mutation endpoint to discover whether the original operation committed.
@@ -95,7 +121,8 @@ export async function lookupControl(item: PendingControl, signal: AbortSignal) {
   }>("tickets/control-receipt", {
     operation_id: operationId, binding: { scope_id, supervisor_session_id, binding_revision },
     expected_seq: snapshot.seq, expected_epoch: snapshot.authority_epoch,
-    operations: [maintenanceOperation(workId, decision)],
+    operations: [decision.kind === "accept" || decision.kind === "reject"
+      ? submissionOperation(workId, decision) : maintenanceOperation(workId, decision)],
   }, { signal })
   if (result?.operation_id !== operationId || result.authority_epoch !== snapshot.authority_epoch
     || !revision(result.observed_seq, snapshot.seq) || (result.committed_seq !== null

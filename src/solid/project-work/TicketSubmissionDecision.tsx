@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from "solid-js"
 
-import type { WorkAcceptanceConfirmation, WorkCommandContext, WorkOwnerIntent, WorkRequestStatus } from "@/lib/project-work/projectWorkControls"
+import type { WorkAcceptanceConfirmation, WorkCommandContext, WorkOwnerIntent } from "@/lib/project-work/projectWorkControls"
 import { getErrorMessage, isApiError } from "@services/api"
 import { projectBoardClient, type OwnerTicket, type WorkAcceptanceRead } from "@services/tickets/projectBoard"
 import { updateTicket } from "@services/tickets/projectRun"
@@ -8,6 +8,8 @@ import type { SnapshotRef } from "@services/tickets/types"
 
 import { createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
+import { createSubmissionReceipt } from "./createSubmissionReceipt"
+import type { ControlResult } from "./ownerControlState"
 import { ProjectWorkOwnerControls } from "./ProjectWorkControls"
 import { projectWorkControlsCopy } from "./projectWorkControlsCopy"
 
@@ -24,21 +26,27 @@ export function TicketSubmissionDecision(props: {
   // Supervisor already inspected this submission at the same pinned commit.
   inspected?: WorkAcceptanceRead
   onRefresh: () => Promise<void>
+  onResult?: (result?: ControlResult) => void
 }) {
   const text = createUiText()
-  const [returned, setReturned] = createSignal(false)
-  const copy = createMemo(() => ({
-    ...projectWorkControlsCopy(text),
-    ...(props.inspected ? { acceptanceConfirmation: text("ticket_decision_confirm") } : {}),
-    acknowledged: text(returned() ? "project_work_rejected" : "project_work_acceptance_recorded"),
-  }))
   const [online, setOnline] = createSignal(navigator.onLine)
   const [reloads, reload] = createSignal(0)
   const [reason, setReason] = createSignal("")
   const [confirmation, setConfirmation] = createSignal<WorkAcceptanceConfirmation | null>(null)
-  const [request, setRequest] = createSignal<WorkRequestStatus>({ phase: "idle" })
+  const recovery = createSubmissionReceipt(props, () => {
+    setReason("")
+    setConfirmation(null)
+    if (props.inspected) void props.onRefresh()
+    else reload(n => n + 1)
+  })
+  const { request, setRequest } = recovery
+  const copy = createMemo(() => ({
+    ...projectWorkControlsCopy(text),
+    ...(props.inspected ? { acceptanceConfirmation: text("ticket_decision_confirm") } : {}),
+    requestSent: text("project_work_controls_submitting"),
+    acknowledged: text(recovery.recorded()?.decision.kind === "reject" ? "project_work_rejected" : "project_work_acceptance_recorded"),
+  }))
   const [sending, setSending] = createSignal(false)
-  const [acknowledged, setAcknowledged] = createSignal<(WorkAcceptanceConfirmation & { authorityEpoch: number }) | null>(null)
   let inFlight = false
   let alive = true
   onCleanup(() => { alive = false })
@@ -78,7 +86,7 @@ export function TicketSubmissionDecision(props: {
     const proof = current()
     if (!proof || (proof.unsettledEffects && !props.inspected)) return null
     return {
-      operationId: crypto.randomUUID(), workId: props.ticket.id, generation: props.ticket.generation,
+      operationId: recovery.retry()?.operationId ?? crypto.randomUUID(), workId: props.ticket.id, generation: props.ticket.generation,
       recordRevision: props.ticket.record_revision, binding: proof.binding,
       expectedSeq: props.snapshot.seq, expectedEpoch: props.snapshot.authority_epoch,
     }
@@ -96,10 +104,12 @@ export function TicketSubmissionDecision(props: {
   })
   const acceptedByUser = () => {
     const { accepted_submission, current_submission, contract, generation, contract_revision, state } = props.ticket
-    const receipt = acknowledged()
+    const receipt = recovery.recorded()
     return state === "accepted" && !!accepted_submission && accepted_submission === current_submission && (contract.user_acceptance_required === true
-      || (receipt?.submissionId === accepted_submission && receipt.generation === generation
-        && receipt.contractRevision === contract_revision && receipt.authorityEpoch === props.snapshot.authority_epoch))
+      || (receipt?.decision.kind === "accept" && receipt.decision.submissionId === accepted_submission && receipt.generation === generation
+        && receipt.workId === props.ticket.id && receipt.binding.scope_id === props.ticket.scope_id
+        && receipt.contractRevision === contract_revision && receipt.snapshot.authority_epoch === props.snapshot.authority_epoch
+        && receipt.snapshot.seq < props.snapshot.seq))
   }
 
   const refresh = async () => {
@@ -114,80 +124,99 @@ export function TicketSubmissionDecision(props: {
     if (inFlight || !available() || context !== command() || (intent.kind !== "accept" && intent.kind !== "reject") || !evidence
       || intent.submissionId !== evidence.submissionId || intent.generation !== evidence.generation
       || intent.contractRevision !== evidence.contractRevision) throw new Error(copy().unavailableContext)
-    const operationId = intent.kind === "reject" ? crypto.randomUUID() : context.operationId
+    const operationId = context.operationId
+    if (!recovery.allowed(intent.kind)) throw new Error(copy().unavailableContext)
     if (intent.kind === "accept" && (!props.canAccept || !evidence.processStopped || current()?.unsettledEffects)) throw new Error(copy().unavailableContext)
-    const { ticket, snapshot } = selected, refreshBoard = props.onRefresh
-    let sent = false
+    const { ticket, snapshot } = selected, refreshBoard = props.onRefresh, report = props.onResult
+    report?.()
+    let attempt: ReturnType<typeof recovery.begin> | undefined
+    let definitive = false
     inFlight = true
     setSending(true)
     try {
       // Recheck the live binding after the user confirms. The update also uses
       // the inspected sequence and epoch as its atomic compare-and-set fence.
       const binding = await projectBoardClient.acceptanceBinding(ticket.scope_id, snapshot)
-      if (!alive || target() !== selected || context !== command() || (intent.kind === "accept" && !props.canAccept) || props.boardBusy || !online() || binding?.binding_revision !== context.binding.binding_revision
+      if (!alive || target() !== selected || context !== command() || (intent.kind === "accept" && !props.canAccept)
+        || props.boardBusy || !online() || binding?.scope_id !== ticket.scope_id || binding.binding_revision !== context.binding.binding_revision
         || binding.supervisor_session_id !== context.binding.supervisor_session_id) {
         if (alive) setRequest({ phase: "conflict", operationId })
         throw new Error(copy().conflict)
       }
-      if (intent.kind === "reject") {
-        if (!props.canReject) throw new Error(copy().unavailableContext)
-        sent = true
-        await updateTicket(ticket, binding, snapshot, { kind: "reject", submissionId: intent.submissionId, reason: intent.reason }, operationId)
-        if (alive) {
-          setReturned(true)
-          setRequest({ phase: "acknowledged", operationId })
-        }
-        return { operationId }
-      }
-      sent = true
-      const receipt = await projectBoardClient.acceptSubmission(ticket.id, intent.submissionId, operationId, binding, snapshot)
-      if (alive) {
-        setReturned(false)
-        setAcknowledged({ submissionId: intent.submissionId, generation: intent.generation,
-          contractRevision: intent.contractRevision, authorityEpoch: snapshot.authority_epoch })
-        setRequest({ phase: "acknowledged", operationId })
-      }
-      return receipt
+      if (intent.kind === "reject" && !props.canReject) throw new Error(copy().unavailableContext)
+      const decision = intent.kind === "reject"
+        ? { kind: "reject" as const, submissionId: intent.submissionId, reason: intent.reason }
+        : { kind: "accept" as const, submissionId: intent.submissionId }
+      attempt = recovery.begin(decision, operationId, binding)
+      if (decision.kind === "reject") await updateTicket(ticket, binding, snapshot, decision, operationId)
+      else await projectBoardClient.acceptSubmission(ticket.id, decision.submissionId, operationId, binding, snapshot)
+      definitive = true
+      if (decision.kind === "reject") report?.({ operationId, message: "project_work_rejected" })
+      if (alive) recovery.acknowledge(attempt.sent)
+      return { operationId }
     } catch (failure) {
+      const status = isApiError(failure) ? failure.status : null
+      // A refusal on retry cannot disprove the original command.
+      definitive = !attempt?.repeat && status !== null && status >= 400 && status < 500 && status !== 408
       if (alive && request().phase !== "conflict") {
-        const status = isApiError(failure) ? failure.status : null
         const phase = status === 409 ? "conflict" : status === 401 || status === 403 ? "denied"
-          : status !== null && status >= 400 && status < 500 && status !== 408 ? "failed" : "outcome_unknown"
+          : !attempt || (status !== null && status >= 400 && status < 500 && status !== 408) ? "failed" : "outcome_unknown"
         setRequest({ phase, operationId, detail: getErrorMessage(failure) })
       }
       throw failure
     } finally {
+      if (attempt) recovery.finish(ticket, attempt.sent, definitive)
       inFlight = false
       if (alive) setSending(false)
-      if (alive || sent) void refreshBoard()
+      if (alive || attempt) void refreshBoard()
     }
   }
 
   const reject = () => {
-    const evidence = acceptance(), context = command(), feedback = reason().trim()
+    const evidence = acceptance(), context = command(), feedback = rejectionReason().trim()
     if (!props.canReject || !context || !evidence || !feedback || request().phase !== "idle") return
     void decide({ kind: "reject", reason: feedback, submissionId: evidence.submissionId, generation: evidence.generation,
       contractRevision: evidence.contractRevision }, context).catch(() => { /* request state carries the failure */ })
   }
-  return <><ProjectWorkOwnerControls acceptanceOnly owner embedded={!!props.inspected} showAcceptance={!props.inspected || props.canAccept}
-    work={{
-      id: props.ticket.id, state: props.ticket.state, generation: props.ticket.generation,
-      recordRevision: props.ticket.record_revision, contractRevision: props.ticket.contract_revision,
-      currentSubmissionId: props.ticket.current_submission, paused: props.ticket.paused ?? null,
-    }}
-    capabilities={{ pause: unavailable, resume: unavailable, cancel: unavailable, accept: { available: available() && props.canAccept !== false } }}
-    commands={command() ? { accept: command()! } : {}}
-    request={props.ticket.state === "accepted" ? { phase: "idle" } : request()}
-    acceptance={acceptance()} acceptanceConfirmation={confirmation()} acceptedByUser={acceptedByUser()}
-    copy={copy()} onAcceptanceConfirmationChange={setConfirmation} onRequestAction={decide} onReload={() => void refresh()} />
-    <Show when={props.canReject && command() && request().phase === "idle"}>
+  const rejectionReason = () => {
+    const decision = recovery.retry()?.decision
+    return decision?.kind === "reject" ? decision.reason : reason()
+  }
+  return <>
+    <Show when={props.inspected && recovery.unreadable()}><p role="alert">{text("project_work_control_storage")}</p></Show>
+    <Show when={recovery.round()} keyed>{(_round) => (
+      <ProjectWorkOwnerControls acceptanceOnly owner embedded={!!props.inspected}
+        showAcceptance={props.ticket.state === "submitted" && (!props.inspected || props.canAccept)}
+        work={{
+          id: props.ticket.id, state: props.ticket.state, generation: props.ticket.generation,
+          recordRevision: props.ticket.record_revision, contractRevision: props.ticket.contract_revision,
+          currentSubmissionId: props.ticket.current_submission, paused: props.ticket.paused ?? null,
+        }}
+        capabilities={{ pause: unavailable, resume: unavailable, cancel: unavailable,
+          accept: { available: available() && props.canAccept && recovery.allowed("accept") } }}
+        commands={command() ? { accept: command()! } : {}} request={recovery.status()}
+        acceptance={acceptance()} acceptanceConfirmation={confirmation()} acceptedByUser={acceptedByUser()}
+        copy={copy()} onAcceptanceConfirmationChange={setConfirmation} onRequestAction={decide} onReload={() => void refresh()}
+        onReconcile={recovery.item() && !recovery.checking() ? recovery.reconcile : undefined} />
+    )}</Show>
+    <Show when={request().phase === "idle" && recovery.retry()}>{(original) =>
+      <div class="space-y-1 text-sm">
+        <p role="status">{text("project_work_control_missing")}</p>
+        <p class="break-all text-xs">{text("project_work_control_retry", {
+          action: original().decision.kind === "accept" ? copy().accept : text("project_work_reject"),
+        })} · {original().operationId}</p>
+        <Button type="button" variant="outline" disabled={props.boardBusy || recovery.checking()}
+          onClick={() => void recovery.reconcile(original().operationId)}>{copy().reconcile}</Button>
+      </div>
+    }</Show>
+    <Show when={props.canReject && command() && request().phase === "idle" && recovery.allowed("reject")}>
       <details class="mt-2 text-sm">
         <summary class="cursor-pointer">{text("project_work_reject")}</summary>
         <label class="my-2 grid gap-1">{text("project_work_reject_reason")}
-          <textarea class="min-w-0 rounded border p-2" maxlength={512} value={reason()} disabled={!available()}
+          <textarea class="min-w-0 rounded border p-2" maxlength={512} value={rejectionReason()} readonly={!!recovery.retry()} disabled={!available()}
             onInput={(e) => setReason(e.currentTarget.value)} />
         </label>
-        <Button type="button" variant="outline" disabled={!available() || !reason().trim()} onClick={reject}>
+        <Button type="button" variant="outline" disabled={!available() || !rejectionReason().trim()} onClick={reject}>
           {text("project_work_reject_confirm")}
         </Button>
       </details>

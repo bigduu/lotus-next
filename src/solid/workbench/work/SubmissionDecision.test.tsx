@@ -40,6 +40,7 @@ const mount = async () => {
   await settle()
 }
 beforeEach(async () => {
+  sessionStorage.clear()
   await changeLocale("en-US")
   data = submitted()
   vi.mocked(apiClient.get).mockImplementation(async () => structuredClone(data.scope))
@@ -87,6 +88,28 @@ it("returns only this submission with a reason, even if artifact verification pr
   expect(apiClient.postOnce).toHaveBeenCalledExactlyOnceWith("tickets/update", expect.objectContaining({
     operations: [{ op: "reject", work_id: "A", submission_id: "result", reason: "Attach evidence" }],
   }))
+})
+
+it("keeps the original Supervisor decision and drops consent until receipt lookup and fresh confirmation", async () => {
+  await mount()
+  vi.mocked(apiClient.postOnce).mockRejectedValueOnce(new Error("lost response"))
+  await settle(() => check().click())
+  await settle(() => accept()!.click())
+  const sent = vi.mocked(apiClient.postOnce).mock.calls[0][1] as { operation_id: string }
+  dispose()
+  await mount()
+  expect(check().disabled).toBe(true)
+  expect(button("Return this submission")).toBeUndefined()
+  vi.mocked(apiClient.postOnce).mockResolvedValueOnce({
+    operation_id: sent.operation_id, authority_epoch: 1, observed_seq: 10, committed_seq: null,
+  })
+  await settle(() => button("Reconcile same operation")!.click())
+  expect(apiClient.postOnce).toHaveBeenNthCalledWith(2, "tickets/control-receipt", sent, expect.anything())
+  expect(check().checked).toBe(false)
+  expect(accept()!.disabled).toBe(true)
+  await settle(() => check().click())
+  await settle(() => accept()!.click())
+  expect(apiClient.postOnce).toHaveBeenNthCalledWith(3, "tickets/update", sent)
 })
 
 it.each(["legacy", "stale", "revision", "target", "role", "scope", "running", "attempt", "duplicate", "read-only"])(
