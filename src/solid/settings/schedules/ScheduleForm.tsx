@@ -135,7 +135,7 @@ export function ScheduleForm(props: FormProps) {
     props.onChange({ weekly_weekdays: selected.includes(day) ? selected.filter((value) => value !== day) : [...selected, day] })
   }
 
-  return <form class="space-y-3 rounded-lg border bg-muted/30 p-3" onSubmit={(event) => {
+  return <form class="space-y-3 py-3" onSubmit={(event) => {
     event.preventDefault()
     if (!props.saving) props.onSubmit()
   }} novalidate>
@@ -151,8 +151,8 @@ export function ScheduleForm(props: FormProps) {
         </label>
       </div>
 
-      <section class="space-y-2.5 rounded-lg border bg-background/50 p-3">
-        <h3 class="text-xs font-medium text-muted-foreground">{text("trigger_250bf9d5")}</h3>
+      <section class="space-y-2.5 py-2">
+        <h3 class="text-sm font-semibold">{text("trigger_250bf9d5")}</h3>
         <ScheduleSelect label={text("trigger_type_97577ce7")} options={TRIGGER_TYPE_OPTIONS} value={values().trigger_type}
           onChange={(trigger_type) => props.onChange({ trigger_type })} />
         <Cases>
@@ -196,8 +196,8 @@ export function ScheduleForm(props: FormProps) {
         </Show>
       </section>
 
-      <section class="space-y-2.5 rounded-lg border bg-background/50 p-3">
-        <h3 class="text-xs font-medium text-muted-foreground">{text("execution_content_7007f0b1")}</h3>
+      <section class="space-y-2.5 py-2">
+        <h3 class="text-sm font-semibold">{text("execution_content_7007f0b1")}</h3>
         <Field label={text("task_content_2b7e32bf")} value={values().task_message} multiline onChange={change("task_message")}
           placeholder={text("task_content_required_for_automatic_execution_f5e84230")} />
         <label class="flex items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -222,8 +222,8 @@ export function ScheduleForm(props: FormProps) {
         {text(advanced() ? "collapse_advanced_options_29272cf0" : "advanced_options_policies_time_zone_effective_period_464f52f2")}
       </button>
       <Show when={advanced()}>
-        <section class="space-y-2.5 rounded-lg border bg-background/50 p-3">
-          <h3 class="text-xs font-medium text-muted-foreground">{text("advanced_d6e61888")}</h3>
+        <section class="space-y-2.5 py-2">
+          <h3 class="text-sm font-semibold">{text("advanced_d6e61888")}</h3>
           <div class="flex gap-2">
             <ScheduleSelect label={text("misfire_policy_7c12f054")} options={MISFIRE_OPTIONS} value={values().misfire_policy}
               onChange={(misfire_policy) => props.onChange({ misfire_policy })} />

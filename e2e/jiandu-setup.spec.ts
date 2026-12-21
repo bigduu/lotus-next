@@ -33,9 +33,9 @@ test.beforeEach(async ({ page }) => {
   })
 })
 
-for (const locale of ["zh-CN", "en-US"]) {
+for (const verifyLaunch of [true, false]) for (const locale of ["zh-CN", "en-US"]) {
   for (const action of ["install", "update"] as const) {
-    test(`Jiandu.app ${action} stays separate from Bamboo integration (${locale})`, async ({ page }, info) => {
+    test(`Jiandu.app ${action} stays separate from Bamboo integration (${verifyLaunch ? "launch" : "legacy"}, ${locale})`, async ({ page }, info) => {
       await page.addInitScript(value => localStorage.setItem("lotus_ui_locale_v1", value), locale)
       if (info.project.name === "phone-chromium") await page.setViewportSize({ width: 320, height: 740 })
       const observation = await installArtifactRuntime(page, standaloneScenario)
@@ -50,6 +50,7 @@ for (const locale of ["zh-CN", "en-US"]) {
         installed: { state: update ? "ready" : "missing", version: update ? plugin.version : null, reason: null },
         external_client: update ? { command: "/fixture/bin/jiandu", args: ["--data-dir", "/fixture/Memory"] } : null,
         desktop: {
+          local_signing: true, launch_verification: verifyLaunch || undefined,
           artifact: { artifact_id: "jiandu-0.10.2", version: "0.10.2", url: "https://fixture.invalid/Jiandu.zip",
             sha256: "f".repeat(64), signing: "ad_hoc", install_mode: "local_ad_hoc", development: true },
           app: changed || update ? { state: "installed", path, version: changed ? "0.10.2" : "0.10.1", signing: "ad_hoc", development: true }
@@ -68,6 +69,11 @@ for (const locale of ["zh-CN", "en-US"]) {
         if (route.request().method() === "GET") return route.fulfill({ json: { plugins: update ? [plugin] : [] } })
         posts.push({ path: pathname, body: route.request().postDataJSON(), reads })
         changed = true
+        if (verifyLaunch) {
+          const receipt = current()
+          receipt.desktop!.launch_result = update ? "repaired" : "opened"
+          return route.fulfill({ json: receipt })
+        }
         return route.fulfill({ status: 500, json: { error: "Fixture response lost" } })
       })
       await page.goto(standaloneScenario.entryUrl)
@@ -79,10 +85,16 @@ for (const locale of ["zh-CN", "en-US"]) {
       await expect(button).toBeEnabled()
       await expect(card).toContainText(update ? "v0.10.1 → v0.10.2" : "v0.10.2")
       await expect(card).toContainText("0.9.0")
+      await expect(card).toContainText(locale === "zh-CN" ? "此签名不等于 Apple 公证" : "This does not provide Apple notarization")
+      const notice = locale === "zh-CN" ? "自动打开应用" : "automatically open the app"
+      if (verifyLaunch) {
+        await expect(card).toContainText(notice)
+        await expect(card).not.toContainText(/手动|manually/)
+      } else await expect(card).not.toContainText(notice)
       await button.scrollIntoViewIfNeeded()
       expect(await button.evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
         el.getBoundingClientRect().right <= el.parentElement!.getBoundingClientRect().right + 1)).toBe(true)
-      await info.attach(`jiandu-app-${action}-${locale}-${info.project.name}`, {
+      await info.attach(`jiandu-app-${verifyLaunch ? "launch" : "legacy"}-${action}-${locale}-${info.project.name}`, {
         body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",
       })
       expect(posts).toEqual([])
@@ -90,6 +102,7 @@ for (const locale of ["zh-CN", "en-US"]) {
       await button.click()
       await expect(button).toHaveCount(0)
       await expect(card.getByRole("heading").filter({ hasText: "Jiandu.app" })).toContainText("v0.10.2")
+      if (verifyLaunch) await expect(card).toContainText(update ? /已修复应用|repaired the app/ : /已确认应用成功打开|confirmed that the app opened/)
       await expect(page.getByRole("alert")).toHaveCount(0)
       expect(posts).toHaveLength(1)
       expect(posts[0].reads).toBeGreaterThan(initial)

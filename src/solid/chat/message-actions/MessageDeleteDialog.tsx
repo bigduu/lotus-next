@@ -19,7 +19,7 @@ export function MessageDeleteDialog(props: { controller: ReturnType<typeof creat
         <ConfirmActionDialog open title={text("message_delete_title")} description={text("message_delete_description")}
           class="sm:pb-4"
           details={
-            <blockquote class="mt-3 line-clamp-4 rounded-md border bg-muted/50 px-3 py-2 text-sm [overflow-wrap:anywhere]">
+            <blockquote class="mt-3 line-clamp-4 rounded-md bg-muted/50 px-3 py-2 text-sm [overflow-wrap:anywhere]">
               {preview() || text("message_delete_image_preview")}
             </blockquote>
           }

@@ -208,7 +208,7 @@ export default function WorkflowRunsContent(props: WorkflowRunsContentProps) {
           </Button>
         </div>
       </div>
-      <section class="space-y-3 rounded-xl border bg-muted/20 p-3" aria-label={text("workflow_run_start_section")}>
+      <section class="space-y-3" aria-label={text("workflow_run_start_section")}>
         <WorkflowPicker label={text("workflow_run_choose")} entries={entries()} selection={draft()?.entry ?? null}
           loading={catalog.loading()} loadFailed={!!catalog.error()} disabled={busy() !== null}
           unavailableReason={workflowRunUnavailableReason} onSelect={selectEntry} onClear={() => selectEntry(null)} />
@@ -254,14 +254,14 @@ export default function WorkflowRunsContent(props: WorkflowRunsContentProps) {
               row.scrollIntoView({ block: "start" })
             })
             return (
-              <li ref={element => { row = element }} class="rounded-lg border">
-                <button type="button" class="flex w-full items-center justify-between gap-3 px-3 py-2 text-left hover:bg-accent"
+              <li ref={element => { row = element }}>
+                <button type="button" class="flex w-full items-center justify-between gap-3 rounded-md px-2 py-2 text-left hover:bg-accent aria-expanded:bg-muted"
                   aria-expanded={selected() ? "true" : "false"} onClick={() => chooseRun(run().run_id)}>
                   <span class="min-w-0 break-all text-xs font-medium">{run().workflow_id} · r{run().workflow_revision}</span>
                   <span class="shrink-0 text-xs" role="status">{statusLabel(run().status)}</span>
                 </button>
                 <Show when={selected()}>
-                  <div class="space-y-3 border-t px-3 py-3">
+                  <div class="space-y-3 px-2 py-3">
                     <p class="break-all font-mono text-[10px] text-muted-foreground">{run().run_id}</p>
                     <Show when={phase()}>{(current) => <p class="text-xs text-muted-foreground">{text(`workflow_run_phase_${current()}`)}</p>}</Show>
                     <div class="grid grid-cols-2 gap-2 text-xs text-muted-foreground">
@@ -277,7 +277,7 @@ export default function WorkflowRunsContent(props: WorkflowRunsContentProps) {
                     <Show when={run().failure}>{(failure) => <p class="text-xs text-destructive">{text(`workflow_run_failure_${failure().code}`)}</p>}</Show>
                     <ul class="space-y-1" aria-label={text("workflow_run_steps")}>
                       <For each={run().steps} keyed={(step) => step.id}>{(step) => (
-                        <li class="flex flex-wrap justify-between gap-2 rounded bg-muted/40 px-2 py-1 text-xs">
+                        <li class="flex flex-wrap justify-between gap-2 py-1 text-xs">
                           <span class="break-all">{step().id}</span>
                           <span>{statusLabel(step().status)} · {text("workflow_run_attempts", { count: step().attempts })}</span>
                         </li>

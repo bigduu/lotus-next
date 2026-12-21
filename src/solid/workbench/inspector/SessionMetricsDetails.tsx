@@ -29,7 +29,7 @@ export function SessionMetricsDetails(props: { sessionId: string; running: boole
   const text = createUiText()
   const [expanded, setExpanded] = createSignal(false)
   return (
-    <details class="rounded-lg border p-3" onToggle={(event) => setExpanded(event.currentTarget.open)} data-session-metrics="">
+    <details class="inspector-row" onToggle={(event) => setExpanded(event.currentTarget.open)} data-session-metrics="">
       <summary class="cursor-pointer select-none text-xs font-medium text-muted-foreground"><ChartColumn class="size-4" aria-hidden="true" />{text("session_metrics_cumulative")}</summary>
       <Show when={expanded() && props.sessionId} keyed>
         {(id) => <SessionMetricsBody sessionId={id} running={props.running} />}

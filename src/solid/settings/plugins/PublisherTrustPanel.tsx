@@ -129,11 +129,11 @@ export function PublisherTrustPanel(props: Props) {
       <p class="text-sm text-destructive" role="alert">{message()}</p>
       <Button size="sm" variant="outline" onClick={() => void load()} disabled={blocked()}>{uiText("refresh_aee88743")}</Button>
     </div>}
-    <section class="rounded-lg border p-3 text-sm" aria-label={uiText("plugin_publishers_title")}>
+    <section class="py-3 text-sm" aria-label={uiText("plugin_publishers_title")}>
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <Button size="sm" variant="ghost" aria-expanded={expanded() ? "true" : "false"} onClick={() => { const opening = !expanded(); setExpanded(opening); if (opening) void load() }} disabled={busy()}>
+      <button type="button" class="settings-expand" aria-expanded={expanded() ? "true" : "false"} onClick={() => { const opening = !expanded(); setExpanded(opening); if (opening) void load() }} disabled={busy()}>
         {uiText("plugin_publishers_title")}
-      </Button>
+      </button>
       {policy() && <Badge variant="secondary">{modeLabel()}</Badge>}
     </div>
     {expanded() && <div class="mt-3 space-y-3">
@@ -149,7 +149,7 @@ export function PublisherTrustPanel(props: Props) {
       </div>
       <Show when={policy()}>{(current) => <>
         <p class="text-xs text-muted-foreground">{uiText("plugin_publishers_custom_count", { count: current().custom_key_count })}</p>
-        <ul class="space-y-3"><For each={current().publishers} keyed={(publisher) => publisher.id}>{(publisher) => <li class="space-y-1 rounded-md border p-2">
+        <ul class="space-y-3"><For each={current().publishers} keyed={(publisher) => publisher.id}>{(publisher) => <li class="space-y-1 py-2">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="font-medium">{publisher().key.label}</span>
             <Badge variant={publisher().revoked ? "warning" : "secondary"}>{publisher().revoked ? uiText("plugin_publishers_revoked") : publisher().trusted ? uiText("plugin_publishers_trusted") : uiText("plugin_publishers_untrusted")}</Badge>

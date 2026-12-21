@@ -44,7 +44,7 @@ function CandidateTable(props: { group: ThresholdGroup; verdict: Extract<Thresho
   return (
     <>
       <p class="rounded-md bg-muted/60 px-3 py-2 text-sm font-medium tabular-nums">{verdict()}</p>
-      <div class="max-h-72 overflow-auto rounded-md border">
+      <div class="max-h-72 overflow-auto">
         <table class="w-full text-right text-xs tabular-nums">
           <caption class="sr-only">{uiText("sweep_caption")}</caption>
           <thead class="sticky top-0 z-10 bg-background text-muted-foreground">
@@ -151,10 +151,10 @@ export function ThresholdSweepCard(props: { state: SweepState }) {
   const uiText = createUiText()
   const ready = () => props.state.status === "ready" ? props.state : undefined
   return (
-    <section class={cn("min-w-0 space-y-2 rounded-lg border p-3 text-xs", ready()?.refreshing && "opacity-60")}
+    <section class={cn("min-w-0 space-y-2 py-3 text-xs", ready()?.refreshing && "opacity-60")}
       aria-label={uiText("sweep_title")} aria-busy={props.state.status === "loading" || ready()?.refreshing ? "true" : "false"}>
       <div class="flex flex-wrap items-center gap-2">
-        <h3 class="font-medium text-muted-foreground">{uiText("sweep_title")}</h3>
+        <h3 class="settings-subheading">{uiText("sweep_title")}</h3>
         <Badge variant="outline">{uiText("sweep_read_only")}</Badge>
       </div>
       <Switch fallback={<p class="text-muted-foreground">{uiText("metrics_data_unavailable")}</p>}>

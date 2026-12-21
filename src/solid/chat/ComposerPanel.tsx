@@ -10,7 +10,7 @@ import { isSessionLoopCommand, supportsAutomaticSessionLoopStatus } from "@servi
 import { getDraftCompletionEnabled, subscribeDraftCompletionEnabled } from "@shared/store/draftCompletionPreferenceState"
 import type { SideChatIntent } from "@/lib/sideChatIntent"
 import { fileToAttachment, type ChatImageAttachment } from "@/lib/chatImageAttachments"
-import { peekPendingTemplatePrompt } from "@/lib/taskTemplates"
+import { peekPendingTemplatePrompt } from "@/lib/pendingTemplatePrompt"
 import { getRootModeFenceState } from "@/lib/rootModeTransitionState"
 import { cn } from "@/lib/utils"
 import { Button } from "../ui/button"
@@ -760,7 +760,7 @@ export function ComposerPanel(props: {
         </div>
       </Show>
       <div ref={(element) => { surface = element }} data-composer-surface="" data-submitting={submitting() ? "" : undefined}
-        class="min-w-0 rounded-2xl border border-input bg-card p-1.5 shadow-sm">
+        class="min-w-0 rounded-2xl border border-input bg-card p-1.5">
         <Show when={attachments().length}>
           <div data-composer-attachments=""
             class="flex max-h-[clamp(5.25rem,calc(35dvh-2rem),16rem)] flex-wrap content-start gap-2 overflow-y-auto overscroll-contain scroll-py-1 px-2 py-1.5">

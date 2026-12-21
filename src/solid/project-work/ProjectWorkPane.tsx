@@ -52,7 +52,7 @@ export function ProjectWorkPane(props: ProjectWorkPaneProps) {
 
   return (
     <section id="project-work-pane" aria-labelledby="project-work-heading" aria-describedby="project-work-description"
-      class={`flex min-h-0 min-w-0 flex-col bg-muted/30 ${props.docked ? "flex-[5] border-s" : "flex-1"}`}
+      class="flex min-h-0 min-w-0 flex-1 flex-col bg-background"
       onKeyDown={(event) => {
         if (event.key === "Escape" && !event.defaultPrevented && !isCommandComposing(event)) {
           event.preventDefault()

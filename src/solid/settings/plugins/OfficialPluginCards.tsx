@@ -30,14 +30,14 @@ function AppCard(props: {
   const uiText = createUiText()
   const custom = () => props.integration && !isOfficialSource(props.integration)
   const title = () => props.integration ? pluginName(props.integration) : appNames[props.id]
-  return <article aria-label={title()} class="flex min-w-0 flex-col rounded-xl border bg-card p-4">
+  return <article aria-label={title()} class="flex min-w-0 flex-col py-3">
     <div class="flex items-start gap-3">
-      <div class="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+      <div class="order-last flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
         {props.id === "nova" ? <Monitor class="size-5" /> : <Database class="size-5" />}
       </div>
       <div class="min-w-0 flex-1">
         <div class="flex flex-wrap items-center gap-2">
-          <h3 class="break-all text-sm font-semibold">{title()}</h3>
+          <h3 class="settings-subheading break-all">{title()}</h3>
           <Badge variant="outline">{uiText(custom() ? "plugin_custom_source" : "plugin_official")}</Badge>
         </div>
         <p class="mt-1 text-xs text-muted-foreground">{custom() ? props.id : uiText(props.id === "nova" ? "plugin_nova_subtitle" : "plugin_jiandu_subtitle")}</p>
@@ -48,13 +48,13 @@ function AppCard(props: {
       <DesktopReleases id={props.id} />
       {props.desktop}
     </div>}
-    {props.integration ? <div class="mt-auto flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+    {props.integration ? <div class="mt-auto flex flex-wrap items-center justify-between gap-3 pt-3">
       <span class="text-xs text-muted-foreground">{uiText(props.integration.status === "installing"
         ? "installing_possibly_an_incomplete_installation_ce4290b2" : "plugin_integrated")} · v{props.integration.version}</span>
       <Button size="sm" variant="secondary" class="h-auto min-h-8 max-w-full whitespace-normal break-all" onClick={() => props.onManage(props.id)}>
         <PackageCheck class="size-4" />{uiText("plugin_manage_installed", { name: title() })}
       </Button>
-    </div> : <div class="flex flex-1 flex-col gap-3 border-t pt-3">
+    </div> : <div class="flex flex-1 flex-col gap-3 pt-3">
       <h4 class="text-xs font-medium">{uiText("app_integration")}</h4>
       {props.children}
     </div>}
@@ -76,7 +76,7 @@ export function OfficialPluginCards(props: {
 }) {
   const uiText = createUiText()
   return (
-    <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-3">
+    <div class="settings-apps grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-x-6">
       <AppCard id="nova" integration={props.nova} onManage={props.onManage}>
         {props.novaVerified ? props.novaSetup : <>
           {props.novaSetup ?? <p class="text-xs leading-relaxed text-muted-foreground">{uiText("plugin_nova_setup_macos")}</p>}

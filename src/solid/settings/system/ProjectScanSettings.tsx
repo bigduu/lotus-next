@@ -42,7 +42,7 @@ export function ProjectScanSettings() {
 
   return (
     <SystemSection title={text("project_scan_title")}>
-      <Show when={projectId()} fallback={<p class="text-xs text-muted-foreground">{text("worktrees_no_projects")}</p>}>
+      <Show when={projectId()} fallback={<p class="settings-help">{text("worktrees_no_projects")}</p>}>
         <div class="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div class="flex min-w-0 max-w-full items-center gap-2">
             <span class="shrink-0 text-sm">{text("project_79f326be")}</span>
@@ -71,15 +71,15 @@ export function ProjectScanSettings() {
         <Show when={scan.status()}>{(value) => (
           <>
             <Show when={needsModel()}>
-              <p class="text-xs text-muted-foreground">{text("project_scan_model_required")}</p>
+              <p class="settings-help">{text("project_scan_model_required")}</p>
             </Show>
             <Show when={!value().available}>
-              <p class="text-xs text-muted-foreground">{text("project_scan_dispatch_required")}</p>
+              <p class="settings-help">{text("project_scan_dispatch_required")}</p>
             </Show>
           </>
         )}</Show>
         <Show when={!scan.status() && !scan.error()}>
-          <p class="text-xs text-muted-foreground" role="status">
+          <p class="settings-help" role="status">
             {text(scan.unsupported() ? "project_scan_unsupported" : "loading_4927a53b")}
           </p>
         </Show>

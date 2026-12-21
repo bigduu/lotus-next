@@ -9,6 +9,7 @@ import { readRuntimeObservation, type RuntimeObservationRead } from "@services/t
 import {
   assignmentHealthCopyKeys, type AssignmentAttempt, type AssignmentHealthCopy, type HealthRead,
 } from "@/lib/project-work/assignmentHealth"
+import { makeAssignmentHealthCopy } from "./assignmentHealthCopy"
 import { AssignmentHealthPanel, type AssignmentHealthPanelProps } from "./AssignmentHealthPanel"
 
 const copy = Object.fromEntries(assignmentHealthCopyKeys.map((key) => [key, `copy:${key}`])) as AssignmentHealthCopy
@@ -35,13 +36,17 @@ const sample = (facts: Partial<RuntimeFacts> = {}): RuntimeObservationRead => ({
 })
 type Checkpoint = Extract<PatrolStatusRead, { checkpoint: unknown }>["checkpoint"]
 const checkpoint = (incident: Partial<NonNullable<Checkpoint["incident"]>> = {}): Checkpoint => ({
-  lastCheck: now - 1000, nextCheck: now + 60_000,
+  checkedRevision: 19, currentRevision: 19, lastCheck: now - 1000, nextCheck: now + 60_000,
   incident: {
-    assignmentId: target.assignmentId, progressSequence: 8, reason: "repeated_errors", phase: "open",
-    attempts: 0, lastDiagnosis: null, blockedReason: null, accountingPending: false, escalation: null,
+    projectId: target.projectId, workId: target.workId, assignmentId: target.assignmentId, generation: target.generation,
+    assignmentAuthorityEpoch: target.assignmentAuthorityEpoch, opened: null, diagnosis: null, resolution: null,
+    progressSequence: 8, reason: "repeated_errors", phase: "open",
+    attempts: 0, lastDiagnosis: null, cooldownUntil: null, blockedReason: null, accountingPending: false, escalation: null,
     ...incident,
   },
 })
+const staleCheckpoint = (incident: Parameters<typeof checkpoint>[0]): Checkpoint =>
+  ({ ...checkpoint(incident), currentRevision: 21 })
 const openSession = vi.fn()
 const base = (): AssignmentHealthPanelProps => ({
   workId: target.workId, generation: target.generation, authorityEpoch: target.assignmentAuthorityEpoch,
@@ -162,6 +167,33 @@ it("renders heartbeat, progress, waiting and block reasons as independent facts"
   expect(metric(copy.heartbeat)?.querySelector("time")?.dateTime).toBe("2026-10-17T17:29:58.000Z")
 })
 
+it.each([
+  ["zh-TW", "上次心跳", "上次有效進展", "正在等待執行中的工具", "重複發生錯誤", "診斷中", "檢查點忙碌中"],
+  ["ja-JP", "前回のハートビート", "前回の有効な進捗", "実行中のツールを待機中", "エラーの繰り返し", "診断中", "チェックポイントは使用中です"],
+  ["fr-FR", "Dernier signe de vie", "Dernière progression effective", "En attente de la fin d’un outil", "Erreurs répétées", "Diagnostic en cours", "Point de contrôle occupé"],
+  ["hi-IN", "आखिरी हार्टबीट", "आखिरी वास्तविक प्रगति", "चल रहे टूल की प्रतीक्षा है", "बार-बार त्रुटियाँ", "निदान जारी है", "चेकपॉइंट व्यस्त है"],
+] as const)("localizes live observations and historical diagnoses together in %s", async (locale, heartbeat, progress, waiting, reason, phase, busy) => {
+  const patrolStatus = { status: "stale", checkpoint: staleCheckpoint({ phase: "diagnosing", attempts: 1 }) } as const
+  update({ patrolStatus })
+  await changeLocale(locale, { persist: false })
+  flush()
+  expect(content("assignment-patrol")).toContain(reason)
+  expect(content("assignment-patrol")).toContain(phase)
+
+  const localized = makeAssignmentHealthCopy(uiText)
+  update({ locale, copy: localized, patrolStatus, runtimeObservation: sample({
+    heartbeatAt: now - 2000, wait: { kind: "running_tool", issuedAt: now - 4000, allowanceUntil: now + 60_000 },
+  }) })
+  expect(metric(heartbeat)?.querySelector("time")?.dateTime).toBe(new Date(now - 2000).toISOString())
+  expect(metric(progress)?.textContent).toBe(localized.unknown)
+  expect(metric(localized.waitReason)?.textContent).toBe(waiting)
+  expect(new Set([localized.user, localized.dependency, localized.running_tool]).size).toBe(3)
+
+  update({ locale, copy: localized, patrolStatus: { status: "busy" } })
+  expect(content("patrol-checkpoint-state")).toBe(busy)
+  expect(content("assignment-patrol")).not.toContain(reason)
+})
+
 it("keeps explicit outcome uncertainty separate from runtime progress or acceptance", () => {
   update({ attempts: read([attempt({ state: "outcome_unknown" })]), runtimeObservation: sample({ outcomeUnknown: true }) })
   expect(content("assignment-observation")).toContain(copy.outcomeUnknown)
@@ -195,6 +227,160 @@ it("does not infer process termination from a missing active-assignment referenc
   expect(content("assignment-history")).toContain(copy.stoppedConfirmed)
 })
 
+it.each([
+  ["budget/work", "Insufficient token budget for this work item"],
+  ["budget/daily", "Insufficient daily token budget"],
+  ["budget/total", "Insufficient total token budget"],
+  ["budget/unavailable", "Token budget unavailable"],
+  ["provider", "Diagnostic provider unavailable"],
+  ["input", "Invalid diagnostic data"],
+  ["session_timeout", "Diagnostic session timed out"],
+  ["unknown_usage", "Diagnostic token usage unknown"],
+  ["attempt_limit", "Diagnostic attempt limit reached"],
+  ["budget/future", "budget/future"],
+  ["future_block", "future_block"],
+])("describes the saved patrol block %s and clears it on refresh", (blockedReason, label) => {
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint({ phase: "blocked", blockedReason }) } })
+  expect(content("assignment-patrol")).toContain(label)
+  update({ patrolStatus: { status: "busy" } })
+  expect(content("assignment-patrol")).not.toContain(label)
+})
+
+it("distinguishes saved incidents with the same assignment and sequence across work and generation changes", () => {
+  const identity = () => [...host.querySelectorAll("[data-testid='assignment-patrol'] dt")]
+    .filter((term) => ["Project ID", "Work ID", "Assignment", "Generation", "Incident progress boundary"].includes(term.textContent ?? ""))
+    .map((term) => term.nextElementSibling?.textContent)
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint() } })
+  expect(identity()).toEqual(["project", "work", "assignment-current", "2", "8"])
+
+  const next = { projectId: "other-project", workId: "other-work", generation: 3 }
+  update({ workId: next.workId, generation: next.generation,
+    patrolStatus: { status: "stale", checkpoint: staleCheckpoint(next) } })
+  expect(identity()).toEqual(["other-project", "other-work", "assignment-current", "3", "8"])
+
+  update({ patrolStatus: { status: "available", checkpoint: { ...checkpoint(), incident: null } } })
+  expect(identity()).toEqual([])
+  update({ patrolStatus: { status: "busy" } })
+  expect(identity()).toEqual([])
+})
+
+it("distinguishes advice, delivery and patrol resolution across updates and language changes", async () => {
+  const record = {
+    assignmentAuthorityEpoch: 7, opened: { at: now - 6000, cursor: 9, revision: 8 },
+    attempts: 1, lastDiagnosis: now - 4000,
+    diagnosis: { cursor: 11, revision: 10, advice: "observe" as const, uncertain: true },
+    escalation: { reason: "persistent_anomaly", deliveries: 1, queued: true, nextDelivery: now },
+  }
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint(record) } })
+  const patrol = () => content("assignment-patrol")
+  for (const value of ["Authority epoch7", "Event 9 · record v8", "Event 11 · record v10",
+    "Continue observing", "Marked uncertain", "Queued in Supervisor Inbox"]) expect(patrol()).toContain(value)
+  expect(patrol()).not.toContain("Patrol resolution time")
+  update({ patrolStatus: { status: "stale", checkpoint: staleCheckpoint({ ...record, phase: "resolved",
+    diagnosis: { ...record.diagnosis, advice: { escalate: "authority_change" }, uncertain: false },
+    resolution: { at: now - 2000, cursor: 17 },
+  }) } })
+  expect(patrol()).toContain("Patrol resolution time")
+  expect(patrol()).toContain("Event 17")
+  expect(patrol()).toContain("Authority changed")
+  expect(patrol()).not.toContain("Marked uncertain")
+  expect(patrol()).not.toContain("Continue observing")
+  for (const [locale, label, epoch] of [
+    ["zh-CN", "巡检记录的解决时间", "权限纪元"], ["zh-TW", "巡檢記錄的解決時間", "權限紀元"],
+    ["ja-JP", "巡回で解決を記録した日時", "権限の世代"], ["fr-FR", "Résolution enregistrée par la surveillance", "Version des autorisations"],
+    ["hi-IN", "निगरानी में दर्ज समाधान का समय", "अनुमति संस्करण"],
+  ] as const) {
+    await changeLocale(locale, { persist: false })
+    flush()
+    expect(patrol()).toContain(label)
+    expect(patrol()).toContain(epoch)
+  }
+  update({ patrolStatus: { status: "busy" } })
+  expect(host.querySelectorAll("[data-testid='assignment-patrol'] time")).toHaveLength(0)
+})
+
+it("shows a separate saved cooldown end and clears it on phase or checkpoint changes", async () => {
+  const cooling = { phase: "cooldown" as const, attempts: 1, lastDiagnosis: now - 2000 }
+  const end = now + 120_000
+  const deadline = () => [...host.querySelectorAll("[data-testid='assignment-patrol'] dt")]
+    .find((element) => element.textContent === uiText("patrol_status_cooldown_end"))?.nextElementSibling
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint(cooling) } })
+  expect(deadline()?.textContent).toBe(uiText("assignment_health_unknown"))
+  expect(deadline()?.querySelector("time")).toBeNull()
+
+  update({ patrolStatus: { status: "stale", checkpoint: staleCheckpoint({ ...cooling, cooldownUntil: end }) } })
+  for (const locale of ["en-US", "zh-CN", "zh-TW", "fr-FR", "ja-JP", "hi-IN"] as const) {
+    await changeLocale(locale, { persist: false })
+    flush()
+    expect(content("assignment-patrol")).toContain(uiText("patrol_status_historical_hint", { checked: 19, current: 21 }))
+    expect(deadline()?.querySelector("time")?.dateTime).toBe(new Date(end).toISOString())
+  }
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint() } })
+  expect(deadline()).toBeUndefined()
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint({ ...cooling, cooldownUntil: end }) } })
+  expect(deadline()?.querySelector("time")?.dateTime).toBe(new Date(end).toISOString())
+  update({ patrolStatus: { status: "busy" } })
+  expect(deadline()).toBeUndefined()
+})
+
+it("updates the saved block reason when the display language changes", async () => {
+  update({ patrolStatus: { status: "stale", checkpoint: staleCheckpoint({ phase: "blocked", blockedReason: "budget/daily" }) } })
+  for (const [locale, label] of [
+    ["zh-CN", "每日 Token 预算不足"],
+    ["zh-TW", "每日 Token 預算不足"],
+    ["fr-FR", "Budget quotidien de jetons insuffisant"],
+    ["ja-JP", "1 日のトークン予算が不足しています"],
+    ["hi-IN", "दैनिक टोकन बजट अपर्याप्त है"],
+  ] as const) {
+    await changeLocale(locale, { persist: false })
+    flush()
+    expect(content("assignment-patrol")).toContain(label)
+    expect(content("assignment-patrol")).toContain(uiText("patrol_status_historical_hint", { checked: 19, current: 21 }))
+  }
+})
+
+it.each([
+  ["reconcile_receipt", "Result needs verification"],
+  ["deterministic_anomaly", "Reproducible error"],
+  ["replan", "Plan needs revision"],
+  ["resource_conflict", "Resource conflict"],
+  ["acceptance_dispute", "Disagreement over acceptance"],
+  ["uncertain", "Diagnosis inconclusive"],
+  ["persistent_anomaly", "Persistent issue"],
+  ["diagnostic_timeout", "Diagnosis timed out"],
+  ["diagnostic_unavailable", "Diagnosis unavailable"],
+  ["budget_blocked", "Budget prevents diagnosis"],
+  ["invalid_diagnostic", "Invalid diagnosis"],
+  ["future_reason", "future_reason"],
+])("explains the saved escalation reason %s until the next checkpoint clears it", (reason, label) => {
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint({ escalation: {
+    reason, deliveries: 1, queued: true, nextDelivery: now,
+  } }) } })
+  expect(content("assignment-patrol")).toContain(label)
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint() } })
+  expect(content("assignment-patrol")).not.toContain(label)
+})
+
+it("translates a historical escalation reason when the language changes", async () => {
+  update({ patrolStatus: { status: "stale", checkpoint: staleCheckpoint({ escalation: {
+    reason: "uncertain", deliveries: 0, queued: false, nextDelivery: now,
+  } }) } })
+  for (const [locale, label, heading] of [
+    ["zh-CN", "诊断结论不确定", "升级原因"],
+    ["zh-TW", "診斷結論不確定", "升級原因"],
+    ["fr-FR", "Diagnostic non concluant", "Motif de l’escalade"],
+    ["ja-JP", "診断結果が不確か", "エスカレーションの理由"],
+    ["hi-IN", "निदान अनिर्णायक है", "मामला आगे भेजने का कारण"],
+  ] as const) {
+    await changeLocale(locale, { persist: false })
+    flush()
+    expect(content("assignment-patrol")).toContain(label)
+    expect(content("assignment-patrol")).toContain(heading)
+    expect(content("assignment-patrol")).toContain(uiText("patrol_status_escalation_unconfirmed"))
+    expect(content("assignment-patrol")).toContain(uiText("patrol_status_historical_hint", { checked: 19, current: 21 }))
+  }
+})
+
 it("keeps saved Patrol phase independent of heartbeat and observed effective progress", () => {
   update({ patrolStatus: { status: "available", checkpoint: checkpoint({ escalation: {
     reason: "uncertain", deliveries: 1, queued: true, nextDelivery: now,
@@ -209,10 +395,31 @@ it("keeps saved Patrol phase independent of heartbeat and observed effective pro
   expect(content("assignment-patrol")).not.toContain(uiText("patrol_status_resolved"))
 })
 
+it("shows the two execution revisions on stale checks without incidents and clears them on refresh", async () => {
+  const sample = { ...checkpoint(), checkedRevision: 0, currentRevision: 21, incident: null }
+  update({ patrolStatus: { status: "stale", checkpoint: sample } })
+  for (const [locale, expected] of [
+    ["en-US", "version 0 of the execution record. The current version is 21"],
+    ["zh-CN", "第 0 版，当前为第 21 版"],
+    ["zh-TW", "第 0 版，目前為第 21 版"],
+    ["fr-FR", "version 0 du journal d’exécution. La version actuelle est la 21"],
+    ["ja-JP", "バージョン 0 です。現在はバージョン 21"],
+    ["hi-IN", "संस्करण 0 इस्तेमाल हुआ था। मौजूदा संस्करण 21"],
+  ] as const) {
+    await changeLocale(locale, { persist: false })
+    flush()
+    expect(content("patrol-execution-revision")).toContain(expected)
+  }
+  update({ patrolStatus: { status: "available", checkpoint: { ...sample, checkedRevision: 21 } } })
+  expect(content("patrol-execution-revision")).toBe(uiText("patrol_status_current_hint", { checked: 21 }))
+  update({ patrolStatus: { status: "busy" } })
+  expect(host.querySelector('[data-testid="patrol-execution-revision"]')).toBeNull()
+})
+
 it("shows stale Patrol checkpoints as historical and distinguishes unknown from an empty saved record", () => {
-  update({ patrolStatus: { status: "stale", checkpoint: checkpoint({ phase: "resolved" }) } })
+  update({ patrolStatus: { status: "stale", checkpoint: staleCheckpoint({ phase: "resolved" }) } })
   expect(content("patrol-checkpoint-state")).toBe(uiText("patrol_status_stale"))
-  expect(content("assignment-patrol")).toContain(uiText("patrol_status_historical_hint"))
+  expect(content("assignment-patrol")).toContain(uiText("patrol_status_historical_hint", { checked: 19, current: 21 }))
   expect(content("assignment-patrol")).toContain(target.assignmentId)
   update({ patrolStatus: { status: "unknown" } })
   expect(content("assignment-patrol")).not.toContain(target.assignmentId)

@@ -54,15 +54,16 @@ export function GuidanceQueueControls(props: {
     <Show when={props.sessionId} keyed>
       {(sessionId) => (
         <Show when={afterRun().length > 0}>
-          <details aria-label={text("message_queue_9dc5a845")} class="group mb-2 w-full rounded-lg border bg-card text-xs">
+          <details aria-label={text("message_queue_9dc5a845")} class="group mb-2 w-full rounded-lg bg-card text-xs">
             <summary aria-label={text("queued_messages_daa57141", { v0: afterRun().length, count: afterRun().length })}
-              class="cursor-pointer whitespace-nowrap rounded px-3 py-2 tabular-nums text-muted-foreground hover:bg-accent">
+              class="flex cursor-pointer list-none items-center gap-2 whitespace-nowrap rounded px-3 py-2 font-medium tabular-nums hover:bg-accent [&::-webkit-details-marker]:hidden">
               {text("queued_f9e719c6")} {afterRun().length}
+              <ChevronDown aria-hidden="true" class="size-3.5 -rotate-90 text-muted-foreground group-open:rotate-0" />
             </summary>
-            <div class="max-h-[min(12rem,25dvh)] overflow-y-auto overscroll-contain border-t px-3 py-1">
+            <div class="max-h-[min(12rem,25dvh)] divide-y overflow-y-auto overscroll-contain px-3 py-1">
               <For each={afterRun()} keyed={(item: PendingGuidance) => item.id}>
                 {(item) => (
-                  <div class="flex items-start gap-2 border-b py-2 last:border-0">
+                  <div class="flex items-start gap-2 py-2">
                     <div class="min-w-0 flex-1">
                       <div class="mb-1 whitespace-pre-wrap break-words text-muted-foreground">
                         {text("message_queue_after_run")}

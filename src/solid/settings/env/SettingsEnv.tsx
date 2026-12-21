@@ -89,13 +89,12 @@ export function SettingsEnv() {
 
   const unavailable = () => revision() === null || operation() !== null
   return (
-    <div class="space-y-4">
-      <p class="text-xs text-muted-foreground">{text("environment_variables_passed_to_the_backend_and_tools_v_0163420e")}</p>
-      <form class="space-y-2 rounded-lg border p-3" onSubmit={(event) => {
+    <div class="settings-groups space-y-4">
+      <form class="space-y-2 py-3" onSubmit={(event) => {
         event.preventDefault()
         void mutate("add", name().trim())
       }}>
-        <div class="text-xs font-medium text-muted-foreground">{text("add_variable_de177c5f")}</div>
+        <div class="settings-subheading">{text("add_variable_de177c5f")}</div>
         <Input aria-label={text("name_e_g_openai_api_key_b963e5a6")} placeholder={text("name_e_g_openai_api_key_b963e5a6")}
           value={name()} autocomplete="off" disabled={operation() !== null} onInput={(event) => setName(event.currentTarget.value)} />
         <Input aria-label={text("value_cda1d55c")} placeholder={text("value_cda1d55c")}
@@ -112,21 +111,21 @@ export function SettingsEnv() {
         </div>
       </form>
       <Show when={error()}><p role="alert" class="rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive">{error()}</p></Show>
-      <section class="rounded-lg border p-3">
-        <div class="mb-2 text-xs font-medium text-muted-foreground">{text("configured_e7284971")}{entries().length})</div>
+      <section class="py-3">
+        <div class="mb-2 settings-subheading">{text("configured_e7284971")}{entries().length})</div>
         <Show when={!loading()} fallback={<p role="status" class="text-xs text-muted-foreground">{text("loading_4927a53b")}</p>}>
-          <Show when={entries().length > 0} fallback={<p class="text-xs text-muted-foreground">{text("none_yet_b336a174")}</p>}>
+          <Show when={entries().length > 0} fallback={<p class="settings-help">{text("none_yet_b336a174")}</p>}>
             <ul class="space-y-1.5">
               <For each={entries()} keyed={(entry) => entry.name}>{(entry) => (
-                <li class="flex items-center gap-2 rounded-md bg-muted/40 px-2.5 py-1.5">
+                <li class="flex items-center gap-2 py-1.5">
                   <div class="min-w-0 flex-1">
                     <div class="flex items-center gap-1.5">
-                      <span class="truncate font-mono text-xs">{entry().name}</span>
+                      <span class="truncate font-mono text-sm">{entry().name}</span>
                       <Show when={entry().secret}>
                         <span class="rounded bg-muted px-1 text-[10px] text-muted-foreground">{text("secret_f67bca8f")}</span>
                       </Show>
                     </div>
-                    <div class="truncate font-mono text-[11px] text-muted-foreground">
+                    <div class="truncate font-mono text-xs text-muted-foreground">
                       <Show when={entry().has_value} fallback={<span class="italic">{text("not_set_2f5f1d6f")}</span>}>
                         {entry().secret ? text("set_value_hidden_4e58023d") : entry().value}
                       </Show>

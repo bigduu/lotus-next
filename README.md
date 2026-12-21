@@ -12,15 +12,54 @@ Use the browser interface when you already run Bamboo, or install [Bodhi](https:
 
 ## What you can do
 
+- **Compose an interactive answer** with `/ui`. Ask for a chart and a table, a task board with dependencies, or a file diff and test report in the same reply as the work. Inspect [the component guide](#interactive-answers) for available sources and actions.
 - **Compare data in web chat.** Select `/visual`, add your request and data to the editable draft, then send it. A compatible `lotus-ui` reply offers local sorting and optional filters and bars. Check the source against your data. Reopening the chat resets the controls. Unsupported replies remain readable as Markdown.
 - **Follow Agent tasks in a root session.** Select `/taskview`, add a request such as “show the blocked count, then progress and the task list”, and send. The model describes a `lotus-ui` v2 layout. Lotus reads the current session’s tasks and keeps earlier replies up to date. Filter by status or expand a task to inspect prerequisites, blockers and evidence. When Bamboo requests permission, select **Review operation** to inspect the session’s operation and resource. You can allow or deny once if supported. Closing the dialog leaves the request pending. The button appears on earlier task views too. It always refers to the live session request, never an individual task or a past approval. The layout cannot create tasks or grant permissions. Child and local text sessions have no task source.
 - **Edit or retry a task.** In an idle ordinary root session, choose **Edit task** for the approach, priority or phase of a pending or blocked step. **Retry task** is available on blocked leaf steps with completed prerequisites. Choose **Review request** to inspect the one-time approval from Bamboo, then allow or deny. Allowing an edit updates the plan directly. Allowing a retry starts an Agent turn and can repeat earlier work. Tool calls still follow session permissions. Closing the preview sends no decision. Your draft stays intact. These actions require a Bamboo server with task approvals.
 - **Follow a task as it happens:** read streaming responses, reasoning and tool activity, and respond to approval or question dialogs.
 - **Keep project conversations organized:** switch sessions, preserve drafts and export a conversation as Markdown or PDF. A desktop split view supports a second interactive chat pane.
+- **Resize the ticket board** by dragging the divider between chat and the board. Lotus remembers the width on this device. Double-click the divider to restore automatic sizing.
 - **Configure the tools behind the conversation:** open settings for providers, MCP servers, plugins, skills and permissions, plus runtime features such as workflows and schedules where supported by the connected Bamboo version.
 - **Work at different screen sizes:** use responsive desktop/mobile layouts, light/dark/system themes and a graphics-safe mode for constrained environments.
 
 These describe the source checkout, not a guarantee that every connected backend or older packaged app has the same capabilities. Settings screens do not themselves supply provider credentials, an MCP server or a running scheduler.
+
+## Interactive answers
+
+For example, ask `/ui Show progress and the task board, then this reply’s changes and test report`. A model can return this layout as part of its answer.
+
+```lotus-ui
+{"version":4,"blocks":[
+  {"type":"progress","source":"session.tasks"},
+  {"type":"kanban","source":"session.tasks"},
+  {"type":"diff","source":"turn.fileChanges","mode":"split"},
+  {"type":"testReport","source":"turn.testResults"}
+]}
+```
+
+- **Current session** views show task counts, status lanes, the dependency graph, live command output and pending Bamboo approvals. Earlier replies follow the current state.
+- **Recorded views** show the reply’s changed files, unified and split patches, Git snapshots, tool images, command output, recognized test summaries, timeline and available usage. Ask for the layout in the same turn as the work. Empty views mean the required evidence is unavailable.
+- **Model content** includes suggested patches, static phone or desktop previews, charts, searchable tables, comparisons and forms. Forms and rerun controls can prepare an editable draft. Review it before sending. Keep secrets out of generated forms. Static previews disable scripts, navigation and external resources.
+
+### Linked controls and results
+
+Enter `/ui` and ask for a daily sales chart with an adjustable reserve. Review the expanded prompt before sending. A compact example follows.
+
+```lotus-ui
+{"version":4,"blocks":[
+  {"type":"heading","text":"Plan inventory"},
+  {"type":"bars","label":"Sales","id":"cups","points":[["Fri",72],["Sat",119]],"selected":1},
+  {"type":"slider","label":"Reserve","id":"extra","min":0,"max":50,"step":5,"value":10,"unit":"%"},
+  {"type":"value","label":"Target","expr":["ceil",["/",["*","cups",["+",100,"extra"]],100]],"unit":"cups"}
+]}
+```
+
+- Use headings and text for conclusions, a row or responsive grid for related values, a box for a callout and a badge, icon or divider for emphasis. Recorded single-line edits can show word changes with the full patch available.
+- Expressions can refer to earlier numeric controls and computed values by ID. Bars, segmented controls and charts expose the chosen number. Two-series bars expose the sum. Tables and comparisons can expose a numeric column, forms one numeric field. A dash means the value could not be computed. Check the model's data and formula under **View layout**.
+- Use version before blocks for streaming. Completed top-level blocks appear as they arrive. Host views wait for a closed fence. Numeric choices carry through to the matching saved message, then reset on reload. Text fields remain local to the mounted view. No model scripts run. Earlier versions remain supported.
+- The v4 decoder accepts up to 32 nodes, four levels and 32,768 characters. Each expression allows 64 nodes and eight levels. Unsupported layouts fall back to code.
+
+For development see the [Solid entry point](src/solid/markdown/library/index.ts), [authoring examples](src/solid/markdown/library/prompt.ts) and [browser cases](e2e/library.spec.ts). Use a validated layout keyed by the parsed fence. Host contexts supply scoped session and reply data. The parser allows 16 nodes over three levels and up to four children per row. Invalid declarations remain readable as code.
 
 ## Follow a local Magpie model
 

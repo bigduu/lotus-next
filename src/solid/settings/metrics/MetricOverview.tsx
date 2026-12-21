@@ -60,7 +60,7 @@ export function MetricOverview(props: { summary: UnifiedSummary }) {
   return (
     <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
       <For each={tiles()}>{(tile) => (
-        <div class="rounded-lg border p-2.5" title={tile.title}>
+        <div class="py-2" title={tile.title}>
           <div class="text-lg font-semibold leading-tight">{tile.value}</div>
           <div class="text-xs text-muted-foreground">{tile.label}</div>
           <Show when={tile.sub}>

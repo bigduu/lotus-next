@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js"
-import { ChevronRight, CircleHelp, Plus, X } from "@lucide/solid"
+import { Plus, X } from "@lucide/solid"
 import { settingsService } from "@services/config/SettingsService"
 import { observeSettings } from "@services/config/settingsChanges"
 import { getErrorMessage, isApiError } from "@services/api"
@@ -59,7 +59,7 @@ export function SettingsModelLimits() {
         <Skeleton class="h-64 w-full rounded-lg" />
       </div>
     }>
-      <section class="space-y-2 rounded-lg border p-3">
+      <section class="space-y-2 py-3">
         <p class="text-xs text-destructive" role="alert">{text("could_not_load_model_limits_f49c4361")}{loadError()}</p>
         <Button size="sm" variant="secondary" onClick={() => void load()}>{text("retry_b8784c8d")}</Button>
       </section>
@@ -84,6 +84,7 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
   const [unlimited, setUnlimited] = createSignal(props.initial.some((row) => row.unlimited_output === true))
   const [busy, setBusy] = createSignal(false)
   const [message, setMessage] = createSignal<SectionMessage>(null)
+  const [guideOpen, setGuideOpen] = createSignal(false)
   const [confirmReset, setConfirmReset] = createSignal(false)
   const [resetError, setResetError] = createSignal<string | null>(null)
   let active = true
@@ -264,15 +265,20 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
   }
 
   return <section data-settings-model-limits="" class="space-y-3">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <details class="settings-disclosure limit-guide min-w-0 flex-1">
-        <summary><CircleHelp aria-hidden="true" />{text("limits_guide")}<ChevronRight aria-hidden="true" /></summary>
-        <div class="space-y-2 pb-2 text-sm leading-relaxed text-muted-foreground">
+    <div class="limit-actions">
+      <button class="settings-expand" type="button" aria-expanded={guideOpen() ? "true" : "false"} onClick={() => setGuideOpen(open => !open)}>
+        {text("limits_guide")}
+      </button>
+      <Button size="sm" variant="secondary" disabled={busy()} onClick={add}>
+        <Plus class="size-4" aria-hidden="true" />{text("add_model_e552c2ac")}
+      </Button>
+      <Show when={guideOpen()}>
+        <div class="settings-help col-span-full space-y-2 pb-2">
           <p>{text("limits_plain")}</p>
           <p>{text("models_confirmed_through_sending_appear_automatically_u_1e3a1de2")}</p>
           <p>{text("choose_or_type_a_model_pattern_context_and_output_limit_eb2906c4")}</p>
           <Show when={fallback()}>{(defaults) =>
-            <div class="rounded-lg border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+            <div class="py-2 text-xs text-muted-foreground">
               {text("model_limits_compatibility_fallback")}
               {" · "}{text("model_limits_context_limit")} <span class="font-medium text-foreground">{formatTokenCount(defaults().max_context_tokens)}</span>
               {" · "}{text("max_output_d6601037")} <span class="font-medium text-foreground"><Show when={defaults().max_output_tokens} fallback={automatic()}>{(tokens) => formatTokenCount(tokens())}</Show></span>
@@ -280,10 +286,7 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
             </div>
           }</Show>
         </div>
-      </details>
-      <Button size="sm" variant="secondary" disabled={busy()} onClick={add}>
-        <Plus class="size-4" aria-hidden="true" />{text("add_model_e552c2ac")}
-      </Button>
+      </Show>
     </div>
 
     <Show when={windowLookupFailed()}>
@@ -295,7 +298,7 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
       </div>
     </Show>
 
-    <ul ref={(element) => { list = element }} class="model-capacities">
+    <ul ref={(element) => { list = element }} class="model-capacities divide-y">
       <For each={rows()} keyed={(row) => row.id}>{(row) => {
         const model = () => row().model_pattern || text("new_model")
         const disabled = () => busy() || !row().customized
@@ -344,7 +347,7 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
           return { variant: "success", label: "overridden_4ae1bfcb" } as const
         }
         return <li class="limit-row" data-customized={row().customized ? "" : undefined}>
-          <div class="limit-row-heading">
+          <div class={row().isCustom ? "limit-row-heading limit-pattern" : "limit-row-heading"}>
             <div class="min-w-0 flex-1">
               <Show when={row().isCustom} fallback={
                 <div class="flex min-w-0 items-center text-sm font-medium" title={row().model_pattern}>
@@ -430,7 +433,7 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
       }}</For>
     </ul>
     <Show when={!rows().length}>
-      <div class="border-t px-3 py-8 text-center text-xs text-muted-foreground">{text("models_you_have_used_appear_here_after_sending_you_can__d8f967ba")}</div>
+      <div class="px-3 py-8 text-center text-xs text-muted-foreground">{text("models_you_have_used_appear_here_after_sending_you_can__d8f967ba")}</div>
     </Show>
 
 

@@ -42,7 +42,7 @@ export function Onboarding(props: {
   }
   return (
     <section aria-labelledby="first-conversation-guide-title" class="chat-column shrink-0 pt-2">
-      <div class="flex max-h-[35dvh] flex-wrap items-center justify-between gap-x-4 gap-y-2 overflow-y-auto rounded-xl border bg-card p-3">
+      <div class="flex max-h-[35dvh] flex-wrap items-center justify-between gap-x-4 gap-y-2 overflow-y-auto py-3">
         <div aria-live="polite" aria-atomic="true" class="min-w-0 flex-1 basis-56">
           <h2 id="first-conversation-guide-title" tabindex={-1} class="text-sm font-medium">{text(titles[props.step])}</h2>
           <p class="mt-1 text-sm text-muted-foreground">{description()}</p>

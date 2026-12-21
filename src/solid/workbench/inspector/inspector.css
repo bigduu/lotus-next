@@ -1,5 +1,7 @@
 .inspector-content {
-  --inspector-line: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
+  --inspector-icon: 1rem;
+  --inspector-gap: .5rem;
+  --inspector-indent: calc(var(--inspector-icon) + var(--inspector-gap));
   padding: .75rem 1rem 1.25rem;
   background: var(--background);
   scrollbar-gutter: stable;
@@ -9,13 +11,19 @@
 .inspector-identity {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
+  border-block-end: 1px solid var(--border);
+  margin-block-end: .375rem;
+}
+.inspector-content > [data-session-metrics] {
+  border-block-start: 1px solid var(--border);
+  margin-block-start: .375rem;
+  padding-block-start: .375rem;
 }
 .inspector-identity [data-inspector-session] { padding: .375rem 0 1rem; }
 .inspector-identity [data-organization] { grid-column: 1 / -1; padding-block: .875rem; }
 /* A role by itself belongs with the title. Project details and actions need the full width. */
 .inspector-identity [data-organization]:has(> :only-child > h3:only-child) {
   grid-area: 1 / 2;
-  border: 0;
   padding: .375rem 0 0 .75rem;
   max-width: 9rem;
   color: var(--muted-foreground);
@@ -25,15 +33,9 @@
   font-weight: 400;
   line-height: 1.25rem;
 }
-.inspector-row, .inspector-content [data-session-metrics], .inspector-content [data-actor-snapshot-panel] {
-  position: relative;
-  border: 0;
-  border-radius: 0;
-  border-top: var(--inspector-line);
-  padding: 0;
-}
+.inspector-row { position: relative; }
 
-.inspector-row summary, .inspector-label, .inspector-content [data-session-metrics] > summary {
+.inspector-row summary, .inspector-label {
   display: flex;
   width: 100%;
   min-height: 3rem;
@@ -41,21 +43,21 @@
   text-align: start;
   font-size: .875rem;
   font-weight: 500;
-  gap: .5rem;
+  gap: var(--inspector-gap);
   list-style: none;
   cursor: pointer;
   border-radius: .5rem;
 }
 
-.inspector-row summary::-webkit-details-marker, .inspector-content [data-session-metrics] > summary::-webkit-details-marker { display: none; }
+.inspector-row summary::-webkit-details-marker { display: none; }
 .inspector-row summary > svg, .inspector-label > svg, .inspector-action svg {
-  width: 1rem;
-  height: 1rem;
+  width: var(--inspector-icon);
+  height: var(--inspector-icon);
   flex: none;
   color: var(--muted-foreground);
 }
 
-.inspector-row summary::after, .inspector-label[aria-expanded]::after, .inspector-content [data-session-metrics] > summary::after {
+.inspector-row summary::after, .inspector-label[aria-expanded]::after {
   content: "";
   flex: none;
   margin-inline: auto .25rem;
@@ -85,12 +87,13 @@
   cursor: pointer;
 }
 .inspector-action:is(:hover, :focus-visible) { background: var(--accent); }
-.inspector-body { padding: 0 .25rem .75rem 1.5rem; }
-.inspector-files summary { min-height: 2.25rem; margin-top: -.375rem; padding-left: 1.5rem; font-weight: 400; font-size: .75rem; color: var(--muted-foreground); }
-.inspector-files .inspector-body { padding-inline: 0; }
-.inspector-content [data-actor-snapshot-panel] > :first-child { padding: 0; }
+/* Only the top-level icon owns a gutter. Nested disclosures keep that text edge. */
+.inspector-content > details.inspector-row > summary:has(> svg) + div,
+.inspector-file-status { margin-inline-start: var(--inspector-indent); }
+.inspector-body { padding-block-end: .75rem; padding-inline: var(--inspector-indent) .25rem; }
+.inspector-files summary { min-height: 2.25rem; margin-top: -.375rem; padding-inline-start: var(--inspector-indent); font-weight: 400; font-size: .75rem; color: var(--muted-foreground); }
+
 .inspector-content [data-actor-tree-scroll] { max-height: min(16rem, 32dvh); }
-.inspector-content [data-actor-id] { border: 0; border-radius: .625rem; }
 .inspector-content > details[open] { padding-block-end: .75rem; }
 
 @media (pointer: coarse) {
@@ -110,7 +113,7 @@
   overflow: hidden;
   background: var(--muted);
 }
-.context-meter { position: absolute; inset: auto 0 .625rem 0; }
+.context-meter { position: absolute; inset: auto 0 .625rem; inset-inline-start: var(--inspector-indent); }
 .context-meter > span, .usage-split > span {
   display: block;
   height: 100%;
@@ -118,7 +121,7 @@
 .usage-split { margin-block: .625rem; background: color-mix(in oklab, var(--primary) 30%, var(--background)); }
 .usage-split > span { background: var(--primary); }
 .usage-summary { margin-bottom: .25rem; }
-[data-context-usage-details] .usage-exact > summary {
+.inspector-row .usage-exact > summary {
   min-height: 2.5rem;
   font-size: .8125rem;
   color: var(--muted-foreground);
@@ -157,7 +160,7 @@
   position: absolute;
   inset: auto 0 0;
   margin-inline: auto;
-  width: .5rem;
+  width: min(.5rem, 100%);
   height: .3125rem;
   background: var(--foreground);
   clip-path: polygon(50% 0, 100% 100%, 0 100%);
@@ -165,5 +168,5 @@
 .cache-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: .25rem .75rem; margin-top: .25rem; font-size: .6875rem; }
 .cache-legend span { display: inline-flex; align-items: center; gap: .25rem; }
 .cache-legend span::before { width: .5rem; height: .5rem; border-radius: .125rem; }
-.cache-details { margin-block: .625rem; padding: .625rem .5rem; border-block: var(--inspector-line); }
+.cache-details { margin-block: .625rem; padding-block: .5rem; }
 .cache-details > div { font-size: .75rem; }

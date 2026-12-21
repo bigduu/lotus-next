@@ -1,4 +1,4 @@
-import type { JSX } from "@solidjs/web"
+import { Dynamic, type JSX } from "@solidjs/web"
 import { createSignal, onCleanup, Show } from "solid-js"
 import { getErrorMessage } from "@services/api"
 import { createUiText } from "../../shell/uiText"
@@ -39,10 +39,15 @@ export function createSystemAction() {
   return { busy, message, setMessage, run }
 }
 
-export function SystemSection(props: { title: string; children: JSX.Element; class?: string; hideHeading?: boolean }) {
+export function SystemSection(props: { title: string; children: JSX.Element; scope?: string; standalone?: boolean; hideHeading?: boolean }) {
   return (
-    <section aria-label={props.title} class={`space-y-2 rounded-lg border p-3 ${props.class ?? ""}`}>
-      <Show when={!props.hideHeading}><h3 class="text-xs font-medium text-muted-foreground">{props.title}</h3></Show>
+    <section aria-label={props.title} class="space-y-2 py-3">
+      <Show when={!props.hideHeading}>
+        <div class="flex flex-wrap items-baseline gap-x-2">
+          <Dynamic component={props.standalone ? "h3" : "h4"} class="settings-subheading">{props.title}</Dynamic>
+          <Show when={props.scope}><span class="text-[13px] text-muted-foreground">{props.scope}</span></Show>
+        </div>
+      </Show>
       {props.children}
     </section>
   )
@@ -52,21 +57,24 @@ export function SettingToggle(props: {
   label: string; description?: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void
 }) {
   return (
-    <div class="flex items-center justify-between gap-2">
+    <div class="flex items-start justify-between gap-3">
       <div class="min-w-0">
-        <div class="text-sm">{props.label}</div>
-        <Show when={props.description}><p class="text-xs text-muted-foreground">{props.description}</p></Show>
+        <div class="settings-field-label">{props.label}</div>
+        <Show when={props.description}><p class="settings-help">{props.description}</p></Show>
       </div>
       <Switch aria-label={props.label} checked={props.checked} disabled={props.disabled} onCheckedChange={props.onChange} />
     </div>
   )
 }
 
-export function SaveSection(props: { disabled?: boolean; action: ReturnType<typeof createSystemAction>; onSave: () => void }) {
+export function SaveSection(props: { disabled?: boolean; hint?: string; action: ReturnType<typeof createSystemAction>; onSave: () => void }) {
   const text = createUiText()
   return (
-    <div class="flex items-center justify-between gap-2">
-      <StatusLine message={props.action.message()} />
+    <div class="system-save">
+      <div>
+        <Show when={props.hint}><p class="settings-help">{props.hint}</p></Show>
+        <StatusLine message={props.action.message()} />
+      </div>
       <Button size="sm" class="ml-auto" disabled={props.disabled || props.action.busy()} onClick={props.onSave}>
         {text(props.action.busy() ? "saving_ff509c9b" : "save_a3030bf8")}
       </Button>

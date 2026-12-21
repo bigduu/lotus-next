@@ -25,6 +25,14 @@ for (const colorScheme of ["light", "dark"] as const) {
       const button = element as HTMLElement
       return { width: button.offsetWidth, height: button.offsetHeight, top: button.offsetTop }
     })
+    // The template can appear under the pointer that opened the menu. Check its resting state.
+    await page.mouse.move(1, 1)
+    await expect(card).toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
+    await expect(card.locator("span[aria-hidden]").first()).toHaveCSS("box-shadow", "none")
+    const groups = home.locator(".home-browser > section")
+    await expect(groups.first()).toHaveCSS("border-top-width", "0px")
+    await expect(groups.nth(1)).toHaveCSS("border-top-width", "1px")
+    await expect(card).toHaveCSS("border-top-width", "0px")
     const before = await layout()
     await card.hover()
     await card.focus()

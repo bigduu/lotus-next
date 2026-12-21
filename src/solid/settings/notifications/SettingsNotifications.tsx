@@ -71,9 +71,9 @@ function ServerPreferences() {
     }
   }
 
-  return <section class="rounded-lg border p-3" aria-label={text("notification_preferences_server_fffc7e6d")}>
-    <div class="mb-2 text-xs font-medium text-muted-foreground">{text("notification_preferences_server_fffc7e6d")}</div>
-    <p class="mb-3 text-xs leading-relaxed text-muted-foreground">{text("the_backend_determines_notifications_centrally_includin_bb244be6")}</p>
+  return <section class="py-3" aria-label={text("notification_preferences_server_fffc7e6d")}>
+    <div class="mb-2 settings-subheading">{text("notification_preferences_server_fffc7e6d")}</div>
+    <p class="mb-3 settings-help">{text("the_backend_determines_notifications_centrally_includin_bb244be6")}</p>
     <Show when={!loading()} fallback={<p role="status" class="text-xs text-muted-foreground">{text("loading_4927a53b")}</p>}>
       <Show when={!loadError()} fallback={
         <div class="flex items-center justify-between gap-2">
@@ -88,8 +88,8 @@ function ServerPreferences() {
               <Switch checked={preferences().enabled} disabled={saving()} aria-label={text("enable_notifications_73e369d5")}
                 onCheckedChange={(enabled) => void update("enabled", enabled)} />
             </div>
-            <div class={["space-y-2.5 border-t pt-2.5", { "opacity-50": !preferences().enabled }]}>
-              <div class="text-xs font-medium text-muted-foreground">{text("notify_me_in_these_situations_cbbff5c0")}</div>
+            <div class={["space-y-2.5 pt-2.5", { "opacity-50": !preferences().enabled }]}>
+              <div class="settings-subheading">{text("notify_me_in_these_situations_cbbff5c0")}</div>
               <For each={eventRows}>{([key, label]) =>
                 <div class="flex items-center justify-between gap-3">
                   <div class="text-sm">{text(label)}</div>
@@ -128,12 +128,12 @@ function BrowserPreferences() {
     setEnabled(next)
   }
 
-  return <section class="rounded-lg border p-3" aria-label={text("browser_notifications_this_device_ff712968")}>
-    <div class="mb-2 text-xs font-medium text-muted-foreground">{text("browser_notifications_this_device_ff712968")}</div>
+  return <section class="py-3" aria-label={text("browser_notifications_this_device_ff712968")}>
+    <div class="mb-2 settings-subheading">{text("browser_notifications_this_device_ff712968")}</div>
     <div class="flex items-start justify-between gap-3">
       <div>
         <div class="text-sm">{text("task_completion_alerts_90a30333")}</div>
-        <p class="mt-1 text-xs leading-relaxed text-muted-foreground">{text("receive_a_browser_notification_when_an_agent_task_compl_c0524c35")}</p>
+        <p class="mt-1 settings-help">{text("receive_a_browser_notification_when_an_agent_task_compl_c0524c35")}</p>
       </div>
       <Switch checked={enabled()} disabled={checking()} onCheckedChange={(value) => void toggle(value)}
         aria-label={text("task_completion_alerts_90a30333")} class="mt-0.5" />
@@ -142,7 +142,7 @@ function BrowserPreferences() {
       <p class="mt-2 text-xs text-destructive">{text("notifications_are_blocked_allow_them_in_your_browser_s__83cdc1ce")}</p>
     </Show>
     <Show when={permission() === "unsupported"}>
-      <p class="mt-2 text-xs text-muted-foreground">{text("notifications_are_not_supported_in_this_environment_37a9c6ef")}</p>
+      <p class="mt-2 settings-help">{text("notifications_are_not_supported_in_this_environment_37a9c6ef")}</p>
     </Show>
     <Show when={enabled() && permission() === "granted"}>
       <Button type="button" size="sm" variant="secondary" class="mt-3" onClick={() =>
@@ -154,7 +154,7 @@ function BrowserPreferences() {
 }
 
 export function SettingsNotifications(props: { ownerAccess: boolean }) {
-  return <div class="space-y-4" data-settings-notifications="">
+  return <div class="settings-groups space-y-4" data-settings-notifications="">
     <Show when={props.ownerAccess}><ServerPreferences /></Show>
     <BrowserPreferences />
     <Show when={props.ownerAccess}><ChannelsSection observeChanges={observeChannels} /></Show>

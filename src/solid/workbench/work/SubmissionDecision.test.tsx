@@ -40,6 +40,7 @@ const mount = async () => {
   await settle()
 }
 beforeEach(async () => {
+  sessionStorage.clear()
   await changeLocale("en-US")
   data = submitted()
   vi.mocked(apiClient.get).mockImplementation(async () => structuredClone(data.scope))
@@ -87,6 +88,134 @@ it("returns only this submission with a reason, even if artifact verification pr
   expect(apiClient.postOnce).toHaveBeenCalledExactlyOnceWith("tickets/update", expect.objectContaining({
     operations: [{ op: "reject", work_id: "A", submission_id: "result", reason: "Attach evidence" }],
   }))
+})
+
+it("keeps the original Supervisor decision and drops consent until receipt lookup and fresh confirmation", async () => {
+  await mount()
+  vi.mocked(apiClient.postOnce).mockRejectedValueOnce(new Error("lost response"))
+  await settle(() => check().click())
+  await settle(() => accept()!.click())
+  const sent = vi.mocked(apiClient.postOnce).mock.calls[0][1] as { operation_id: string }
+  dispose()
+  await mount()
+  expect(check().disabled).toBe(true)
+  expect(button("Return this submission")).toBeUndefined()
+  vi.mocked(apiClient.postOnce).mockResolvedValueOnce({
+    operation_id: sent.operation_id, authority_epoch: 1, observed_seq: 10, committed_seq: null,
+  })
+  await settle(() => button("Reconcile same operation")!.click())
+  expect(apiClient.postOnce).toHaveBeenNthCalledWith(2, "tickets/control-receipt", sent, expect.anything())
+  expect(check().checked).toBe(false)
+  expect(accept()!.disabled).toBe(true)
+  await settle(() => check().click())
+  await settle(() => accept()!.click())
+  expect(apiClient.postOnce).toHaveBeenNthCalledWith(3, "tickets/update", sent)
+})
+
+it("keeps retry locked while fresh Supervisor inspection is outstanding or drops the stop proof", async () => {
+  await mount()
+  vi.mocked(apiClient.postOnce).mockRejectedValueOnce(new Error("response lost"))
+  await settle(() => check().click())
+  await settle(() => accept()!.click())
+  const sent = vi.mocked(apiClient.postOnce).mock.calls[0][1] as { operation_id: string }
+  vi.mocked(apiClient.postOnce).mockResolvedValueOnce({
+    operation_id: sent.operation_id, authority_epoch: 1, observed_seq: 10, committed_seq: null,
+  })
+  const original = vi.mocked(apiClient.post).getMockImplementation()!
+  let release!: () => void
+  const inspecting = new Promise<void>(resolve => { release = resolve })
+  vi.mocked(apiClient.post).mockImplementation(async (path, body, options) => {
+    if (path === "tickets/inspect") await inspecting
+    return original(path, body, options)
+  })
+  await settle(() => button("Reconcile same operation")!.click())
+  expect(controller.refreshing).toBe(true)
+  expect(check()?.disabled).not.toBe(false)
+  expect(accept()?.disabled).not.toBe(false)
+  data.controls.process_stopped = false
+  await settle(release)
+  expect(check()?.disabled).not.toBe(false)
+  expect(accept()?.disabled).not.toBe(false)
+  expect(apiClient.postOnce).toHaveBeenCalledTimes(2)
+})
+
+it("does not unlock a retry from the cached view when full reinspection reads an older snapshot", async () => {
+  await mount()
+  vi.mocked(apiClient.postOnce).mockRejectedValueOnce(new Error("response lost"))
+  await settle(() => check().click())
+  await settle(() => accept()!.click())
+  const sent = vi.mocked(apiClient.postOnce).mock.calls[0][1] as { operation_id: string }
+  vi.mocked(apiClient.postOnce).mockImplementationOnce(async () => {
+    data.scope.overview.snapshot = { commit: "older", seq: 9, authority_epoch: 1 }
+    data.scope.overview.index_seq = 9
+    return { operation_id: sent.operation_id, authority_epoch: 1, observed_seq: 10, committed_seq: null }
+  })
+  await settle(() => button("Reconcile same operation")!.click())
+  expect(controller.state?.current.snapshot.seq).toBe(10)
+  expect(check().disabled).toBe(true)
+  expect(button("Reconcile same operation")).toBeDefined()
+  expect(apiClient.postOnce).toHaveBeenCalledTimes(2)
+})
+
+it("keeps a delayed receipt across an unchanged Supervisor poll after the action disappears", async () => {
+  vi.useFakeTimers()
+  await mount()
+  vi.mocked(apiClient.postOnce).mockImplementationOnce(async () => {
+    data.scope.overview.snapshot = { commit: "committed", seq: 11, authority_epoch: 1 }
+    data.scope.overview.index_seq = 11
+    Object.assign(data.ticket, { record_revision: 3, state: "accepted", accepted_submission: "result" })
+    data.actions = []
+    throw new Error("response lost")
+  })
+  await settle(() => check().click())
+  await settle(() => accept()!.click())
+  const sent = vi.mocked(apiClient.postOnce).mock.calls[0][1] as { operation_id: string }
+  let finish!: () => void
+  vi.mocked(apiClient.postOnce).mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ operation_id: sent.operation_id, authority_epoch: 1, observed_seq: 11, committed_seq: 11 })
+  }))
+  await settle(() => button("Reconcile same operation")!.click())
+  await settle(() => vi.advanceTimersByTimeAsync(2600))
+  expect(apiClient.post).toHaveBeenCalledWith("tickets/changes", { since_seq: 11, limit: 100, cursor: null }, expect.anything())
+  await settle(finish)
+  expect(button("Reconcile same operation")).toBeUndefined()
+  expect(document.body.textContent).toContain("Bamboo recorded the acceptance")
+  expect(apiClient.postOnce).toHaveBeenCalledTimes(2)
+})
+
+it.each(["accept", "reject"])("can still check a committed Supervisor %s after the action disappears", async decision => {
+  await mount()
+  vi.mocked(apiClient.postOnce).mockImplementationOnce(async () => {
+    data.scope.overview.snapshot = { commit: "committed", seq: 11, authority_epoch: 1 }
+    data.scope.overview.index_seq = 11
+    Object.assign(data.ticket, { record_revision: 3, state: decision === "accept" ? "accepted" : "ready",
+      current_submission: decision === "accept" ? "result" : null, accepted_submission: decision === "accept" ? "result" : null })
+    data.actions = []
+    throw new Error("lost response")
+  })
+  if (decision === "accept") {
+    await settle(() => check().click())
+    await settle(() => accept()!.click())
+  } else {
+    const area = document.querySelector("details textarea") as HTMLTextAreaElement
+    await settle(() => { area.value = "Recheck"; area.dispatchEvent(new Event("input", { bubbles: true })) })
+    await settle(() => button("Return this submission")!.click())
+  }
+  const sent = vi.mocked(apiClient.postOnce).mock.calls[0][1] as { operation_id: string }
+  dispose()
+  await mount()
+  expect(document.body.textContent).toContain(sent.operation_id)
+  expect(accept()).toBeUndefined()
+  expect(button("Return this submission")).toBeUndefined()
+  vi.mocked(apiClient.postOnce).mockResolvedValueOnce({
+    operation_id: sent.operation_id, authority_epoch: 1, observed_seq: 11, committed_seq: 11,
+  })
+  await settle(() => button("Reconcile same operation")!.click())
+  expect(apiClient.postOnce).toHaveBeenNthCalledWith(2, "tickets/control-receipt", sent, expect.anything())
+  expect(apiClient.postOnce).toHaveBeenCalledTimes(2)
+  expect(button("Reconcile same operation")).toBeUndefined()
+  expect(document.body.textContent).toContain(decision === "accept" ? "Bamboo recorded the acceptance" : "Submission returned for rework")
+  expect(document.body.textContent).toContain(sent.operation_id)
 })
 
 it.each(["legacy", "stale", "revision", "target", "role", "scope", "running", "attempt", "duplicate", "read-only"])(

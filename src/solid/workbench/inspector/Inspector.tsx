@@ -122,7 +122,7 @@ function InspectorContent(props: InspectorProps) {
 
   return <div class="flex min-h-0 min-w-0 flex-1 flex-col" data-inspector>
     <Show when={props.onClose}>
-      <div class="flex items-center justify-between border-b px-4 py-3">
+      <div class="flex items-center justify-between px-4 py-3">
         <span class="text-sm font-semibold">{text("inspector_fc48a7f2")}</span>
         <Button size="icon" variant="ghost" aria-label={text("close_inspector_ac416b66")} onClick={() => props.onClose?.()}><X /></Button>
       </div>
@@ -216,12 +216,14 @@ function InspectorContent(props: InspectorProps) {
               <button type="button" onClick={() => props.onOpenReview?.()} class="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-2 text-xs text-primary hover:bg-accent">{text("workbench_review")}<ArrowRight class="size-3" /></button>
             </Show>
           </div>
-          <Show when={props.historyStatus}><p role="status" class="text-xs text-muted-foreground">{props.historyStatus}</p></Show>
-          {props.status}
-          <Show when={props.onIncludeChildren}>
-            <button type="button" class="mb-2 text-left text-xs text-primary hover:underline"
-              onClick={() => props.onIncludeChildren?.()}>{text("inspector_include_children")}</button>
-          </Show>
+          <div class="inspector-file-status">
+            <Show when={props.historyStatus}><p role="status" class="text-xs text-muted-foreground">{props.historyStatus}</p></Show>
+            {props.status}
+            <Show when={props.onIncludeChildren}>
+              <button type="button" class="mb-2 text-left text-xs text-primary hover:underline"
+                onClick={() => props.onIncludeChildren?.()}>{text("inspector_include_children")}</button>
+            </Show>
+          </div>
           <Show when={groups().length}>
             <details class="inspector-files">
               <summary>
@@ -292,9 +294,9 @@ function SupervisorExtras(props: { active: boolean; actors: (input: { active: bo
   const Actors = untrack(() => props.actors)
   return <>
     <LazySupervisorManagedSessionsPanel active={props.active} onSelectSession={openSession} />
-    <details class="rounded-xl border border-border/70 bg-background p-3" onToggle={(event) => setAuxiliaryOpen(event.currentTarget.open)} data-testid="supervisor-auxiliary-agents">
+    <details class="inspector-row" onToggle={(event) => setAuxiliaryOpen(event.currentTarget.open)} data-testid="supervisor-auxiliary-agents">
       <summary class="cursor-pointer text-xs font-medium text-muted-foreground">{text("supervisor_sessions_auxiliary")}</summary>
-      <div class="mt-3"><Actors active={auxiliaryOpen() && props.active} /></div>
+      <div class="ps-4"><Actors active={auxiliaryOpen() && props.active} /></div>
     </details>
   </>
 }

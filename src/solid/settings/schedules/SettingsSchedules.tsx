@@ -141,7 +141,7 @@ export function SettingsSchedules() {
 
   return <div class="space-y-3" data-settings-schedules="">
     <div class="flex items-center justify-between gap-2">
-      <p class="text-xs text-muted-foreground">{text("tasks_triggered_automatically_on_a_schedule_3d3799a3")}</p>
+      <p class="settings-help">{text("tasks_triggered_automatically_on_a_schedule_3d3799a3")}</p>
       <Show when={!formTarget()}>
         <Button type="button" size="sm" variant="secondary" disabled={busy() || loading()} onClick={() => openForm()}>
           <Plus class="size-4" aria-hidden="true" />{text("add_0006d696")}
@@ -161,14 +161,14 @@ export function SettingsSchedules() {
       <Show when={items().length > 0} fallback={
         <Show when={!formTarget() && !loadError()}><p class="text-xs text-muted-foreground">{text("no_scheduled_tasks_yet_d55f6399")}</p></Show>
       }>
-        <ul class="space-y-2">
+        <ul class="divide-y">
           <For each={items()} keyed={(item) => item.id}>{(item) => {
             const status = () => statusBadge(item(), text)
             const state = () => item().state
             const editing = () => formTarget()?.id === item().id
             const showingRuns = () => expanded() === item().id
-            return <li class="rounded-lg border" data-schedule={item().id}>
-              <div class="space-y-1.5 p-3">
+            return <li data-schedule={item().id}>
+              <div class="space-y-1.5 py-3">
                 <div class="flex items-center gap-2">
                   <div class="min-w-0 flex-1 truncate text-sm font-medium">{item().name}</div>
                   <Badge variant={status().variant}>{status().label}</Badge>
@@ -231,8 +231,8 @@ export function SettingsSchedules() {
                   </div>
                 </Show>
               </div>
-              <Show when={editing()}><div class="border-t p-2">{editor(false)}</div></Show>
-              <Show when={showingRuns()}><div class="border-t px-2 py-1">
+              <Show when={editing()}>{editor(false)}</Show>
+              <Show when={showingRuns()}><div class="py-1">
                 <ScheduleRuns scheduleId={item().id} revision={runHistoryRevision()} />
               </div></Show>
             </li>

@@ -47,8 +47,8 @@ function ProposalReview(props: { proposal: WorkflowDraftProposal; projectName?: 
     !sameJson(before.budgets, definition.budgets) && text("workflow_authoring_budgets"),
   ].filter(Boolean) : [])
   return <div class="space-y-4">
-    <div class="flex items-start gap-3">
-      <div class="rounded-lg bg-primary/10 p-2 text-primary"><Workflow aria-hidden="true" class="size-5" /></div>
+    <div class="flex items-start gap-2">
+      <Workflow aria-hidden="true" class="mt-0.5 size-4 shrink-0 text-primary" />
       <div class="min-w-0 flex-1">
         <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <span>{props.projectName ?? props.proposal.project_id}</span>
@@ -63,20 +63,20 @@ function ProposalReview(props: { proposal: WorkflowDraftProposal; projectName?: 
         </div> : <p class="break-words text-sm text-muted-foreground">{props.proposal.description}</p>}
       </div>
     </div>
-    <ol class="divide-y rounded-lg border bg-background" aria-label={text("workflow_authoring_proposed_steps")}>
+    <ol class="space-y-1" aria-label={text("workflow_authoring_proposed_steps")}>
       <For each={definition.steps}>{(step, index) => {
         const old = oldSteps.get(step.id)
         const changes = old ? changedFields(old, step) : []
         const change = () => before && (!old ? text("workflow_authoring_added")
           : changes.length ? text("workflow_authoring_changed") : null)
-        return <li>
-          <div class="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
-            <span class="w-8 shrink-0 text-xs tabular-nums text-muted-foreground">{index() + 1}</span>
+        return <li class="grid grid-cols-[1rem_minmax(0,1fr)] items-baseline gap-x-2">
+          <span class="text-xs tabular-nums text-muted-foreground">{index() + 1}</span>
+          <div class="flex flex-wrap items-center gap-2 py-2 text-sm">
             <span class="min-w-0 flex-1 break-words font-medium">{step.id}</span>
             <span class="min-w-0 break-words text-xs text-muted-foreground">{step.tool ?? step.agent ?? step.type}</span>
             {change() ? <span class="rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">{change()}</span> : null}
           </div>
-          {before && changes.length ? <dl class="space-y-2 px-3 pb-3 text-xs">
+          {before && changes.length ? <dl class="col-start-2 space-y-2 pb-3 text-xs">
             <For each={changes.slice(0, 4)}>{({ field, before: previous, after: next }) => <div class="rounded-md bg-muted p-2">
               <dt class="break-all font-mono font-medium">{field}</dt>
               <dd class="mt-1 grid gap-1 sm:grid-cols-2">
@@ -87,18 +87,18 @@ function ProposalReview(props: { proposal: WorkflowDraftProposal; projectName?: 
           </dl> : null}
         </li>
       }}</For>
-      <For each={removed}>{(step) => <li class="flex items-center justify-between gap-2 px-3 py-2 text-sm">
+      <For each={removed}>{(step) => <li class="flex items-center justify-between gap-2 py-2 ps-6 text-sm">
         <span class="min-w-0 break-words text-muted-foreground line-through">{step.id}</span>
         <span class="shrink-0 text-xs text-muted-foreground">{text("workflow_authoring_removed")}</span>
       </li>}</For>
     </ol>
     {changedSections().length ? <p class="text-xs text-muted-foreground">{changedSections().join(" · ")}</p> : null}
-    <details class="rounded-lg border bg-background text-sm">
-      <summary class="flex cursor-pointer list-none items-center gap-2 px-3 py-2 font-medium">
+    <details class="text-sm">
+      <summary class="flex cursor-pointer list-none items-center gap-2 py-2 font-medium hover:text-primary">
         {base ? <GitCompareArrows aria-hidden="true" class="size-4" /> : <ChevronDown aria-hidden="true" class="size-4" />}
         {text(base ? "workflow_authoring_compare" : "workflow_authoring_definition")}
       </summary>
-      <div class={`grid gap-3 border-t p-3 ${base ? "sm:grid-cols-2" : ""}`}>
+      <div class={`grid gap-3 py-3 ps-6 ${base ? "sm:grid-cols-2" : ""}`}>
         {before ? <div class="min-w-0">
           <p class="mb-1 text-xs text-muted-foreground">r{before.revision}</p>
           <pre class="max-h-52 overflow-auto rounded-md bg-muted p-2 text-xs">{formatJson(before)}</pre>
@@ -221,7 +221,7 @@ export default function WorkflowAuthoring(props: {
   const busy = () => saving() || generating()
 
   return (
-    <section class="space-y-4 rounded-xl border bg-muted/20 p-4" aria-labelledby="workflow-authoring-heading">
+    <section class="space-y-4" aria-labelledby="workflow-authoring-heading">
       <div>
         <h2 id="workflow-authoring-heading" class="text-base font-semibold">{text(draft() ? "workflow_authoring_review" : "workflow_authoring_title")}</h2>
         <p class="mt-1 text-sm text-muted-foreground">{text("workflow_authoring_hint")}</p>
@@ -229,7 +229,7 @@ export default function WorkflowAuthoring(props: {
       <Show when={runId()} fallback={
         <form class="space-y-3" onSubmit={(event) => void generate(event)}>
           <Show when={props.projectId !== null} fallback={
-            <p class="rounded-lg border bg-background p-3 text-sm text-muted-foreground">{text("workflow_authoring_project_required")}</p>
+            <p class="py-2 text-sm text-muted-foreground">{text("workflow_authoring_project_required")}</p>
           }>
             <Show when={props.projectName}>{(name) => (
               <p class="text-xs text-muted-foreground">{text("workflow_authoring_project", { v0: name() })}</p>
@@ -274,7 +274,7 @@ export default function WorkflowAuthoring(props: {
             <ProposalReview proposal={proposal} projectName={props.projectId === proposal.project_id ? props.projectName : undefined} />
           )}</Match>
           <Match when={clarification()}>{(current) => (
-            <div class="flex items-start gap-2 rounded-lg border bg-background p-3 text-sm">
+            <div class="flex items-start gap-2 py-2 text-sm">
               <CircleHelp aria-hidden="true" class="size-4 shrink-0" /><p class="break-words">{current().question}</p>
             </div>
           )}</Match>

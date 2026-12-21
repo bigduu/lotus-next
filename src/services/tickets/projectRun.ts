@@ -1,5 +1,6 @@
 import { apiClient } from "@services/api"
 import { uiText } from "@shared/i18n/text"
+import { maintenanceOperation, submissionOperation, type MaintenanceDecision } from "./ownerControlReceipts"
 import type { OwnerTicket } from "./projectBoard"
 import type { ScopeBinding, SnapshotRef } from "./types"
 
@@ -49,8 +50,7 @@ export function validOutputs(files: string[]) {
       && path.split("/").every((part) => !["", ".", "..", ".git", ".bamboo"].includes(part.toLowerCase())))
 }
 
-export type Maintenance = "pause" | "resume" | "cancel" | "reopen"
-type Decision = { kind: "clarify"; resolution: string } | { kind: Maintenance; reason: string } | { kind: "outputs"; files: string[] } | { kind: "reject"; reason: string; submissionId: string }
+type Decision = { kind: "clarify"; resolution: string } | MaintenanceDecision | { kind: "outputs"; files: string[] } | { kind: "reject"; reason: string; submissionId: string }
 export async function updateTicket(ticket: OwnerTicket, binding: ScopeBinding, snapshot: SnapshotRef,
   decision: Decision, operationId: string) {
   if (ticket.kind !== "work" || ticket.archived || ticket.scope_id !== binding.scope_id) inconsistent()
@@ -71,15 +71,14 @@ export async function updateTicket(ticket: OwnerTicket, binding: ScopeBinding, s
   } else if (decision.kind === "reject") {
     if (ticket.active_assignment || ticket.state !== "submitted" || !decision.submissionId || decision.submissionId !== ticket.current_submission
       || !decision.reason.trim() || decision.reason.length > 512) inconsistent()
-    operations.push({ op: "reject", work_id: ticket.id, submission_id: decision.submissionId, reason: decision.reason.trim() })
+    operations.push(submissionOperation(ticket.id, decision))
   } else {
     const { kind, reason } = decision
     if ((kind === "pause" && (!reason.trim() || ticket.paused || !["draft", "ready", "blocked", "active"].includes(ticket.state)))
       || (kind === "resume" && (!ticket.paused || ticket.active_assignment))
       || (kind === "reopen" && (ticket.state !== "cancelled" || ticket.active_assignment))
       || (kind === "cancel" && ["cancelled", "accepted"].includes(ticket.state))) inconsistent()
-    operations.push({ op: kind === "resume" ? "ready" : kind, work_id: ticket.id,
-      ...(kind === "pause" ? { reason: reason.trim() } : {}) })
+    operations.push(maintenanceOperation(ticket.id, decision))
   }
   const result = await apiClient.postOnce<{ operation_id: string; principal: string; committed_seq: number }>("tickets/update", {
     operation_id: operationId, binding, expected_seq: snapshot.seq, expected_epoch: snapshot.authority_epoch, operations,

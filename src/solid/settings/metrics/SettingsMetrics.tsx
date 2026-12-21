@@ -34,8 +34,8 @@ const SERIES_CSS =
 function MetricPanel(props: { title: string; status: MetricsSectionStatus; placeholder: JSX.Element; children: JSX.Element }) {
   const uiText = createUiText()
   return (
-    <section class="min-w-0 rounded-lg border p-3" aria-label={props.title}>
-      <h3 class="mb-2 text-xs font-medium text-muted-foreground">{props.title}</h3>
+    <section class="min-w-0 py-3" aria-label={props.title}>
+      <h3 class="settings-subheading mb-2">{props.title}</h3>
       <Show when={props.status === "stale"}>
         <p class="mb-2 text-xs text-muted-foreground">{uiText("metrics_showing_previous_data")}</p>
       </Show>
@@ -161,7 +161,7 @@ export function SettingsMetrics() {
 
       <div
         aria-busy={refreshing() ? "true" : "false"}
-        class={cn("space-y-4 transition-opacity duration-300", refreshing() && lastUpdated() !== null && "opacity-60")}
+        class={cn("settings-groups space-y-3 transition-opacity duration-300", refreshing() && lastUpdated() !== null && "opacity-60")}
       >
         <MetricPanel title={uiText("overview_a33db573")} status={sectionStatus("summary")} placeholder={
           <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">

@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 
-import { runtimeObservationTarget, savedPatrolTarget, type HealthRead } from "@/lib/project-work/assignmentHealth"
+import { controlStopStatus, runtimeObservationTarget, savedPatrolTarget, type HealthRead } from "@/lib/project-work/assignmentHealth"
 import { getErrorMessage } from "@services/api"
 import type { AssignmentSessionTarget } from "@services/tickets/assignmentSessions"
 import { readPatrolStatus, type PatrolStatusRead } from "@services/tickets/patrolStatus"
@@ -28,12 +28,12 @@ export function ContextRevision(props: { context: Pick<ProjectContext, "project_
 function ContextDetails(props: { context: ProjectContext | null; label: string; name: string }) {
   const text = createUiText()
   return <>
-    <dt class="font-medium">{props.label}</dt>
+    <dt class="mt-2 font-medium">{props.label}</dt>
     <dd data-testid={`project-work-context-${props.name}`}>
       <ContextRevision context={props.context} />
       <Show when={props.context}>{(context) => (
         <><span class="block">{text("project_work_contract_revision", { revision: context().contract_revision })}</span>
-          <span class="block break-all">{context().workspace_binding.path}</span></>
+          <span class="mt-1 block break-all text-xs text-muted-foreground">{context().workspace_binding.path}</span></>
       )}</Show>
     </dd>
   </>
@@ -129,17 +129,28 @@ export function WorkDetails(props: {
   const submissions = createMemo(() => view()?.submissions.filter((submission) =>
     [ticket().current_submission, ticket().accepted_submission].includes(submission.id)) ?? [])
   const healthCopy = createMemo(() => makeAssignmentHealthCopy(text))
+  const stopStatus = createMemo(() => controlStopStatus(ticket(), sessions.online() ? view() : null, scope().snapshot.authority_epoch))
   const canHandoff = () => props.canHandoff && sessions.online() && view()
     && ticket().kind === "work" && ["draft", "ready"].includes(ticket().state) && !ticket().paused
     && !ticket().archived && !ticket().blocked && !ticket().active_assignment && !ticket().current_submission
 
   return (
-    <section aria-label={ticket().contract.title} class="min-w-0 rounded-xl border bg-background p-4 text-sm" data-testid="project-work-details">
+    <section aria-label={ticket().contract.title} class="min-w-0 text-sm" data-testid="project-work-details">
       <div class="flex items-start justify-between gap-3">
-        <h3 class="min-w-0 break-words font-semibold">{ticket().contract.title}</h3>
+        <h3 class="min-w-0 break-words text-base font-semibold">{ticket().contract.title}</h3>
         <Button size="sm" variant="ghost" onClick={props.onClose}>{text("project_work_close_details")}</Button>
       </div>
-      <h4 class="mt-3 font-medium">{text("project_work_contract")}</h4>
+      <Show when={ticket().paused || ticket().state === "cancelled"}>
+        <div role="status" class="mt-2 grid gap-1" data-testid="project-work-control-status">
+          <p>{text("project_work_controls_actual_state")} · {text(ticket().paused ? "project_work_paused" : "project_work_controls_states_cancelled")}</p>
+          <Show when={stopStatus()}>{(status) => <p>{text(({
+            waiting: "ticket_decision_stopping", unconfirmed: "assignment_health_stop_unconfirmed",
+            unresolved: "assignment_health_outcome_unknown", stopped: "assignment_health_stopped_confirmed",
+            held: "project_work_control_held",
+          } as const)[status()])}</p>}</Show>
+        </div>
+      </Show>
+      <h4 class="mt-3 mb-1 font-semibold">{text("project_work_contract")}</h4>
       <p class="whitespace-pre-wrap break-words">{ticket().contract.objective}</p>
       <ul class="list-inside list-disc break-words">
         <For each={[...ticket().contract.constraints, ...ticket().contract.acceptance]}>{(line) => <li>{line}</li>}</For>
@@ -156,7 +167,7 @@ export function WorkDetails(props: {
           <><dt>{text("project_work_repos")}</dt><dd class="break-all">{workspace().repo}<br />{workspace().branch}<br />{workspace().worktree}</dd></>
         )}</Show>
       </dl>
-      <div class="mt-4">
+      <div class="mt-4 border-t pt-4">
         <AssignmentHealthPanel workId={ticket().id} generation={ticket().generation} authorityEpoch={scope().snapshot.authority_epoch}
           currentAssignmentId={ticket().active_assignment} attempts={attempts()}
           patrolStatus={readTargets()?.patrol ? patrolStatus() : { status: "unknown" }}
@@ -179,8 +190,8 @@ export function WorkDetails(props: {
                 attempt.id === item.assignment_id && attempt.work_id === item.work_id && attempt.generation === item.generation
                 && attempt.contract_revision === item.contract_revision && attempt.awaiting_request === item.id))))}>
             {(item) => (
-              <details class="mt-2 break-words rounded-lg border p-2">
-                <summary class="cursor-pointer font-medium">
+              <details class="mt-4 break-words border-t pt-4">
+                <summary class="cursor-pointer py-1 font-medium">
                   {text(item.kind.kind === "approval" ? "project_work_approval" : "project_work_question")} · {item.id}
                 </summary>
                 <p class="my-1 whitespace-pre-wrap">{item.prompt}</p>
@@ -194,7 +205,7 @@ export function WorkDetails(props: {
               </details>
             )}
           </For>
-          <h4 class="mt-3 font-medium">{text("project_work_evidence")}</h4>
+          <h4 class="mt-4 border-t pt-4 font-semibold">{text("project_work_evidence")}</h4>
           <For each={submissions()} keyed={(submission) => submission.id}>{(submission) => (
             <div class="mt-2 break-words">
               <p>{text(submission().stale ? "ticket_previous_submission_for_reference_only_8540a39f"

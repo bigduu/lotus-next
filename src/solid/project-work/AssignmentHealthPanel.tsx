@@ -28,11 +28,11 @@ export interface AssignmentHealthPanelProps {
   onOpenSession?: (target: AssignmentSessionTarget) => void
 }
 
-const grid = "grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2"
+const grid = "grid min-w-0 grid-cols-1 gap-x-5 gap-y-3 @sm:grid-cols-2"
 
 function Fact(props: { label: string; children: JSX.Element }) {
   return (
-    <div class="min-w-0">
+    <div class="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,2fr)] items-baseline gap-x-3 wrap-anywhere @sm:block">
       <dt class="text-xs text-muted-foreground">{props.label}</dt>
       <dd class="mt-0.5 min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{props.children}</dd>
     </div>
@@ -68,7 +68,7 @@ function AttemptFacts(props: Pick<AssignmentHealthPanelProps, "copy" | "sessions
         <div class="min-w-0 space-y-1">
           {identifier(session())}
           <Show when={target()} fallback={<p class="text-xs text-muted-foreground">{reason()}</p>}>{(checkedTarget) => (
-            <Button type="button" size="sm" variant="outline" class="ml-2 h-auto max-w-full whitespace-normal text-left"
+            <Button type="button" size="sm" variant="outline" class="h-auto max-w-full whitespace-normal text-start"
               onClick={() => props.onOpenSession?.(checkedTarget())}>{copy().openSession}</Button>
           )}</Show>
         </div>
@@ -118,10 +118,10 @@ export function AssignmentHealthPanel(props: AssignmentHealthPanelProps) {
     ? <span class="text-muted-foreground">{copy().unknown}</span> : time(new Date(value).toISOString())
 
   return (
-    <section aria-labelledby={titleId} class="min-w-0 rounded-xl border bg-background p-4 text-sm" data-testid="assignment-health-panel">
+    <section aria-labelledby={titleId} class="@container min-w-0 text-sm" data-testid="assignment-health-panel">
       <div class="flex flex-wrap items-start justify-between gap-2">
         <h4 id={titleId} class="font-semibold">{copy().title}</h4>
-        <span class="rounded-md border px-2 py-0.5 text-xs" data-testid="assignment-source-status">{copy()[status()]}</span>
+        <span class="text-xs text-muted-foreground" data-testid="assignment-source-status">{copy()[status()]}</span>
       </div>
       <p class="mt-1 break-words text-xs text-muted-foreground">{copy().updatedAt}: {time(props.attempts.updatedAt)}</p>
       <Show when={status() !== "available"}><p role="status" class="mt-2 break-words">{reason()}</p></Show>
@@ -129,7 +129,7 @@ export function AssignmentHealthPanel(props: AssignmentHealthPanelProps) {
       <div class="mt-4 min-w-0" data-testid="assignment-current">
         <div class="mb-3 flex flex-wrap items-center gap-2">
           <h5 class="font-medium">{copy().currentExecutor}</h5>
-          <span class="rounded-md bg-muted px-2 py-0.5 text-xs" data-testid="assignment-owner-status">
+          <span class="text-xs text-muted-foreground" data-testid="assignment-owner-status">
             {owner().status === "confirmed" ? copy().confirmed : owner().status === "none" ? copy().noCurrentExecutor : copy().ownerUnknown}
           </span>
         </div>
@@ -139,7 +139,7 @@ export function AssignmentHealthPanel(props: AssignmentHealthPanelProps) {
         }>{(attempt) => (
           <AttemptFacts attempt={attempt()} copy={copy()} sessions={props.sessions} nowMs={props.nowMs} onOpenSession={props.onOpenSession} time={time} />
         )}</Show>
-        <div class="mt-3 rounded-lg bg-muted/40 p-3" data-testid="assignment-observation">
+        <div class="mt-4 border-t pt-4" data-testid="assignment-observation">
           <h6 class="mb-2 font-medium">{copy().runtimeTitle}</h6>
           <p class="mb-3 text-xs text-muted-foreground">{copy().runtimeSnapshot}</p>
           <dl class={grid}>
@@ -164,12 +164,12 @@ export function AssignmentHealthPanel(props: AssignmentHealthPanelProps) {
         </div>
       </div>
 
-      <details class="mt-4 min-w-0 rounded-lg border p-3" data-testid="assignment-history">
-        <summary class="cursor-pointer font-medium">{copy().history} ({history().length})</summary>
+      <details class="mt-4 min-w-0 border-t pt-3" data-testid="assignment-history">
+        <summary class="cursor-pointer py-1 font-medium">{copy().history} ({history().length})</summary>
         <Show when={history().length} fallback={<p class="mt-2 text-muted-foreground">{status() === "available" ? copy().emptyHistory : copy()[status()]}</p>}>
-          <ul class="mt-3 grid min-w-0 gap-3">
+          <ul class="mt-3 grid min-w-0 divide-y">
             <For each={history()}>{(attempt) => (
-              <li class="min-w-0 rounded-lg bg-muted/30 p-3">
+              <li class="min-w-0 py-3 first:pt-0 last:pb-0">
                 <AttemptFacts attempt={attempt} copy={copy()} sessions={props.sessions} nowMs={props.nowMs} onOpenSession={props.onOpenSession} time={time} />
               </li>
             )}</For>

@@ -58,10 +58,10 @@ export function SessionMaintenanceSettings(props: { advanced: boolean }) {
   }
 
   return (
-    <SystemSection title={text("session_maintenance_6ce8056e")}>
+    <SystemSection title={text("session_maintenance_6ce8056e")} scope={text("settings_server_sessions")}>
       <div class="space-y-1">
         <div class="text-xs text-muted-foreground">{text("current_session_9800a458")}</div>
-        <Show when={current()} fallback={<p class="text-xs text-muted-foreground">{text("no_active_session_d3a91aa2")}</p>}>{(session) => (
+        <Show when={current()} fallback={<p class="settings-help">{text("no_active_session_d3a91aa2")}</p>}>{(session) => (
           <div class="flex items-center justify-between gap-2">
             <div class="min-w-0">
               <div class="truncate text-sm">{session().title || session().id}</div>
@@ -74,7 +74,7 @@ export function SessionMaintenanceSettings(props: { advanced: boolean }) {
         )}</Show>
       </div>
       <Show when={props.advanced}>
-        <div class="space-y-2 border-t pt-2">
+        <div class="space-y-2 pt-2">
           <SettingToggle label={text("keep_pinned_sessions_during_bulk_cleanup_66ca3998")} checked={keepPinned()} onChange={setKeepPinned} />
           <div class="flex flex-wrap gap-2">
             <For each={cleanupModes}>{(cleanup) => (
@@ -84,8 +84,8 @@ export function SessionMaintenanceSettings(props: { advanced: boolean }) {
             )}</For>
           </div>
         </div>
-        <div class="space-y-1 border-t pt-2">
-          <div class="text-xs text-muted-foreground">{text("development_reset_delete_all_backend_session_data_and_r_0331fbb6")}</div>
+        <div class="space-y-1 pt-2">
+          <div class="settings-help">{text("development_reset_delete_all_backend_session_data_and_r_0331fbb6")}</div>
           <Button size="sm" variant="destructive" onClick={() => open({ type: "dev-reset" })}>{text("reset_session_storage_226dd63a")}</Button>
         </div>
       </Show>
@@ -138,23 +138,23 @@ export function AppMaintenanceSettings(props: { ownerAccess: boolean }) {
   }
 
   return (
-    <SystemSection title={text("apply_63c73c47")}>
+    <SystemSection title={text("apply_63c73c47")} standalone={!props.ownerAccess} scope={props.ownerAccess ? text("settings_device_reset") : undefined}>
       <div class="flex items-center justify-between text-sm">
         <span class="text-muted-foreground">{text("frontend_version_1986e080")}</span>
         <span class="font-mono text-xs">v{artifact.version}{publicMetadata.development ? " (dev)" : ""}</span>
       </div>
-      <div class="border-t pt-2">
+      <div class="pt-2">
         <SettingToggle label={text("graphics_compatibility_mode_49d20649")} description={text("disable_blur_and_glass_effects_for_virtual_desktops_vdi_26252605")}
           checked={vdiMode()} onChange={toggleVdi} />
       </div>
-      <div class="flex items-center justify-between gap-2 border-t pt-2">
-        <p class="text-xs text-muted-foreground">{text("clear_browser_local_storage_and_reload_the_page_2a696421")}</p>
+      <div class="flex items-center justify-between gap-2 pt-2">
+        <p class="settings-help">{text("clear_browser_local_storage_and_reload_the_page_2a696421")}</p>
         <Button size="sm" variant="secondary" disabled={busy()} onClick={() => open("clear-storage")}>{text("clear_local_storage_4ee71bf2")}</Button>
       </div>
       <Show when={props.ownerAccess}>
-        <div class="space-y-1.5 border-t pt-2">
-          <p class="flex items-center gap-1.5 text-xs font-medium text-destructive"><AlertTriangle class="size-3.5" />{text("danger_zone_d0baa11d")}</p>
-          <p class="text-xs leading-relaxed text-muted-foreground">{text("full_reset_delete_all_sessions_including_pinned_ones_re_d92ddf8e")}</p>
+        <div class="space-y-1.5 pt-2">
+          <p class="flex items-center gap-1.5 text-sm font-medium text-destructive"><AlertTriangle class="size-3.5" />{text("danger_zone_d0baa11d")}</p>
+          <p class="settings-help">{text("full_reset_delete_all_sessions_including_pinned_ones_re_d92ddf8e")}</p>
           <Button size="sm" variant="destructive" disabled={busy()} onClick={() => open("reset-app")}>{text("reset_application_23f30713")}</Button>
         </div>
       </Show>

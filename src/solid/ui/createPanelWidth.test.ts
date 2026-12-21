@@ -49,6 +49,25 @@ it("restores a saved preference after temporary maximum and minimum changes", ()
   expect(localStorage.getItem(storageKey)).toBe("1100")
 })
 
+it("returns to a responsive default after clearing the saved width", () => {
+  localStorage.setItem(storageKey, "620")
+  const setAvailable = createRoot((cleanup) => {
+    dispose = cleanup
+    const [available, setAvailable] = createSignal(1200)
+    panel = createStoredPanelWidth(storageKey, () => available() / 2, () => ({ min: 360, max: 1000 }))
+    return setAvailable
+  })
+  flush()
+  expect(width()).toBe(620)
+  panel.reset()
+  flush()
+  expect(width()).toBe(600)
+  expect(localStorage.getItem(storageKey)).toBeNull()
+  setAvailable(1000)
+  flush()
+  expect(width()).toBe(500)
+})
+
 it("clamps the default width to the current bounds", () => {
   mount({ max: 480 })
   expect(width()).toBe(480)

@@ -187,6 +187,10 @@ test("browser workbench shares one session across human input, DOM, screenshot, 
   await expect(address).toHaveValue("https://example.test/fixture")
   await expect(browser.getByRole("button", { name: "浏览器工具" })).toBeEnabled()
   await expect(browser.getByAltText("网页画面")).toBeVisible()
+  // The tabs and address bar share a surface. Only the page boundary needs a rule.
+  await expect(panel.locator(".workbench-tools")).toHaveCSS("border-bottom-width", "0px")
+  await expect(toolbar).not.toHaveCSS("border-bottom-width", "0px")
+  await expect(panel.locator('[data-workbench-tab="active"]')).toHaveCSS("box-shadow", "none")
   await browser.getByAltText("网页画面").click()
   await expect.poll(() => inputs.some((input) => input.kind === "click")).toBe(true)
   await expect(browser.getByRole("button", { name: "浏览器工具" })).toBeEnabled()

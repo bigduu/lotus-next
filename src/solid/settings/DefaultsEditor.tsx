@@ -1,4 +1,3 @@
-import { ChevronRight, MessageSquare, SlidersHorizontal } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack, useContext } from "solid-js"
 import type { ReasoningEffort } from "@services/chat/AgentService"
 import { apiClient, getErrorMessage } from "@services/api"
@@ -307,11 +306,11 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
       return resolvedModels()[RESOLVED_FIELDS[role.key as keyof typeof RESOLVED_FIELDS]]
     }
     return (
-      <div class={cn("rounded-md border border-transparent", !isChat && "py-3", invalid() && "border-amber-500/50 bg-amber-500/5 p-2")}>
+      <div class={cn(!isChat && "py-3", invalid() && "rounded-md border border-amber-500/50 bg-amber-500/5 p-2")}>
         <Show when={!isChat}>
           <div class="mb-2 text-sm font-medium" tabindex={role.key === "vision" ? -1 : undefined}
             ref={(node) => { if (role.key === "vision") tasks?.arrive("vision", node) }}>{label()}</div>
-          <p class="mb-2 text-xs leading-relaxed text-muted-foreground">{text(role.description)}</p>
+          <p class="mb-2 settings-help">{text(role.description)}</p>
           <Show when={role.key === "vision"}><TaskLink task="images" /></Show>
         </Show>
         <ModelFields primary={isChat}
@@ -345,11 +344,8 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
 
   return (
     <Show when={canManage()}>
-      <section class="provider-defaults rounded-2xl bg-background p-4">
-        <h3 class="mb-3 flex items-center gap-2 text-sm font-semibold">
-          <MessageSquare class="size-4 text-muted-foreground" aria-hidden="true" />
-          {text("default_model_preferences_acdce210")}
-        </h3>
+      <section class="provider-defaults">
+        <h3 class="mb-3 settings-subheading">{text("default_model_preferences_acdce210")}</h3>
         <Show when={firstSetup()}>
           <p class="mb-3 text-sm text-muted-foreground">{text("model_probe_description")}</p>
         </Show>
@@ -361,17 +357,15 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
         <div role="group" aria-label={text("common_model_purposes_4ad51f49")}>
           {roleEditor(chatPurpose)}
         </div>
-        <details ref={(element) => { routes = element }} open={openVision || hasAdvancedIssue()} class="settings-disclosure mt-4 border-t">
+        <details ref={(element) => { routes = element }} open={openVision || hasAdvancedIssue()} class="settings-disclosure mt-3">
           <summary>
-            <SlidersHorizontal aria-hidden="true" />
             {text("provider_by_task")}
             <Show when={advancedConfigured()}>{(count) => <span class="text-xs text-muted-foreground">
               {text("configured_e17db314", { v0: count() })}
             </span>}</Show>
-            <ChevronRight aria-hidden="true" />
           </summary>
-          <p class="mb-2 text-xs leading-relaxed text-muted-foreground">{text("provider_routes_hint")}</p>
-          <div role="group" aria-label={text("advanced_model_purposes_c23c6a8e")} class="divide-y">
+          <p class="mb-2 settings-help">{text("provider_routes_hint")}</p>
+          <div role="group" aria-label={text("advanced_model_purposes_c23c6a8e")}>
             <For each={taskPurposes}>{roleEditor}</For>
           </div>
           <Show when={Object.keys(draft().subagentModels).length}>

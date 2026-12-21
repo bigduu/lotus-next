@@ -35,7 +35,6 @@ import type { OpenWorkSession } from "../project-work/WorkDetails"
 import { Badge } from "../ui/badge"
 import { Button } from "../ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu"
-import { ImagePreviewDialog } from "./ImagePreviewDialog"
 import type { HistoryReadingAnchor } from "../history/VirtualHistory"
 import { createChat } from "../chat/createChat"
 import { createExternalSnapshot } from "../chat/snapshots"
@@ -106,6 +105,7 @@ import { reorderVisibleWorkbenchTabIds, visibleWorkbenchTabIds } from "@/lib/wor
 import { type SessionFileChangeGroup, collectLiveSessionFileChanges, collectSessionFileChanges, groupSessionFileChanges, sessionFileLocation, mergeSessionFileChanges, orderPersistedFileChanges, summarizeSessionFileChangeGroups } from "@/lib/sessionFileChanges"
 import { isPhoneDevice } from "@/lib/browserAvailability"
 import { getRuntimeConfig } from "@/runtime/runtimeConfig"
+import { importWithLocalPreloadRecovery } from "@/runtime/preloadErrorPolicy"
 import { createBrowserSession } from "../workbench/browser/createBrowserSession"
 import { LazyBrowserPaneView } from "../workbench/browser/LazyBrowserPaneView"
 import {
@@ -120,7 +120,6 @@ import { createWorkbenchBrowserSelection } from "../workbench/createWorkbenchBro
 import { createTaskRequests } from "../chat/taskRequests"
 import { TaskSource } from "../markdown/taskSource"
 import { createSessionTaskDag } from "../workbench/tasks/createSessionTaskDag"
-import { ProjectManagerModal } from "./ProjectManagerModal"
 import { WorkspacePicker } from "./WorkspacePicker"
 import { finishOnboarding, initialOnboardingStep, Onboarding, type OnboardingStep } from "./Onboarding"
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog"
@@ -130,6 +129,8 @@ import { createHistoryPrefix } from "../workbench/review/createHistoryPrefix"
 import type { DiscussionActions, DiscussionRequest } from "./DiscussionActions"
 import { forgetDiscussionDraft, type DiscussionDrafts } from "./discussionDraft"
 
+const ProjectManagerModal = lazy(() => importWithLocalPreloadRecovery(() => import("./ProjectManagerModal")), { export: "ProjectManagerModal" })
+const ImagePreviewDialog = lazy(() => importWithLocalPreloadRecovery(() => import("./ImagePreviewDialog")), { export: "ImagePreviewDialog" })
 const WorkflowRunsDialog = lazy(() => import("../workbench/workflows/WorkflowRunsDialog"), { export: "WorkflowRunsDialog" })
 const WorktreeManager = lazy(() => import("../workspace/WorktreeManager"), { export: "WorktreeManager" })
 const MagpieHandoffNotice = lazy(() => import("../settings/MagpieHandoffNotice"), { export: "MagpieHandoffNotice" })
@@ -227,7 +228,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const sidebarWidth = createStoredPanelWidth("lotus_next_sidebar_w", 288, () => ({ min: 220, max: 420 }))
   const mobileSidebar = () => containerWidth() < 768
   const prefersSidebar = () => !mobileSidebar() && !sidebarCollapsed()
-  const projectWorkDocked = () => containerWidth() - (prefersSidebar() ? sidebarWidth.width() + 1 : 0) >= MIN_PROJECT_WORK_SPLIT_WIDTH
+  const projectWorkSpace = () => containerWidth() - (prefersSidebar() ? sidebarWidth.width() + 1 : 0)
+  const projectWorkDocked = () => projectWorkSpace() >= MIN_PROJECT_WORK_SPLIT_WIDTH
+  const projectWorkWidth = createStoredPanelWidth("lotus_next_project_work_w",
+    () => Math.min(720, Math.floor((projectWorkSpace() - 1) / 2)),
+    () => ({ min: MIN_WORKBENCH_WIDTH, max: getWorkbenchMaxWidth(containerWidth(), prefersSidebar() ? sidebarWidth.width() : 0) }))
   const projectWorkFull = () => Boolean(projectWork()) && !projectWorkDocked()
   const chatPageVisible = () => !settingsOpen() && !projectWorkFull() && !activeDiscussion()
   const tabDrag = { current: null as WorkbenchTabDrag | null }
@@ -247,10 +252,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const deletion = createSessionDeletion()
   const [sessionToClear, setSessionToClear] = createSignal<ChatItem | null>(null)
   const [link, setLink] = createSignal<{ url: string; sessionId: string | null; navigation: number } | null>(null)
-  const [image, setImage] = createSignal<string | null>(null)
+  // Keep the loaded dialog mounted with a null source for its close animation
+  // and focus return. Undefined leaves a first load unmounted or dismissed.
+  const [image, setImage] = createSignal<string | null>()
   let imageOpener: HTMLElement | null = null
   const openImagePreview = (src: string) => {
-    if (image() === null) {
+    if (!image()) {
       const active = document.activeElement
       imageOpener = active instanceof HTMLElement && active !== document.body ? active : null
     }
@@ -260,7 +267,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const opener = imageOpener
     imageOpener = null
     requestAnimationFrame(() => {
-      if (image() !== null || !opener?.isConnected) return
+      if (image() || !opener?.isConnected) return
       const active = document.activeElement
       if (active === document.body || active?.closest('[data-slot="responsive-dialog-content"][data-state="closed"]')) {
         opener.focus({ preventScroll: true })
@@ -667,6 +674,36 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     projectManagerLauncher = opener
     setProjectManager("open")
   }
+  const restoreProjectManagerFocus = (startedChat: boolean) => {
+    requestAnimationFrame(() => {
+      if (projectsOpen() || settingsOpen()) return
+      if (startedChat) {
+        focusComposer()
+        return
+      }
+      const opener = !desktopSidebar() && projectManagerLauncher?.closest('[data-slot="sidebar"]')
+        ? sidebarLauncher : projectManagerLauncher
+      restoreCommandFocus(opener?.isConnected ? opener : document.getElementById("lotus-message-input"))
+    })
+  }
+  const dialogPlaceholder = (failed: boolean, title: "manage_projects_302f96cf" | "image_preview_viewport", dismiss: () => void) => (
+    <Dialog open onOpenChange={(open) => { if (!open) dismiss() }}>
+      <DialogContent closeLabel={text("close_3fd47edc")} onCloseAutoFocus={(event: Event) => event.preventDefault()}>
+        <DialogTitle>{text(title)}</DialogTitle>
+        {failed
+          ? <p role="alert">{text("could_not_load_content_1df3cf32", { v0: text(title) })}</p>
+          : <p role="status">{text("loading_4927a53b")}</p>}
+      </DialogContent>
+    </Dialog>
+  )
+  const projectManagerPlaceholder = (failed: boolean) => dialogPlaceholder(failed, "manage_projects_302f96cf", () => {
+    setProjectManager("unopened")
+    restoreProjectManagerFocus(false)
+  })
+  const imagePreviewPlaceholder = (failed: boolean) => dialogPlaceholder(failed, "image_preview_viewport", () => {
+    setImage(undefined)
+    restoreImageFocus()
+  })
   const openSidebar = () => {
     setFocusVisit(undefined)
     if (mobileSidebar()) { setSidebarOpen(true); return }
@@ -1749,12 +1786,20 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       </Show>
       <div ref={(element) => { shell = element }} data-slot="chat-shell" inert={settingsOpen()} aria-hidden={settingsOpen() ? "true" : undefined}
         class={`relative h-full min-h-0 overflow-hidden ${settingsOpen() ? "hidden" : "flex"}`}>
-        <ResizableLayout desktopSidebar={desktopSidebar()} workbenchDocked={docked()}
+        <ResizableLayout desktopSidebar={desktopSidebar()} containerWidth={containerWidth()}
           sidebarWidth={{ width: sidebarWidth.width(), setWidth: sidebarWidth.setWidth }}
-          workbenchWidth={{ width: workbenchWidth.width(), setWidth: workbenchWidth.setWidth,
-            reset: () => workbench.capture().setField("dockWidth", "auto") }}
-          workbenchMaxWidth={workbenchWidth.maxWidth()} containerWidth={containerWidth()}
-          suspended={settingsOpen() || paletteOpen()} scopeKey={workbench.key()}
+          dock={projectWork() && projectWorkDocked() ? "project-work" : docked() ? "workbench" : null}
+          dockWidth={projectWork()
+            ? { width: projectWorkWidth.width(), setWidth: projectWorkWidth.setWidth, reset: projectWorkWidth.reset }
+            : { width: workbenchWidth.width(), setWidth: workbenchWidth.setWidth,
+              reset: () => workbench.capture().setField("dockWidth", "auto") }}
+          suspended={settingsOpen() || paletteOpen()} scopeKey={projectWork()?.id ?? workbench.key()}
+          projectWork={<Show when={projectWork()} keyed>{(scope) => (
+            <ProjectWorkPane project={projects()[scope.id] ?? null} metadataError={projectWorkError()} docked={projectWorkDocked()}
+              ownerAccess={props.ownerAccess} onClose={dismissProjectWork} onOpenSession={openProjectWorkSession}
+              initialTicketId={scope.initialTicketId}
+              executionSession={scope.executionSession?.id === currentSession() ? scope.executionSession : undefined} />
+          )}</Show>}
           sidebar={<Sidebar
           open={sidebarOpen()} mobile={mobileSidebar()} collapsed={sidebarHidden()} width="100%"
           compactHeaders={!mobileSidebar() && sidebarWidth.width() < 266}
@@ -1807,8 +1852,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           titleGenerating={(id) => generatingTitles().has(id)}
           onTogglePin={(entry, onPersisted) => {
             const state = appStore.getState()
-            if (entry.pinned) state.unpinSession(entry.id, onPersisted)
-            else state.pinSession(entry.id, onPersisted)
+            const save = entry.pinned ? state.unpinSession : state.pinSession
+            void save(entry.id).then(
+              saved => { if (saved) onPersisted() },
+              () => reportNotice({ text: text("sidebar_session_pin_failed"), error: true }),
+            )
           }}
           onCopySessionId={copySessionId}
           onClear={setSessionToClear}
@@ -1971,7 +2019,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             )}</Show>
           )}</Show>}
         </Show>
-        <main class={`relative min-h-0 min-w-0 flex-col ${activeDiscussion() || projectWorkFull() ? "hidden" : projectWork() ? "flex flex-[3]" : "flex flex-1"}`}
+        <main class={`relative min-h-0 min-w-0 flex-col ${activeDiscussion() || projectWorkFull() ? "hidden" : "flex flex-1"}`}
           inert={!!activeDiscussion() || projectWorkFull()} data-conversation-focus={focused() ? "" : undefined}
           onDragOver={(event) => {
             const transfer = event.dataTransfer
@@ -2006,8 +2054,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               <Minimize class="size-3.5" />{text("conversation_exit_focus")}
             </Button>
           </Show>
-          <header role="banner" class={cn("flex min-h-14 min-w-0 shrink-0 items-center gap-1 border-b px-2 py-2 md:px-4",
-            focused() && "hidden", showHome() ? "border-transparent text-muted-foreground" : "border-border/70")}>
+          <header role="banner" class={cn("flex min-h-14 min-w-0 shrink-0 items-center gap-1 px-2 py-2 md:px-4",
+            focused() && "hidden", showHome() ? "text-muted-foreground" : "border-b")}>
             <Button ref={(element) => { sidebarLauncher = element }} variant="ghost" size="icon" class={sidebarHidden() ? "" : "md:hidden"}
               aria-label={text("menu_4ce4cafd")} title={text("menu_4ce4cafd")} aria-controls={mobileSidebar() ? "sidebar-panel" : undefined}
               aria-expanded={mobileSidebar() ? (sidebarOpen() ? "true" : "false") : undefined}
@@ -2227,6 +2275,15 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             <TaskSource value={{
               items: () => session.id && sessionView() === session && dagSession() === session.id ? taskList() : undefined,
               review: taskReview, requests: taskRequests,
+              sessionId: () => sessionView() === session && chat.currentSessionId === session.id ? session.id ?? undefined : undefined,
+              onDraft: (content) => {
+                const id = session.id
+                const store = appStore.getState()
+                if (!id || sessionView() !== session || !chatPageVisible() || store.currentSessionId !== id || !content.trim()) return
+                const draft = store.getInputState(id)
+                const value = draft.content ? draft.content + "\n\n" + content : content
+                if (store.setInputContentIfRevision(id, draft.contentRevision, value)) focusComposer()
+              },
             }}>
             <ChatViewport chat={chat} guidanceQueue={guidanceQueue} workspace={displayWorkspace()}
               workSummary={actors => <Show when={session.id && chat.currentChat?.id === session.id &&
@@ -2408,12 +2465,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           </div>
           </div>
         </main>
-        <Show when={projectWork()} keyed>{(scope) => (
-          <ProjectWorkPane project={projects()[scope.id] ?? null} metadataError={projectWorkError()} docked={projectWorkDocked()}
-            ownerAccess={props.ownerAccess} onClose={dismissProjectWork} onOpenSession={openProjectWorkSession}
-            initialTicketId={scope.initialTicketId}
-            executionSession={scope.executionSession?.id === currentSession() ? scope.executionSession : undefined} />
-        )}</Show>
         </ResizableLayout>
       </div>
       <Show when={settingsOpen()}>
@@ -2478,22 +2529,15 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         </Loading>
       </Show>
       <Show when={projectManager() !== "unopened"}>
-        <ProjectManagerModal open={projectsOpen()} hasNewChatDraft={hasNewChatText() || draftAttachments().length > 0}
-          onClose={() => setProjectManager("closed")} onStartChat={(id) => {
-            newChat(id)
-            return true
-          }} onRestoreFocus={(startedChat) => {
-            requestAnimationFrame(() => {
-              if (projectsOpen() || settingsOpen()) return
-              if (startedChat) {
-                focusComposer()
-                return
-              }
-              const opener = !desktopSidebar() && projectManagerLauncher?.closest('[data-slot="sidebar"]')
-                ? sidebarLauncher : projectManagerLauncher
-              restoreCommandFocus(opener?.isConnected ? opener : document.getElementById("lotus-message-input"))
-            })
-          }} />
+        <Errored fallback={() => projectManagerPlaceholder(true)}>
+          <Loading fallback={projectManagerPlaceholder(false)}>
+            <ProjectManagerModal open={projectsOpen()} hasNewChatDraft={hasNewChatText() || draftAttachments().length > 0}
+              onClose={() => setProjectManager("closed")} onStartChat={(id) => {
+                newChat(id)
+                return true
+              }} onRestoreFocus={restoreProjectManagerFocus} />
+          </Loading>
+        </Errored>
       </Show>
       <Show when={supportsDiscussions() && supportsManagement() && discussionRequest()} keyed>{request => (
         <Loading fallback={null}>
@@ -2526,7 +2570,13 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       <Show when={link()} keyed>{(origin) => <ExternalLinkDialog url={origin.url}
         onClose={() => { if (link() === origin) setLink(null) }}
         onOpenInApp={browserEnabled() && currentSession() ? openLinkInBrowser : undefined} />}</Show>
-      <ImagePreviewDialog src={image()} onClose={() => setImage(null)} onRestoreFocus={restoreImageFocus} />
+      <Show when={image() !== undefined}>
+        <Errored fallback={() => imagePreviewPlaceholder(true)}>
+          <Loading fallback={imagePreviewPlaceholder(false)}>
+            <ImagePreviewDialog src={image() ?? null} onClose={() => setImage(null)} onRestoreFocus={restoreImageFocus} />
+          </Loading>
+        </Errored>
+      </Show>
       <Show when={paletteOpen()}>
         <Loading fallback={<Dialog open onOpenChange={(open) => { if (!open) closePalette() }}>
           <DialogContent data-command-palette="" showCloseButton={false}

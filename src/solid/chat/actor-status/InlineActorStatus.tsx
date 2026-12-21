@@ -51,8 +51,8 @@ function InlineActorCard(props: {
   const title = () => props.actor.title || text("sub_agent_acd37b4c")
   return (
     <article data-subagent-id={props.id} data-subagent-status={status()}
-      class={cn("w-full overflow-hidden rounded-lg border text-left transition-colors",
-        status() === "running" ? "border-primary/40 bg-primary/5" : "bg-muted/30")}>
+      class={cn("w-full overflow-hidden rounded-lg text-left transition-colors",
+        status() === "running" && "bg-primary/5")}>
       <button type="button" disabled={!props.onOpen}
         aria-label={props.onOpen ? text("subagent_open_conversation", { title: title() }) : undefined}
         aria-describedby={props.onOpen ? metadataId : undefined}

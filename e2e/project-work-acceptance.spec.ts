@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
 const date = "2026-12-04T12:00:00Z"
@@ -151,6 +151,63 @@ for (const responseMode of ["receipt", "lost"] as const) {
   })
 }
 
+for (const committed of [true, false]) {
+  test("a lost User decision survives reload with its original identity (committed " + committed + ")", async ({ page }, info) => {
+    const phone = info.project.name === "phone-chromium"
+    const fixture = await setup(page, ["confirmed"], "lost")
+    const writes: unknown[] = [], reads: unknown[] = []
+    if (!committed) await page.route("**/api/v1/tickets/update", async route => {
+      writes.push(route.request().postDataJSON())
+      if (writes.length === 1) return route.abort("failed")
+      return route.fallback()
+    })
+    await page.route("**/api/v1/tickets/control-receipt", route => {
+      const sent = route.request().postDataJSON()
+      reads.push(sent)
+      return route.fulfill({ json: { operation_id: sent.operation_id, authority_epoch: 2,
+        observed_seq: committed ? 15 : 14, committed_seq: committed ? 15 : null } })
+    })
+    const pane = await fixture.openBoard(phone)
+    const form = pane.getByTestId("project-work-owner-controls")
+    const confirm = form.getByLabel(confirmationLabel, { exact: true })
+    const accept = form.getByRole("button", { name: label, exact: true })
+    const act = async (button: Locator) => phone ? button.tap() : button.press("Enter")
+    await pane.getByTestId("project-work-work-confirmed").click()
+    await confirm.check()
+    await act(accept)
+    await expect(form.getByText(/请求结果未知/)).toBeVisible()
+    const original = committed ? fixture.requests[0] : writes[0]
+    fixture.releaseReadback()
+    await page.reload()
+    await fixture.openBoard(phone)
+    await pane.getByTestId("project-work-work-confirmed").click()
+    await expect(form.getByText(/请求结果未知/)).toBeVisible()
+    expect(reads).toEqual([])
+    if (!committed) {
+      await expect(confirm).toBeDisabled()
+      await expect(accept).toBeDisabled()
+    }
+    await act(form.getByRole("button", { name: "核对同一操作", exact: true }))
+    if (committed) {
+      await expect(pane.getByText(/Bamboo 已记录验收/)).toBeVisible()
+    } else {
+      await expect(pane.getByText(/尚未查到回执/)).toBeVisible()
+      await expect(confirm).toBeEnabled()
+      await expect(confirm).not.toBeChecked()
+      await expect(accept).toBeDisabled()
+      expect(writes).toHaveLength(1)
+      await confirm.check()
+      await act(accept)
+      await expect.poll(() => writes.length).toBe(2)
+      expect(writes[1]).toEqual(original)
+    }
+    await expect(form.getByTestId("work-authoritative-state")).toHaveText("已验收")
+    expect(reads).toEqual([original])
+    expect(fixture.requests).toEqual([original])
+    expect(fixture.observation.pageErrors).toEqual([])
+  })
+}
+
 test("a scope change after confirmation requires another review before any acceptance command", async ({ page }, info) => {
   const fixture = await setup(page, ["confirmed"])
   const pane = await fixture.openBoard(info.project.name === "phone-chromium")
@@ -164,5 +221,77 @@ test("a scope change after confirmation requires another review before any accep
   await expect(confirm).not.toBeChecked()
   await expect(accept).toBeDisabled()
   expect(fixture.requests).toEqual([])
+  expect(fixture.observation.pageErrors).toEqual([])
+})
+
+test("a lost cancellation survives a reload and reconciles separately from the exact runtime stop", async ({ page }, info) => {
+  const fixture = await setup(page, [])
+  const phone = info.project.name === "phone-chromium"
+  const activate = async (button: Locator) => {
+    if (info.project.use.hasTouch) await button.tap()
+    else await button.press("Enter")
+  }
+  let seq = 14
+  const submitted: unknown[] = []
+  const reads: unknown[] = []
+  const envelope = () => ({ snapshot: { commit: "commit-" + seq, seq, authority_epoch: 2 },
+    index_seq: seq, coverage: "authoritative_scope", truncated: false, omitted_count: 0, next_cursor: null })
+  const ticket = () => ({
+    id: "running", scope_id: binding.scope_id, kind: "work", state: seq === 14 ? "active" : "cancelled",
+    generation: 2, record_revision: seq, contract_revision: 4, updated_seq: seq, archived: false,
+    contract: { title: "Running work", objective: "Observe the exact stop", constraints: [], acceptance: [] },
+    blocked: null, active_assignment: seq === 16 ? null : "current", current_submission: null, accepted_submission: null, depends_on: [],
+  })
+  await page.route("**/api/v1/tickets/project-board", route => {
+    const hidden = seq > 14 && !route.request().postDataJSON().include_cancelled
+    return route.fulfill({ json: { ...envelope(), ticket_owner_actions_v1: true,
+      owner_actions: { running: seq === 14 ? ["cancel", "pause"] : seq === 16 ? ["reopen"] : [] },
+      data: { project_id: project.id, counts: { todo: 0, doing: Number(seq === 14), testing: 0, done: 0, blocked: 0, cancelled: Number(seq > 14), total: 1 },
+        rows: hidden ? [] : [{ ticket: ticket(), stage: seq === 14 ? "doing" : null, context: null, adopted_context: null }] } } })
+  })
+  await page.route("**/api/v1/tickets/scope", route => route.fulfill({ json: { available: true, readable: true,
+    mutation_enabled: true, dispatch_enabled: false, binding, overview: { ...envelope(), data: {} } } }))
+  await page.route("**/api/v1/tickets/inspect", route => route.fulfill({ json: { ...envelope(), data: [{
+    ticket: ticket(), sections: route.request().postDataJSON().sections, requests: [], submissions: [], assignments: [
+      { id: "previous", work_id: "running", generation: 1, contract_revision: 4, authority_epoch: 2, state: "cancelled", process_stopped: true, runtime: null },
+      { id: "current", work_id: "running", generation: 2, contract_revision: 4, authority_epoch: 2,
+        state: seq === 14 ? "running" : seq === 15 ? "cancelling" : "cancelled",
+        process_stopped: seq === 16, runtime: { session_id: "child", run_id: "run" } },
+    ],
+  }] } }))
+  await page.route("**/api/v1/tickets/update", route => {
+    submitted.push(route.request().postDataJSON())
+    seq = 15
+    return route.abort("failed")
+  })
+  await page.route("**/api/v1/tickets/control-receipt", route => {
+    const body = route.request().postDataJSON()
+    reads.push(body)
+    return route.fulfill({ json: { operation_id: body.operation_id, authority_epoch: 2, observed_seq: seq, committed_seq: 15 } })
+  })
+  const pane = await fixture.openBoard(phone)
+  const button = (name: string) => pane.getByRole("button", { name, exact: true })
+  const status = pane.getByTestId("project-work-control-status")
+  await activate(pane.getByTestId("project-work-running"))
+  await pane.getByText("管理工单", { exact: true }).click()
+  await activate(button("请求取消"))
+  await activate(button("确认 · 请求取消"))
+  await expect(status).toContainText("正在等待 Bamboo")
+  expect(submitted).toEqual([{ operation_id: expect.any(String), binding, expected_seq: 14, expected_epoch: 2,
+    operations: [{ op: "cancel", work_id: "running" }] }])
+  await page.reload()
+  await fixture.openBoard(phone)
+  await pane.getByRole("checkbox", { name: "显示已取消" }).check()
+  await activate(pane.getByTestId("project-work-running"))
+  await expect(button("重新打开工单")).toHaveCount(0)
+  await activate(button("核对同一操作"))
+  await expect(button("核对同一操作")).toHaveCount(0)
+  await expect(pane.getByText(/已记录请求，请查看当前派工/)).toBeVisible()
+  await expect(status).toContainText("正在等待 Bamboo")
+  expect(reads).toEqual(submitted)
+  seq = 16
+  await activate(button("刷新"))
+  await expect(status).toContainText("已确认进程停止")
+  expect(submitted).toHaveLength(1)
   expect(fixture.observation.pageErrors).toEqual([])
 })

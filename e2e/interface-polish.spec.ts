@@ -46,6 +46,8 @@ async function moveUp(history: Locator, page: Page) {
 test("manual onboarding stays available in an established conversation and Settings restores its opener", async ({ page }, info) => {
   if (info.project.name === "tablet-chromium") await page.setViewportSize({ width: 744, height: 980 })
   const observation = await openHistory(page, 120)
+  await expect(page.getByRole("banner")).toHaveCSS("border-bottom-width", "1px")
+  await expect(page.locator("#sidebar-navigation > footer")).toHaveCSS("border-top-width", "1px")
   const mobile = info.project.name !== "desktop-chromium"
   const sidebar = page.locator('[data-slot="sidebar"]')
   const settings = sidebar.getByRole("button", { name: "系统设置", exact: true })

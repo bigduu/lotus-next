@@ -283,9 +283,9 @@ export function WorktreeManager(props: WorktreeManagerProps) {
                   <Show when={selectedProjectId()} fallback={<Skeleton aria-hidden="true" class="bg-muted-foreground/20 h-4 w-1/3" />}>
                     <div aria-hidden="true" class="space-y-4">
                       <For each={[0, 1, 2]}>{() => (
-                        <div class="space-y-2 rounded-xl border bg-card p-4">
+                        <div class="space-y-2 py-3">
                           <Skeleton class="bg-muted-foreground/20 h-4 w-1/3" />
-                          <div class="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
+                          <div class="flex flex-wrap items-center justify-between gap-2 pt-2">
                             <div class="flex-1 space-y-2">
                               <Skeleton class="bg-muted-foreground/20 h-4 w-1/2" />
                               <Skeleton class="bg-muted-foreground/20 h-3 w-3/4" />
@@ -302,20 +302,20 @@ export function WorktreeManager(props: WorktreeManagerProps) {
                 <For each={current().repositories} keyed={(repo) => repo.path} fallback={
                   <p class="text-sm text-muted-foreground">{text("worktrees_no_repositories")}</p>
                 }>{(repo) => (
-                  <section class="space-y-2 rounded-xl border bg-card p-4">
-                    <h4 class="break-all text-xs text-muted-foreground">{repo().path}</h4>
+                  <section class="space-y-2 py-3">
+                    <h4 class="break-all text-sm font-semibold">{repo().path}</h4>
                     <Show when={repo().error}><p role="alert" class="break-words text-sm text-destructive">{repo().error}</p></Show>
                     <For each={repo().warnings ?? []}>{(warning) => (
                       <p role="status" class="break-words text-sm text-muted-foreground">{warning}</p>
                     )}</For>
                     <For each={repo().worktrees} keyed={(entry) => entry.path}>{(entry) => (
-                      <article aria-label={entry().path} class="space-y-2 border-t pt-2 text-sm">
+                      <article aria-label={entry().path} class="space-y-2 pt-2 text-sm">
                         <div class="flex flex-wrap items-start justify-between gap-2">
                           <div class="min-w-0 flex-1 basis-40">
                             <div class="font-medium">{entry().branch ?? text("worktrees_detached")}</div>
                             <div class="break-all text-xs text-muted-foreground">{entry().path}</div>
                           </div>
-                          <Button size="sm" variant="outline" disabled={busy() || !canOpen(entry())} onClick={() => void openWorktree(entry())}>
+                          <Button size="sm" variant="ghost" disabled={busy() || !canOpen(entry())} onClick={() => void openWorktree(entry())}>
                             {text("worktrees_open")}
                           </Button>
                         </div>

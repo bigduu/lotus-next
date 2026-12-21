@@ -10,6 +10,7 @@ import type { RuntimeNoticeInfo } from "@/lib/chat/runtimeNotices"
 import { isDeliveredMessage } from "@shared/types/chatMessages"
 
 import { createUiText } from "../../shell/uiText"
+import { ReplySource } from "../../markdown/library/bindings"
 import { MessageBody, userMessageLayout } from "../MessageBody"
 import type { SideChatSources } from "./SideChatSourceActions"
 import type { createMessageActions } from "../message-actions/createMessageActions"
@@ -324,12 +325,10 @@ function FoldedTurn(props: RowActions & { item: TurnCollapseItem }) {
   return (
     <div data-turn-collapse={props.item.key} data-expansion-key={props.item.key}>
       <button ref={(element) => { trigger = element }} type="button" data-turn-toggle="" aria-expanded={open() ? "true" : "false"} aria-controls={contentId}
-        aria-label={detail()} class="flex w-full items-center gap-3 py-1 text-xs text-muted-foreground"
+        aria-label={detail()} class="flex max-w-full cursor-pointer items-center gap-1.5 rounded-md px-3.5 py-1 text-xs text-muted-foreground hover:text-foreground"
         onClick={() => props.disclosure.toggle(props.item.key)}>
-        <span class="h-px flex-1 bg-border" aria-hidden="true" />
-        <span class="min-w-0 text-center tabular-nums" data-turn-brief="">{detail()}</span>
+        <span class="min-w-0 text-start tabular-nums" data-turn-brief="">{detail()}</span>
         <ChevronRight class={cn("size-3 shrink-0", open() && "rotate-90")} aria-hidden="true" />
-        <span class="h-px flex-1 bg-border" aria-hidden="true" />
       </button>
       <DisclosurePanel id={contentId} expanded={open()} trigger={() => trigger} class="turn-collapse-content">
         <Show when={hasOpened()}>
@@ -384,14 +383,21 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
           <div class="min-w-0 flex-1" data-side-chat-source={source() ? props.item.m.id : undefined}
             data-side-chat-occurrence={source() ? key() : undefined}>
             <Show when={runtimeNotice()} fallback={
+              <ReplySource value={() => {
+                const message = props.item.m
+                const stats = message.role === "assistant" && message.type === "text" ? message.turnStats : undefined
+                return { sources: props.item.resultSources ?? [], workspace: props.resultWorkspace ?? undefined,
+                  durationMs: props.item.durationMs, totalTokens: stats?.totalTokens ?? props.item.totalTokens }
+              }}>
               <MessageBody message={props.item.m} theme={props.theme} isStreaming={props.item.streaming}
                 onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} />
+              </ReplySource>
             }>
               {(notice) => (
                 <Show when={props.onInspectBackgroundCommand && validBackgroundCommandIdentity(notice().execSessionId, notice().runId)}
                   fallback={
                     <div data-runtime-notice={notice().runtimeKind}
-                      class="flex items-start gap-3 rounded-xl border border-border/70 bg-card px-3 py-2.5">
+                      class="flex items-start gap-3 rounded-lg px-3 py-2.5">
                       {noticeIcon()}
                       <div class="min-w-0 flex-1 text-sm">
                         <p class="font-medium">{noticeTitle()}</p>
@@ -405,7 +411,7 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
                   }>
                   <button type="button" data-runtime-notice={notice().runtimeKind}
                     aria-label={text("background_command_inspect_named", { name: noticeTitle() })} aria-haspopup="dialog"
-                    class="flex w-full min-w-0 items-center gap-3 rounded-xl border border-border/70 bg-card px-3 py-2.5 text-start transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    class="flex w-full min-w-0 items-center gap-3 rounded-lg px-3 py-2.5 text-start transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     onClick={(event) => props.onInspectBackgroundCommand?.(notice(), event.currentTarget)}>
                     {noticeIcon()}
                     <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">

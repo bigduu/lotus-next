@@ -45,7 +45,7 @@ export function SettingsJiandu(props: { api?: JianduMemoryOverviewClient }) {
     ? new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeStyle: "short" }).format(new Date(value))
     : t("overview.noTimestamp")
 
-  return <div class="mx-auto max-w-3xl space-y-4" data-settings-jiandu="">
+  return <div class="mx-auto max-w-3xl settings-groups space-y-4" data-settings-jiandu="">
     <Switch>
       <Match when={management()}>
         <Button type="button" variant="outline" onClick={() => setManagement(false)}>{t("overview.back")}</Button>
@@ -66,7 +66,7 @@ export function SettingsJiandu(props: { api?: JianduMemoryOverviewClient }) {
         </header>
         <section aria-label={t("overview.scopes")} class="flex flex-col gap-3 sm:flex-row">
           <For each={["global", "session", "project"] as const}>{(scope) =>
-            <div class="min-w-0 flex-1 space-y-1 rounded-lg border p-3">
+            <div class="min-w-0 flex-1 space-y-1 py-3">
               <h3 class="text-sm font-medium">{t("overview." + scope + "Title")}</h3>
               <p class="text-xs leading-relaxed text-muted-foreground">{t("overview." + scope + "Description")}</p>
             </div>
@@ -87,7 +87,7 @@ export function SettingsJiandu(props: { api?: JianduMemoryOverviewClient }) {
                 ["total", "totalMemories"], ["globalCount", "globalMemories"],
                 ["projectCount", "projectMemories"], ["projects", "projectCount"],
               ] as const}>{([label, field]) =>
-                <div class="rounded-lg border p-3">
+                <div class="py-3">
                   <dt class="text-xs text-muted-foreground">{t("overview." + label)}</dt>
                   <dd class="mt-1 text-xl font-semibold tabular-nums">{current()[field].toLocaleString(locale())}</dd>
                 </div>
@@ -98,7 +98,7 @@ export function SettingsJiandu(props: { api?: JianduMemoryOverviewClient }) {
                 ["byType", JIANDU_MEMORY_TYPES, "types"],
                 ["byStatus", JIANDU_MEMORY_STATUSES, "statuses"],
               ] as const}>{([label, keys, translations]) =>
-                <section aria-label={t("overview." + label)} class="rounded-lg border p-3">
+                <section aria-label={t("overview." + label)} class="py-3">
                   <h4 class="mb-2 text-sm font-medium">{t("overview." + label)}</h4>
                   <dl class="space-y-2 text-sm">
                     <For each={keys as readonly string[]}>{(key) =>
@@ -117,7 +117,7 @@ export function SettingsJiandu(props: { api?: JianduMemoryOverviewClient }) {
             </dl>
           </section>
         }</Show>
-        <section class="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
+        <section class="flex flex-wrap items-center justify-between gap-3 py-3">
           <p class="text-xs text-muted-foreground">{t("overview.manageDescription")}</p>
           <Button type="button" variant="outline" onClick={() => setManagement(true)}>{t("overview.manage")}</Button>
         </section>

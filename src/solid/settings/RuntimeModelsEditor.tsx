@@ -53,10 +53,10 @@ export function RuntimeModelsEditor(props: RuntimeModelsEditorProps) {
   }
 
   return (
-    <fieldset data-testid="runtime-models-editor" class="space-y-2 rounded-md border bg-background p-2.5">
-      <legend class="px-1 text-xs font-medium">{text("runtime_models")}</legend>
-      <details class="text-xs leading-relaxed text-muted-foreground">
-        <summary class="cursor-pointer">{text("provider_model_help")}</summary>
+    <fieldset data-testid="runtime-models-editor" class="space-y-2 py-2">
+      <legend class="text-xs font-medium">{text("runtime_models")}</legend>
+      <details class="settings-disclosure settings-help">
+        <summary>{text("provider_model_help")}</summary>
         <p>{text("runtime_models_hint")}</p>
         <p>{text("model_vision_auto_hint")}</p>
       </details>

@@ -22,6 +22,9 @@ type ToolPart = Extract<ProcessPart, { kind: "tools" }>
 export type HistoryDisclosure = { isOpen: (key: string) => boolean; toggle: (key: string) => void }
 const headingClass = "flex min-w-0 flex-wrap items-center gap-1.5 rounded-sm py-1 text-sm text-muted-foreground"
 
+// The icon is 14px wide with a 6px gap. Wrap long commands under the label.
+const entryHeadingClass = cn(headingClass, "ps-5 [&>svg:first-child]:-ms-5")
+
 function BackgroundBadge(props: { bashId: string }) {
   const locale = createUiLocale()
   const results = createStoreSelector(appStore, (state) => state.backgroundBash)
@@ -54,7 +57,7 @@ function EntryHeading(props: { entry: Entry; running: boolean; open?: boolean })
     <Dynamic component={presentation().icon} class="size-3.5 shrink-0" aria-hidden="true" />
     <span class="min-w-0 break-words [overflow-wrap:anywhere]">{presentation().label}</span>
     <Show when={presentation().detail}>{(detail) => (
-      <span title={detail()} class="min-w-0 break-words text-xs opacity-70 [overflow-wrap:anywhere]">{detail()}</span>
+      <span title={detail()} class="min-w-0 break-words text-xs [overflow-wrap:anywhere]">{detail()}</span>
     )}</Show>
     <Show when={props.entry.result?.isError}><span class="shrink-0 text-destructive">{text("errors_01ad2bc5")}</span></Show>
     <Show when={props.entry.background}>{(background) => <BackgroundBadge bashId={background().bashId} />}</Show>
@@ -81,8 +84,8 @@ function FileChange(props: { payload: FileChangeResultPayload }) {
     return () => observer.disconnect()
   })
   return (
-    <div ref={(element) => { container = element }} class="mt-1.5 overflow-hidden rounded-md border bg-background/50">
-      <div class="flex items-center gap-2 border-b bg-muted/40 px-2.5 py-1.5">
+    <div ref={(element) => { container = element }} class="mt-1.5 overflow-hidden rounded-md bg-muted/40">
+      <div class="flex items-center gap-2 px-2.5 py-1.5">
         <FileDiff class="size-3.5 shrink-0 text-muted-foreground" />
         <Show when={review} fallback={
           <span class="min-w-0 flex-1 truncate font-mono text-[11px]" title={props.payload.file_path}>{fileName()}</span>
@@ -124,9 +127,9 @@ function EntryDetail(props: { entry: Entry; label: string; onPreviewImage: (url:
   const fileChange = createMemo(() => props.entry.result?.text ? parseFileChangeResultPayload(props.entry.result.text) : null)
   const result = createMemo(() => props.entry.result?.text ? prettyResult(props.entry.result.text) : "")
   return (
-    <div data-tool-call-entry-detail="" class="mt-1 border-l border-border pl-4 text-[11px]">
+    <div data-tool-call-entry-detail="" class="mt-1 ps-5 pb-2 text-xs leading-5">
       <Show when={props.label !== props.entry.toolName}>
-        <div class="break-all text-muted-foreground opacity-70">{props.entry.toolName}</div>
+        <div class="break-all text-muted-foreground">{props.entry.toolName}</div>
       </Show>
       <Show when={images().length}>
         <div class="mt-1.5 flex flex-wrap gap-1.5">
@@ -154,7 +157,7 @@ function EntryDetail(props: { entry: Entry; label: string; onPreviewImage: (url:
       </Show>
       <Show when={fileChange()} fallback={
         <Show when={result()}>
-          <pre class="mt-1.5 max-h-44 overflow-auto whitespace-pre-wrap break-all text-muted-foreground">{result()}</pre>
+          <pre class="mt-1.5 max-h-44 overflow-auto whitespace-pre-wrap break-all text-muted-foreground not-first:border-t not-first:pt-1.5">{result()}</pre>
         </Show>
       }>{(payload) => <FileChange payload={payload()} />}</Show>
     </div>
@@ -191,13 +194,13 @@ function EntryRow(props: {
         <details open={open()}>
           <summary data-tool-call-entry-toggle="" aria-expanded={open() ? "true" : "false"}
             onClick={(event) => { event.preventDefault(); toggle() }}
-            class={cn(headingClass, "cursor-pointer list-none hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden")}>
+            class={cn(entryHeadingClass, "cursor-pointer list-none hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden")}>
             <EntryHeading entry={props.entry} running={props.running} open={open()} />
           </summary>
           <Show when={open()}><EntryDetail entry={props.entry} label={label()} onPreviewImage={props.onPreviewImage} /></Show>
         </details>
       }>
-        <div data-tool-call-entry-heading="" class={headingClass}>
+        <div data-tool-call-entry-heading="" class={entryHeadingClass}>
           <EntryHeading entry={props.entry} running={props.running} />
         </div>
         <EntryDetail entry={props.entry} label={label()} onPreviewImage={props.onPreviewImage} />

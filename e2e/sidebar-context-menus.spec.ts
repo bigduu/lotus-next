@@ -249,6 +249,49 @@ test("sidebar feedback waits for pin persistence and targets only the destinatio
   expect(await observed()).toEqual(["shortcut", "original"])
 })
 
+for (const wasPinned of [true, false]) {
+  test(`failed session ${wasPinned ? "unpin" : "pin"} restores the saved row and allows retry`, async ({ page }, info) => {
+    const shortcut = page.locator(`[data-sidebar-pinned-session="${sessionId}"]`)
+    const toggle = async (name: string) => {
+      await openContext(sidebarItems(page).session.origin)
+      await page.getByRole("menuitem", { name, exact: true }).click()
+    }
+    const observed = await observeSidebarFeedback(page)
+    if (wasPinned) {
+      const saved = page.waitForResponse(response => response.request().method() === "PATCH"
+        && new URL(response.url()).pathname === `/api/v1/sessions/${sessionId}`)
+      await toggle("置顶")
+      expect((await saved).ok()).toBe(true)
+      await expect(shortcut).toBeVisible()
+      await expect.poll(observed).toEqual(["shortcut"])
+    }
+    const patches: unknown[] = []
+    await page.route(`**/api/v1/sessions/${sessionId}`, async route => {
+      if (route.request().method() !== "PATCH") return route.fallback()
+      patches.push(route.request().postDataJSON())
+      return route.fulfill({ status: 503, json: { error: "temporary failure" } })
+    })
+    const action = wasPinned ? "取消置顶" : "置顶"
+    await toggle(action)
+    await expect.poll(() => patches).toEqual([{ pinned: !wasPinned }])
+    await expect(shortcut).toHaveCount(Number(wasPinned))
+    const notice = page.getByRole("alert").filter({ hasText: "未能保存会话置顶设置，请重试。" })
+    await expect(notice).toBeVisible()
+    expect(await observed()).toEqual(wasPinned ? ["shortcut"] : [])
+    await noActivation(page)
+    await info.attach("Session pin save failure", { body: await notice.screenshot(), contentType: "image/png" })
+    await page.unroute(`**/api/v1/sessions/${sessionId}`)
+    await page.reload()
+    await noActivation(page)
+    await expect(shortcut).toHaveCount(Number(wasPinned))
+    const retry = page.waitForResponse(response => response.request().method() === "PATCH"
+      && new URL(response.url()).pathname === `/api/v1/sessions/${sessionId}`)
+    await toggle(action)
+    expect((await retry).ok()).toBe(true)
+    await expect(shortcut).toHaveCount(Number(!wasPinned))
+  })
+}
+
 test("project archive, restore and draft feedback stay on their headings", async ({ page }) => {
   const observed = await observeSidebarFeedback(page)
   for (const [action, status, revision] of [["archive", "archived", 2], ["unarchive", "active", 3]] as const) {

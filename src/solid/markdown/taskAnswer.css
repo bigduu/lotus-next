@@ -1,10 +1,7 @@
 .task-view {
   --task-done: #008578;
   margin-block: .875rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 1rem;
-  background: var(--background);
+  padding-block: .5rem;
   color: var(--foreground);
   font-size: .875rem;
   line-height: 1.5;
@@ -25,7 +22,7 @@
 }
 .task-view :is(.task-view-stack, .task-view-row) { display: grid; gap: .85rem; grid-template-columns: minmax(0, 1fr); }
 .task-view .task-view-row { grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr)); }
-.task-view-metric { padding: .65rem .85rem; background: var(--sidebar); border-radius: .6rem; }
+.task-view-metric { padding-block: .5rem; }
 .task-view-metric strong { display: block; font-size: 1.35rem; line-height: 1.35; }
 .task-view :is([data-state=completed], [data-metric=completed]) { --task-color: var(--task-done); }
 .task-view :is([data-state=in_progress], [data-metric=in_progress]) { --task-color: #4381d4; }
@@ -53,11 +50,34 @@
 .task-view select { margin-inline-start: .5rem; }
 .task-view-list { max-height: 25rem; overflow: auto; overscroll-behavior: contain; }
 .task-view-list > .task-view-line { padding-block: .4rem; }
-.task-view-item { border-top: 1px solid var(--border); padding-block: .65rem; }
+.task-view-item { padding-block: .65rem; }
 .task-view summary { cursor: pointer; }
-.task-view .task-view-item summary > .task-view-line { display: inline-flex; width: calc(100% - 1.5rem); vertical-align: middle; }
+/* Keep expanded notes and actions with their task, and separate adjacent tasks. */
+.task-view-item + .task-view-item { border-block-start: 1px solid var(--border); }
+.task-view-item summary, .task-view-source summary {
+  display: flex;
+  align-items: center;
+  gap: .625rem;
+  list-style: none;
+}
+.task-view summary::-webkit-details-marker { display: none; }
+.task-view summary::before {
+  content: "";
+  flex: none;
+  width: .375rem;
+  height: .375rem;
+  border-block-end: 1.5px solid currentColor;
+  border-inline-end: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+}
+.task-view details[open] > summary::before { transform: rotate(45deg); }
+.task-view-item summary > .task-view-line { min-width: 0; flex: 1; }
+.task-view-item > .task-view-line, .task-view-item .task-view-note, .task-view-source pre {
+  padding-inline-start: 1rem;
+}
+.task-view .task-view-item .task-view-note { font-size: .875rem; }
 .task-view-note { margin-top: .45rem; white-space: pre-wrap; }
-.task-view-source { border-top: 1px solid var(--border); margin-top: .75rem; padding-top: .65rem; }
+.task-view-source { margin-top: .5rem; border-block-start: 1px solid var(--border); padding-top: .75rem; }
 .task-view-source pre { margin-top: .6rem; white-space: pre-wrap; max-height: 14rem; overflow: auto; }
 .task-view [data-task-review] {
   display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; justify-content: space-between;

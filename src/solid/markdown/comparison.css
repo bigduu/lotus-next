@@ -1,7 +1,6 @@
 /* Keep comparison-only styling in the deferred Markdown bundle. */
 [data-lotus-comparison] .comparison-body {
   max-height: 24rem;
-  border-block: 1px solid var(--border);
 }
 
 [data-lotus-comparison] :is(th, td) {

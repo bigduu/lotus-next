@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createUniqueId, For, Show, untrack, useContext } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, Match, Show, Switch, untrack, useContext } from "solid-js"
 import { FilePreviewContext } from "../chat/history/fileReviewContext"
 import { ArrowUpRight, FileText, Globe } from "@lucide/solid"
 import { Dynamic, type JSX } from "@solidjs/web"
@@ -7,7 +7,9 @@ import { markdownTheme } from "@/lib/markdown/theme"
 import { createRevealPlugin } from "@/lib/markdown/proseReveal"
 import { cn } from "../../lib/utils"
 import { ComparisonBlock } from "./ComparisonBlock"
-import { parseAnswerLayout } from "./answerLayout"
+import { parseAnswerLayout, type AnswerLayout } from "./answerLayout"
+import { ComparisonHandoff, type ComposedValues } from "./comparisonState"
+import { streamingLayout } from "./library/v4/stream"
 import { TaskAnswer } from "./TaskAnswer"
 import { CodeBlock } from "./CodeBlock"
 import { InlineImage } from "./InlineImage"
@@ -19,6 +21,9 @@ import { ProviderMarkdown } from "./ProviderMarkdown"
 import "@/lib/markdown/layout.css"
 import "./markdown.css"
 import "../ui/result-tile.css"
+
+const LibraryAnswer = lazy(() => import("./library"), { export: "LibraryAnswer" })
+const ComposedAnswer = lazy(() => import("./library/v4/Answer"), { export: "ComposedAnswer" })
 
 export interface AssistantMarkdownProps {
   children: string
@@ -274,7 +279,40 @@ const RevealElement = (props: ElementProps) => (
     <RevealChunk node={props.node} />
   </Show>
 )
+
+type Composition = {
+  answer: Extract<AnswerLayout, { version: 4 }>
+  source: string
+  complete: boolean
+  sessionId?: string | null
+  messageId?: string
+  line?: number
+  identity: object
+}
+
+function ComposedFence(props: { layout: Composition; actions: MarkdownActions }) {
+  const handoff = useContext(ComparisonHandoff)
+  const { line, messageId } = untrack(() => props.layout)
+  const [values, save] = createSignal<ComposedValues>()
+  // The saved history entry can replace the live row. Transfer numeric choices
+  // only once the entire fence is known, even when selected during streaming.
+  const transfer = createMemo(() => {
+    if (handoff && line && messageId && props.layout.complete) {
+      return untrack(() => handoff.composed(messageId, !!props.actions.streaming, line, props.layout.source))
+    }
+  })
+  createEffect(() => ({ target: transfer(), view: values() }), ({ target, view }) => {
+    if (view) target?.save?.(view)
+  })
+  return <Loading fallback={<div role="status">{props.actions.text("library_loading")}</div>}>
+    <ComposedAnswer blocks={props.layout.answer.blocks} source={props.layout.source}
+      complete={props.layout.complete} text={props.actions.text} onPreviewImage={props.actions.previewImage}
+      transfer={{ initial: transfer()?.initial, save }} />
+  </Loading>
+}
+
 function CodeElement(props: ElementProps) {
+  const handoff = useContext(ComparisonHandoff)
   const source = () => props.node().children.find(
     (child): child is Element => child.type === "element" && child.tagName === "code",
   )
@@ -288,27 +326,59 @@ function CodeElement(props: ElementProps) {
   const sourceText = () => contentText(source() ?? props.node())
   const code = () => sourceText().replace(/\n$/, "")
   const incomplete = () => props.node().properties["data-incomplete"] === true
-  const closedLayout = createMemo(() =>
-    tag() === "lotus-ui" && props.node().properties["data-closed-fence"] === true ? code() : null)
-  const layout = createMemo(() => {
-    const source = closedLayout()
-    return source ? parseAnswerLayout(source) : null
+  const closed = createMemo(() => props.node().properties["data-closed-fence"] === true)
+  const candidate = createMemo(() => {
+    if (tag() !== "lotus-ui") return null
+    if (closed()) return code()
+    return incomplete() ? streamingLayout(code()) : null
+  })
+  const layout = createMemo(() => candidate() ? parseAnswerLayout(candidate()!) : null)
+  const legacy = createMemo(() => {
+    const answer = layout()
+    return answer?.version !== 4 && closed() ? answer : null
+  })
+  const composed = createMemo<Composition | null>((previous) => {
+    const answer = layout()
+    if (answer?.version !== 4) return null
+    const source = candidate()!
+    const sessionId = handoff?.sessionId()
+    const line = props.node().position?.start.line
+    const messageId = props.actions.messageId
+    const complete = closed()
+    const same = previous && previous.sessionId === sessionId && previous.messageId === messageId && previous.line === line
+    if (same && previous.complete === complete && previous.source === source) return previous
+    // Only the synthetic ]} may change. Rewrites start a new state scope.
+    const append = same && !previous.complete && source.startsWith(previous.source.slice(0, -2)) &&
+      (!complete || !!streamingLayout(source))
+    return { answer, source, line, sessionId, messageId, complete, identity: append ? previous.identity : {} }
   })
   return (
     <Show when={tag().toLowerCase() === "mermaid"}
       fallback={
-        <Show when={layout()} keyed fallback={<CodeBlock code={code()} language={tag()} incomplete={incomplete()} />}>
-          {answer => answer.version === 2
-            ? <TaskAnswer blocks={answer.blocks} source={code()} text={props.actions.text} />
-            : <ComparisonBlock data={answer.data} source={code()} text={props.actions.text}
-            line={props.node().position?.start.line} messageId={props.actions.messageId} streaming={props.actions.streaming} />}
-        </Show>
+        <Switch fallback={<CodeBlock code={code()} language={tag()} incomplete={incomplete()} />}>
+          <Match when={candidate() === "" && incomplete()}>
+            <div role="status">{props.actions.text("library_loading")}</div>
+          </Match>
+          <Match when={composed()?.identity} keyed>
+            {_identity => <ComposedFence layout={composed()!} actions={props.actions} />}
+          </Match>
+          <Match when={legacy()} keyed>
+            {answer => answer.version === 3
+              ? <Loading fallback={<div role="status">{props.actions.text("library_loading")}</div>}>
+                  <LibraryAnswer blocks={answer.blocks} source={code()} text={props.actions.text} onPreviewImage={props.actions.previewImage} />
+                </Loading>
+              : answer.version === 2
+              ? <TaskAnswer blocks={answer.blocks} source={code()} text={props.actions.text} />
+              : <ComparisonBlock data={answer.data} source={code()} text={props.actions.text}
+                  line={props.node().position?.start.line} messageId={props.actions.messageId} streaming={props.actions.streaming} />}
+          </Match>
+        </Switch>
       }>
       <Show when={!incomplete()} fallback={
         <div aria-label={props.actions.text("mermaid_diagram_is_still_streaming_317ebd6c")}
-          class="my-4 min-w-0 rounded-xl border bg-sidebar p-2" data-mermaid-state="incomplete" role="status">
+          class="my-4 min-w-0 rounded-xl bg-sidebar p-2" data-mermaid-state="incomplete" role="status">
           <div class="px-1 pb-2 font-mono text-xs text-muted-foreground">{tag()}</div>
-          <pre class="overflow-x-auto whitespace-pre-wrap rounded-md bg-background p-3 font-mono text-xs [overflow-wrap:anywhere]">
+          <pre class="overflow-x-auto whitespace-pre-wrap p-3 font-mono text-xs [overflow-wrap:anywhere]">
             {code()}
           </pre>
         </div>
@@ -351,6 +421,11 @@ function ContentElement(props: ElementProps) {
 }
 
 export function MarkdownProse(props: AssistantMarkdownProps) {
+  const handoff = useContext(ComparisonHandoff)
+  // A saved row that omits all interactive fences also ends this handoff.
+  createEffect(() => !props.isStreaming && props.messageId, id => {
+    if (id) handoff?.claim(id)
+  })
   const idPrefix = `markdown-${createUniqueId()}-`
   const reveal = createRevealPlugin(idPrefix)
   const seen = new WeakSet<globalThis.Element>()

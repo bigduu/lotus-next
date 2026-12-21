@@ -122,7 +122,7 @@ export function SettingsSkills() {
   return (
     <div class="space-y-3">
       <div class="flex items-start justify-between gap-2">
-        <p class="text-xs leading-relaxed text-muted-foreground">
+        <p class="settings-help">
           {text("type_in_the_composer_dcfa53f6")} <code>/</code>{text("to_trigger_a_skill_disabled_skills_are_excluded_from_sy_fa49c48f")}
         </p>
         <Button size="sm" variant="secondary" class="shrink-0" onClick={() => void load()} disabled={loading() || savingId() !== null}>
@@ -147,8 +147,8 @@ export function SettingsSkills() {
           <p class="text-xs text-muted-foreground">
             {text("total_76e547a8")} {skills().length} {text("skills_ac2141d1")} {disabledIds().size > 0 ? text("disabled_7f49fd2e", { v0: disabledIds().size }) : ""}
           </p>
-          <p class="text-xs leading-relaxed text-muted-foreground">{text("skill_quality_help")}</p>
-          <ul class="space-y-2">
+          <p class="settings-help">{text("skill_quality_help")}</p>
+          <ul class="divide-y">
             <For each={filtered()} keyed={(skill: ManagedSkill) => skill.id}>
               {(skill) => {
                 const disabled = () => disabledIds().has(skill().id)
@@ -158,7 +158,7 @@ export function SettingsSkills() {
                   return result?.id === skill().id ? result.outcome : undefined
                 }
                 return (
-                  <li class="min-w-0 rounded-lg border p-3 [overflow-wrap:anywhere]">
+                  <li class="min-w-0 py-3 [overflow-wrap:anywhere]">
                     <div class="flex items-center gap-2">
                       <span class="min-w-0 flex-1 truncate font-medium">{skill().name}</span>
                       <Show when={availability() !== "view_only"}>
@@ -180,11 +180,11 @@ export function SettingsSkills() {
                       </Badge>
                     </div>
                     <Show when={skill().description}>
-                      <p class="mt-1 text-xs leading-relaxed text-muted-foreground">{skill().description}</p>
+                      <p class="mt-1 settings-help">{skill().description}</p>
                     </Show>
                     <Show when={skill().suggestions.length > 0}>
-                      <details class="mt-2 text-xs leading-relaxed">
-                        <summary class="w-fit cursor-pointer rounded-sm font-medium">{text("skill_suggestions")}</summary>
+                      <details class="settings-disclosure mt-2 text-xs leading-relaxed">
+                        <summary>{text("skill_suggestions")}</summary>
                         <ul class="mt-1 list-disc space-y-1 ps-5 text-muted-foreground">
                           <For each={skill().suggestions}>
                             {(suggestion) => (

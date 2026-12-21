@@ -17,6 +17,9 @@ async function openSessionMetrics(page: Page) {
   if (await inspectorTab.isVisible()) await inspectorTab.click()
   else await entry.click()
   const usage = workbench.locator("[data-session-metrics]")
+  await expect(workbench.locator(".inspector-identity")).toHaveCSS("border-bottom-width", "1px")
+  await expect(usage).toHaveCSS("border-top-width", "1px")
+  await expect(workbench.locator(".inspector-directory")).toHaveCSS("border-top-width", "0px")
   await usage.getByText("会话累计用量", { exact: true }).click()
   return usage
 }
@@ -93,6 +96,18 @@ test("Inspector reads cumulative usage for the selected session across reloads",
   await expect(usage.locator(".usage-summary").getByText("840", { exact: true })).toBeVisible()
   await expect(usage.locator(".usage-summary").getByText("394", { exact: true })).toBeVisible()
   await expect(usage.locator(".usage-split")).toBeVisible()
+  // Nested rows keep the title's text edge without falling back under its icon.
+  const starts = await usage.evaluate(panel => {
+    const title = panel.querySelector("summary")!
+    const range = document.createRange()
+    range.selectNodeContents(Array.from(title.childNodes).find(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())!)
+    return [
+      range.getBoundingClientRect().left,
+      panel.querySelector(".usage-summary")!.getBoundingClientRect().left,
+      panel.querySelector(".usage-exact summary")!.getBoundingClientRect().left,
+    ]
+  })
+  expect(Math.max(...starts) - Math.min(...starts)).toBeLessThanOrEqual(1)
   await expect(usage.getByText("10%", { exact: true })).toBeHidden()
   await usage.getByText("精确用量与执行明细").click()
   await expect(usage.locator(".usage-exact").getByText("1,234", { exact: true })).toBeVisible()

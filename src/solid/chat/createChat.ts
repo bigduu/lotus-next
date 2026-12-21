@@ -54,7 +54,7 @@ import { recordSessionUserInput } from "@/lib/sidebarSessionOrderState"
 import {
   acknowledgePendingTemplatePrompt,
   type PendingTemplatePromptSnapshot,
-} from "@/lib/taskTemplates"
+} from "@/lib/pendingTemplatePrompt"
 import {
   getRootModeFenceState,
 } from "@/lib/rootModeTransitionState"

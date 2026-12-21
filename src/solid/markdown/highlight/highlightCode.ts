@@ -43,7 +43,12 @@ async function tokenize(code: string, language: BundledLanguage | "text") {
     }
     await grammar
   }
-  return highlighter.codeToTokens(code, { lang: language, themes }).tokens
+  return highlighter.codeToTokens(code, {
+    lang: language,
+    themes,
+    // GitHub Light assumes a white page. Keep comments and keywords readable on the tinted code surface.
+    colorReplacements: { [themes.light]: { "#6a737d": "#606972", "#d73a49": "#c12f40" } },
+  }).tokens
 }
 
 export function highlightCode(code: string, fenceLanguage: string): Promise<HighlightedCode> {

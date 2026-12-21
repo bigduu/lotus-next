@@ -32,7 +32,15 @@ export interface DesktopArtifact {
   development: true;
 }
 
-export interface JianduDesktopReport {
+interface DesktopLaunch {
+  /** Only opted-in hosts open the app as part of installation or replacement. */
+  launch_verification?: boolean;
+  /** A receipt for this POST, never a passive indication that the app is running. */
+  launch_result?: "opened" | "repaired";
+}
+
+export interface JianduDesktopReport extends DesktopLaunch {
+  local_signing?: boolean;
   install: { available: boolean; reason: string | null };
   update: { available: boolean; reason: string | null };
   artifact: DesktopArtifact | null;
@@ -40,7 +48,7 @@ export interface JianduDesktopReport {
 }
 
 /** Host/connector ownership and passive app status; never a permission probe. */
-export interface NovaAppSetupReport {
+export interface NovaAppSetupReport extends DesktopLaunch {
   npm_version?: string | null;
   plugin_id: "nova";
   host: { os: string; arch: string; supported: boolean; reason: string | null };

@@ -4,66 +4,12 @@ import type { JSX } from "@solidjs/web"
 import { reviewExcerpt } from "@/lib/chat/reviewExcerpt"
 import { displayFileChangePath } from "@/lib/chat/fileChangePresentation"
 import { summarizeSessionFileChangeGroups, type SessionFileChangeGroup } from "@/lib/sessionFileChanges"
-import {
-  parseUnifiedDiffLines, parseUnifiedDiffSideBySideRows, type DiffLineKind,
-} from "@shared/utils/resultFormatters"
+import { DiffBody } from "../ui/DiffBody"
 import { cn } from "@/lib/utils"
 import { createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
 
-const lineStyle: Partial<Record<DiffLineKind, string>> = {
-  add: "bg-green-500/10 text-green-700 dark:text-green-400",
-  modified_add: "bg-green-500/10 text-green-700 dark:text-green-400",
-  remove: "bg-red-500/10 text-red-700 dark:text-red-400",
-  modified_remove: "bg-red-500/10 text-red-700 dark:text-red-400",
-  hunk: "bg-muted/70 text-muted-foreground",
-  meta: "text-muted-foreground",
-  gap: "text-muted-foreground/50",
-}
-
-export function DiffBody(props: { value: string; path: string; wrap: boolean; split: boolean }) {
-  const text = createUiText()
-  const duplicate = (line: string) => line.startsWith("--- ") || line.startsWith("+++ ")
-  const lines = createMemo(() => props.split ? [] : parseUnifiedDiffLines(props.value).filter((line) => !duplicate(line.text)))
-  const rows = createMemo(() => props.split ? parseUnifiedDiffSideBySideRows(props.value)
-    .filter((line) => line.kind !== "meta" || !duplicate(line.text ?? "")) : [])
-  const whitespace = () => props.wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre"
-  return (
-    <Show when={props.value.trim()}>
-      <div class="overflow-x-auto font-mono text-xs leading-relaxed">
-        <Show when={props.split} fallback={
-          <div role="table" aria-label={text("unified_diff_3046b5d4", { v0: props.path })}>
-            <For each={lines()} keyed={false}>{(line) => (
-              <div role="row" class={cn("px-2.5", whitespace(), lineStyle[line().kind])}
-                style={{ "min-width": props.wrap ? undefined : "max-content" }}>{line().text || " "}</div>
-            )}</For>
-          </div>
-        }>
-          <table class="w-full border-collapse" style={{ "min-width": "42rem" }}>
-            <tbody>
-              <For each={rows()} keyed={false}>{(row) => (
-                <Show when={row().kind !== "meta" && row().kind !== "hunk"} fallback={
-                  <tr><td colspan={4} class={cn("px-2 py-0.5", lineStyle[row().kind as DiffLineKind])}>{row().text}</td></tr>
-                }>
-                  <tr class="align-top">
-                    <td class="w-8 select-none border-r px-1 text-right text-muted-foreground/60">{row().oldLineNumber}</td>
-                    <td class={cn("w-1/2 px-2", whitespace(), ["remove", "modified"].includes(row().kind) && lineStyle.remove)}>
-                      {row().kind === "add" ? "" : row().oldText ?? row().text}
-                    </td>
-                    <td class="w-8 select-none border-x px-1 text-right text-muted-foreground/60">{row().newLineNumber}</td>
-                    <td class={cn("w-1/2 px-2", whitespace(), ["add", "modified"].includes(row().kind) && lineStyle.add)}>
-                      {row().kind === "remove" ? "" : row().newText ?? row().text}
-                    </td>
-                  </tr>
-                </Show>
-              )}</For>
-            </tbody>
-          </table>
-        </Show>
-      </div>
-    </Show>
-  )
-}
+export { DiffBody }
 
 function FileChanges(props: {
   group: SessionFileChangeGroup
@@ -103,9 +49,8 @@ function FileChanges(props: {
   })
 
   return (
-    <details ref={(element) => { details = element }} open={open()} onToggle={(event) => setOpen(event.currentTarget.open)}
-      class="rounded-xl border bg-background/50">
-      <summary class="sticky top-0 z-20 flex cursor-pointer select-none items-center gap-2 rounded-t-lg bg-card px-3 py-2.5 text-sm hover:bg-accent [&::-webkit-details-marker]:hidden">
+    <details ref={(element) => { details = element }} open={open()} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary class="sticky top-0 z-20 flex cursor-pointer select-none items-center gap-2 rounded-md bg-background px-2 py-2.5 text-sm hover:bg-accent [&::-webkit-details-marker]:hidden">
         <Show when={props.reviewed} fallback={<FileDiff class="size-4 shrink-0 text-muted-foreground" />}>
           <Check class="size-4 shrink-0 text-green-700 dark:text-green-400" aria-label={text("review_seen")} />
         </Show>
@@ -125,8 +70,8 @@ function FileChanges(props: {
         <ChevronRight aria-hidden="true" class="file-disclosure size-3.5 shrink-0 text-muted-foreground" />
       </summary>
       <Show when={open()}>
-        <div class="border-t">
-          <div data-review-modes="" class="flex flex-wrap items-center gap-1 border-b bg-card px-2 py-1.5">
+        <div>
+          <div data-review-modes="" class="flex flex-wrap items-center gap-1 px-2 pb-2">
             <Show when={excerpt()}>
               <For each={["before", "after", "diff"] as const}>{item =>
                 <Button size="sm" variant={mode() === item ? "secondary" : "ghost"} class="h-7 px-2 text-xs"
@@ -152,7 +97,7 @@ function FileChanges(props: {
               </Button>
             </Show>
           </div>
-          <div style={{ "max-height": "min(50dvh, 32rem)" }} class="divide-y overflow-y-auto focus-visible:ring-2 focus-visible:ring-ring"
+          <div style={{ "max-height": "min(50dvh, 32rem)" }} class="space-y-2 overflow-y-auto focus-visible:ring-2 focus-visible:ring-ring"
             data-review-scroll tabindex={0} role="group" aria-label={path()}>
             <For each={props.group.changes} keyed={(change) => change.id}>{(change, index) => (
               <section aria-label={text("change_1d9f6496", { v0: path(), v1: index() + 1 })}>
@@ -187,7 +132,7 @@ function FileChanges(props: {
               </section>
             )}</For>
           </div>
-          <div class="flex flex-wrap items-center justify-between gap-1 border-t p-2">
+          <div class="flex flex-wrap items-center justify-between gap-1 p-2">
             <Show when={props.onDiscuss}>
               <Button size="sm" variant="ghost" class="text-xs text-muted-foreground" onClick={() => props.onDiscuss?.()}>
                 <MessageSquarePlus class="size-3.5" />{text("review_discuss")}
@@ -272,7 +217,7 @@ export function ReviewPane(props: {
             <p role="status" class="mb-3 text-xs text-muted-foreground">{props.historyStatus}</p>
           </Show>
           {props.status}
-          <div class="space-y-3">
+          <div class="divide-y divide-border [&>details]:py-1">
             <For each={props.groups} keyed={key}>{(group, index) => (
               <FileChanges group={group()} workspace={props.workspace ?? undefined}
                 reviewed={reviewed(group())} onToggleReviewed={() => toggle(group())}

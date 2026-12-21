@@ -255,6 +255,88 @@ describe("session title authority", () => {
   });
 });
 
+describe("session pin persistence", () => {
+  const setup = (pinned = false) => {
+    const store = chatStore();
+    const initial = sessionSummaryToChatItem({ ...summary("root"), pinned });
+    store.setState({ chats: [initial], currentSessionId: "root" });
+    const first = deferred<void>();
+    const patch = vi.spyOn(agentClient, "patchSession").mockReturnValueOnce(first.promise);
+    return { store, initial, first, patch };
+  };
+
+  it.each([true, false])("restores pinned=%s and its timestamp on failure", async (pinned) => {
+    const { store, initial, first, patch } = setup(pinned);
+    const toggle = pinned ? store.getState().unpinSession : store.getState().pinSession;
+    const pending = toggle("root");
+    expect(store.getState().chats[0].pinned).toBe(!pinned);
+    first.reject(new Error("offline"));
+    await expect(pending).rejects.toThrow("offline");
+    expect(patch.mock.calls).toEqual([["root", { pinned: !pinned }]]);
+    expect(store.getState().chats[0]).toEqual(initial);
+  });
+
+  it.each([true, false])("serializes clicks and restores the last save when first success is %s", async (saved) => {
+    const { store, first, patch } = setup();
+    patch.mockRejectedValueOnce(new Error("unpin failed"));
+    const pin = store.getState().pinSession("root");
+    const unpin = store.getState().unpinSession("root");
+    expect(store.getState().chats[0].pinned).toBe(false);
+    await Promise.resolve();
+    expect(patch.mock.calls).toEqual([["root", { pinned: true }]]);
+    if (saved) first.resolve();
+    else first.reject(new Error("pin failed"));
+    await expect(pin).resolves.toBe(false);
+    await expect(unpin).rejects.toThrow("unpin failed");
+    expect(patch).toHaveBeenLastCalledWith("root", { pinned: false });
+    expect(store.getState().chats[0].pinned).toBe(saved);
+  });
+
+  it("keeps a newer click visible when the first confirmation arrives", async () => {
+    const { store, first, patch } = setup();
+    patch.mockResolvedValueOnce(undefined);
+    const pin = store.getState().pinSession("root");
+    const unpin = store.getState().unpinSession("root");
+    store.getState().applyServerPinned("root", true, "2099-10-01T00:00:00Z");
+    expect(store.getState().chats[0].pinned).toBe(false);
+    first.resolve();
+    await expect(pin).resolves.toBe(false);
+    await expect(unpin).resolves.toBe(true);
+    expect(store.getState().chats[0].pinned).toBe(false);
+  });
+
+  it("preserves a newer server confirmation when a save response fails", async () => {
+    const { store, first } = setup();
+    const pin = store.getState().pinSession("root");
+    const updatedAt = "2099-10-01T00:00:00Z";
+    store.getState().applyServerPinned("root", true, updatedAt);
+    first.reject(new Error("offline"));
+    await expect(pin).rejects.toThrow("offline");
+    expect(store.getState().chats[0]).toMatchObject({ pinned: true, updatedAt });
+  });
+
+  it("preserves unrelated edits during rollback", async () => {
+    const { store, first } = setup();
+    const pin = store.getState().pinSession("root");
+    const edit = { title: "New title", updatedAt: "2099-10-01T00:00:00Z" };
+    store.setState({ chats: [{ ...store.getState().chats[0], ...edit }] });
+    first.reject(new Error("offline"));
+    await expect(pin).rejects.toThrow("offline");
+    expect(store.getState().chats[0]).toMatchObject({ ...edit, pinned: false });
+  });
+
+  it("ignores a stale failure after session replacement", async () => {
+    const { store, first, initial } = setup();
+    const pin = store.getState().pinSession("root");
+    await Promise.resolve();
+    const replacement = { ...initial, pinned: true, createdAtExact: "2099-10-01T00:00:00Z" };
+    store.setState({ chats: [replacement] });
+    first.reject(new Error("offline"));
+    await expect(pin).resolves.toBe(false);
+    expect(store.getState().chats[0]).toBe(replacement);
+  });
+});
+
 describe("lazy session index loading", () => {
   it.each([
     { project_id: "other", category: "*" },

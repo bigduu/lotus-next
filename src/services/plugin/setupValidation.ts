@@ -20,10 +20,18 @@ const validAvailability = (action: unknown): action is JianduDesktopReport["inst
   isRecord(action) && typeof action.available === "boolean" && nullableString(action.reason) &&
   (!action.available || action.reason === null);
 
+function validLaunch(report: Record<string, unknown>, host: Record<string, unknown>): boolean {
+  const { launch_verification: enabled, launch_result: result } = report;
+  if (enabled !== undefined && typeof enabled !== "boolean") return false;
+  if (enabled && host.os !== "macos") return false;
+  return result === undefined || (enabled === true && (result === "opened" || result === "repaired"));
+}
+
 function validJianduDesktop(value: unknown, host: Record<string, unknown>): boolean {
-  if (!isRecord(value)) return false;
+  if (!isRecord(value) || !validLaunch(value, host)) return false;
   const { app, artifact, install, update } = value;
-  if (!validAvailability(install) || !validAvailability(update) ||
+  if ((value.local_signing !== undefined && typeof value.local_signing !== "boolean") ||
+    !validAvailability(install) || !validAvailability(update) ||
     (artifact !== null && (!validDesktopArtifact(artifact) || !isStableVersion(artifact.version)))) return false;
   if (app !== null && (!isRecord(app) || (app.state !== "installed" && app.state !== "missing") ||
     !absoluteHostPath(app.path, "macos") || (app.version !== undefined && !nonemptyString(app.version)) ||
@@ -91,6 +99,7 @@ export const parseNovaAppSetup = (value: unknown): NovaAppSetupReport => {
     !isRecord(install) || typeof install.available !== "boolean" || !nullableString(install.reason) ||
     !nonemptyString(value.manual_guidance) || value.desktop_readiness !== "not_tested" ||
     (desktopId !== null && (typeof desktopId !== "string" || !/^[a-zA-Z0-9_-]+$/.test(desktopId) || connector.state !== "verified"))) return invalid();
+  if (!validLaunch(value, host)) return invalid();
   if (artifact !== null && !validDesktopArtifact(artifact)) return invalid();
   if (app !== null) {
     if (!isRecord(app) || typeof app.success !== "boolean" ||

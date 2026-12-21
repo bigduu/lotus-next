@@ -50,7 +50,7 @@ export function UsageBreakdown(props: { usage: MetricsUsageBreakdownResponse }) 
     <div class="space-y-3">
       <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <For each={chips()}>{(chip) => (
-          <div class="rounded-md border p-2 text-center">
+          <div class="py-2 text-center">
             <div class="text-sm font-semibold" title={exact(chip.value)}>
               {compact(chip.value)}
             </div>
@@ -62,7 +62,7 @@ export function UsageBreakdown(props: { usage: MetricsUsageBreakdownResponse }) 
       <Show when={rows().length} fallback={
         <p class="text-xs text-muted-foreground">{uiText("no_tool_skill_or_mcp_usage_records_in_this_range_47e6bd78")}</p>
       }>
-        <div class="max-h-64 overflow-auto rounded-md border">
+        <div class="max-h-64 overflow-auto">
           <table class="w-full min-w-[440px] text-xs">
             <thead class="sticky top-0 z-10 bg-background text-muted-foreground">
               <tr class="[&>th]:px-2 [&>th]:py-1.5 [&>th]:font-medium">

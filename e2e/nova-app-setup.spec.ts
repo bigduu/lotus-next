@@ -119,6 +119,7 @@ for (const [locale, label, guidance, running, confirmed] of [
     const update = card.getByRole("button", { name: label, exact: true })
     await expect(update).toBeEnabled()
     await expect(card).toContainText(guidance)
+    await expect(card).toContainText(locale === "zh-CN" ? "此签名不等于 Apple 公证" : "This does not provide Apple notarization")
     await expect(card).toContainText("v0.3.0 → v0.3.1")
     await expect(card.getByRole("button", { name: /^(安装|Install) Nova\.app/ })).toHaveCount(0)
     await update.scrollIntoViewIfNeeded()
@@ -148,6 +149,47 @@ for (const [locale, label, guidance, running, confirmed] of [
   })
 }
 
+for (const locale of ["zh-CN", "en-US"]) {
+  test("Nova.app launch verification explains rollback and an explicit repaired update in " + locale, async ({ page }) => {
+    await page.addInitScript(value => localStorage.setItem("lotus_ui_locale_v1", value), locale)
+    await installArtifactRuntime(page, standaloneScenario)
+    const report = setup(true)
+    report.launch_verification = true
+    report.app!.version = "0.3.0"
+    report.update = { available: true, reason: null }
+    const posts: string[] = []
+    await page.route("**/api/v1/plugins**", route => {
+      const path = new URL(route.request().url()).pathname
+      if (path.endsWith("/nova/app")) return route.fulfill({ json: report })
+      if (path.endsWith("/jiandu/setup")) return route.fulfill({ status: 404, json: {} })
+      if (path.endsWith("/official/nova/release")) return route.fulfill({ json: { id: "nova", version: plugin.version } })
+      if (route.request().method() === "GET") return route.fulfill({ json: { plugins: [plugin] } })
+      posts.push(path)
+      if (posts.length === 1) return route.fulfill({ status: 409, json: {
+        error: { type: "official_nova_unavailable", reason: "launch_rolled_back" },
+      } })
+      report.app!.version = "0.3.1"
+      report.update = { available: false, reason: "app_not_older" }
+      return route.fulfill({ json: { ...report, launch_result: "repaired" } })
+    })
+    await page.goto(standaloneScenario.entryUrl)
+    await openPlugins(page)
+    const card = await manageNova(page)
+    const update = card.getByRole("button", { name: /^(更新|Update) Nova\.app$/ })
+    await expect(card).toContainText(/自动打开应用|automatically open the app/)
+    await expect(card).toContainText(/最多尝试修复一次|attempt one repair/)
+    await expect(card).not.toContainText(/请重新打开|Reopen Nova.app/)
+    await update.click()
+    await expect(page.getByRole("alert")).toContainText(/已恢复旧版|restored the previous version/)
+    expect(posts).toEqual(["/api/v1/plugins/nova/app/update"])
+    await update.click()
+    await expect(card).toContainText(/已修复应用|repaired the app/)
+    await expect(card).toContainText(/启动检查无法验证这些权限|launch check cannot verify these permissions/)
+    await expect(page.getByRole("alert")).toHaveCount(0)
+    expect(posts).toEqual(["/api/v1/plugins/nova/app/update", "/api/v1/plugins/nova/app/update"])
+  })
+}
+
 test("Nova explicitly installs the selected app, reconciles a lost response, and reconnects only its enabled desktop ID", async ({ page }, testInfo) => {
   const observation = await installArtifactRuntime(page, standaloneScenario)
   let report = setup()
@@ -173,7 +215,7 @@ test("Nova explicitly installs the selected app, reconciles a lost response, and
   await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
   await openPlugins(page)
   const card = await manageNova(page)
-  await expect(card).toContainText("本机自签名（ad-hoc）")
+  await expect(card).toContainText("运行 Bamboo 的 Mac 会自动为开发版签名（ad-hoc）")
   await expect(card).toContainText("更新后可能需要重新授权")
   await expect(card.getByRole("button", { name: "重连 Nova 桌面连接" })).toHaveCount(0)
   await testInfo.attach(`nova-companion-${testInfo.project.name}`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
@@ -255,8 +297,7 @@ for (const state of ["legacy-backend", "legacy-cli", "unknown", "windows", "linu
       })
     }
     if (state === "developer-id-app") {
-      await expect(card).not.toContainText("这是开发构建")
-      await expect(card).not.toContainText("本机自签名")
+      await expect(card).not.toContainText("自动为开发版签名")
       await expect(card).toContainText("此页面无法检查这些权限")
     }
     expect(posts).toEqual([])

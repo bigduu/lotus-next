@@ -20,6 +20,12 @@ const wire = { state: "available", scope, ticket_commit: "commit", ticket_cursor
 const post = vi.mocked(apiClient.postOnce)
 const signal = new AbortController().signal
 const read = () => readPatrolStatus(target, signal)
+const resolved = {
+  ...incident, phase: "resolved", blocked_reason: null,
+  opened: { at_ms: 500, cursor: 11, source_revision: 10 }, last_diagnosis_at_ms: 700,
+  last_diagnosis: { through_cursor: 13, source_revision: 12, advice: { escalate: "replan" }, uncertain: false },
+  resolution: { at_ms: 850, cursor: 17 },
+}
 
 describe("readPatrolStatus", () => {
   beforeEach(() => { post.mockReset() })
@@ -27,9 +33,11 @@ describe("readPatrolStatus", () => {
   it("reads the exact current attempt, including an older immutable epoch after restart", async () => {
     post.mockResolvedValue(wire)
     expect(await read()).toEqual({
-      status: "available", checkpoint: { lastCheck: 1000, nextCheck: 2000, incident: {
-        assignmentId: "attempt", progressSequence: 10, reason: "evidence_unknown", phase: "blocked", attempts: 1,
-        lastDiagnosis: null, blockedReason: "budget/work", accountingPending: true,
+      status: "available", checkpoint: { checkedRevision: 19, currentRevision: 19, lastCheck: 1000, nextCheck: 2000, incident: {
+        projectId: "project", workId: "work", assignmentId: "attempt", generation: 2, progressSequence: 10,
+        assignmentAuthorityEpoch: 4, opened: null, diagnosis: null, resolution: null,
+        reason: "evidence_unknown", phase: "blocked", attempts: 1,
+        lastDiagnosis: null, cooldownUntil: null, blockedReason: "budget/work", accountingPending: true,
         escalation: { reason: "budget_blocked", deliveries: 1, queued: true, nextDelivery: 3000 },
       } },
     })
@@ -37,10 +45,83 @@ describe("readPatrolStatus", () => {
       { project_id: "project", work_id: "work", assignment_id: "attempt" }, { signal, cache: "no-store" })
   })
 
+  it("reads the saved assessment separately from the delivery and later checks", async () => {
+    post.mockResolvedValue({ ...wire, state: "stale", execution_facts_revision: 21,
+      checkpoint: { ...checkpoint, execution_facts_match: false, incident: { ...resolved,
+        last_diagnosis: { ...resolved.last_diagnosis, note: "private", evidence: ["private"] },
+      } } })
+    const result = await read()
+    expect(result).toMatchObject({ status: "stale", checkpoint: { incident: {
+      assignmentAuthorityEpoch: 4, opened: { at: 500, cursor: 11, revision: 10 }, lastDiagnosis: 700,
+      diagnosis: { cursor: 13, revision: 12, advice: { escalate: "replan" }, uncertain: false },
+      escalation: { queued: true, reason: "budget_blocked" }, resolution: { at: 850, cursor: 17 },
+    } } })
+    expect(JSON.stringify(result)).not.toContain("private")
+  })
+
+  it.each([
+    { opened: { ...resolved.opened, at_ms: 1001 } }, { opened: { ...resolved.opened, source_revision: 20 } },
+    { opened: { ...resolved.opened, cursor: 21 } }, { last_diagnosis_at_ms: null },
+    { last_diagnosis: { ...resolved.last_diagnosis, trusted: true, uncertain: "false" } },
+    { last_diagnosis: { ...resolved.last_diagnosis, through_cursor: 21 } },
+    { last_diagnosis: { ...resolved.last_diagnosis, source_revision: 20 } },
+    { last_diagnosis: { ...resolved.last_diagnosis, advice: "dispatch" } },
+    { last_diagnosis: { ...resolved.last_diagnosis, advice: { escalate: "private text" } } },
+    { resolution: { at_ms: 1001, cursor: 15 } }, { resolution: { at_ms: 950, cursor: 21 } },
+    { resolution: { at_ms: 400, cursor: 12 } }, { phase: "open" },
+  ])("withholds contradictory saved timeline facts %#", async (changes) => {
+    post.mockResolvedValue({ ...wire, checkpoint: { ...checkpoint, incident: { ...resolved, ...changes } } })
+    expect(await read()).toEqual({ status: "unknown" })
+  })
+
+  it("keeps the cooldown end independent of an earlier check and supports older servers", async () => {
+    const cooling = { ...incident, phase: "cooldown", blocked_reason: null, last_diagnosis_at_ms: 900 }
+    post.mockResolvedValueOnce({ ...wire, checkpoint: { ...checkpoint,
+      incident: { ...cooling, cooldown_until_ms: 7500 } } })
+    expect(await read()).toMatchObject({
+      status: "available", checkpoint: { nextCheck: 2000, incident: { phase: "cooldown", cooldownUntil: 7500 } },
+    })
+    post.mockResolvedValueOnce({ ...wire, checkpoint: { ...checkpoint, incident: cooling } })
+    expect(await read()).toMatchObject({
+      status: "available", checkpoint: { nextCheck: 2000, incident: { phase: "cooldown", cooldownUntil: null } },
+    })
+  })
+
+  it("retains an elapsed cooldown end on a historical record", async () => {
+    post.mockResolvedValueOnce({ ...wire, state: "stale", execution_facts_revision: 21,
+      checkpoint: { ...checkpoint, execution_facts_match: false, incident: {
+        ...incident, phase: "cooldown", blocked_reason: null, last_diagnosis_at_ms: 800, cooldown_until_ms: 900,
+      } } })
+    expect(await read()).toMatchObject({ status: "stale", checkpoint: { incident: { cooldownUntil: 900 } } })
+  })
+
+  it.each([-1, 10.5, "7500", 253402300800000])("rejects an invalid cooldown timestamp %s", async (value) => {
+    post.mockResolvedValue({ ...wire, checkpoint: { ...checkpoint,
+      incident: { ...incident, phase: "cooldown", blocked_reason: null, cooldown_until_ms: value } } })
+    expect(await read()).toEqual({ status: "unknown" })
+  })
+
+  it("rejects a cooldown timestamp attached to a blocked incident", async () => {
+    post.mockResolvedValue({ ...wire, checkpoint: { ...checkpoint, incident: { ...incident, cooldown_until_ms: 7500 } } })
+    expect(await read()).toEqual({ status: "unknown" })
+  })
+
   it("preserves stale checkpoint data as history", async () => {
     post.mockResolvedValue({ ...wire, state: "stale", execution_facts_revision: 21,
       checkpoint: { ...checkpoint, execution_facts_match: false } })
-    expect(await read()).toMatchObject({ status: "stale", checkpoint: { incident: { progressSequence: 10 } } })
+    expect(await read()).toMatchObject({
+      status: "stale", checkpoint: { checkedRevision: 19, currentRevision: 21, incident: {
+        projectId: "project", workId: "work", assignmentId: "attempt", generation: 2, progressSequence: 10,
+      } },
+    })
+  })
+
+  it("keeps zero as a checked revision even without an incident", async () => {
+    post.mockResolvedValue({ ...wire, state: "stale", execution_facts_revision: 3,
+      checkpoint: { ...checkpoint, source_revision: 0, execution_facts_match: false, incident: null } })
+    expect(await read()).toMatchObject({
+      status: "stale", checkpoint: { checkedRevision: 0, currentRevision: 3, incident: null },
+    })
   })
 
   it.each(["not_checked", "busy", "unavailable", "corrupt", "unsupported"])("keeps %s distinct without a checkpoint", async (state) => {

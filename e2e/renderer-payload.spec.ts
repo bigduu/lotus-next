@@ -27,11 +27,15 @@ for (const scenario of scenarios) {
     const observation = await installArtifactRuntime(page, {
       ...standaloneScenario, origin, entryUrl: `${origin}/`,
     }, messages, { serveStaticFromLocalServer: true })
-    const [parser, highlighter, mermaid, reviewFiles] = await Promise.all([
+    const [parser, highlighter, mermaid, reviewFiles, projectManagerFiles, imagePreviewFiles, commandFiles, templateFiles] = await Promise.all([
       artifactFileForSource("src/solid/markdown/AssistantMarkdown.tsx"),
       artifactFileForSource("src/solid/markdown/highlight/highlightCode.ts"),
       artifactFileForSource("src/solid/markdown/renderMermaid.ts"),
       artifactFilesForModule("src/solid/workbench/ReviewPane.tsx"),
+      artifactFilesForModule("src/solid/shell/ProjectManagerModal.tsx"),
+      artifactFilesForModule("src/solid/shell/ImagePreviewDialog.tsx"),
+      artifactFilesForModule("src/solid/chat/status/BackgroundCommandDetails.tsx"),
+      artifactFilesForModule("src/lib/taskTemplates.ts"),
     ])
 
     await page.goto(origin, { waitUntil: "domcontentloaded" })
@@ -70,7 +74,7 @@ for (const scenario of scenarios) {
 
     const files = scripts.map(({ file }) => file)
     expect(files.length).toBeGreaterThan(0)
-    for (const file of reviewFiles) expect(files).not.toContain(file)
+    for (const file of [...reviewFiles, ...projectManagerFiles, ...imagePreviewFiles, ...commandFiles, ...templateFiles]) expect(files).not.toContain(file)
     expect(files.includes(parser)).toBe(scenario.name !== "startup")
     expect(files.includes(highlighter)).toBe(scenario.name === "TypeScript fence")
     expect(files.includes(mermaid)).toBe(scenario.name === "Mermaid diagram")

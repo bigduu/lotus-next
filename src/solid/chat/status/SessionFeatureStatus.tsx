@@ -62,8 +62,8 @@ export function SessionFeatureStatus(props: {
   return <Show when={goalLabel() || loopLabel()}>
     <div class="relative mb-1 flex min-w-0 justify-end px-2" data-session-feature-status="">
       <Popover placement="top-end" open={open()} onOpenChange={setOpen}>
-        <PopoverTrigger as={Button} type="button" variant="outline" size="sm" data-session-feature-trigger=""
-          class="h-7 min-w-0 max-w-full gap-2 rounded-lg bg-card px-2 text-xs font-normal text-muted-foreground has-[>svg]:px-2"
+        <PopoverTrigger as={Button} type="button" variant="ghost" size="sm" data-session-feature-trigger=""
+          class="h-7 min-w-0 max-w-full gap-2 rounded-lg px-2 text-xs font-normal text-muted-foreground has-[>svg]:px-2"
           title={text("session_feature_controls")}>
           <Show when={goalLabel()}>{(label) =>
             <span class="flex min-w-0 items-center gap-1.5" data-session-goal-status="">

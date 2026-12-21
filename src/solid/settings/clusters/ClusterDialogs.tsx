@@ -96,7 +96,7 @@ function SshFields(props: { fabric: ClusterFabric; form: Accessor<NodeForm>; ori
 function DeployFields(props: { fabric: ClusterFabric; form: Accessor<NodeForm>; disabled: boolean }) {
   const { text, setNodeField } = props.fabric
   const form = props.form
-  return <div class="space-y-2.5 rounded-lg border bg-muted/30 p-3">
+  return <div class="space-y-2.5 py-3">
     <div class="text-xs font-medium text-muted-foreground">{text("deployment_settings_ccbf90f5")}</div>
     <TextField label={text("artifact_path_bamboo_binary_to_upload_a8a61a77")} value={form().artifactPath}
       disabled={props.disabled} placeholder="/path/to/bamboo-linux-x64" update={(value) => setNodeField("artifactPath", value)} />
@@ -211,8 +211,8 @@ export function ClusterDialog(props: { fabric: ClusterFabric }) {
                 <For each={c.nodes()} keyed={(node) => node.id}>{(node) => {
                   const checked = () => editor().members.includes(node().id)
                   return <button type="button" disabled={busy()} aria-pressed={checked() ? "true" : "false"} onClick={() => c.toggleMember(node().id)}
-                    class={cn("flex w-full items-center gap-2 rounded-md border px-2.5 py-1.5 text-left text-sm transition-colors",
-                      checked() ? "border-primary/50 bg-primary/5" : "hover:bg-accent/50")}>
+                    class={cn("flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors",
+                      checked() ? "bg-primary/10" : "hover:bg-accent/50")}>
                     <span class={cn("flex size-4 shrink-0 items-center justify-center rounded border",
                       checked() ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40")}>
                       <Show when={checked()}><Check class="size-3" /></Show>
@@ -243,7 +243,7 @@ export function NodeLogsDialog(props: { fabric: ClusterFabric }) {
     <ResponsiveDialogContent class="p-5 sm:max-w-2xl">
       <Show when={logs()}>{(entry) => <>
         <ResponsiveDialogTitle>{text("logs_8a81380a")} {entry().label}</ResponsiveDialogTitle>
-        <div class="mt-3 max-h-[50vh] min-h-24 flex-1 overflow-auto rounded-md border bg-muted/30 p-2">
+        <div class="mt-3 max-h-[50vh] min-h-24 flex-1 overflow-auto rounded-md bg-muted/30 p-2">
           <Show when={!entry().loading} fallback={<p class="text-xs text-muted-foreground">{text("loading_4927a53b")}</p>}>
             <pre class="font-mono text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{entry().content}</pre>
           </Show>

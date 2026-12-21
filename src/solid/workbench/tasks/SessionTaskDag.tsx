@@ -80,7 +80,7 @@ function TaskDagDetails(props: { task: TaskItem; items: readonly TaskItem[]; id:
   )
   return (
     <section id={props.id} aria-label={props.task.description} style={{ "max-height": "40%" }}
-      class="shrink-0 space-y-2 overflow-y-auto border-t px-3 py-2">
+      class="shrink-0 space-y-2 overflow-y-auto px-3 py-2">
       <div class="flex items-start gap-2">
         <h3 class="min-w-0 flex-1 break-words text-sm font-medium">{props.task.description}</h3>
         <TaskStatus status={props.task.status} />
@@ -125,8 +125,8 @@ function TaskNode(props: {
       aria-expanded={props.selected ? "true" : "false"}
       aria-controls={props.selected ? props.detailId : undefined}
       onClick={(event) => props.toggle(event.currentTarget)}
-      class={cn("feedback-motion transition-colors flex cursor-pointer flex-col justify-center gap-1 rounded-lg border bg-card px-2.5 py-1.5 text-left shadow-xs hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ring-inset",
-        props.style ? "absolute" : "min-w-0", props.selected && "border-primary ring-1 ring-primary")}>
+      class={cn("feedback-motion transition-colors flex cursor-pointer flex-col justify-center gap-1 rounded-lg bg-background px-2.5 py-1.5 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ring-inset",
+        props.style ? "absolute border" : "min-w-0", props.selected && "ring-2 ring-primary")}>
       <span class="flex w-full items-start gap-1">
         <span class="line-clamp-2 min-w-0 flex-1 break-words text-[13px] font-medium leading-4">{props.task.description}</span>
         <Show when={props.hasChildren}><ChevronDown class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" /></Show>
@@ -147,8 +147,14 @@ export interface SessionTaskDagProps {
 }
 
 export function SessionTaskDag(props: SessionTaskDagProps) {
-  const text = createUiText()
   const items = selectSessionTasks(() => props.sessionId)
+  return <TaskGraph {...props} items={items()} />
+}
+
+/** A graph can also be bound to an already scoped, validated task projection. */
+export function TaskGraph(props: SessionTaskDagProps & { items: readonly TaskItem[] }) {
+  const text = createUiText()
+  const items = () => props.items
   const [selectedId, setSelectedId] = createSignal<string | null>(null)
   const [focusMode, setFocusMode] = createSignal(false)
   const [availableWidth, setAvailableWidth] = createSignal(Infinity)
@@ -332,7 +338,7 @@ export function SessionTaskDag(props: SessionTaskDagProps) {
         showAll()
       }}>
       <Show when={items().length || props.expanded}>
-        <div class="flex shrink-0 flex-wrap items-center justify-between gap-x-1 border-b px-2 py-1">
+        <div class="flex shrink-0 flex-wrap items-center justify-between gap-x-1 px-2 py-1">
           <div class="flex min-w-0 flex-1 items-center">
             <Show when={selected() && (hasLayout() || focusMode())}>
               <GraphButton label={text(focusMode() ? "task_map_all" : "task_map_focus")}
@@ -378,7 +384,7 @@ export function SessionTaskDag(props: SessionTaskDagProps) {
         </div>
       </Show>
       <Show when={hasStepLines()}>
-        <div class="flex shrink-0 flex-wrap gap-x-4 gap-y-1 border-b px-3 py-2 text-xs text-muted-foreground">
+        <div class="flex shrink-0 flex-wrap gap-x-4 gap-y-1 px-3 py-2 text-xs text-muted-foreground">
           <span class="inline-flex items-center gap-1.5"><span aria-hidden="true" class="w-4 border-t border-current" />
             {text("session_task_dag_dependency_line")}</span>
           <span class="inline-flex items-center gap-1.5"><span aria-hidden="true" class="w-4 border-t border-dashed border-current" />

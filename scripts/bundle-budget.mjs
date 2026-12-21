@@ -126,6 +126,9 @@ export const CODE_HIGHLIGHTING_BUDGET = Object.freeze({ rawBytes: 200_000, gzipB
 const optionalFeatureEntries = Object.freeze([
   { label: "ProjectWorkBoard", source: "src/solid/project-work/ProjectWorkBoard.tsx" },
   { label: "ReviewPane", source: "src/solid/workbench/ReviewPane.tsx" },
+  { label: "ProjectManagerModal", source: "src/solid/shell/ProjectManagerModal.tsx" },
+  { label: "BackgroundCommandDetails", source: "src/solid/chat/status/BackgroundCommandDetails.tsx" },
+  { label: "ImagePreviewDialog", source: "src/solid/shell/ImagePreviewDialog.tsx" },
   { label: "BrowserPane", source: "src/solid/workbench/browser/BrowserPane.tsx" },
   { label: "ComposerEditor", source: "src/solid/composer/ComposerEditor.tsx" },
   { label: "Settings", source: "src/solid/settings/SettingsPage.tsx" },
@@ -153,6 +156,7 @@ const forbiddenStartupModulePaths = Object.freeze([
   "src/components/chat/CodeBlock.tsx",
   "src/components/chat/MermaidChart.tsx",
   "src/lib/export/renderPdf.tsx",
+  "src/lib/taskTemplates.ts",
   "src/shared/i18n/generated/frAutoOverrides.ts",
   "src/shared/i18n/generated/hiAutoOverrides.ts",
 ])

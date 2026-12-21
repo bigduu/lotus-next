@@ -28,10 +28,11 @@ import { PluginFormDialog, type PluginFormMode } from "./PluginFormDialog"
 import { MiniLMPanel } from "./MiniLMPanel"
 import { DesktopReleases, OfficialPluginCards } from "./OfficialPluginCards"
 import { NovaSetupPanel, novaUpdateReasonKey, type NovaSetupError } from "./NovaSetupPanel"
+import { launchFailure, matchesDesktop, sameDesktopSelection, type DesktopAction, type DesktopIntent } from "./desktopChange"
 import { PluginRuntime } from "./PluginRuntime"
 import { compareStableTarget, isOfficialSource, jianduReleaseLabel, pluginName, officialNpmTarget, officialSource, officialUpdate } from "@/lib/settings/officialPlugins"
 import { JianduSetupPanel, type JianduSetupError } from "./JianduSetupPanel"
-import { JianduDesktopPanel, jianduDesktopReason, type JianduDesktopAction } from "./JianduDesktopPanel"
+import { JianduDesktopPanel, jianduDesktopReason } from "./JianduDesktopPanel"
 import { PublisherTrustPanel } from "./PublisherTrustPanel"
 import { copyText } from "@shared/utils/clipboard"
 
@@ -83,6 +84,8 @@ interface FormState {
 
 /** Render a rejected Nova.app install with the server's finite reason when known. */
 function novaInstallMessage(reason: string | null, uiText: ReturnType<typeof createUiText>): string {
+  if (reason === "app_changed" || reason === "artifact_changed") return uiText("plugin_nova_app_update_changed")
+  if (reason === "local_sign_failed") return uiText("plugin_nova_app_sign_failed")
   // A moved release asset is not a transient network fault: retrying cannot
   // succeed, so name the cause instead of asking the user to refresh again.
   if (reason === "archive_checksum_mismatch") return uiText("plugin_nova_app_install_checksum")
@@ -93,11 +96,9 @@ function novaInstallMessage(reason: string | null, uiText: ReturnType<typeof cre
 type ReconciliationIntent =
   | { type: "install"; id: string; version: string }
   | { type: "delete"; id: string }
-  | { type: "jiandu-app"; artifactId: string; version: string; path: string; sha256: string }
+  | DesktopIntent
   | { type: "jiandu-install"; version: string }
   | { type: "jiandu-trust"; publicKey: string }
-  | { type: "nova-app-install"; artifactId: string; version: string }
-  | { type: "nova-app-update"; artifactId: string; version: string; path: string; sha256: string }
   | { type: "toggle"; id: string; enabled: boolean }
 
 function matchesInstall(plugin: InstalledPluginView, target: Extract<ReconciliationIntent, { type: "install" }>) {
@@ -130,6 +131,7 @@ export function SettingsPlugins() {
   const [novaSetup, setNovaSetup] = createSignal<NovaAppSetupReport | null>(null)
   const [novaSetupError, setNovaSetupError] = createSignal<NovaSetupError>("loading")
   const [novaReconnectSent, setNovaReconnectSent] = createSignal(false)
+  const [lastLaunch, setLastLaunch] = createSignal<DesktopIntent | null>(null)
   const [novaStartSent, setNovaStartSent] = createSignal(false)
   const [copiedJianduConfig, setCopiedJianduConfig] = createSignal<string | null>(null)
   const [copyError, setCopyError] = createSignal<string | null>(null)
@@ -181,28 +183,27 @@ export function SettingsPlugins() {
     setNovaSetup(novaApp.status === "fulfilled" ? novaApp.value : null)
     setNovaSetupError(novaApp.status === "fulfilled" ? null : isApiError(novaApp.reason) && novaApp.reason.status === 404 ? "legacy" : "unknown")
     const intent = reconciliationIntent
+    const currentDesktop = (id: DesktopIntent["id"]) => id === "nova"
+      ? novaApp.status === "fulfilled" ? novaApp.value : null
+      : setup.status === "fulfilled" ? setup.value.desktop : null
+    const previous = lastLaunch()
+    if (previous && !matchesDesktop(previous, currentDesktop(previous.id))) setLastLaunch(null)
     if (
       (intent?.type === "install" && list.status === "fulfilled" && list.value.some((plugin) => matchesInstall(plugin, intent))) ||
       (intent?.type === "delete" && list.status === "fulfilled" && !list.value.some((plugin) => plugin.id === intent.id)) ||
-      (intent?.type === "jiandu-app" && setup.status === "fulfilled" &&
-        setup.value.desktop?.artifact?.artifact_id === intent.artifactId &&
-        setup.value.desktop.artifact.sha256 === intent.sha256 && setup.value.desktop.artifact.version === intent.version &&
-        setup.value.desktop.app?.state === "installed" && setup.value.desktop.app.path === intent.path &&
-        setup.value.desktop.app.version === intent.version && setup.value.desktop.app.signing === "ad_hoc" &&
-        setup.value.desktop.app.development === true) ||
+      (intent?.type === "desktop" && matchesDesktop(intent, currentDesktop(intent.id))) ||
       (intent?.type === "jiandu-install" && setup.status === "fulfilled" && setup.value.installed.version === intent.version && setup.value.installed.state === "ready") ||
       (intent?.type === "jiandu-trust" && setup.status === "fulfilled" && setup.value.trust.trusted &&
         setup.value.trust_action?.publisher.public_key.toLowerCase() === intent.publicKey.toLowerCase()) ||
-      ((intent?.type === "nova-app-install" || intent?.type === "nova-app-update") && novaApp.status === "fulfilled" &&
-        (intent.type === "nova-app-install" || (novaApp.value.connector.version === intent.version &&
-          novaApp.value.app?.path === intent.path && novaApp.value.artifact?.sha256 === intent.sha256)) &&
-        novaApp.value.artifact?.artifact_id === intent.artifactId && novaApp.value.app?.success &&
-        novaApp.value.app.state === "installed" && novaApp.value.app.version === intent.version &&
-        novaApp.value.app.connector_compatible === true && novaApp.value.app.signing === "ad_hoc" && novaApp.value.app.development === true) ||
       (intent?.type === "toggle" && runtime.status === "fulfilled" && runtime.value.some((server) => server.id === intent.id && server.enabled === intent.enabled))
     ) {
       reconciliationIntent = null
       setActionError(null)
+      // A matching installation alone cannot confirm a launch after a lost POST.
+      if (intent.type === "desktop" && intent.reviewed.launch_verification) {
+        if (intent.result) setLastLaunch(intent)
+        else setActionError(uiText("desktop_launch_unconfirmed", { app: intent.id === "nova" ? "Nova.app" : "Jiandu.app" }))
+      }
     }
     reading = false
     setLoading(false)
@@ -234,6 +235,7 @@ export function SettingsPlugins() {
     reconciliationIntent = null
     setOperation(id)
     setActionError(null)
+    setLastLaunch(null)
     setNovaReconnectSent(false)
     setNovaStartSent(false)
     setCopyError(null)
@@ -312,80 +314,42 @@ export function SettingsPlugins() {
     }
   }
 
-  const changeJianduApp = async (action: JianduDesktopAction) => {
-    const reviewed = jiandu()?.desktop
-    if (!reviewed?.[action].available || !reviewed.artifact || !reviewed.app ||
-      !beginOperation("jiandu-app", false)) return
-    const { artifact_id: artifactId, version, sha256 } = reviewed.artifact
-    const { version: current, path } = reviewed.app
+  const changeDesktop = async (id: DesktopIntent["id"], action: DesktopAction) => {
+    const reviewed = id === "nova" ? novaSetup() : jiandu()?.desktop
+    if (!reviewed?.[action]?.available || !reviewed.artifact || !reviewed.app ||
+      !beginOperation(id === "nova" ? "nova-app-" + action : "jiandu-app", false)) return
+    const intent: DesktopIntent = { type: "desktop", id, reviewed }
     let reason: string | null = null
     try {
-      const fresh = await pluginService.getJianduSetup()
+      const fresh = id === "nova" ? await pluginService.getNovaAppSetup() : await pluginService.getJianduSetup()
       if (!mounted) return
-      const desktop = fresh.desktop
-      if (!desktop?.[action].available || desktop.app?.path !== path || desktop.app.version !== current ||
-        desktop.artifact?.artifact_id !== artifactId || desktop.artifact.version !== version || desktop.artifact.sha256 !== sha256) {
-        reason = desktop?.[action].reason ?? "app_changed"
+      const report = fresh.plugin_id === "nova" ? fresh : fresh.desktop
+      if (!report?.[action]?.available || !sameDesktopSelection(reviewed, report)) {
+        reason = report?.[action]?.reason ?? "app_changed"
         return
       }
-      reconciliationIntent = { type: "jiandu-app", artifactId, version, path, sha256 }
-      await pluginService.changeJianduApp(fresh, action)
-    } catch (error) {
-      reason = desktopActionReason(error)
-    } finally {
-      const attempted = reconciliationIntent !== null
-      await finishOperation()
-      if (mounted && (!attempted || reconciliationIntent)) {
-        setActionError(uiText(jianduDesktopReason(reason) ?? "jiandu_app_unconfirmed"))
+      reconciliationIntent = intent
+      const receipt = fresh.plugin_id === "jiandu" ? await pluginService.changeJianduApp(fresh, action)
+        : action === "install" ? await pluginService.installNovaApp(reviewed.artifact.artifact_id)
+          : await pluginService.updateNovaApp(fresh)
+      if (receipt && matchesDesktop(intent, receipt)) {
+        intent.result = receipt.launch_result
+        intent.launchedPath = receipt.app?.path
       }
-    }
-  }
-
-  const installNovaApp = async () => {
-    const setup = novaSetup()
-    if (!setup?.install.available || !setup.artifact || !beginOperation("nova-app-install", false)) return
-    const { artifact_id: artifactId, version } = setup.artifact
-    reconciliationIntent = { type: "nova-app-install", artifactId, version }
-    let failureReason: string | null = null
-    try {
-      await pluginService.installNovaApp(artifactId)
     } catch (error) {
-      // No automatic POST retry. The owned backend operation may still finish.
-      // Keep the server's finite reason: a rejection is never reconciled, and
-      // the reason is the only actionable detail the user can act on.
-      failureReason = desktopActionReason(error)
+      reason = desktopActionReason(id, error)
     } finally {
-      if (mounted) setActionError(novaInstallMessage(failureReason, uiText))
+      // A failed launch can leave a correctly installed bundle. Never clear that
+      // failure on a later inventory poll or attempt a second POST from Lotus.
+      const failure = launchFailure(action, reason)
+      if (failure) reconciliationIntent = null
+      const attempted = reconciliationIntent === intent
       await finishOperation()
-    }
-  }
-
-  const updateNovaApp = async () => {
-    const reviewed = novaSetup()
-    if (!reviewed?.update?.available || !reviewed.artifact || !reviewed.app?.version || !reviewed.app.path ||
-      !beginOperation("nova-app-update", false)) return
-    const { artifact_id: artifactId, version, sha256 } = reviewed.artifact
-    const { version: current, path } = reviewed.app
-    let reason: string | null = null
-    try {
-      // Do not apply a different release or replace a different app after a stale click.
-      const fresh = await pluginService.getNovaAppSetup()
-      if (!mounted) return
-      if (!fresh.update?.available || fresh.app?.version !== current || fresh.app.path !== path ||
-        fresh.artifact?.artifact_id !== artifactId || fresh.artifact.version !== version || fresh.artifact.sha256 !== sha256) {
-        reason = fresh.update?.reason ?? "app_changed"
-        return
-      }
-      reconciliationIntent = { type: "nova-app-update", artifactId, version, path, sha256 }
-      await pluginService.updateNovaApp(fresh)
-    } catch (error) {
-      reason = desktopActionReason(error)
-    } finally {
-      // Only an independent read can confirm a completed replacement, including a lost response.
-      const attempted = reconciliationIntent !== null
-      await finishOperation()
-      if (mounted && (!attempted || reconciliationIntent)) {
-        setActionError(uiText(novaUpdateReasonKey(reason) ?? "plugin_nova_app_update_unconfirmed"))
+      if (mounted && (!attempted || reconciliationIntent === intent)) {
+        setActionError(failure ? uiText(failure, { app: id === "nova" ? "Nova.app" : "Jiandu.app" })
+          : id === "jiandu" ? uiText(jianduDesktopReason(reason) ?? "jiandu_app_unconfirmed")
+            : action === "install" ? novaInstallMessage(reason, uiText)
+              : uiText(novaUpdateReasonKey(reason) ?? "plugin_nova_app_update_unconfirmed"))
       }
     }
   }
@@ -546,7 +510,8 @@ export function SettingsPlugins() {
   }
   const JianduDesktop = () => <>{jiandu()?.desktop ? <JianduDesktopPanel desktop={jiandu()!.desktop!}
     disabled={operation() !== null || loading()} pending={operation() === "jiandu-app"}
-    onChange={(action) => void changeJianduApp(action)} /> : null}</>
+    launched={lastLaunch()?.id === "jiandu" ? lastLaunch()?.result : undefined}
+    onChange={(action) => void changeDesktop("jiandu", action)} /> : null}</>
   const JianduPanel = (props: { installed?: boolean }) => <JianduSetupPanel installed={props.installed} report={jiandu()} error={jianduError()}
     target={targets().jiandu} disabled={operation() !== null || loading()} installing={operation() === "jiandu-install"}
     copying={operation() === "jiandu-copy"} copiedConfiguration={copiedJianduConfig()} copyError={copyError()}
@@ -557,9 +522,10 @@ export function SettingsPlugins() {
     }} />
   const NovaPanel = () => <NovaSetupPanel report={novaSetup()} error={novaSetupError()}
     disabled={operation() !== null || loading()} installing={operation() === "nova-app-install"} reconnecting={operation() === "nova-reconnect"}
-    updating={operation() === "nova-app-update"} onUpdate={() => void updateNovaApp()}
+    launched={lastLaunch()?.id === "nova" ? lastLaunch()?.result : undefined}
+    updating={operation() === "nova-app-update"} onUpdate={() => void changeDesktop("nova", "update")}
     reconnectSent={novaReconnectSent()} starting={operation() === "nova-app-start"} startSent={novaStartSent()}
-    canReconnect={canReconnect()} onInstall={() => void installNovaApp()} onStart={() => void startNovaApp()} onReconnect={() => void reconnectNova()} />
+    canReconnect={canReconnect()} onInstall={() => void changeDesktop("nova", "install")} onStart={() => void startNovaApp()} onReconnect={() => void reconnectNova()} />
 
   return (
     <div class="space-y-4 [overflow-anchor:none]">
@@ -620,7 +586,7 @@ export function SettingsPlugins() {
           {loading() && plugins().length === 0 ? (
             <p class="text-xs text-muted-foreground">{uiText("loading_4927a53b")}</p>
           ) : confirmed() && plugins().length === 0 ? (
-            <div class="rounded-xl border border-dashed px-5 py-8 text-center">
+            <div class="px-5 py-8 text-center">
               <Blocks class="mx-auto mb-3 size-6 text-muted-foreground" />
               <p class="text-sm font-medium">{uiText("no_plugins_yet_c3e55896")}</p>
               <p class="mt-1 text-xs leading-relaxed text-muted-foreground">{uiText("plugin_empty_hint")}</p>
@@ -629,7 +595,7 @@ export function SettingsPlugins() {
           ) : !confirmed() && plugins().length === 0 ? null : (
             <>
               <p class="text-xs text-muted-foreground">{uiText("total_76e547a8")} {plugins().length} {uiText("plugins_07219a59")}</p>
-              <ul ref={(node) => { installedList = node }} class="space-y-2">
+              <ul ref={(node) => { installedList = node }} class="divide-y">
                 <For each={plugins()} keyed={(plugin) => plugin.id}>{(plugin) => {
                   const name = createMemo(() => pluginName(plugin()))
                   const official = createMemo(() => isOfficialSource(plugin()))
@@ -637,7 +603,7 @@ export function SettingsPlugins() {
                   const source = createMemo(() => isOfficialSource(plugin()) && plugin().source.type === "url"
                     ? uiText("app_official_integration") : sourceSummary(plugin().source, uiText))
                   return (
-                    <li class="rounded-xl border bg-card p-4" aria-label={name()} data-plugin-id={plugin().id} tabindex={-1}>
+                    <li class="py-4" aria-label={name()} data-plugin-id={plugin().id} tabindex={-1}>
                       <div class="flex min-w-0 flex-wrap items-center gap-2">
                         <span class="min-w-0 break-words text-sm font-medium">{name()}</span>
                         <span class="shrink-0 text-xs text-muted-foreground">{official() ? uiText("app_integration") + " · " : ""}v{plugin().version}</span>
@@ -697,7 +663,7 @@ export function SettingsPlugins() {
                       <PluginRuntime desktop={plugin().id === "nova"} ids={plugin().registered.mcp_server_ids ?? []} servers={servers()} confirmed={serversConfirmed()}
                         disabled={!confirmed() || operation() !== null || plugin().status === "installing"} onToggle={(server, enabled) => void toggleServer(server, enabled)} />
                       {plugin().id === "nova" ? <div class="mt-3"><NovaPanel /></div> : null}
-                      {plugin().id === "jiandu" ? <div class="mt-3 space-y-3 rounded-lg border p-3">
+                      {plugin().id === "jiandu" ? <div class="mt-3 space-y-3 py-3">
                         {official() ? <><DesktopReleases id="jiandu" /><JianduDesktop /></> : null}
                         <JianduPanel installed /></div> : null}
                     </li>
