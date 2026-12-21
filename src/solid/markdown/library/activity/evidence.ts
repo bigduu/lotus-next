@@ -53,44 +53,70 @@ function pairs(source: Message[]) {
   return byId
 }
 
-function readCommand(pair: Pair, id: string, budget: number, running: boolean): Command | undefined {
-  const { call, result } = pair
-  const command = call.toolName === "exec_command" ? call.parameters?.cmd
-    : /^bash$/i.test(call.toolName) ? call.parameters?.command : undefined
-  if (typeof command !== "string" || !command.trim()) return
-  const raw = result ? result.result.result : call.streamingOutput ?? ""
-  if (typeof raw !== "string") return
-  let output = raw
-  let truncated = !!result?.isCompressed || command.length > 4096
-  let state: State = running ? "running" : result ? "unknown" : "pending"
-  let exitCode: number | undefined
-  // Live history uses tool_result to stream partial stdout too. It must
-  // never be interpreted as a Bamboo completion envelope.
-  if (result && !running && raw.length <= maxPayload && raw.trimStart().startsWith("{")) {
-    try {
-      const payload = JSON.parse(raw)
-      if (typeof payload?.output === "string") {
-        output = payload.output || (typeof payload.error === "string" ? payload.error : "")
-        if (Number.isSafeInteger(payload.exit_code)) exitCode = payload.exit_code
-        truncated ||= !!(payload.output_omitted_bytes || payload.truncated || payload.output_log?.next_offset ||
-          payload.output_log?.start_offset)
-        if (payload.status === "running") state = "running"
-        else if (exitCode === 0 && (payload.status === "completed" || payload.status === undefined)) state = "completed"
-        else if (payload.status === "failed" || payload.status === "error") state = "error"
-      }
-    } catch {
-      // Non-JSON and partial output are plain text, never a successful exit.
+function receipt(pair: Pair, running: boolean) {
+  // Live history also emits tool_result for partial stdout. Only a finished
+  // tool call can supply a Bamboo command receipt.
+  const raw = pair.result?.result.result
+  if (running || typeof raw !== "string" || raw.length > maxPayload || !raw.trimStart().startsWith("{")) return
+  try {
+    const data = JSON.parse(raw)
+    if (typeof data?.output === "string") return {
+      handle: typeof data.session_id === "string" ? data.session_id : undefined,
+      commandId: Number.isSafeInteger(data.command_id) ? Number(data.command_id) : undefined,
+      status: typeof data.status === "string" ? data.status : undefined,
+      output: String(data.output || (typeof data.error === "string" ? data.error : "")),
+      exitCode: Number.isSafeInteger(data.exit_code) ? Number(data.exit_code) : undefined,
+      truncated: !!(data.output_omitted_bytes || data.truncated || data.output_log?.next_offset || data.output_log?.start_offset),
+      logHandle: typeof data.output_log?.session_id === "string" ? data.output_log.session_id : undefined,
     }
+  } catch {
+    // Non-JSON output is plain text.
   }
-  if (result?.isError || (exitCode !== undefined && exitCode !== 0)) state = "error"
-  const limit = Math.min(maxOutput, budget)
-  return { id, state, exitCode, command: command.slice(0, 4096),
-    output: output.slice(0, limit), truncated: truncated || output.length > limit }
+}
+
+type Receipt = ReturnType<typeof receipt>
+
+function readCommand(pair: Pair, id: string, budget: number, running: boolean, data: Receipt, prior?: Command): Command | undefined {
+  const { call, result } = pair
+  const command = prior?.command ?? (call.toolName === "exec_command" ? call.parameters?.cmd
+    : /^bash$/i.test(call.toolName) ? call.parameters?.command : undefined)
+  if (typeof command !== "string" || !command.trim()) return
+  const output = data?.output ?? (result ? result.result.result : call.streamingOutput ?? "")
+  if (typeof output !== "string") return
+  let state: State = running ? "running" : result ? "unknown" : "pending"
+  const exitCode = data?.exitCode
+  if (result?.isError || (exitCode !== undefined && exitCode !== 0) || data?.status === "failed" || data?.status === "error") state = "error"
+  else if (data?.status === "running") state = "running"
+  else if (exitCode === 0 && (data?.status === "completed" || data?.status === undefined)) state = "completed"
+  const prefix = prior?.output ?? ""
+  const limit = Math.min(maxOutput - prefix.length, budget)
+  return { id, state, exitCode, command: command.slice(0, 4096), output: prefix + output.slice(0, limit),
+    truncated: !!(prior?.truncated || data?.truncated || result?.isCompressed || command.length > 4096 || output.length > limit) }
+}
+
+// Only join passive readouts with a unique handle and matching command identity
+// within this one answer. Offset reads may repeat old bytes and are never appended.
+function continuation(pair: Pair, data: Receipt, active: Map<string, { slot: number; commandId: number } | null>) {
+  if (pair.call.toolName !== "write_stdin") return
+  const args = pair.call.parameters
+  const handle = args?.session_id
+  if (typeof handle !== "string" || args?.output_offset != null) return
+  const match = active.get(handle)
+  if (!match) return
+  if (!data || data.commandId !== match.commandId || args.chars || args.eof ||
+      (args.command_id != null && args.command_id !== match.commandId) ||
+      (data.logHandle && data.logHandle !== handle) || (data.handle && data.handle !== handle)) {
+    active.set(handle, null)
+    return
+  }
+  if (data.status !== "running") active.set(handle, null)
+  return match.slot
 }
 
 export function turnActivity(sources: Message[][], runningCallIds?: readonly (ReadonlySet<string> | undefined)[]) {
   const events: ToolEvent[] = []
   const commands: Command[] = []
+  const active = new Map<string, { slot: number; commandId: number } | null>()
   let budget = 512 * 1024
   for (const [index, source] of sources.entries()) {
     for (const pair of pairs(source).values()) {
@@ -99,10 +125,20 @@ export function turnActivity(sources: Message[][], runningCallIds?: readonly (Re
       const { start, call, result } = pair
       const id = index + "/" + call.toolCallId
       const running = !!runningCallIds?.[index]?.has(call.toolCallId)
-      const shell = readCommand(pair, id, budget, running)
+      const data = call.toolName === "exec_command" || call.toolName === "write_stdin" || /^bash$/i.test(call.toolName)
+        ? receipt(pair, running) : undefined
+      const slot = continuation(pair, data, active)
+      const prior = slot === undefined ? undefined : commands[slot]
+      const shell = readCommand(pair, prior?.id ?? id, budget, running, data, prior)
       if (shell) {
-        commands.push(shell)
-        budget -= shell.output.length
+        if (slot !== undefined) commands[slot] = shell
+        else {
+          if (call.toolName === "exec_command" && shell.state === "running" && data?.handle && data.commandId !== undefined) {
+            active.set(data.handle, active.has(data.handle) ? null : { slot: commands.length, commandId: data.commandId })
+          }
+          commands.push(shell)
+        }
+        budget -= shell.output.length - (prior?.output.length ?? 0)
       }
       const elapsed = start.toolCalls.length === 1 ? start.metadata?.elapsed_ms : undefined
       events.push({ id, shell, tool: call.toolName.slice(0, 120), time: start.createdAt,

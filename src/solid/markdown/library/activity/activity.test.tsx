@@ -170,3 +170,21 @@ it("routes saved commands, live output and actions to independent host bindings 
   panel("session.commands").querySelector("button")!.click()
   expect(onStop).toHaveBeenCalledOnce()
 })
+
+it("joins only passive same-command completion receipts and never repeats offset reads", () => {
+  const first = pair("npm test", "Tests ", 0, { session_id: "job", command_id: 7, status: "running" })
+  const poll = (command_id: number, args = {}) => mapHistoryMessagesToUi("test", [
+    { role: "assistant", id: "poll", content: "", created_at: at, tool_calls: [
+      { id: "wait", type: "function", function: { name: "write_stdin", arguments: JSON.stringify({ session_id: "job", ...args }) } },
+    ] },
+    { role: "tool", id: "end", tool_call_id: "wait", tool_success: true, created_at: at,
+      content: JSON.stringify({ command_id, status: "completed", output: "4 passed (4)", exit_code: 0 }) },
+  ])
+  const commands = turnCommands([first, poll(7, { output_offset: 0 }), poll(7)])
+  expect(commands).toMatchObject([{ command: "npm test", output: "Tests 4 passed (4)", state: "completed" }])
+  expect(testRuns(commands)[0].counts).toEqual({ passed: 4 })
+  for (const unsafe of [poll(8), poll(7, { chars: "enter" }), poll(7, { session_id: "other" })]) {
+    expect(turnCommands([first, unsafe])).toMatchObject([{ state: "running" }])
+  }
+  expect(turnCommands([first, first, poll(7)]).map(c => c.state)).toEqual(["running", "running"])
+})
