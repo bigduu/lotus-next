@@ -1,6 +1,6 @@
 import { apiClient } from "@services/api"
 import { uiText } from "@shared/i18n/text"
-import { maintenanceOperation, type MaintenanceDecision } from "./ownerControlReceipts"
+import { maintenanceOperation, submissionOperation, type MaintenanceDecision } from "./ownerControlReceipts"
 import type { OwnerTicket } from "./projectBoard"
 import type { ScopeBinding, SnapshotRef } from "./types"
 
@@ -71,7 +71,7 @@ export async function updateTicket(ticket: OwnerTicket, binding: ScopeBinding, s
   } else if (decision.kind === "reject") {
     if (ticket.active_assignment || ticket.state !== "submitted" || !decision.submissionId || decision.submissionId !== ticket.current_submission
       || !decision.reason.trim() || decision.reason.length > 512) inconsistent()
-    operations.push({ op: "reject", work_id: ticket.id, submission_id: decision.submissionId, reason: decision.reason.trim() })
+    operations.push(submissionOperation(ticket.id, decision))
   } else {
     const { kind, reason } = decision
     if ((kind === "pause" && (!reason.trim() || ticket.paused || !["draft", "ready", "blocked", "active"].includes(ticket.state)))

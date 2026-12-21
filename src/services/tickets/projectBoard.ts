@@ -1,6 +1,7 @@
 import { validActions, type ScopedAction } from "@services/scopedActions"
 import { apiClient } from "@services/api"
 import { uiText } from "@shared/i18n/text"
+import { submissionOperation } from "./ownerControlReceipts"
 import type { Cursor, ReadEnvelope, ScopeBinding, SnapshotRef, Submission, TicketScope, Work, WorkPriority, WorkView } from "./types"
 import type { SprintFilter } from "./sprints"
 
@@ -263,8 +264,7 @@ export const projectBoardClient = {
   ): Promise<{ operationId: string }> {
     const receipt = await apiClient.postOnce<{ operation_id: string; principal: string; committed_seq: number }>("tickets/update", {
       operation_id: operationId, binding, expected_seq: snapshot.seq, expected_epoch: snapshot.authority_epoch,
-      operations: [{ op: "accept", work_id: workId, submission_id: submissionId,
-        evidence: ["The User reviewed and accepted this exact submission."] }],
+      operations: [submissionOperation(workId, { kind: "accept", submissionId })],
     })
     if (receipt?.operation_id !== operationId || typeof receipt.principal !== "string" || !receipt.principal.startsWith("user:")
       || !Number.isSafeInteger(receipt.committed_seq) || receipt.committed_seq <= snapshot.seq) {

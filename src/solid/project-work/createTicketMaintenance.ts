@@ -1,34 +1,14 @@
 import { createMemo, createSignal, onCleanup } from "solid-js"
 import { getBackendStorageScope, getErrorMessage, isApiError } from "@services/api"
-import { clearControl, lookupControl, pendingOutsidePage, readPendingControl, reserveControl, sameControlTarget,
+import { clearControl, isMaintenance, lookupControl, readPendingControl, reserveControl, sameControlTarget,
   type MaintenanceDecision, type PendingControl } from "@services/tickets/ownerControlReceipts"
 import { projectBoardClient, type OwnerTicket } from "@services/tickets/projectBoard"
 import { updateTicket } from "@services/tickets/projectRun"
 import type { SnapshotRef } from "@services/tickets/types"
 import { createUiText } from "../shell/uiText"
+import { controlChanged, controlSending, pendingOwnerControl, setControlSending, type ControlResult } from "./ownerControlState"
 
-// Also invalidate a reopened pane when a response outlives its original view.
-const [revision, bump] = createSignal(0)
-const sending = new Set<string>()
-const changed = () => bump(n => n + 1)
-
-export type ControlResult = {
-  operationId?: string
-  message: "project_work_change_sent" | "project_work_control_superseded" | "project_work_controls_conflict"
-    | "project_work_controls_denied" | "project_work_controls_failed"
-}
-
-export function pendingMaintenance(ticket: OwnerTicket, snapshot: SnapshotRef) {
-  revision()
-  try { return readPendingControl(ticket, snapshot) }
-  catch { return "unreadable" as const }
-}
-
-export function bindingBlockedByControl(workId: string, ticket: OwnerTicket | undefined, snapshot: SnapshotRef) {
-  revision()
-  try { return ticket ? !!pendingMaintenance(ticket, snapshot) : pendingOutsidePage(workId, snapshot) }
-  catch { return true }
-}
+type MaintenanceControl = PendingControl<MaintenanceDecision>
 
 // The parent keys the form by the selected Ticket and pinned board snapshot.
 export function createTicketMaintenance(props: {
@@ -43,24 +23,24 @@ export function createTicketMaintenance(props: {
   const controller = new AbortController()
   onCleanup(() => controller.abort())
   const backend = getBackendStorageScope()
-  const pending = createMemo(() => pendingMaintenance(props.ticket, props.snapshot))
+  const pending = createMemo(() => pendingOwnerControl(props.ticket, props.snapshot))
   const item = () => {
     const current = pending()
-    return current === "unreadable" ? null : current
+    return current && current !== "unreadable" && isMaintenance(current) ? current : null
   }
   const [checking, setChecking] = createSignal(false)
   const [until, setUntil] = createSignal(0)
   const [error, setError] = createSignal("")
-  const [retry, setRetry] = createSignal<PendingControl | null>(null)
+  const [retry, setRetry] = createSignal<MaintenanceControl | null>(null)
   const available = () => !controller.signal.aborted && navigator.onLine && !props.boardBusy && backend === getBackendStorageScope()
-  const inFlight = () => { revision(); return sending.has(item()?.operationId ?? "") }
+  const inFlight = () => controlSending(item()?.operationId)
   const canRetry = () => {
     const previous = item()
     return previous && retry() === previous && props.maintenance.includes(previous.decision.kind)
       && sameControlTarget(props.ticket, props.snapshot, previous) ? previous : null
   }
   let active = false
-  const run = async (decision?: MaintenanceDecision, repeat?: PendingControl) => {
+  const run = async (decision?: MaintenanceDecision, repeat?: MaintenanceControl) => {
     if (active || inFlight() || controller.signal.aborted || props.boardBusy) return
     if (!available()) { setError(text("assignment_health_stale_hint")); return }
     const { ticket, snapshot, onRefresh, onResult } = props, { signal } = controller
@@ -72,7 +52,7 @@ export function createTicketMaintenance(props: {
     setChecking(true)
     setError("")
     onResult()
-    let sent: PendingControl | undefined
+    let sent: MaintenanceControl | undefined
     let refresh = false
     let revealCancelled = false
     try {
@@ -99,15 +79,14 @@ export function createTicketMaintenance(props: {
         onResult({ operationId: original.operationId,
           message: observed.committed_seq === null ? "project_work_control_superseded" : "project_work_change_sent" })
         clearControl(ticket, original)
-        changed()
+        controlChanged()
         revealCancelled = observed.committed_seq !== null && original.decision.kind === "cancel"
         refresh = true
         return
       }
       if (!decision || !props.maintenance.includes(decision.kind) || (repeat && repeat !== canRetry())) return
       sent = repeat ?? reserveControl(ticket, snapshot, binding, decision, crypto.randomUUID())
-      sending.add(sent.operationId)
-      changed()
+      setControlSending(sent.operationId, true)
       refresh = true
       revealCancelled = decision.kind === "cancel"
       const receipt = await updateTicket(ticket, binding, snapshot, decision, sent.operationId)
@@ -127,7 +106,7 @@ export function createTicketMaintenance(props: {
       } else if (!signal.aborted) setError(getErrorMessage(failure))
     } finally {
       active = false
-      if (sent) { sending.delete(sent.operationId); changed() }
+      if (sent) setControlSending(sent.operationId, false)
       if (!signal.aborted) setChecking(false)
       if (refresh && (!signal.aborted || sent || original)) void onRefresh(revealCancelled)
     }
@@ -137,6 +116,6 @@ export function createTicketMaintenance(props: {
     awaitingReadback: () => props.snapshot.seq < until(),
     send: (decision: MaintenanceDecision) => run(decision),
     reconcile: () => run(),
-    retry: (original: PendingControl) => run(original.decision, original),
+    retry: (original: MaintenanceControl) => run(original.decision, original),
   }
 }

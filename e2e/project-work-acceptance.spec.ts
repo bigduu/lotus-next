@@ -151,6 +151,63 @@ for (const responseMode of ["receipt", "lost"] as const) {
   })
 }
 
+for (const committed of [true, false]) {
+  test("a lost User decision survives reload with its original identity (committed " + committed + ")", async ({ page }, info) => {
+    const phone = info.project.name === "phone-chromium"
+    const fixture = await setup(page, ["confirmed"], "lost")
+    const writes: unknown[] = [], reads: unknown[] = []
+    if (!committed) await page.route("**/api/v1/tickets/update", async route => {
+      writes.push(route.request().postDataJSON())
+      if (writes.length === 1) return route.abort("failed")
+      return route.fallback()
+    })
+    await page.route("**/api/v1/tickets/control-receipt", route => {
+      const sent = route.request().postDataJSON()
+      reads.push(sent)
+      return route.fulfill({ json: { operation_id: sent.operation_id, authority_epoch: 2,
+        observed_seq: committed ? 15 : 14, committed_seq: committed ? 15 : null } })
+    })
+    const pane = await fixture.openBoard(phone)
+    const form = pane.getByTestId("project-work-owner-controls")
+    const confirm = form.getByLabel(confirmationLabel, { exact: true })
+    const accept = form.getByRole("button", { name: label, exact: true })
+    const act = async (button: Locator) => phone ? button.tap() : button.press("Enter")
+    await pane.getByTestId("project-work-work-confirmed").click()
+    await confirm.check()
+    await act(accept)
+    await expect(form.getByText(/请求结果未知/)).toBeVisible()
+    const original = committed ? fixture.requests[0] : writes[0]
+    fixture.releaseReadback()
+    await page.reload()
+    await fixture.openBoard(phone)
+    await pane.getByTestId("project-work-work-confirmed").click()
+    await expect(form.getByText(/请求结果未知/)).toBeVisible()
+    expect(reads).toEqual([])
+    if (!committed) {
+      await expect(confirm).toBeDisabled()
+      await expect(accept).toBeDisabled()
+    }
+    await act(form.getByRole("button", { name: "核对同一操作", exact: true }))
+    if (committed) {
+      await expect(pane.getByText(/Bamboo 已记录验收/)).toBeVisible()
+    } else {
+      await expect(pane.getByText(/尚未查到回执/)).toBeVisible()
+      await expect(confirm).toBeEnabled()
+      await expect(confirm).not.toBeChecked()
+      await expect(accept).toBeDisabled()
+      expect(writes).toHaveLength(1)
+      await confirm.check()
+      await act(accept)
+      await expect.poll(() => writes.length).toBe(2)
+      expect(writes[1]).toEqual(original)
+    }
+    await expect(form.getByTestId("work-authoritative-state")).toHaveText("已验收")
+    expect(reads).toEqual([original])
+    expect(fixture.requests).toEqual([original])
+    expect(fixture.observation.pageErrors).toEqual([])
+  })
+}
+
 test("a scope change after confirmation requires another review before any acceptance command", async ({ page }, info) => {
   const fixture = await setup(page, ["confirmed"])
   const pane = await fixture.openBoard(info.project.name === "phone-chromium")

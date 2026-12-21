@@ -8,7 +8,8 @@ import type { SnapshotRef } from "@services/tickets/types"
 
 import { createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
-import { createTicketMaintenance, type ControlResult } from "./createTicketMaintenance"
+import { createTicketMaintenance } from "./createTicketMaintenance"
+import type { ControlResult } from "./ownerControlState"
 
 // The board keys this component by project, snapshot and ticket revision.
 // Leaving that scope invalidates any outstanding read, never a sent command.
