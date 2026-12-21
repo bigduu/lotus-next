@@ -37,6 +37,7 @@ const escalationReasons = new Map(Object.entries({
   replan: "patrol_escalation_replan",
   resource_conflict: "patrol_escalation_resource_conflict",
   acceptance_dispute: "patrol_escalation_acceptance_dispute",
+  authority_change: "patrol_escalation_authority_change",
   uncertain: "patrol_escalation_uncertain",
   persistent_anomaly: "patrol_escalation_persistent_anomaly",
   diagnostic_timeout: "patrol_escalation_diagnostic_timeout",
@@ -52,11 +53,18 @@ export function PatrolStatusSummary(props: { read: PatrolStatusRead; locale?: st
   const format = createMemo(() => new Intl.DateTimeFormat(props.locale, { dateStyle: "medium", timeStyle: "long" }))
   const time = (at: number | null) => at === null ? uiText("assignment_health_unknown")
     : <time datetime={new Date(at).toISOString()}>{format().format(at)}</time>
+  const source = (point: { cursor: number; revision?: number }) =>
+    <span class="block text-xs text-muted-foreground">{point.revision === undefined
+      ? uiText("patrol_event", { cursor: point.cursor })
+      : uiText("patrol_event_record", { cursor: point.cursor, revision: point.revision })}</span>
 
   const fields = createMemo(() => {
     const sample = checkpoint()
     const incident = sample?.incident
     const escalation = incident?.escalation
+    const assessment = incident?.diagnosis
+    const recommendation = assessment && assessment.advice !== "observe" ? assessment.advice.escalate : null
+    const reasonLabel = recommendation && escalationReasons.get(recommendation)
     const block = incident?.blockedReason
     const blockLabel = block && blockReasons.get(block)
     const escalationLabel = escalation && escalationReasons.get(escalation.reason)
@@ -68,11 +76,20 @@ export function PatrolStatusSummary(props: { read: PatrolStatusRead; locale?: st
         ["patrol_status_work_id", <code class="break-all text-xs">{incident.workId}</code>],
         ["assignment_health_assignment", <code class="break-all text-xs">{incident.assignmentId}</code>],
         ["assignment_health_generation", incident.generation],
+        ["assignment_health_authority_epoch", incident.assignmentAuthorityEpoch],
         ["patrol_status_incident_sequence", incident.progressSequence],
         ["patrol_status_incident_reason", uiText(reasons[incident.reason])],
         ["patrol_status_incident_phase", uiText(phases[incident.phase])],
+        ["patrol_opened", <>{time(incident.opened?.at ?? null)}{incident.opened && source(incident.opened)}</>],
         ["assignment_health_diagnosis_attempts", incident.attempts],
-        ["patrol_status_last_diagnosis", time(incident.lastDiagnosis)],
+        ["patrol_status_last_diagnosis", <>{time(incident.lastDiagnosis)}{assessment && source(assessment)}</>],
+      ] as const : []),
+      ...(assessment ? [
+        ["patrol_advice", recommendation ? <>
+          {uiText("patrol_advise_escalate")}
+          <span class="block text-xs">{reasonLabel ? uiText(reasonLabel) : <code>{recommendation}</code>}</span>
+        </> : uiText("patrol_advise_observe")],
+        ["patrol_uncertainty", uiText(assessment.uncertain ? "patrol_uncertain" : "patrol_not_flagged")],
       ] as const : []),
       ...(incident?.phase === "cooldown" ? [["patrol_status_cooldown_end", time(incident.cooldownUntil)]] as const : []),
       ...(block ? [["patrol_status_block_reason", blockLabel ? uiText(blockLabel) : <code>{block}</code>]] as const : []),
@@ -82,6 +99,9 @@ export function PatrolStatusSummary(props: { read: PatrolStatusRead; locale?: st
         ["patrol_status_escalation_attempts", escalation.deliveries],
       ] as const : []),
       ...(escalation && !escalation.queued ? [["patrol_status_escalation_next", time(escalation.nextDelivery)]] as const : []),
+      ...(incident?.phase === "resolved" ? [
+        ["patrol_resolution_time", <>{time(incident.resolution?.at ?? null)}{incident.resolution && source(incident.resolution)}</>],
+      ] as const : []),
     ] as const : []
   })
 
