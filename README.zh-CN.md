@@ -68,7 +68,7 @@ npm run dev -- --host 127.0.0.1
 
 Lotus Native 使用 NSH 0.10.1 和 AppKit。客户端不依赖 Node、npm 包、前端服务器或 WebView。保留仓库中的 `native` 和 `src`，安装 [NSH 和配套的 macOS 运行库](https://github.com/longbridge/nsh/releases/tag/v0.10.1)，在 `native/lotus` 目录运行 `nsh run --target macos`。点「设置服务地址」，连接单独运行的 Bamboo。可使用 localhost、127.0.0.1 或受信任的 HTTPS 服务。登录密码和设备令牌只在内存中使用。
 
-支持流式会话、原生菜单和弹窗、图片附件、已有会话切换 Ultra、工具过程和审批、侧聊、搜索、分屏、项目、工作树、讨论和工作台。项目工单支持看板与列表切换，可查看指定 Sprint 或待规划的工单。支持规划查询的主机可以跨页排序、按优先级和逾期状态筛选。文字搜索和状态下拉框作用于已加载的工单。设置沿用 Lotus 的 7 个分组、18 个入口。修改提供方、权限、MCP、插件或导入配置会影响连接的服务。开启输入预测后，Bamboo 可将草稿与会话上下文发送给 Fast 模型。
+支持流式会话、原生菜单和弹窗、图片附件、已有会话切换 Ultra、工具过程和审批、侧聊、搜索、分屏、项目、工作树、讨论和工作台。项目工单支持看板与列表切换，可查看指定 Sprint 或待规划的工单。看板与聊天并排显示时，拖动看板左侧分隔线即可调整宽度。Lotus 会在本机记住宽度，双击分隔线可恢复自动调整。支持规划查询的主机可以跨页排序、按优先级和逾期状态筛选。文字搜索和状态下拉框作用于已加载的工单。设置沿用 Lotus 的 7 个分组、18 个入口。修改提供方、权限、MCP、插件或导入配置会影响连接的服务。开启输入预测后，Bamboo 可将草稿与会话上下文发送给 Fast 模型。
 
 在同一目录执行 `nsh check`、`nsh test` 和 `nsh test --target macos` 验证。在仓库根目录执行 `python3 native/package-macos.py "/tmp/Lotus Native.app"`，用新的输出路径生成本地预览包。构建需要 Rust、Cargo、NSH 和 Xcode 命令行工具。包内附带 PDFKit 翻页预览和 Rust Mermaid 渲染器。直接从源码运行时，如未安装这些助手，仍可保存 PDF 和查看图表源代码。加上 `--managed` 可生成 [Bodhi 原生开发包](https://github.com/bigduu/Bodhi-AI/blob/dev/docs/development.zh-CN.md)的装配输入，使用前需装配锁定的引擎。两种方式都不改动已安装的 Bodhi 或其更新渠道。npm 包继续发布网页客户端。
 
