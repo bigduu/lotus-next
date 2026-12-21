@@ -1,5 +1,6 @@
 import { createMemo, createSignal, For, Show } from "solid-js"
 import { compareCells, type Cell } from "../../comparison"
+import type { NumericBinding } from "./DataView"
 import type { Grid } from "./model"
 import { ReviewAnswer, type Interaction } from "./ReviewAnswer"
 
@@ -18,14 +19,19 @@ function exportRows(columns: string[], rows: Cell[][]) {
   }
 }
 
-export function AnswerTable(props: Interaction & { data: Grid }) {
+export function AnswerTable(props: Interaction & { data: Grid; binding?: NumericBinding }) {
   const { type, columns, rows, filter, title } = props.data
-  const choose = type === "comparison"
+  const choose = type === "comparison" || !!props.binding
   const options = [...new Set(rows.map(row => row[filter]))]
   const [search, setSearch] = createSignal("")
   const [selected, setSelected] = createSignal(-1)
   const [sort, setSort] = createSignal({ index: -1, descending: false })
-  const [choice, setChoice] = createSignal<Cell[]>()
+  const [local, setLocal] = createSignal<Cell[]>()
+  const choice = () => props.binding ? rows[props.binding.read()] : local()
+  const setChoice = (row?: Cell[]) => {
+    if (props.binding) props.binding.write(row ? rows.indexOf(row) : -1)
+    else setLocal(row)
+  }
   const [error, setError] = createSignal(false)
   const visible = createMemo(() => {
     const needle = search().trim().toLocaleLowerCase()
@@ -74,7 +80,7 @@ export function AnswerTable(props: Interaction & { data: Grid }) {
           <tr>
             <Show when={choose}>
               <td><button type="button" aria-pressed={choice() === row ? "true" : "false"}
-                onClick={() => setChoice(current => current === row ? undefined : row)}>
+                onClick={() => setChoice(choice() === row ? undefined : row)}>
                 {props.text("answer_data_choose")} <span class="sr-only">{row[0]}</span>
               </button></td>
             </Show>
@@ -83,7 +89,7 @@ export function AnswerTable(props: Interaction & { data: Grid }) {
         }</For></tbody>
       </table>
     </div>
-    <Show when={choice()} keyed>{row =>
+    <Show when={type === "comparison" && choice()} keyed>{row =>
       <ReviewAnswer text={props.text} onDraft={props.onDraft}
         value={JSON.stringify({ title, choice: Object.fromEntries(columns.map((column, i) => [column, row[i]])) }, null, 2)} />
     }</Show>

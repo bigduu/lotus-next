@@ -1,5 +1,6 @@
 import { createSignal, For, Show } from "solid-js"
 import type { MarkdownText } from "../../text"
+import type { NumericBinding } from "./DataView"
 import type { Chart } from "./model"
 
 // Scale before computing ranges and totals so opposite finite extremes don't overflow.
@@ -28,10 +29,12 @@ function geometry(points: Chart["points"]) {
   return { series, ticks, zero: y(0), step, width: Math.min(62, step * .68) }
 }
 
-export function SeriesChart(props: { data: Chart; text: MarkdownText }) {
+export function SeriesChart(props: { binding?: NumericBinding; data: Chart; text: MarkdownText }) {
   const { points, kind } = props.data
   const { series, ticks, zero, step, width } = geometry(points)
-  const [active, setActive] = createSignal(0)
+  const [local, setLocal] = createSignal(0)
+  const active = props.binding?.read ?? local
+  const setActive = props.binding?.write ?? setLocal
   const selected = () => series[active()]
   const pie = kind === "pie"
   return <>

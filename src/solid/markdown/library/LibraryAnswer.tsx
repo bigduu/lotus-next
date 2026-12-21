@@ -12,6 +12,7 @@ import type { LibraryBlock, LibraryLeaf } from "./schema"
 import "./library.css"
 
 interface Controls {
+  compact?: boolean
   text: MarkdownText
   onPreviewImage?: (src: string) => void
 }
@@ -60,7 +61,7 @@ function Content(props: Controls & { block: LibraryLeaf }): JSX.Element {
       return <ActivityView block={block} text={props.text} sources={reply?.().sources ?? []}
         totalTokens={reply?.().totalTokens} durationMs={reply?.().durationMs} onDraft={host?.onDraft} />
     case "turn.images": case "turn.fileChanges": case "turn.gitDiff": case "answer.html":
-      return <ReviewView block={block} text={props.text} sources={reply?.().sources ?? []}
+      return <ReviewView compact={props.compact} block={block} text={props.text} sources={reply?.().sources ?? []}
         sessionId={host?.sessionId?.()} workspace={reply?.().workspace} onPreviewImage={props.onPreviewImage} />
   }
 }
