@@ -25,6 +25,7 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     "patrol_status_work_id": "कार्य आईडी",
     "assignment_health_assignment": "असाइनमेंट",
     "assignment_health_generation": "पीढ़ी",
+    "assignment_health_authority_epoch": "अनुमति संस्करण",
     "patrol_status_incident_sequence": "घटना के समय प्रगति का क्रमांक",
     "patrol_status_unavailable": "निगरानी की स्थिति उपलब्ध नहीं है",
     "patrol_status_not_checked": "कोई जाँच दर्ज नहीं है",

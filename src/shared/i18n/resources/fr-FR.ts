@@ -25,6 +25,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     "patrol_status_work_id": "ID de la tâche",
     "assignment_health_assignment": "Affectation",
     "assignment_health_generation": "Génération",
+    "assignment_health_authority_epoch": "Version des autorisations",
     "patrol_status_incident_sequence": "Numéro de progression au début de l’incident",
     "patrol_status_unavailable": "État de la surveillance indisponible",
     "patrol_status_not_checked": "Aucune vérification enregistrée",

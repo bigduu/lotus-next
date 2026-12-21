@@ -285,14 +285,15 @@ it("distinguishes advice, delivery and patrol resolution across updates and lang
   expect(patrol()).toContain("Authority changed")
   expect(patrol()).not.toContain("Marked uncertain")
   expect(patrol()).not.toContain("Continue observing")
-  for (const [locale, label] of [
-    ["zh-CN", "巡检记录的解决时间"], ["zh-TW", "巡檢記錄的解決時間"],
-    ["ja-JP", "巡回で解決を記録した日時"], ["fr-FR", "Résolution enregistrée par la surveillance"],
-    ["hi-IN", "निगरानी में दर्ज समाधान का समय"],
+  for (const [locale, label, epoch] of [
+    ["zh-CN", "巡检记录的解决时间", "权限纪元"], ["zh-TW", "巡檢記錄的解決時間", "權限紀元"],
+    ["ja-JP", "巡回で解決を記録した日時", "権限の世代"], ["fr-FR", "Résolution enregistrée par la surveillance", "Version des autorisations"],
+    ["hi-IN", "निगरानी में दर्ज समाधान का समय", "अनुमति संस्करण"],
   ] as const) {
     await changeLocale(locale, { persist: false })
     flush()
     expect(patrol()).toContain(label)
+    expect(patrol()).toContain(epoch)
   }
   update({ patrolStatus: { status: "busy" } })
   expect(host.querySelectorAll("[data-testid='assignment-patrol'] time")).toHaveLength(0)

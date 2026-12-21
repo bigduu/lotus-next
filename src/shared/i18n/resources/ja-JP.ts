@@ -25,6 +25,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     "patrol_status_work_id": "作業 ID",
     "assignment_health_assignment": "割り当て",
     "assignment_health_generation": "世代",
+    "assignment_health_authority_epoch": "権限の世代",
     "patrol_status_incident_sequence": "インシデント発生時の進捗番号",
     "patrol_status_unavailable": "巡回状況を取得できません",
     "patrol_status_not_checked": "保存されたチェックはありません",

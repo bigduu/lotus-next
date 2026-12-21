@@ -25,6 +25,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     "patrol_status_work_id": "工單 ID",
     "assignment_health_assignment": "認領記錄",
     "assignment_health_generation": "任務代次",
+    "assignment_health_authority_epoch": "權限紀元",
     "patrol_status_incident_sequence": "異常基準序號",
     "patrol_status_unavailable": "無法取得巡檢狀態",
     "patrol_status_not_checked": "沒有已儲存的檢查記錄",
