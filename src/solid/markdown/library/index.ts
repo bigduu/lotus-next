@@ -1,0 +1,10 @@
+// Public Solid entry point. Keep the full component tree behind the Markdown lazy boundary.
+export { LibraryAnswer, LibraryNode } from "./LibraryAnswer"
+export { ActivityView, type ActivityProps } from "./activity"
+export { ReviewView } from "./review"
+export { DataView, type DataBlock } from "./data"
+export { TaskView, ApprovalView } from "./TaskViews"
+export { LiveSource, ReplySource, type ReplyEvidence } from "./bindings"
+export { TaskSource } from "../taskSource"
+export { parseAnswerLayout, type AnswerLayout } from "../answerLayout"
+export type { LibraryBlock, LibraryLeaf, ReviewBlock, ActivityBlock } from "./schema"

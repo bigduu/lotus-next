@@ -9,6 +9,7 @@ import { isTerminalRunStatus } from "@shared/store/appStore/slices/executionStat
 import type { UserMessage } from "@shared/types/chatMessages"
 import { cn } from "@/lib/utils"
 import { renderProbe } from "@/lib/renderProbe"
+import { LiveSource } from "../markdown/library/bindings"
 import { BrandMark } from "../ui/brand-mark"
 import { Button } from "../ui/button"
 import { HISTORY_ROW_GAP, VirtualHistory, type HistoryReadingAnchor, type ScrollToHistoryEntry } from "../history/VirtualHistory"
@@ -246,6 +247,23 @@ export function ChatViewport(props: {
 
   return (
     <div class="relative flex min-h-0 min-w-0 flex-1" data-can-quote={props.onAskSideChat ? "" : undefined}>
+      <LiveSource value={() => {
+        const current = live()
+        const session = props.chat.currentChat
+        const tools = current.flatMap(item => item.kind === "process"
+          ? item.parts.filter(part => part.kind === "tools") : [])
+        const canStop = () => session?.id && session.id === props.chat.currentSessionId &&
+          session === props.chat.currentChat && current === live() && props.pageVisible !== false &&
+          observingRun() && !props.chat.stopPending && !wait().monitoredCommand
+        const stop = () => {
+          if (canStop()) void props.chat.stop()
+        }
+        return {
+          sources: tools.map(part => part.items),
+          runningCallIds: tools.map(part => part.runningCallIds),
+          onStop: tools.length && canStop() ? stop : undefined,
+        }
+      }}>
       <ComparisonHandoff value={comparisons}>
       <VirtualHistory
         class="w-full"
@@ -384,6 +402,7 @@ export function ChatViewport(props: {
         }
       />
       </ComparisonHandoff>
+      </LiveSource>
       <InlineActorNotice status={actorStatus} />
       <AnswerRetryDialog controller={messageActions} />
       <CheckpointDialog controller={messageActions} />

@@ -262,7 +262,7 @@ export function createTaskPermissionReview({ chat, workspace }: InteractionOwner
     }
   })
   // A replacement must start closed, even when Bamboo reuses a tool call ID.
-  return () => <Show when={review()?.key} keyed>{key => {
+  return (empty?: string) => <Show when={review()?.key} keyed fallback={empty}>{key => {
     let panel: HTMLDivElement | undefined
     const current = () => review()?.key === key ? review() : null
     const answer = untrack(() => chat.answerQuestion)
