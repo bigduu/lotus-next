@@ -507,6 +507,8 @@ export const uiEnUs = {
   "patrol_status_last_check": "Last program check",
   "patrol_status_cooldown_end": "Diagnostic cooldown ends",
   "patrol_status_next_check": "Saved next check",
+  "patrol_status_project_id": "Project ID",
+  "patrol_status_work_id": "Work ID",
   "patrol_status_incident_sequence": "Incident progress boundary",
   "patrol_status_incident_reason": "Incident reason",
   "patrol_status_incident_phase": "Saved incident phase",
