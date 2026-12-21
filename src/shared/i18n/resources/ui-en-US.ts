@@ -786,6 +786,7 @@ export const uiEnUs = {
   "project_work_change_confirm": "Confirm · {{action}}",
   "project_work_change_sent": "Request recorded. Check the current assignment for execution status.",
   "project_work_control_missing": "No receipt yet. The request may still be in flight.",
+  "project_work_control_before_bind": "Check the pending request on the Project ticket board before binding a session.",
   "project_work_control_held": "The process stopped. Bamboo has not yet released the assignment.",
   "project_work_control_retry": "Retry with the same operation ID · {{action}}",
   "project_work_control_superseded": "The ticket ledger advanced without recording this request. Review the latest state.",

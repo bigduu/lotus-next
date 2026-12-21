@@ -8,7 +8,7 @@ import type { SnapshotRef } from "@services/tickets/types"
 
 import { createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
-import { createTicketMaintenance } from "./createTicketMaintenance"
+import { createTicketMaintenance, type ControlResult } from "./createTicketMaintenance"
 
 // The board keys this component by project, snapshot and ticket revision.
 // Leaving that scope invalidates any outstanding read, never a sent command.
@@ -22,6 +22,7 @@ export function ProjectTicketActions(props: {
   maintenance: string[]
   boardBusy: boolean
   onRefresh: (cancelled?: boolean) => Promise<void>
+  onResult: (result?: ControlResult) => void
 }) {
   const text = createUiText()
   const control = createTicketMaintenance(props)
@@ -177,7 +178,6 @@ export function ProjectTicketActions(props: {
         </Show>
       </div>
     )}</Show>
-    <Show when={control.message()}><p role="status">{control.message()}</p></Show>
     <Show when={control.error()}><p role="alert" class="text-destructive">{control.error()}</p></Show>
     <Show when={!control.pending() && options().length}>
       <details>

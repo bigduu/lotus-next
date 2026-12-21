@@ -229,6 +229,7 @@ test("a lost cancellation survives a reload and reconciles separately from the e
   await expect(button("重新打开工单")).toHaveCount(0)
   await activate(button("核对同一操作"))
   await expect(button("核对同一操作")).toHaveCount(0)
+  await expect(pane.getByText(/已记录请求，请查看当前派工/)).toBeVisible()
   await expect(status).toContainText("正在等待 Bamboo")
   expect(reads).toEqual(submitted)
   seq = 16

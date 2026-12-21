@@ -8,7 +8,7 @@ import type { WorkCommandContext, WorkPlanningQuery } from "@/lib/project-work/p
 import { ticketWorkLabels } from "@services/tickets/ticketWorkLabels"
 import type { ProjectManifest } from "@services/project"
 import { boardCountsKnown, projectBoardClient, type BindWorkSessionRequest, type BoardStage, type ProjectBoardPlanningQuery, type ProjectBoardRow, type WorkExecutionSession } from "@services/tickets/projectBoard"
-import { getErrorMessage, isApiError } from "@services/api"
+import { getBackendStorageScope, getErrorMessage, isApiError } from "@services/api"
 import type { SprintFilter } from "@services/tickets/sprints"
 import type { SnapshotRef } from "@services/tickets/types"
 import { clearWorkSessionBinding, readWorkSessionBinding, rememberWorkSessionBinding } from "@services/tickets/workSessionBindingReceipt"
@@ -18,7 +18,7 @@ import { Button } from "../ui/button"
 import { createProjectScan } from "./createProjectScan"
 import { createProjectWorkBoard } from "./createProjectWorkBoard"
 import { createWorkPlanning } from "./createWorkPlanning"
-import { pendingMaintenance } from "./createTicketMaintenance"
+import { bindingBlockedByControl, pendingMaintenance, type ControlResult } from "./createTicketMaintenance"
 import { ProjectScanSummary } from "./ProjectScanSummary"
 import { ProjectSprintPanel } from "./ProjectSprintPanel"
 import { ProjectWorkOwnerControls, ProjectWorkPlanningControls, ProjectWorkQueryFields, WorkRequestFeedback, type ProjectWorkOwnerControlsProps, type ProjectWorkPlanningControlsProps } from "./ProjectWorkControls"
@@ -175,6 +175,21 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
     return props.ownerAccess && !props.controls?.owner && ticket?.kind === "work" && snapshot
       ? !!pendingMaintenance(ticket, snapshot) : false
   })
+  // Snapshot changes and a new action list remount the form. Keep the result
+  // with the same owner, project, ticket and generation across that readback.
+  const resultKey = createMemo(() => {
+    const ticket = selected()?.ticket
+    return props.ownerAccess && ticket && JSON.stringify([getBackendStorageScope(), props.project.id,
+      ticket.scope_id, page()?.snapshot.authority_epoch, ticket.id, ticket.generation])
+  })
+  const [feedback, setFeedback] = createSignal<{ key: string; result: ControlResult }>()
+  const reportResult = () => {
+    const key = resultKey()
+    return (result?: ControlResult) => {
+      if (key && key === resultKey()) setFeedback(result && { key, result })
+    }
+  }
+  const currentResult = () => feedback()?.key === resultKey() ? feedback()?.result : undefined
   const nativeTarget = () => {
     const ticket = selected()?.ticket
     return props.ownerAccess && props.project.status === "active" && !props.executionSession && !bindingToRecover()
@@ -205,10 +220,14 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
     const attempt = binding()
     return attempt?.status === "uncertain" || (attempt?.status === "failed" && attempt.committed) ? attempt : undefined
   }
+  const bindingBlocked = (workId: string) => {
+    const snapshot = page()?.snapshot
+    return !snapshot || bindingBlockedByControl(workId, rows().find(row => row.ticket.id === workId)?.ticket, snapshot)
+  }
   const canBind = () => {
     const ticket = selected()?.ticket
     const active = binding(), attempt = matchingBinding()
-    if (!bindingTarget() || active?.status === "dispatched" || bindingToRecover()) return false
+    if (!bindingTarget() || active?.status === "dispatched" || bindingToRecover() || !ticket || bindingBlocked(ticket.id)) return false
     return Boolean(retryableBinding()) || (ticket?.kind === "work" && !ticket.active_assignment
         && !ticket.paused && !ticket.archived && (ticket.state === "draft" || ticket.state === "ready")
         && (attempt?.status !== "stale" || page()?.snapshot !== attempt.rejectedSnapshot))
@@ -219,7 +238,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
       && target.projectId === request.project_id && (!id || id === request.work_id)
   })
   const sendBinding = async (target: WorkExecutionSession, request: BindWorkSessionRequest, attempt?: WorkBindingAttempt) => {
-    if (board.busy() || binding()?.status === "sending" || !navigator.onLine) return
+    if (board.busy() || binding()?.status === "sending" || !navigator.onLine || bindingBlocked(request.work_id)) return
     const committed = attempt?.committed
     rememberWorkSessionBinding(target, request)
     setBinding({ request, status: "sending", committed })
@@ -433,7 +452,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
         <div class="mb-3 grid gap-2 text-sm">
           <p>{text("project_work_bind_retry_first", { work: rows().find((row) => row.ticket.id === pending().request.work_id)
             ?.ticket.contract.title ?? pending().request.work_id })}</p>
-          <Button type="button" class="justify-self-start" disabled={board.busy()} onClick={retryBinding}>
+          <Button type="button" class="justify-self-start" disabled={board.busy() || bindingBlocked(pending().request.work_id)} onClick={retryBinding}>
             {text("project_work_bind_retry")}
           </Button>
           <Show when={pending().error}>{(error) => (
@@ -550,6 +569,17 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
             closeDetails()
           }
         }}>
+          <Show when={currentResult()}>{(result) => (
+            <div role={result().message === "project_work_change_sent" ? "status" : "alert"} class="break-words text-sm">
+              <p>{text(result().message)}</p>
+              <Show when={result().operationId}>{(id) =>
+                <p class="break-all text-xs">{text("project_work_controls_operation")} · {id()}</p>
+              }</Show>
+            </div>
+          )}</Show>
+          <Show when={props.executionSession && pendingControl()}>
+            <p role="status" class="text-sm">{text("project_work_control_before_bind")}</p>
+          </Show>
           <Show when={detailKey()} keyed>{(_scope) => (
             <>
               <Show when={!bindingToRecover() && (canBind() || matchingBinding())}>
@@ -574,7 +604,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
                   canClarify={page()?.ticket_owner_actions_v1 === true && actions().includes("resolve_draft_questions")}
                   canConfigure={page()?.ticket_owner_actions_v1 === true && actions().includes("set_artifact_verification")}
                   maintenance={page()?.ticket_owner_actions_v1 && !props.controls?.owner ? actions() : []}
-                  boardBusy={board.busy()} onRefresh={refreshAfterCommand()} />
+                  boardBusy={board.busy()} onRefresh={refreshAfterCommand()} onResult={reportResult()} />
               </Show>
               <WorkDetails owner={props.ownerAccess && props.project.status === "active" && !props.executionSession} row={selected()!} snapshot={page()!.snapshot} projectId={props.project.id}
                 canHandoff={props.ownerAccess && !pendingControl() && props.project.status === "active" && page()?.codex_handoff_available === true

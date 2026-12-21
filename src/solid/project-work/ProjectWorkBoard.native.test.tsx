@@ -1,3 +1,4 @@
+import { rememberWorkSessionBinding } from "@services/tickets/workSessionBindingReceipt"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { changeLocale } from "@shared/i18n/runtime"
 import type { ProjectManifest } from "@services/project"
@@ -276,7 +277,7 @@ it("blocks other decisions across details while a cancellation is still sending"
   expect(projectBoardClient.page).toHaveBeenLastCalledWith("p", true, undefined, expect.any(AbortSignal), null)
 })
 
-it("recovers a committed pause after the host no longer offers that action", async () => {
+it.each([11, null])("keeps the exact pause outcome (%s) after the Host removes the action", async committed_seq => {
   vi.mocked(updateTicket).mockRejectedValueOnce(new TypeError("lost response"))
   board.owner_actions = { A: ["pause"] }
   await open()
@@ -291,7 +292,7 @@ it("recovers a committed pause after the host no longer offers that action", asy
   const operation_id = vi.mocked(updateTicket).mock.calls[0][4]
   expect(document.body.textContent).toContain(operation_id)
   const lookup = vi.spyOn(apiClient, "postOnce").mockResolvedValueOnce({
-    operation_id, authority_epoch: 1, observed_seq: 11, committed_seq: 11,
+    operation_id, authority_epoch: 1, observed_seq: 11, committed_seq,
   })
   try {
     await click("Reconcile same operation")
@@ -302,12 +303,15 @@ it("recovers a committed pause after the host no longer offers that action", asy
     expect(updateTicket).toHaveBeenCalledTimes(1)
     expect(button("Reconcile same operation")).toBeUndefined()
     expect(button("Request pause")).toBeUndefined()
+    expect(document.body.textContent).toContain(committed_seq === null ? "without recording this request" : "Request recorded")
+    expect(document.body.textContent).toContain(operation_id)
   } finally { lookup.mockRestore() }
 })
 
 it.each([403, 409])("shows a definitive refusal (%i) without offering an uncertain replay", async status => {
   vi.mocked(updateTicket).mockRejectedValueOnce(new ApiError("refused", status, "refused"))
   await open()
+  vi.mocked(projectBoardClient.page).mockResolvedValue({ ...board, snapshot: ticketSnapshot(11).snapshot })
   await click("Request cancellation")
   await click("Confirm · Request cancellation")
   expect(document.body.textContent).toContain(status === 403 ? "backend denied" : "scope changed")
@@ -334,4 +338,24 @@ it("refuses a changed owner and mismatched receipts without enabling a new reque
     expect(button("Request pause")).toBeUndefined()
     expect(updateTicket).toHaveBeenCalledTimes(1)
   } finally { lookup.mockRestore() }
+})
+
+it.each([true, false])("blocks a new binding and the saved retry while a control is unresolved (retry card loaded %s)", async loaded => {
+  board.bind_execution_session_available = true
+  vi.mocked(updateTicket).mockRejectedValueOnce(new TypeError("lost"))
+  board.owner_actions = { A: ["pause"] }
+  await open()
+  await click("Request pause")
+  await input("Wait for review")
+  await click("Confirm · Request pause")
+  const executionSession = { id: "s", title: "Owner", createdAt: "2026-10-17", projectId: project.id }
+  await view.update({ ownerAccess: true, project, executionSession })
+  expect(button("Bind and start in Bamboo")).toBeUndefined()
+  view.dispose()
+  rememberWorkSessionBinding(executionSession, { operation_id: "bind-before-pause", work_id: "A",
+    project_id: project.id, expected_record_revision: 2, session_id: "s", session_created_at: "2026-10-17" })
+  if (!loaded) vi.mocked(projectBoardClient.page).mockResolvedValueOnce({ ...board, data: { ...board.data, rows: [] } })
+  view = mountProjectWorkBoard()
+  await view.update({ ownerAccess: true, project, executionSession })
+  expect(button("Retry binding")?.disabled).toBe(true)
 })

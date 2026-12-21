@@ -24,8 +24,17 @@ export interface PendingControl {
 }
 
 function inconsistent(): never { throw new Error(uiText("project_work_inconsistent")) }
+function prefix(workId: string, snapshot: SnapshotRef) {
+  return "lotus-next.owner-control." + JSON.stringify([getBackendStorageScope(), snapshot.authority_epoch, workId]) + "."
+}
 function key(ticket: OwnerTicket, snapshot: SnapshotRef) {
-  return "lotus-next.owner-control." + JSON.stringify([getBackendStorageScope(), ticket.scope_id, snapshot.authority_epoch, ticket.id, ticket.generation])
+  return prefix(ticket.id, snapshot) + JSON.stringify([ticket.scope_id, ticket.generation])
+}
+
+// A retained session binding can refer to a card outside the loaded pages.
+export function pendingOutsidePage(workId: string, snapshot: SnapshotRef) {
+  const start = prefix(workId, snapshot)
+  return Object.keys(sessionStorage).some(name => name.startsWith(start))
 }
 const validId = (value: unknown) => typeof value === "string" && !!value.trim() && value.length <= 512
 const revision = (value: number, min = 1) => Number.isSafeInteger(value) && value >= min
