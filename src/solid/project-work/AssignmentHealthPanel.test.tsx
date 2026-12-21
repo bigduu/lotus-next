@@ -9,6 +9,7 @@ import { readRuntimeObservation, type RuntimeObservationRead } from "@services/t
 import {
   assignmentHealthCopyKeys, type AssignmentAttempt, type AssignmentHealthCopy, type HealthRead,
 } from "@/lib/project-work/assignmentHealth"
+import { makeAssignmentHealthCopy } from "./assignmentHealthCopy"
 import { AssignmentHealthPanel, type AssignmentHealthPanelProps } from "./AssignmentHealthPanel"
 
 const copy = Object.fromEntries(assignmentHealthCopyKeys.map((key) => [key, `copy:${key}`])) as AssignmentHealthCopy
@@ -163,6 +164,33 @@ it("renders heartbeat, progress, waiting and block reasons as independent facts"
   expect(content("assignment-observation")).toContain("Waiting for an accepted dependency")
   expect(metric(copy.progress)?.textContent).toBe(copy.unknown)
   expect(metric(copy.heartbeat)?.querySelector("time")?.dateTime).toBe("2026-10-17T17:29:58.000Z")
+})
+
+it.each([
+  ["zh-TW", "上次心跳", "上次有效進展", "正在等待執行中的工具", "重複發生錯誤", "診斷中", "檢查點忙碌中"],
+  ["ja-JP", "前回のハートビート", "前回の有効な進捗", "実行中のツールを待機中", "エラーの繰り返し", "診断中", "チェックポイントは使用中です"],
+  ["fr-FR", "Dernier signe de vie", "Dernière progression effective", "En attente de la fin d’un outil", "Erreurs répétées", "Diagnostic en cours", "Point de contrôle occupé"],
+  ["hi-IN", "आखिरी हार्टबीट", "आखिरी वास्तविक प्रगति", "चल रहे टूल की प्रतीक्षा है", "बार-बार त्रुटियाँ", "निदान जारी है", "चेकपॉइंट व्यस्त है"],
+] as const)("localizes live observations and historical diagnoses together in %s", async (locale, heartbeat, progress, waiting, reason, phase, busy) => {
+  const patrolStatus = { status: "stale", checkpoint: staleCheckpoint({ phase: "diagnosing", attempts: 1 }) } as const
+  update({ patrolStatus })
+  await changeLocale(locale, { persist: false })
+  flush()
+  expect(content("assignment-patrol")).toContain(reason)
+  expect(content("assignment-patrol")).toContain(phase)
+
+  const localized = makeAssignmentHealthCopy(uiText)
+  update({ locale, copy: localized, patrolStatus, runtimeObservation: sample({
+    heartbeatAt: now - 2000, wait: { kind: "running_tool", issuedAt: now - 4000, allowanceUntil: now + 60_000 },
+  }) })
+  expect(metric(heartbeat)?.querySelector("time")?.dateTime).toBe(new Date(now - 2000).toISOString())
+  expect(metric(progress)?.textContent).toBe(localized.unknown)
+  expect(metric(localized.waitReason)?.textContent).toBe(waiting)
+  expect(new Set([localized.user, localized.dependency, localized.running_tool]).size).toBe(3)
+
+  update({ locale, copy: localized, patrolStatus: { status: "busy" } })
+  expect(content("patrol-checkpoint-state")).toBe(busy)
+  expect(content("assignment-patrol")).not.toContain(reason)
 })
 
 it("keeps explicit outcome uncertainty separate from runtime progress or acceptance", () => {
