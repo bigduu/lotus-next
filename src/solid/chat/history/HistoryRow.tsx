@@ -10,6 +10,7 @@ import type { RuntimeNoticeInfo } from "@/lib/chat/runtimeNotices"
 import { isDeliveredMessage } from "@shared/types/chatMessages"
 
 import { createUiText } from "../../shell/uiText"
+import { ReplySource } from "../../markdown/library/bindings"
 import { MessageBody, userMessageLayout } from "../MessageBody"
 import type { SideChatSources } from "./SideChatSourceActions"
 import type { createMessageActions } from "../message-actions/createMessageActions"
@@ -377,8 +378,15 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
           <div class="min-w-0 flex-1" data-side-chat-source={source() ? props.item.m.id : undefined}
             data-side-chat-occurrence={source() ? key() : undefined}>
             <Show when={runtimeNotice()} fallback={
+              <ReplySource value={() => {
+                const message = props.item.m
+                const stats = message.role === "assistant" && message.type === "text" ? message.turnStats : undefined
+                return { sources: props.item.resultSources ?? [], workspace: props.resultWorkspace ?? undefined,
+                  durationMs: props.item.durationMs, totalTokens: stats?.totalTokens ?? props.item.totalTokens }
+              }}>
               <MessageBody message={props.item.m} theme={props.theme} isStreaming={props.item.streaming}
                 onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} />
+              </ReplySource>
             }>
               {(notice) => (
                 <Show when={props.onInspectBackgroundCommand && validBackgroundCommandIdentity(notice().execSessionId, notice().runId)}
