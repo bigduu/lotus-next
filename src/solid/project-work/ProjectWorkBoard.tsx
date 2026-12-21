@@ -18,6 +18,7 @@ import { Button } from "../ui/button"
 import { createProjectScan } from "./createProjectScan"
 import { createProjectWorkBoard } from "./createProjectWorkBoard"
 import { createWorkPlanning } from "./createWorkPlanning"
+import { pendingMaintenance } from "./createTicketMaintenance"
 import { ProjectScanSummary } from "./ProjectScanSummary"
 import { ProjectSprintPanel } from "./ProjectSprintPanel"
 import { ProjectWorkOwnerControls, ProjectWorkPlanningControls, ProjectWorkQueryFields, WorkRequestFeedback, type ProjectWorkOwnerControlsProps, type ProjectWorkPlanningControlsProps } from "./ProjectWorkControls"
@@ -155,15 +156,30 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
   // Capture board identity at send time. Closing details must not lose a
   // committed dispatch, and a different Project must never adopt its result.
   const refreshAfterCommand = () => {
-    const project = props.project.id, snapshot = page()?.snapshot
-    return () => board.refreshLoaded(() => props.ownerAccess && props.project.id === project
-      && page()?.snapshot.authority_epoch === snapshot?.authority_epoch)
+    const project = props.project.id, snapshot = page()?.snapshot, target = selected()?.ticket
+    const sameProject = () => props.ownerAccess && props.project.id === project
+      && page()?.snapshot.authority_epoch === snapshot?.authority_epoch
+    return async (includeCancelled = false) => {
+      // Keep the initiating detail visible while a cancelled Ticket's
+      // Assignment can still be awaiting runtime confirmation.
+      if (includeCancelled && !cancelled() && sameProject() && target && target.id === selectedId()
+        && target.generation === selected()?.ticket.generation && target.scope_id === selected()?.ticket.scope_id) {
+        linkedTicket = target.id
+        requestedOffset = 0
+        setCancelled(true)
+      } else await board.refreshLoaded(sameProject)
+    }
   }
+  const pendingControl = createMemo(() => {
+    const ticket = selected()?.ticket, snapshot = page()?.snapshot
+    return props.ownerAccess && !props.controls?.owner && ticket?.kind === "work" && snapshot
+      ? !!pendingMaintenance(ticket, snapshot) : false
+  })
   const nativeTarget = () => {
     const ticket = selected()?.ticket
     return props.ownerAccess && props.project.status === "active" && !props.executionSession && !bindingToRecover()
       && (page()?.project_run_v1 === true || page()?.ticket_owner_actions_v1 === true)
-      && ticket?.kind === "work" && !ticket.archived && actions().length > 0
+      && ticket?.kind === "work" && !ticket.archived && (actions().length > 0 || pendingControl())
   }
   const acceptanceTarget = createMemo(() => {
     const ticket = selected()?.ticket
@@ -351,6 +367,9 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
             <span class="project-work-status" data-state={row().ticket.state}>{workStatus(row())}</span>
             <Show when={actionLabel(row())}>{label => <span class="project-work-status" data-ticket-action>{label()}</span>}</Show>
             <Show when={row().ticket.paused}><span class="project-work-status" data-state="paused">{text("project_work_paused")}</span></Show>
+            <Show when={row().ticket.active_assignment && (row().ticket.paused || row().ticket.state === "cancelled")}>
+              <span class="project-work-status">{text("work_execution_cancelling")}</span>
+            </Show>
           </span>
           <ProjectWorkPlanningRead ticket={row().ticket} supported={board.supportsPlanning() === true}
             asOf={planningQuery().asOf} copy={controlsCopy()} compact />
@@ -558,13 +577,13 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
                   boardBusy={board.busy()} onRefresh={refreshAfterCommand()} />
               </Show>
               <WorkDetails owner={props.ownerAccess && props.project.status === "active" && !props.executionSession} row={selected()!} snapshot={page()!.snapshot} projectId={props.project.id}
-                canHandoff={props.ownerAccess && props.project.status === "active" && page()?.codex_handoff_available === true
+                canHandoff={props.ownerAccess && !pendingControl() && props.project.status === "active" && page()?.codex_handoff_available === true
                   && (legacy() || actions().includes("start"))}
                 onOpenSession={props.onOpenSession} onClose={closeDetails} />
             </>
           )}</Show>
           <Show when={acceptanceTarget()} keyed>{(_workId) => (
-            <TicketSubmissionDecision ticket={selected()!.ticket} snapshot={page()!.snapshot} boardBusy={board.busy()}
+            <TicketSubmissionDecision ticket={selected()!.ticket} snapshot={page()!.snapshot} boardBusy={board.busy() || pendingControl()}
               canReject={page()?.ticket_owner_actions_v1 === true && actions().includes("reject")}
               canAccept={legacy() || actions().includes("accept")} onRefresh={refreshAfterCommand()} />
           )}</Show>

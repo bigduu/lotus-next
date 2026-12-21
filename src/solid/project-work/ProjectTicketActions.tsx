@@ -1,12 +1,14 @@
 import { createSignal, For, onCleanup, Show } from "solid-js"
 
 import { getErrorMessage } from "@services/api"
+import type { Maintenance } from "@services/tickets/ownerControlReceipts"
 import { projectBoardClient, type ProjectBoardTicket } from "@services/tickets/projectBoard"
-import { runInBamboo, runOptions, type Maintenance, type RunOptions, updateTicket, validOutputs } from "@services/tickets/projectRun"
+import { runInBamboo, runOptions, type RunOptions, updateTicket, validOutputs } from "@services/tickets/projectRun"
 import type { SnapshotRef } from "@services/tickets/types"
 
 import { createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
+import { createTicketMaintenance } from "./createTicketMaintenance"
 
 // The board keys this component by project, snapshot and ticket revision.
 // Leaving that scope invalidates any outstanding read, never a sent command.
@@ -19,9 +21,10 @@ export function ProjectTicketActions(props: {
   canConfigure: boolean
   maintenance: string[]
   boardBusy: boolean
-  onRefresh: () => Promise<void>
+  onRefresh: (cancelled?: boolean) => Promise<void>
 }) {
   const text = createUiText()
+  const control = createTicketMaintenance(props)
   const controller = new AbortController()
   onCleanup(() => controller.abort())
   const [resolution, setResolution] = createSignal("")
@@ -42,6 +45,7 @@ export function ProjectTicketActions(props: {
   const [consent, setConsent] = createSignal(false)
   const files = () => outputs().split("\n").map((line) => line.trim()).filter(Boolean)
   const locked = () => props.boardBusy || busy() || !!message() || controller.signal.aborted
+    || control.checking() || !!control.pending() || control.awaitingReadback()
   const configurable = () => props.canConfigure && props.ticket.contract.allowed_tools?.every((tool) => ["Task", "Read", "Write"].includes(tool))
   const prepare = async () => {
     if (locked() || !props.canRun) return
@@ -62,10 +66,9 @@ export function ProjectTicketActions(props: {
       if (!controller.signal.aborted) setBusy(false)
     }
   }
-  const send = async (kind: "run" | "outputs" | "clarify" | Maintenance) => {
+  const send = async (kind: "run" | "outputs" | "clarify") => {
     const selection = plan(), edits = files(), refreshBoard = props.onRefresh
-    const allowed = () => kind === "clarify" ? clarified() : kind === "outputs" ? configurable() && consent() && validOutputs(edits)
-      : kind !== "run" && options().includes(kind) && action() === kind && (kind !== "pause" || !!reason().trim())
+    const allowed = () => kind === "clarify" ? clarified() : configurable() && consent() && validOutputs(edits)
     if (locked()) return
     if (!navigator.onLine) { setError(text("assignment_health_stale_hint")); return }
     if (kind === "run" ? !props.canRun || !selection || !path() || (selection.sections.length && !section()) : !allowed()) return
@@ -85,7 +88,7 @@ export function ProjectTicketActions(props: {
         if (!binding || props.boardBusy || !navigator.onLine || !allowed()) throw new Error(text("project_work_controls_conflict"))
         sent = true
         await updateTicket(props.ticket, binding, props.snapshot, kind === "clarify" ? { kind, resolution: resolution() }
-          : kind === "outputs" ? { kind, files: edits } : { kind, reason: reason() }, operationId)
+          : { kind, files: edits }, operationId)
         if (!controller.signal.aborted) setMessage(text(kind === "outputs" ? "project_work_outputs_saved" : "project_work_change_sent"))
       }
     } catch (failure) {
@@ -155,7 +158,28 @@ export function ProjectTicketActions(props: {
         </fieldset>
       </details>
     </Show>
-    <Show when={options().length}>
+    <Show when={control.pending() === "unreadable"}>
+      <p role="alert">{text("project_work_control_storage")}</p>
+    </Show>
+    <Show when={control.item()}>{(item) => (
+      <div class="grid min-w-0 gap-2">
+        <p role="status">{label(item().decision.kind)} · {text(control.inFlight() ? "project_work_controls_submitting"
+          : control.canRetry() ? "project_work_control_missing" : "project_work_controls_outcome_unknown")}</p>
+        <p class="break-all text-xs">{text("project_work_controls_operation")} · {item().operationId}</p>
+        <Show when={!control.inFlight()}>
+          <Button type="button" class="justify-self-start" variant="outline" disabled={props.boardBusy || control.checking()}
+            onClick={() => void control.reconcile()}>{text("project_work_controls_reconcile")}</Button>
+          <Show when={control.canRetry()}>{(original) => <>
+            <Show when={original().decision.reason}><p class="whitespace-pre-wrap">{original().decision.reason}</p></Show>
+            <Button type="button" class="justify-self-start" disabled={props.boardBusy || control.checking()}
+              onClick={() => void control.retry(original())}>{text("project_work_control_retry", { action: label(original().decision.kind) })}</Button>
+          </>}</Show>
+        </Show>
+      </div>
+    )}</Show>
+    <Show when={control.message()}><p role="status">{control.message()}</p></Show>
+    <Show when={control.error()}><p role="alert" class="text-destructive">{control.error()}</p></Show>
+    <Show when={!control.pending() && options().length}>
       <details>
         <summary class="cursor-pointer">{text("project_work_maintenance")}</summary>
         <fieldset class="mt-2 grid min-w-0 gap-2" disabled={locked()}>
@@ -173,7 +197,11 @@ export function ProjectTicketActions(props: {
             </Show>
             <p>{text(kind() === "pause" || kind() === "cancel" ? "project_work_change_stop" : "project_work_change_ready")}</p>
             <Button type="button" class="justify-self-start" disabled={kind() === "pause" && !reason().trim()}
-              onClick={() => void send(kind())}>{text("project_work_change_confirm", { action: label(kind()) })}</Button>
+              onClick={() => {
+                if (!locked() && action() === kind() && options().includes(kind()) && (kind() !== "pause" || reason().trim())) {
+                  void control.send({ kind: kind(), reason: reason().trim() })
+                }
+              }}>{text("project_work_change_confirm", { action: label(kind()) })}</Button>
           </>}</Show>
         </fieldset>
       </details>

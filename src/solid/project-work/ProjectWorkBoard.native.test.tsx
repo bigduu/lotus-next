@@ -4,6 +4,7 @@ import type { ProjectManifest } from "@services/project"
 import { projectBoardClient, type ProjectBoardPage } from "@services/tickets/projectBoard"
 import { runInBamboo, runOptions, updateTicket } from "@services/tickets/projectRun"
 import { ticketClient } from "@services/tickets/client"
+import { ApiError, apiClient } from "@services/api"
 import { ticketSnapshot } from "@services/tickets/testFixtures"
 import { mountProjectWorkBoard, settle } from "./projectWorkTestHarness"
 
@@ -40,6 +41,8 @@ beforeEach(async () => {
       stage: "todo", context: null, adopted_context: null }] } }
   vi.mocked(projectBoardClient.page).mockResolvedValue(board)
   vi.mocked(projectBoardClient.acceptanceBinding).mockResolvedValue(binding)
+  vi.mocked(updateTicket).mockImplementation(async (_ticket, _owner, snapshot, _decision, operation_id) =>
+    ({ operation_id, committed_seq: snapshot.seq + 1, principal: "user:host-owner" }))
   vi.mocked(projectBoardClient.readAcceptance).mockResolvedValue({ binding, submission, unsettledEffects: false, processStopped: true })
   vi.mocked(runOptions).mockImplementation(async (target) => ({ target, project_revision: 3, sections: [],
     worktrees: [{ worktree: "/repo/linked", head: "hash", branch: "topic" }] }))
@@ -224,4 +227,111 @@ it("uses the current revision for V2 dispatch and leaves confirmation to the own
   await click("Run in Bamboo")
   expect(runOptions).toHaveBeenCalledWith(expect.objectContaining({ work_id: "A", record_revision: 2 }), expect.any(AbortSignal))
   expect(runInBamboo).not.toHaveBeenCalled()
+})
+
+it("keeps a lost cancellation bound to the original operation after remounting the board", async () => {
+  vi.mocked(updateTicket).mockRejectedValueOnce(new Error("ack lost"))
+  await open()
+  await click("Request cancellation")
+  await click("Confirm · Request cancellation")
+  const operation = vi.mocked(updateTicket).mock.calls[0][4]
+  expect(updateTicket).toHaveBeenCalledTimes(1)
+  view.dispose()
+  view = mountProjectWorkBoard()
+  await open()
+  expect(document.body.textContent).toContain(operation)
+  expect(button("Request pause")).toBeUndefined()
+  expect(button("Request cancellation")).toBeUndefined()
+  expect(updateTicket).toHaveBeenCalledTimes(1)
+  const lookup = vi.spyOn(apiClient, "postOnce").mockResolvedValueOnce({
+    operation_id: operation, authority_epoch: 1, observed_seq: 10, committed_seq: null,
+  })
+  await click("Reconcile same operation")
+  expect(lookup).toHaveBeenCalledWith("tickets/control-receipt", {
+    operation_id: operation, binding, expected_seq: 10, expected_epoch: 1, operations: [{ op: "cancel", work_id: "A" }],
+  }, expect.anything())
+  lookup.mockRestore()
+  expect(updateTicket).toHaveBeenCalledTimes(1)
+  await click("Retry with the same operation ID · Request cancellation")
+  expect(updateTicket).toHaveBeenCalledTimes(2)
+  expect(vi.mocked(updateTicket).mock.calls[1]).toEqual(vi.mocked(updateTicket).mock.calls[0])
+})
+
+it("blocks other decisions across details while a cancellation is still sending", async () => {
+  let release!: () => void
+  vi.mocked(updateTicket).mockImplementationOnce((_ticket, _binding, snapshot, _decision, operation_id) =>
+    new Promise(resolve => { release = () => resolve({ principal: "user:owner", committed_seq: snapshot.seq + 1, operation_id }) }))
+  await open()
+  await click("Request cancellation")
+  const confirm = button("Confirm · Request cancellation")!
+  await settle(() => { confirm.click(); confirm.click() })
+  expect(updateTicket).toHaveBeenCalledTimes(1)
+  await click("Close details")
+  await settle(() => document.querySelector<HTMLButtonElement>('[data-testid="project-work-A"]')!.click())
+  expect(document.body.textContent).toContain("Submitting request")
+  expect(button("Reconcile same operation")).toBeUndefined()
+  expect(button("Request pause")).toBeUndefined()
+  await settle(release)
+  expect(updateTicket).toHaveBeenCalledTimes(1)
+  expect(projectBoardClient.page).toHaveBeenLastCalledWith("p", true, undefined, expect.any(AbortSignal), null)
+})
+
+it("recovers a committed pause after the host no longer offers that action", async () => {
+  vi.mocked(updateTicket).mockRejectedValueOnce(new TypeError("lost response"))
+  board.owner_actions = { A: ["pause"] }
+  await open()
+  await click("Request pause")
+  await input("Review first")
+  const next = ticketSnapshot(11)
+  const latest = { ...board, snapshot: next.snapshot, owner_actions: { A: [] }, data: { ...board.data, rows: [{
+    ...board.data.rows[0], ticket: { ...board.data.rows[0].ticket, paused: true, state: "blocked" as const, record_revision: 3 },
+  }] } }
+  vi.mocked(projectBoardClient.page).mockResolvedValue(latest)
+  await click("Confirm · Request pause")
+  const operation_id = vi.mocked(updateTicket).mock.calls[0][4]
+  expect(document.body.textContent).toContain(operation_id)
+  const lookup = vi.spyOn(apiClient, "postOnce").mockResolvedValueOnce({
+    operation_id, authority_epoch: 1, observed_seq: 11, committed_seq: 11,
+  })
+  try {
+    await click("Reconcile same operation")
+    expect(lookup).toHaveBeenCalledWith("tickets/control-receipt", {
+      operation_id, binding, expected_seq: 10, expected_epoch: 1,
+      operations: [{ op: "pause", work_id: "A", reason: "Review first" }],
+    }, expect.anything())
+    expect(updateTicket).toHaveBeenCalledTimes(1)
+    expect(button("Reconcile same operation")).toBeUndefined()
+    expect(button("Request pause")).toBeUndefined()
+  } finally { lookup.mockRestore() }
+})
+
+it.each([403, 409])("shows a definitive refusal (%i) without offering an uncertain replay", async status => {
+  vi.mocked(updateTicket).mockRejectedValueOnce(new ApiError("refused", status, "refused"))
+  await open()
+  await click("Request cancellation")
+  await click("Confirm · Request cancellation")
+  expect(document.body.textContent).toContain(status === 403 ? "backend denied" : "scope changed")
+  expect(button("Reconcile same operation")).toBeUndefined()
+  expect(updateTicket).toHaveBeenCalledTimes(1)
+  expect(projectBoardClient.page).toHaveBeenLastCalledWith("p", false, undefined, expect.any(AbortSignal), null)
+})
+
+it("refuses a changed owner and mismatched receipts without enabling a new request", async () => {
+  vi.mocked(updateTicket).mockRejectedValueOnce(new TypeError("lost"))
+  await open()
+  await click("Request cancellation")
+  await click("Confirm · Request cancellation")
+  const lookup = vi.spyOn(apiClient, "postOnce").mockResolvedValueOnce({
+    operation_id: "other", authority_epoch: 1, observed_seq: 11, committed_seq: 11,
+  })
+  try {
+    vi.mocked(projectBoardClient.acceptanceBinding).mockResolvedValueOnce({ ...binding, binding_revision: 77 })
+    await click("Reconcile same operation")
+    expect(lookup).not.toHaveBeenCalled()
+    await click("Reconcile same operation")
+    expect(lookup).toHaveBeenCalledTimes(1)
+    expect(button("Reconcile same operation")).toBeDefined()
+    expect(button("Request pause")).toBeUndefined()
+    expect(updateTicket).toHaveBeenCalledTimes(1)
+  } finally { lookup.mockRestore() }
 })

@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 
-import { runtimeObservationTarget, savedPatrolTarget, type HealthRead } from "@/lib/project-work/assignmentHealth"
+import { controlStopStatus, runtimeObservationTarget, savedPatrolTarget, type HealthRead } from "@/lib/project-work/assignmentHealth"
 import { getErrorMessage } from "@services/api"
 import type { AssignmentSessionTarget } from "@services/tickets/assignmentSessions"
 import { readPatrolStatus, type PatrolStatusRead } from "@services/tickets/patrolStatus"
@@ -129,6 +129,7 @@ export function WorkDetails(props: {
   const submissions = createMemo(() => view()?.submissions.filter((submission) =>
     [ticket().current_submission, ticket().accepted_submission].includes(submission.id)) ?? [])
   const healthCopy = createMemo(() => makeAssignmentHealthCopy(text))
+  const stopStatus = createMemo(() => controlStopStatus(ticket(), sessions.online() ? view() : null, scope().snapshot.authority_epoch))
   const canHandoff = () => props.canHandoff && sessions.online() && view()
     && ticket().kind === "work" && ["draft", "ready"].includes(ticket().state) && !ticket().paused
     && !ticket().archived && !ticket().blocked && !ticket().active_assignment && !ticket().current_submission
@@ -139,6 +140,16 @@ export function WorkDetails(props: {
         <h3 class="min-w-0 break-words text-base font-semibold">{ticket().contract.title}</h3>
         <Button size="sm" variant="ghost" onClick={props.onClose}>{text("project_work_close_details")}</Button>
       </div>
+      <Show when={ticket().paused || ticket().state === "cancelled"}>
+        <div role="status" class="mt-2 grid gap-1" data-testid="project-work-control-status">
+          <p>{text("project_work_controls_actual_state")} · {text(ticket().paused ? "project_work_paused" : "project_work_controls_states_cancelled")}</p>
+          <Show when={stopStatus()}>{(status) => <p>{text(({
+            waiting: "ticket_decision_stopping", unconfirmed: "assignment_health_stop_unconfirmed",
+            unresolved: "assignment_health_outcome_unknown", stopped: "assignment_health_stopped_confirmed",
+            held: "project_work_control_held",
+          } as const)[status()])}</p>}</Show>
+        </div>
+      </Show>
       <h4 class="mt-3 font-medium">{text("project_work_contract")}</h4>
       <p class="whitespace-pre-wrap break-words">{ticket().contract.objective}</p>
       <ul class="list-inside list-disc break-words">
