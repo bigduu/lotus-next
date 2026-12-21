@@ -184,6 +184,10 @@ test("v4 links existing data controls and preserves access to the full recorded 
   const diff = f.block("diff")
   await expect(diff.locator(".lv-inline del")).toHaveText("1")
   await expect(diff.locator(".lv-inline ins")).toHaveText("3")
+  const highlights = await diff.locator(".lv-inline del, .lv-inline ins").evaluateAll(nodes =>
+    nodes.map(node => getComputedStyle(node).backgroundColor))
+  expect(highlights[0]).not.toBe(highlights[1])
+  expect(highlights).not.toContain("rgba(0, 0, 0, 0)")
   await diff.screenshot({ path: info.outputPath("inline.png") })
   await diff.locator(".lv-inline header button").nth(1).click()
   await expect(diff.locator(".lv-lines")).toContainText("retries = 1")

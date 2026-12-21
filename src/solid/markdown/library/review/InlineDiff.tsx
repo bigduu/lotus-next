@@ -86,10 +86,8 @@ export function InlineDiff(props: {
           <code><Show when={index === props.data.index} fallback={line()}>
             <Show when={mode() === modes[0]} fallback={mode() === "review_before" ? props.data.before : props.data.after}>
               <For each={props.data.parts}>{part =>
-                part.kind === "removed" ? <del class="bg-red-500/15 text-red-700 dark:text-red-300"
-                  title={props.text("summary_diff_removed")}>{part.value}</del>
-                  : part.kind === "added" ? <ins class="bg-green-500/20 text-green-800 dark:text-green-300"
-                    title={props.text("summary_diff_added")}>{part.value}</ins> : part.value}
+                part.kind === "removed" ? <del title={props.text("summary_diff_removed")}>{part.value}</del>
+                  : part.kind === "added" ? <ins title={props.text("summary_diff_added")}>{part.value}</ins> : part.value}
               </For>
             </Show>
           </Show></code>

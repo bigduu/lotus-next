@@ -79,6 +79,13 @@
 .lv-lines code { white-space: pre-wrap; min-width: 0; overflow-wrap: anywhere; }
 .lv-lines :is(del, ins) { padding: .08rem .24rem; border-radius: .25rem; }
 .lv-lines del + ins { margin-left: .25rem; }
-.lv-lines ins { font-weight: 700; text-decoration: none; }
+/* Keep the word-level highlights in the lazy review stylesheet. */
+.lv-lines del { color: oklch(50.5% .213 27.518); background: oklch(63.7% .237 25.331 / 15%); }
+.lv-lines ins {
+  color: oklch(44.8% .119 151.328); background: oklch(72.3% .219 149.579 / 20%);
+  font-weight: 700; text-decoration: none;
+}
+.dark .lv-lines del { color: oklch(80.8% .114 19.571); }
+.dark .lv-lines ins { color: oklch(87.1% .15 154.449); }
 .lv-inline > details { margin-top: .4rem; padding-inline: .875rem; }
 .lv-inline > details summary { color: var(--muted-foreground); width: fit-content; font-size: .75rem; padding-block: .25rem; }
