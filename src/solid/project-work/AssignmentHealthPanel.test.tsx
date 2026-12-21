@@ -39,6 +39,7 @@ const checkpoint = (incident: Partial<NonNullable<Checkpoint["incident"]>> = {})
   checkedRevision: 19, currentRevision: 19, lastCheck: now - 1000, nextCheck: now + 60_000,
   incident: {
     projectId: target.projectId, workId: target.workId, assignmentId: target.assignmentId, generation: target.generation,
+    assignmentAuthorityEpoch: target.assignmentAuthorityEpoch, opened: null, diagnosis: null, resolution: null,
     progressSequence: 8, reason: "repeated_errors", phase: "open",
     attempts: 0, lastDiagnosis: null, cooldownUntil: null, blockedReason: null, accountingPending: false, escalation: null,
     ...incident,
@@ -261,6 +262,41 @@ it("distinguishes saved incidents with the same assignment and sequence across w
   expect(identity()).toEqual([])
   update({ patrolStatus: { status: "busy" } })
   expect(identity()).toEqual([])
+})
+
+it("distinguishes advice, delivery and patrol resolution across updates and language changes", async () => {
+  const record = {
+    assignmentAuthorityEpoch: 7, opened: { at: now - 6000, cursor: 9, revision: 8 },
+    attempts: 1, lastDiagnosis: now - 4000,
+    diagnosis: { cursor: 11, revision: 10, advice: "observe" as const, uncertain: true },
+    escalation: { reason: "persistent_anomaly", deliveries: 1, queued: true, nextDelivery: now },
+  }
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint(record) } })
+  const patrol = () => content("assignment-patrol")
+  for (const value of ["Authority epoch7", "Event 9 · record v8", "Event 11 · record v10",
+    "Continue observing", "Marked uncertain", "Queued in Supervisor Inbox"]) expect(patrol()).toContain(value)
+  expect(patrol()).not.toContain("Patrol resolution time")
+  update({ patrolStatus: { status: "stale", checkpoint: staleCheckpoint({ ...record, phase: "resolved",
+    diagnosis: { ...record.diagnosis, advice: { escalate: "authority_change" }, uncertain: false },
+    resolution: { at: now - 2000, cursor: 17 },
+  }) } })
+  expect(patrol()).toContain("Patrol resolution time")
+  expect(patrol()).toContain("Event 17")
+  expect(patrol()).toContain("Authority changed")
+  expect(patrol()).not.toContain("Marked uncertain")
+  expect(patrol()).not.toContain("Continue observing")
+  for (const [locale, label, epoch] of [
+    ["zh-CN", "巡检记录的解决时间", "权限纪元"], ["zh-TW", "巡檢記錄的解決時間", "權限紀元"],
+    ["ja-JP", "巡回で解決を記録した日時", "権限の世代"], ["fr-FR", "Résolution enregistrée par la surveillance", "Version des autorisations"],
+    ["hi-IN", "निगरानी में दर्ज समाधान का समय", "अनुमति संस्करण"],
+  ] as const) {
+    await changeLocale(locale, { persist: false })
+    flush()
+    expect(patrol()).toContain(label)
+    expect(patrol()).toContain(epoch)
+  }
+  update({ patrolStatus: { status: "busy" } })
+  expect(host.querySelectorAll("[data-testid='assignment-patrol'] time")).toHaveLength(0)
 })
 
 it("shows a separate saved cooldown end and clears it on phase or checkpoint changes", async () => {

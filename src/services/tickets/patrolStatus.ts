@@ -3,7 +3,19 @@ import { matchesPatrolScope, nonNegativeInteger, object, readPatrol, timestamp, 
 const phases = ["open", "diagnosing", "cooldown", "blocked", "resolved"] as const
 const reasons = ["no_progress", "repeated_errors", "missing_heartbeat", "wait_expired", "execution_unknown", "evidence_unknown"] as const
 
-interface SavedIncident extends Pick<PatrolReadTarget, "projectId" | "workId" | "assignmentId" | "generation"> {
+interface DecisionPoint {
+  at: number
+  cursor: number
+}
+
+interface SavedTimeline {
+  opened: DecisionPoint & { revision: number } | null
+  diagnosis: { cursor: number; revision: number; advice: "observe" | { escalate: string }; uncertain: boolean } | null
+  resolution: DecisionPoint | null
+}
+
+interface SavedIncident extends SavedTimeline, Pick<PatrolReadTarget,
+  "projectId" | "workId" | "assignmentId" | "generation" | "assignmentAuthorityEpoch"> {
   progressSequence: number
   reason: typeof reasons[number]
   phase: typeof phases[number]
@@ -33,7 +45,46 @@ const reasonCode = (value: unknown): value is string => typeof value === "string
 const counter = (value: unknown): value is number => nonNegativeInteger(value) && value <= 8
 const absentStates = ["not_checked", "busy", "corrupt", "unavailable", "unsupported"] as const
 
-function decodeIncident(value: unknown, target: PatrolReadTarget, cursor: number, lastCheck: number): SavedIncident | undefined {
+interface CheckBounds { cursor: number; revision: number; lastCheck: number }
+
+// An older Host only supplies last_diagnosis_at_ms. Never substitute the most
+// recent program check for the opening, diagnostic source or resolution.
+function decodeTimeline(item: Record<string, unknown>, bounds: CheckBounds): SavedTimeline | undefined {
+  const result: SavedTimeline = { opened: null, diagnosis: null, resolution: null }
+  if (item.opened !== undefined) {
+    const start = object(item.opened)
+    if (!start || !timestamp(start.at_ms) || start.at_ms > bounds.lastCheck
+      || !nonNegativeInteger(start.cursor) || start.cursor > bounds.cursor
+      || !nonNegativeInteger(start.source_revision) || start.source_revision > bounds.revision) return
+    result.opened = { at: start.at_ms, cursor: start.cursor, revision: start.source_revision }
+  }
+  const firstTime = result.opened?.at ?? 0
+  const firstCursor = result.opened?.cursor ?? 0
+  const assessed = item.last_diagnosis_at_ms
+  if (timestamp(assessed) && assessed < firstTime) return
+  if (item.last_diagnosis !== undefined) {
+    const record = object(item.last_diagnosis)
+    if (!record || !timestamp(assessed) || typeof record.uncertain !== "boolean"
+      || !nonNegativeInteger(record.through_cursor) || record.through_cursor < firstCursor || record.through_cursor > bounds.cursor
+      || !nonNegativeInteger(record.source_revision) || record.source_revision < (result.opened?.revision ?? 0)
+      || record.source_revision > bounds.revision) return
+    const reason = object(record.advice)?.escalate
+    const advice = record.advice === "observe" ? "observe" : reasonCode(reason) ? { escalate: reason } : null
+    if (!advice) return
+    result.diagnosis = { cursor: record.through_cursor, revision: record.source_revision, advice, uncertain: record.uncertain }
+  }
+  if (item.resolution !== undefined) {
+    const end = object(item.resolution)
+    if (!end || item.phase !== "resolved" || !timestamp(end.at_ms) || end.at_ms > bounds.lastCheck
+      || end.at_ms < (timestamp(assessed) ? assessed : firstTime) || !nonNegativeInteger(end.cursor)
+      || end.cursor < (result.diagnosis?.cursor ?? firstCursor) || end.cursor > bounds.cursor) return
+    result.resolution = { at: end.at_ms, cursor: end.cursor }
+  }
+  return result
+}
+
+function decodeIncident(value: unknown, target: PatrolReadTarget, bounds: CheckBounds): SavedIncident | undefined {
+  const { cursor, lastCheck } = bounds
   const item = object(value)
   const identity = object(item?.id)
   const sequence = identity?.progress_sequence
@@ -43,6 +94,8 @@ function decodeIncident(value: unknown, target: PatrolReadTarget, cursor: number
     || typeof item.accounting_pending !== "boolean"
     || (item.attempts === 0 && (item.phase === "diagnosing" || item.last_diagnosis_at_ms !== null || item.accounting_pending))) return
 
+  const timeline = decodeTimeline(item, bounds)
+  if (!timeline) return
   const cooldownUntil = item.cooldown_until_ms ?? null
   if (cooldownUntil !== null && (item.phase !== "cooldown" || !timestamp(cooldownUntil))) return
 
@@ -63,6 +116,7 @@ function decodeIncident(value: unknown, target: PatrolReadTarget, cursor: number
   }
 
   return {
+    ...timeline, assignmentAuthorityEpoch: target.assignmentAuthorityEpoch,
     projectId: target.projectId, workId: target.workId, assignmentId: target.assignmentId, generation: target.generation,
     progressSequence: sequence, reason: item.reason, phase: item.phase,
     attempts: item.attempts, lastDiagnosis: item.last_diagnosis_at_ms, cooldownUntil, blockedReason,
@@ -86,7 +140,9 @@ function decode(value: unknown, target: PatrolReadTarget): PatrolStatusRead {
   const status = matches ? "available" : "stale"
   if (cp.execution_facts_match !== matches || data.state !== status) return { status: "unknown" }
 
-  const incident = cp.incident === null ? null : decodeIncident(cp.incident, target, cp.cursor, cp.last_check_ms)
+  const incident = cp.incident === null ? null : decodeIncident(cp.incident, target, {
+    cursor: cp.cursor, revision: cp.source_revision, lastCheck: cp.last_check_ms,
+  })
   if (incident === undefined) return { status: "unknown" }
   return { status, checkpoint: {
     checkedRevision: cp.source_revision, currentRevision: data.execution_facts_revision,

@@ -131,14 +131,18 @@ for (const colorScheme of ["light", "dark"] as const) {
       expect(route.request().postDataJSON()).toEqual({ project_id: project.id, work_id: "work-1", assignment_id: "assignment" })
       const base = { scope, ticket_commit: currentEnvelope().snapshot.commit, ticket_cursor: snapshot.seq, execution_facts_revision: 9 }
       statusReads++
-      if (statusReads >= 3) return route.fulfill({ json: { ...base, state: statusReads === 3 ? "busy" : "not_checked", checkpoint: null } })
+      if (statusReads >= 4) return route.fulfill({ json: { ...base, state: statusReads === 4 ? "busy" : "not_checked", checkpoint: null } })
+      const resolved = statusReads === 3
       const stale = statusReads === 2
       const id = { scope, progress_sequence: 8 }
       return route.fulfill({ json: { ...base, state: stale ? "stale" : "available",
         checkpoint: { version: 1, cursor: 9, source_revision: stale ? 8 : 9, execution_facts_match: !stale,
-          last_check_ms: at - 2000, next_check_ms: at + 28_000, incident: {
-            id, reason: "evidence_unknown", phase: stale ? "blocked" : "cooldown", attempts: 1,
-            last_diagnosis_at_ms: at - 3000, ...(!stale ? { cooldown_until_ms: at + 118_000 } : {}),
+          last_check_ms: resolved ? at : at - 2000, next_check_ms: at + 28_000, incident: {
+            id, reason: "evidence_unknown", phase: resolved ? "resolved" : stale ? "blocked" : "cooldown", attempts: 1,
+            opened: { at_ms: at - 8000, cursor: 8, source_revision: 7 },
+            last_diagnosis_at_ms: at - 3000,
+            last_diagnosis: { through_cursor: 8, source_revision: 8, advice: "observe", uncertain: true },
+            ...(resolved ? { resolution: { at_ms: at - 250, cursor: 9 } } : !stale ? { cooldown_until_ms: at + 118_000 } : {}),
             accounting_pending: false, blocked_reason: stale ? { budget: "daily" } : null,
             escalation: { operation: { kind: "escalation", incident: id }, reason: stale ? "budget_blocked" : "uncertain", deliveries: 1, queued: true, next_delivery_ms: at },
           },
@@ -150,12 +154,12 @@ for (const colorScheme of ["light", "dark"] as const) {
       expect(route.request().method()).toBe("POST")
       expect(route.request().postDataJSON()).toEqual({ project_id: project.id, work_id: "work-1", assignment_id: "assignment" })
       runtimeReads++
-      if (runtimeReads === 3) return route.fulfill({ status: 404, json: { error: "Legacy route" } })
+      if (runtimeReads === 4) return route.fulfill({ status: 404, json: { error: "Legacy route" } })
       return route.fulfill({ json: { state: "observed",
         scope,
         ticket_commit: currentEnvelope().snapshot.commit, started_at_ms: questionSnapshot ? null : at - 1000,
         heartbeat_at_ms: questionSnapshot ? null : at,
-        progress: runtimeReads === 2 ? { sequence: 9, at_ms: at - 500 } : null,
+        progress: runtimeReads === 2 || runtimeReads === 3 ? { sequence: 9, at_ms: at - 500 } : null,
         expected_wait: runtimeReads === 1 ? null : { kind: questionSnapshot ? "user" : "dependency",
           issued_at_ms: at, diagnostic_allowance_until_ms: at + 300_000 },
         execution_outcome_unknown: false,
@@ -281,7 +285,13 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(patrolField("工单 ID")).toHaveText("work-1")
       await expect(patrolField("认领记录")).toHaveText("assignment")
       await expect(patrolField("任务代次")).toHaveText("1")
+      await expect(patrolField("权限纪元")).toHaveText("1")
       await expect(patrolField("异常基准序号")).toHaveText("8")
+      await expect(patrolField("异常首次记录时间").locator("time")).toHaveAttribute("datetime", new Date(at - 8000).toISOString())
+      await expect(patrolField("异常首次记录时间")).toContainText("事件 8 · 执行记录第 7 版")
+      await expect(patrolField("上次记录的诊断")).toContainText("事件 8 · 执行记录第 8 版")
+      await expect(patrolField("诊断建议")).toHaveText("继续观察")
+      await expect(patrolField("诊断不确定性")).toHaveText("已标记为不确定")
       expect(await patrol.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1)
     }
     await expectSavedIncident()
@@ -296,6 +306,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(patrolTime("记录的下次检查")).toHaveAttribute("datetime", new Date(at + 28_000).toISOString())
     await expect(patrolTime("诊断冷却结束时间")).toHaveAttribute("datetime", new Date(at + 118_000).toISOString())
     await expect(patrol).not.toContainText("恢复成功")
+    await expect(patrolField("巡检记录的解决时间")).toHaveCount(0)
     await info.attach(`project-work-patrol-queued-${colorScheme}`, { body: await patrol.screenshot(), contentType: "image/png" })
     await info.attach(`project-work-runtime-heartbeat-only-${colorScheme}`, { body: await runtime.screenshot(), contentType: "image/png" })
     if (info.project.name === "desktop-chromium" && colorScheme === "light") {
@@ -323,17 +334,27 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(patrol.getByText("预算限制导致无法诊断", { exact: true })).toBeVisible()
     await expect(patrol).not.toContainText("诊断结论不确定")
     await expect(patrol).not.toContainText("诊断冷却结束时间")
+    await expect(patrolField("巡检记录的解决时间")).toHaveCount(0)
     await info.attach(`project-work-patrol-stale-${colorScheme}`, { body: await patrol.screenshot(), contentType: "image/png" })
     await info.attach(`project-work-runtime-progress-and-wait-${colorScheme}`, { body: await runtime.screenshot(), contentType: "image/png" })
+    await pane.getByRole("button", { name: "刷新", exact: true }).click()
+    await expect(patrolTime("巡检记录的解决时间")).toHaveAttribute("datetime", new Date(at - 250).toISOString())
+    await expect(patrolField("巡检记录的解决时间")).toContainText("事件 9")
+    await expect(patrol).toContainText("巡检记录为已解决")
+    await expect(patrol).not.toContainText("恢复成功")
+    await expectSavedIncident()
+    expect(statusReads).toBe(3)
+    expect(runtimeReads).toBe(3)
     await pane.getByRole("button", { name: "刷新", exact: true }).click()
     await expect(runtime.getByTestId("assignment-observation-status")).toHaveText("当前选择的运行时观测不可用。")
     await expect(fact("最后心跳")).toHaveText("未知")
     await expect(fact("最后有效进展")).toHaveText("未知")
-    expect(runtimeReads).toBe(3)
+    expect(runtimeReads).toBe(4)
     await expect(checkpointState).toHaveText("检查点暂时忙碌")
     await expect(revision).toHaveCount(0)
     await expect(patrol.locator("time")).toHaveCount(0)
     await expect(patrolField("工单 ID")).toHaveCount(0)
+    await expect(patrolField("诊断建议")).toHaveCount(0)
     await expect(patrol).not.toContainText("每日 Token 预算不足")
     await expect(patrol).not.toContainText("已排入 Supervisor 收件箱")
     await expect(patrol).not.toContainText("预算限制导致无法诊断")
@@ -346,9 +367,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(fact("最后心跳")).toHaveText("未知")
     await expect(fact("最后有效进展")).toHaveText("未知")
     await expect(pane.getByTestId("assignment-owner-status")).toHaveText("当前无活跃认领引用")
-    expect(runtimeReads).toBe(4)
+    expect(runtimeReads).toBe(5)
     await expect(checkpointState).toHaveText("尚无检查记录")
-    expect(statusReads).toBe(4)
+    expect(statusReads).toBe(5)
     await info.attach(`project-work-runtime-user-wait-${colorScheme}`, { body: await runtime.screenshot(), contentType: "image/png" })
     await pane.getByRole("button", { name: "关闭详情" }).click()
     await expect(pane.getByTestId("project-work-work-1")).toBeFocused()
