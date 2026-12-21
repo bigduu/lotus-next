@@ -89,6 +89,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     "cache_diag_failed": "キャッシュ診断を読み込めません。",
     "sessions_with_existing_summaries_are_not_converted_auto_d1b0f8c0": "Bamboo は元の履歴を確認します。以前の要約に紐づくメッセージ数が記録と異なる場合は、要約を保持し、以降のメッセージには原文検索ウィンドウを使用します。",
     "reasoning_a62acb18": "思考過程",
+    "could_not_load_content_1df3cf32": "「{{v0}}」を読み込めませんでした。",
     "loading_4927a53b": "読み込み中…",
     "reply_output_limit": "出力上限に達したため、回答が途中で切れている可能性があります。続きを依頼できます。",
     "plugin_npm_source": "プラグインのダウンロード元",
