@@ -17,6 +17,7 @@ Use the browser interface when you already run Bamboo, or install [Bodhi](https:
 - **Edit or retry a task.** In an idle ordinary root session, choose **Edit task** for the approach, priority or phase of a pending or blocked step. **Retry task** is available on blocked leaf steps with completed prerequisites. Choose **Review request** to inspect the one-time approval from Bamboo, then allow or deny. Allowing an edit updates the plan directly. Allowing a retry starts an Agent turn and can repeat earlier work. Tool calls still follow session permissions. Closing the preview sends no decision. Your draft stays intact. These actions require a Bamboo server with task approvals.
 - **Follow a task as it happens:** read streaming responses, reasoning and tool activity, and respond to approval or question dialogs.
 - **Keep project conversations organized:** switch sessions, preserve drafts and export a conversation as Markdown or PDF. A desktop split view supports a second interactive chat pane.
+- **Resize the ticket board** by dragging the divider between chat and the board. Lotus remembers the width on this device. Double-click the divider to restore automatic sizing.
 - **Configure the tools behind the conversation:** open settings for providers, MCP servers, plugins, skills and permissions, plus runtime features such as workflows and schedules where supported by the connected Bamboo version.
 - **Work at different screen sizes:** use responsive desktop/mobile layouts, light/dark/system themes and a graphics-safe mode for constrained environments.
 
