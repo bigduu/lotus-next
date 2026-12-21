@@ -137,7 +137,8 @@ for (const colorScheme of ["light", "dark"] as const) {
       return route.fulfill({ json: { ...base, state: stale ? "stale" : "available",
         checkpoint: { version: 1, cursor: 9, source_revision: stale ? 8 : 9, execution_facts_match: !stale,
           last_check_ms: at - 2000, next_check_ms: at + 28_000, incident: {
-            id, reason: "evidence_unknown", phase: stale ? "blocked" : "open", attempts: 0, last_diagnosis_at_ms: null,
+            id, reason: "evidence_unknown", phase: stale ? "blocked" : "cooldown", attempts: 1,
+            last_diagnosis_at_ms: at - 3000, ...(!stale ? { cooldown_until_ms: at + 118_000 } : {}),
             accounting_pending: false, blocked_reason: stale ? { budget: "daily" } : null,
             escalation: { operation: { kind: "escalation", incident: id }, reason: stale ? "budget_blocked" : "uncertain", deliveries: 1, queued: true, next_delivery_ms: at },
           },
@@ -261,6 +262,10 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(patrol.getByText("已排入 Supervisor 收件箱", { exact: true })).toBeVisible()
     await expect(patrol.getByText("诊断结论不确定", { exact: true })).toBeVisible()
     await expect(patrol.locator("time").first()).toHaveAttribute("datetime", new Date(at - 2000).toISOString())
+    const patrolTime = (label: string) => patrol.locator("dl > div")
+      .filter({ has: page.getByText(label, { exact: true }) }).locator("time")
+    await expect(patrolTime("记录的下次检查")).toHaveAttribute("datetime", new Date(at + 28_000).toISOString())
+    await expect(patrolTime("诊断冷却结束时间")).toHaveAttribute("datetime", new Date(at + 118_000).toISOString())
     await expect(patrol).not.toContainText("恢复成功")
     await info.attach(`project-work-patrol-queued-${colorScheme}`, { body: await patrol.screenshot(), contentType: "image/png" })
     await info.attach(`project-work-runtime-heartbeat-only-${colorScheme}`, { body: await runtime.screenshot(), contentType: "image/png" })
@@ -275,6 +280,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(patrol.getByText("每日 Token 预算不足", { exact: true })).toBeVisible()
     await expect(patrol.getByText("预算限制导致无法诊断", { exact: true })).toBeVisible()
     await expect(patrol).not.toContainText("诊断结论不确定")
+    await expect(patrol).not.toContainText("诊断冷却结束时间")
     await info.attach(`project-work-patrol-stale-${colorScheme}`, { body: await patrol.screenshot(), contentType: "image/png" })
     await info.attach(`project-work-runtime-progress-and-wait-${colorScheme}`, { body: await runtime.screenshot(), contentType: "image/png" })
     await pane.getByRole("button", { name: "刷新", exact: true }).click()

@@ -38,7 +38,7 @@ const checkpoint = (incident: Partial<NonNullable<Checkpoint["incident"]>> = {})
   checkedRevision: 19, currentRevision: 19, lastCheck: now - 1000, nextCheck: now + 60_000,
   incident: {
     assignmentId: target.assignmentId, progressSequence: 8, reason: "repeated_errors", phase: "open",
-    attempts: 0, lastDiagnosis: null, blockedReason: null, accountingPending: false, escalation: null,
+    attempts: 0, lastDiagnosis: null, cooldownUntil: null, blockedReason: null, accountingPending: false, escalation: null,
     ...incident,
   },
 })
@@ -214,6 +214,30 @@ it.each([
   expect(content("assignment-patrol")).toContain(label)
   update({ patrolStatus: { status: "busy" } })
   expect(content("assignment-patrol")).not.toContain(label)
+})
+
+it("shows a separate saved cooldown end and clears it on phase or checkpoint changes", async () => {
+  const cooling = { phase: "cooldown" as const, attempts: 1, lastDiagnosis: now - 2000 }
+  const end = now + 120_000
+  const deadline = () => [...host.querySelectorAll("[data-testid='assignment-patrol'] dt")]
+    .find((element) => element.textContent === uiText("patrol_status_cooldown_end"))?.nextElementSibling
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint(cooling) } })
+  expect(deadline()?.textContent).toBe(uiText("assignment_health_unknown"))
+  expect(deadline()?.querySelector("time")).toBeNull()
+
+  update({ patrolStatus: { status: "stale", checkpoint: staleCheckpoint({ ...cooling, cooldownUntil: end }) } })
+  for (const locale of ["en-US", "zh-CN", "zh-TW", "fr-FR", "ja-JP", "hi-IN"] as const) {
+    await changeLocale(locale, { persist: false })
+    flush()
+    expect(content("assignment-patrol")).toContain(uiText("patrol_status_historical_hint", { checked: 19, current: 21 }))
+    expect(deadline()?.querySelector("time")?.dateTime).toBe(new Date(end).toISOString())
+  }
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint() } })
+  expect(deadline()).toBeUndefined()
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint({ ...cooling, cooldownUntil: end }) } })
+  expect(deadline()?.querySelector("time")?.dateTime).toBe(new Date(end).toISOString())
+  update({ patrolStatus: { status: "busy" } })
+  expect(deadline()).toBeUndefined()
 })
 
 it("updates the saved block reason when the display language changes", async () => {

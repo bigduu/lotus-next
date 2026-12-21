@@ -10,6 +10,7 @@ interface SavedIncident {
   phase: typeof phases[number]
   attempts: number
   lastDiagnosis: number | null
+  cooldownUntil: number | null
   blockedReason: string | null
   accountingPending: boolean
   escalation: { reason: string; deliveries: number; queued: boolean; nextDelivery: number } | null
@@ -43,6 +44,9 @@ function decodeIncident(value: unknown, target: PatrolReadTarget, cursor: number
     || typeof item.accounting_pending !== "boolean"
     || (item.attempts === 0 && (item.phase === "diagnosing" || item.last_diagnosis_at_ms !== null || item.accounting_pending))) return
 
+  const cooldownUntil = item.cooldown_until_ms ?? null
+  if (cooldownUntil !== null && (item.phase !== "cooldown" || !timestamp(cooldownUntil))) return
+
   const block = item.blocked_reason
   const budget = object(block)?.budget
   const blockedReason = reasonCode(block) ? block : reasonCode(budget) ? `budget/${budget}` : null
@@ -61,7 +65,7 @@ function decodeIncident(value: unknown, target: PatrolReadTarget, cursor: number
 
   return {
     assignmentId: target.assignmentId, progressSequence: sequence, reason: item.reason, phase: item.phase,
-    attempts: item.attempts, lastDiagnosis: item.last_diagnosis_at_ms, blockedReason,
+    attempts: item.attempts, lastDiagnosis: item.last_diagnosis_at_ms, cooldownUntil, blockedReason,
     accountingPending: item.accounting_pending, escalation,
   }
 }

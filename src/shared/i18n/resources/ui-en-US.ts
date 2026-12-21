@@ -505,6 +505,7 @@ export const uiEnUs = {
   "patrol_status_current_hint": "Patrol checked the current execution record (version {{checked}}).",
   "patrol_status_historical_hint": "Patrol checked version {{checked}} of the execution record. The current version is {{current}}. The fields below show the saved record.",
   "patrol_status_last_check": "Last program check",
+  "patrol_status_cooldown_end": "Diagnostic cooldown ends",
   "patrol_status_next_check": "Saved next check",
   "patrol_status_incident_sequence": "Incident progress boundary",
   "patrol_status_incident_reason": "Incident reason",

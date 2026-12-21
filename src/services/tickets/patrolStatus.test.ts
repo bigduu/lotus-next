@@ -29,12 +29,44 @@ describe("readPatrolStatus", () => {
     expect(await read()).toEqual({
       status: "available", checkpoint: { checkedRevision: 19, currentRevision: 19, lastCheck: 1000, nextCheck: 2000, incident: {
         assignmentId: "attempt", progressSequence: 10, reason: "evidence_unknown", phase: "blocked", attempts: 1,
-        lastDiagnosis: null, blockedReason: "budget/work", accountingPending: true,
+        lastDiagnosis: null, cooldownUntil: null, blockedReason: "budget/work", accountingPending: true,
         escalation: { reason: "budget_blocked", deliveries: 1, queued: true, nextDelivery: 3000 },
       } },
     })
     expect(post).toHaveBeenCalledExactlyOnceWith("tickets/patrol/status",
       { project_id: "project", work_id: "work", assignment_id: "attempt" }, { signal, cache: "no-store" })
+  })
+
+  it("keeps the cooldown end independent of an earlier check and supports older servers", async () => {
+    const cooling = { ...incident, phase: "cooldown", blocked_reason: null, last_diagnosis_at_ms: 900 }
+    post.mockResolvedValueOnce({ ...wire, checkpoint: { ...checkpoint,
+      incident: { ...cooling, cooldown_until_ms: 7500 } } })
+    expect(await read()).toMatchObject({
+      status: "available", checkpoint: { nextCheck: 2000, incident: { phase: "cooldown", cooldownUntil: 7500 } },
+    })
+    post.mockResolvedValueOnce({ ...wire, checkpoint: { ...checkpoint, incident: cooling } })
+    expect(await read()).toMatchObject({
+      status: "available", checkpoint: { nextCheck: 2000, incident: { phase: "cooldown", cooldownUntil: null } },
+    })
+  })
+
+  it("retains an elapsed cooldown end on a historical record", async () => {
+    post.mockResolvedValueOnce({ ...wire, state: "stale", execution_facts_revision: 21,
+      checkpoint: { ...checkpoint, execution_facts_match: false, incident: {
+        ...incident, phase: "cooldown", blocked_reason: null, last_diagnosis_at_ms: 800, cooldown_until_ms: 900,
+      } } })
+    expect(await read()).toMatchObject({ status: "stale", checkpoint: { incident: { cooldownUntil: 900 } } })
+  })
+
+  it.each([-1, 10.5, "7500", 253402300800000])("rejects an invalid cooldown timestamp %s", async (value) => {
+    post.mockResolvedValue({ ...wire, checkpoint: { ...checkpoint,
+      incident: { ...incident, phase: "cooldown", blocked_reason: null, cooldown_until_ms: value } } })
+    expect(await read()).toEqual({ status: "unknown" })
+  })
+
+  it("rejects a cooldown timestamp attached to a blocked incident", async () => {
+    post.mockResolvedValue({ ...wire, checkpoint: { ...checkpoint, incident: { ...incident, cooldown_until_ms: 7500 } } })
+    expect(await read()).toEqual({ status: "unknown" })
   })
 
   it("preserves stale checkpoint data as history", async () => {

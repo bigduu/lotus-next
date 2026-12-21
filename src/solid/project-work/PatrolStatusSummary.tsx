@@ -71,6 +71,7 @@ export function PatrolStatusSummary(props: { read: PatrolStatusRead; locale?: st
         ["assignment_health_diagnosis_attempts", incident.attempts],
         ["patrol_status_last_diagnosis", time(incident.lastDiagnosis)],
       ] as const : []),
+      ...(incident?.phase === "cooldown" ? [["patrol_status_cooldown_end", time(incident.cooldownUntil)]] as const : []),
       ...(block ? [["patrol_status_block_reason", blockLabel ? uiText(blockLabel) : <code>{block}</code>]] as const : []),
       ...(escalation ? [
         ["assignment_health_escalation", uiText(escalation.queued ? "patrol_status_escalation_queued" : "patrol_status_escalation_unconfirmed")],
