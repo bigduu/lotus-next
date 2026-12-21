@@ -89,10 +89,9 @@ export function SettingsMasking() {
   })
 
   return (
-    <div class="space-y-3">
-      <p class="text-xs leading-relaxed text-muted-foreground">{text("matches_are_masked_before_being_sent_to_models_or_logs__c8a6d58b")}</p>
+    <div class="settings-groups space-y-3">
       <form class="space-y-2 py-3" onSubmit={(event) => { event.preventDefault(); void add() }}>
-        <div class="text-sm font-semibold">{text("add_rule_83009fcf")}</div>
+        <div class="settings-subheading">{text("add_rule_83009fcf")}</div>
         <div class="flex gap-2">
           <Input class="flex-1" aria-label={text("content_pattern_to_mask_d870245d")} placeholder={text("content_pattern_to_mask_d870245d")}
             disabled={saving()} value={pattern()} onInput={(event) => setPattern(event.currentTarget.value)} />
@@ -114,15 +113,15 @@ export function SettingsMasking() {
         </div>
       </Show>
       <section class="py-3">
-        <div class="mb-2 text-sm font-semibold">{text("masking_rules_5f1fa4a9")}{entries().length})</div>
+        <div class="mb-2 settings-subheading">{text("masking_rules_5f1fa4a9")}{entries().length})</div>
         <Show when={!loading()} fallback={<p role="status" class="text-xs text-muted-foreground">{text("loading_4927a53b")}</p>}>
-          <Show when={entries().length > 0} fallback={<p class="text-xs text-muted-foreground">{text("none_yet_b336a174")}</p>}>
+          <Show when={entries().length > 0} fallback={<p class="settings-help">{text("none_yet_b336a174")}</p>}>
             <ul class="space-y-1.5">
               <For each={entries()} keyed={false}>{(entry, index) => (
                 <li class="flex items-center gap-2 py-1.5">
                   <Switch checked={entry().enabled} disabled={saving() || !confirmed()} aria-label={text("enable_rule_d23ee517")}
                     onCheckedChange={(enabled) => { void save(entries().map((item, position) => position === index ? { ...item, enabled } : item)) }} />
-                  <span class="min-w-0 flex-1 truncate font-mono text-xs">{entry().pattern}</span>
+                  <span class="min-w-0 flex-1 truncate font-mono text-sm">{entry().pattern}</span>
                   <span class="shrink-0 rounded bg-muted px-1 text-[10px] text-muted-foreground">{entry().match_type}</span>
                   <button type="button" disabled={saving() || !confirmed()} aria-label={text("delete_2f9daa82")}
                     class="shrink-0 rounded p-1 text-muted-foreground hover:text-destructive"
@@ -136,7 +135,7 @@ export function SettingsMasking() {
         </Show>
       </section>
       <section class="space-y-2 py-3">
-        <div class="text-sm font-semibold">{text("preview_13d61fea")}</div>
+        <div class="settings-subheading">{text("preview_13d61fea")}</div>
         <Textarea class="min-h-16 resize-y rounded-md border px-2.5 py-1.5 text-sm"
           aria-label={text("enter_text_to_preview_masking_48b25eea")} placeholder={text("enter_text_to_preview_masking_48b25eea")}
           value={sample()} onInput={(event) => setSample(event.currentTarget.value)} />

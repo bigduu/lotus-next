@@ -92,6 +92,17 @@ async function prepare(page: Page) {
 
 test("task requests scope actions to eligible rows and send one versioned edit without consuming the draft", async ({ page }) => {
   const f = await prepare(page)
+  await expect(f.rows.first()).toHaveCSS("border-top-width", "0px")
+  await expect(f.rows.nth(1)).toHaveCSS("border-top-width", "1px")
+  const task = f.rows.nth(1)
+  await task.locator("summary").click()
+  const inset = await task.evaluate(row => {
+    const text = document.createRange()
+    text.selectNodeContents(row.querySelector(".task-view-note")!)
+    return text.getBoundingClientRect().left - row.querySelector(".task-view-line")!.getBoundingClientRect().left
+  })
+  expect(Math.abs(inset)).toBeLessThanOrEqual(1)
+  await task.locator("summary").click()
   await expect(f.edit).toHaveCount(4)
   for (const description of ["Write report", "Prepare figures", "Review text", "Check results"]) {
     await expect(f.rows.filter({ has: page.getByText(description, { exact: true }) }).locator("[data-task-edit]")).toBeVisible()

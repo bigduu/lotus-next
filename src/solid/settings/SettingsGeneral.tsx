@@ -1,4 +1,4 @@
-import { ChartNoAxesCombined, Gauge, Keyboard, Languages, MessageCircle, Monitor, Moon, Palette, Sun, SunMoon } from "@lucide/solid"
+import { ChartNoAxesCombined, Gauge, Info, Keyboard, Languages, MessageCircle, Monitor, Moon, Palette, Sun, SunMoon } from "@lucide/solid"
 import { createMemo, createSignal, createUniqueId, For, onSettled, Show } from "solid-js"
 import { changeLocale } from "@shared/i18n/runtime"
 import { APP_LOCALE_NATIVE_NAMES, isSupportedAppLocale, SUPPORTED_APP_LOCALES } from "@shared/i18n/types"
@@ -277,8 +277,8 @@ export function SettingsGeneral(props: { ownerAccess: boolean; onProviders: () =
       </details>
 
       <section class="settings-about">
-        <h3 class="text-muted-foreground">{uiText("about_52d25a9e")}</h3>
-        <p class="font-medium">Bodhi · lotus-next</p>
+        <h3 class="settings-label"><Info aria-hidden="true" />{uiText("about_52d25a9e")}</h3>
+        <p class="text-muted-foreground">Bodhi · lotus-next</p>
       </section>
     </div>
   )

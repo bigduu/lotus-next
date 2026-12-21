@@ -98,6 +98,27 @@ test("real-lane Settings helpers navigate the built page and responsive categori
   await expect(preferences).toHaveCSS("border-top-width", "0px");
   await expect(preferences).toHaveCSS("box-shadow", "none");
   await expect(settings.locator(".settings-row + .settings-row").first()).toHaveCSS("border-top-width", "0px");
+  await expect(settings.locator(".settings-preferences + .settings-preferences").first()).toHaveCSS("border-top-width", "1px");
+  await expect(preferences.locator(".settings-description")).toHaveCSS("font-size", "14px");
+  const alignment = await settings.locator(".settings-general").evaluate((general) => {
+    const labels = Array.from(general.querySelectorAll(".settings-label"));
+    const starts = Array.from(general.querySelectorAll(
+      ".settings-label, .settings-label + .settings-description, .settings-color-details summary",
+    ), element => {
+      const text = Array.from(element.childNodes).find(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim());
+      const range = document.createRange();
+      range.selectNodeContents(text!);
+      return range.getBoundingClientRect().left;
+    });
+    const centers = labels.map(label => {
+      const icon = label.querySelector("svg")!.getBoundingClientRect();
+      const row = label.getBoundingClientRect();
+      return Math.abs(icon.top + icon.height / 2 - row.top - row.height / 2);
+    });
+    return { spread: Math.max(...starts) - Math.min(...starts), offset: Math.max(...centers) };
+  });
+  expect(alignment.spread).toBeLessThanOrEqual(1);
+  expect(alignment.offset).toBeLessThanOrEqual(1);
   const categoryOptions = await settings.locator("#settings-category option").evaluateAll((options) =>
     options.map((option) => option.getAttribute("value")));
   expect(new Set(categoryOptions).size).toBe(categoryOptions.length);
@@ -113,6 +134,7 @@ test("real-lane Settings helpers navigate the built page and responsive categori
   await expect(settings.getByRole("heading", { name: "提供方", exact: true })).toBeVisible();
   await expect(settings.getByRole("combobox", { name: "对话(必填)模型", exact: true })).toHaveValue("fixture-model");
   await expect(settings.locator(".provider-defaults")).toHaveCSS("box-shadow", "none");
+  await expect(settings.locator(".provider-defaults")).toHaveCSS("border-top-width", "1px");
   await settings.getByRole("button", { name: "新增", exact: true }).click();
   const providerType = settings.getByRole("combobox", { name: "提供方类型", exact: true });
   await providerType.click();
@@ -457,7 +479,16 @@ test("model limits show effective windows and preserve automatic and fixed outpu
   const fallbackLimits = settings.getByText(/无法获取模型设置时/);
   await expect(fallbackLimits).toContainText("475K");
   await expect(fallbackLimits).toContainText("单次回复上限 自动");
+  const guideBox = (await guide.boundingBox())!
+  const addBox = (await settings.getByRole("button", { name: "新增模型", exact: true }).boundingBox())!
+  expect(Math.abs(guideBox.y + guideBox.height / 2 - addBox.y - addBox.height / 2)).toBeLessThanOrEqual(2)
+  const guideText = (await settings.locator(".limit-actions .settings-help").boundingBox())!
+  expect(Math.abs(guideText.x + guideText.width - addBox.x - addBox.width)).toBeLessThanOrEqual(1)
   await guide.click()
+  const pattern = settings.locator(".limit-pattern").first()
+  const field = (await pattern.getByRole("combobox").boundingBox())!
+  const remove = (await pattern.locator(":scope > div:last-child > button").boundingBox())!
+  expect(Math.abs(field.y + field.height / 2 - remove.y - remove.height / 2)).toBeLessThanOrEqual(1)
   for (const [model, window] of [["provider-model", "200K"], ["reported-475k", "475K"], ["unavailable-model", "—"]]) {
     const row = settings.getByRole("listitem").filter({ hasText: model })
     await expect(row).toContainText(window)
@@ -701,6 +732,52 @@ async function taskRuntime(page: Page, locale = "zh-CN", mode = "advanced") {
   return installArtifactRuntime(page, standaloneScenario)
 }
 
+test("System groups keep selectable rows inside their section and align dependent fields", async ({ page }, info) => {
+  if (info.project.name === "phone-chromium") await page.setViewportSize({ width: 320, height: 800 })
+  await taskRuntime(page, "en-US")
+  await page.route("**/api/v1/bamboo/access/status", route => route.fulfill({
+    json: { password_enabled: true, local_bypass: true, requires_password: false, revision: 3 },
+  }))
+  await page.goto(standaloneScenario.entryUrl + "#settings/system")
+  const pane = page.locator(".settings-scroll")
+  await expect(pane.getByRole("heading", { name: "Run settings", level: 3 })).toBeVisible()
+  const title = pane.getByRole("heading", { name: "Context management", level: 4 })
+  await expect(title).toBeVisible()
+  const group = pane.getByRole("radiogroup", { name: "Context management" })
+  const options = group.locator("label")
+  const copy = options.first().locator(".settings-help")
+  await expect(copy).toHaveCSS("font-size", "14px")
+  await expect(copy).toHaveCSS("line-height", "22px")
+  const section = (await pane.getByRole("region", { name: "Context management" }).boundingBox())!
+  expect(Math.abs((await title.boundingBox())!.x - section.x)).toBeLessThanOrEqual(1)
+  const heading = (await pane.getByRole("heading", { name: "Run settings", level: 3 }).boundingBox())!
+  expect(Math.abs(section.x - heading.x)).toBeLessThanOrEqual(1)
+  const rows = await options.evaluateAll(labels => labels.map(label => {
+    const row = label.getBoundingClientRect()
+    const radio = label.querySelector("input")!.getBoundingClientRect()
+    const name = label.querySelector(".settings-field-label")!.getBoundingClientRect()
+    const description = label.querySelector(".settings-help")!.getBoundingClientRect()
+    return { left: row.left, right: row.right, radio: radio.left, end: radio.right, name: name.left, copy: description.left }
+  }))
+  expect(rows.length).toBeGreaterThanOrEqual(3)
+  for (const row of rows) {
+    expect(Math.abs(row.left - section.x)).toBeLessThanOrEqual(1)
+    expect(row.right).toBeLessThanOrEqual(section.x + section.width + 1)
+    expect(row.radio).toBeGreaterThan(row.left)
+    expect(row.name).toBeGreaterThan(row.end)
+    expect(Math.abs(row.name - rows[0].name)).toBeLessThanOrEqual(1)
+    expect(Math.abs(row.copy - row.name)).toBeLessThanOrEqual(1)
+  }
+  await group.locator('input[value="retrieval_window"]').check()
+  const fields = pane.locator(".system-option-details .settings-field-label")
+  await expect(fields).toHaveCount(2)
+  for (const field of await fields.all()) {
+    expect(Math.abs((await field.boundingBox())!.x - rows[0].name)).toBeLessThanOrEqual(1)
+  }
+  await expect(pane.getByRole("button", { name: "Update password" })).toBeVisible()
+  expect(await pane.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1)
+})
+
 async function holdConfig(page: Page) {
   let release!: () => void
   const held = new Promise<void>(resolve => { release = resolve })
@@ -725,7 +802,15 @@ for (const english of [true, false]) {
     const capture = async (task: string) => info.attach(task, {
       body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",
     })
-    await panel.locator("summary").filter({ hasText: english ? "Models by task" : "按任务选择模型" }).click()
+    const routes = panel.locator("summary").filter({ hasText: english ? "Models by task" : "按任务选择模型" })
+    await routes.click()
+    const offset = await routes.evaluate(summary => {
+      const title = Array.from(summary.childNodes).find(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())!
+      const range = document.createRange()
+      range.selectNodeContents(title)
+      return range.getBoundingClientRect().left - summary.nextElementSibling!.getBoundingClientRect().left
+    })
+    expect(Math.abs(offset)).toBeLessThanOrEqual(1)
     await expect(panel.getByText(english ? "Vision" : "视觉", { exact: true }).first()).toBeVisible()
     const fallback = english ? "Image fallback" : "图片回退"
     await button(fallback).press("Enter")

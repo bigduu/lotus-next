@@ -85,7 +85,7 @@ export function PatrolStatusSummary(props: { read: PatrolStatusRead; locale?: st
     ] as const : []
   })
 
-  return <div class="mt-4 min-w-0" data-testid="assignment-patrol">
+  return <div class="mt-3 min-w-0 border-t pt-4" data-testid="assignment-patrol">
     <div class="flex flex-wrap items-center gap-2">
       <h5 class="font-medium">{uiText("patrol_status_heading")}</h5>
       <span class="text-xs text-muted-foreground" data-testid="patrol-checkpoint-state">{uiText(states[props.read.status])}</span>
@@ -98,8 +98,8 @@ export function PatrolStatusSummary(props: { read: PatrolStatusRead; locale?: st
         })
         : uiText("patrol_status_current_hint", { checked: props.read.checkpoint.checkedRevision })}
     </p> : null}
-    {checkpoint() ? <dl class="mt-3 grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
-      <For each={fields()}>{([label, value]) => <div class="min-w-0">
+    {checkpoint() ? <dl class="mt-3 grid min-w-0 grid-cols-1 gap-x-5 gap-y-3 @sm:grid-cols-2">
+      <For each={fields()}>{([label, value]) => <div class="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,2fr)] items-baseline gap-x-3 wrap-anywhere @sm:block">
         <dt class="text-xs text-muted-foreground">{uiText(label)}</dt>
         <dd class="mt-0.5 min-w-0 break-words [overflow-wrap:anywhere]">{value}</dd>
       </div>}</For>

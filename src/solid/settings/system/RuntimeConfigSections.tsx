@@ -23,11 +23,11 @@ export function ProxySettings(props: ConfigProps) {
   const action = createSystemAction()
   return (
     <SystemSection title={text("agent_5e84ea61")}>
-      <label class="block space-y-1 text-xs text-muted-foreground">
+      <label class="block space-y-1 settings-help">
         {text("http_proxy_fe51a8c8")}
         <Input placeholder="http://proxy.example.com:8080" disabled={action.busy()} value={http.value() ?? ""} onInput={(event) => http.set(event.currentTarget.value)} />
       </label>
-      <label class="block space-y-1 text-xs text-muted-foreground">
+      <label class="block space-y-1 settings-help">
         {text("https_proxy_67047f31")}
         <Input placeholder="https://proxy.example.com:8080" disabled={action.busy()} value={https.value() ?? ""} onInput={(event) => https.set(event.currentTarget.value)} />
       </label>
@@ -123,35 +123,39 @@ export function ContextManagementSettings(props: ConfigProps) {
 
   return (
     <SystemSection title={text("context_management_29dde6e6")}>
-      <div role="radiogroup" aria-label={text("context_management_29dde6e6")} class="space-y-2">
+      <div role="radiogroup" aria-label={text("context_management_29dde6e6")} class="space-y-1">
         <For each={choices()}>{(option) => (
-          <label class={`flex cursor-pointer items-start gap-3 rounded-md p-3 ${selected() === option.value ? "bg-primary/10" : "hover:bg-accent/50"}`}>
+          <label class="system-option">
             <input type="radio" name={groupId} value={option.value} checked={selected() === option.value} disabled={action.busy()}
               aria-labelledby={`${groupId}-${option.value}-label`} aria-describedby={`${groupId}-${option.value}-description`}
-              class="mt-0.5 size-4 shrink-0" style={{ "accent-color": "var(--primary)" }}
+              style={{ "accent-color": "var(--primary)" }}
               onChange={() => {
                 editContext()
                 setSelected(option.value)
               }} />
             <span class="min-w-0 space-y-1">
-              <span id={`${groupId}-${option.value}-label`} class="block text-sm">{text(option.label)}</span>
-              <span id={`${groupId}-${option.value}-description`} class="block text-xs leading-relaxed text-muted-foreground">{text(option.description)}</span>
+              <span id={`${groupId}-${option.value}-label`} class="block settings-field-label">{text(option.label)}</span>
+              <span id={`${groupId}-${option.value}-description`} class="block settings-help">{text(option.description)}</span>
             </span>
           </label>
         )}</For>
       </div>
       <Show when={canEditAsyncSummary()}>
-        <SettingToggle label={text("context_async_summary_label")} description={text("context_async_summary_description")}
-          checked={asyncSummary()} disabled={action.busy()}
-          onChange={(enabled) => { setAsyncSummary(enabled); action.setMessage(null) }} />
+        <div class="system-option-details">
+          <SettingToggle label={text("context_async_summary_label")} description={text("context_async_summary_description")}
+            checked={asyncSummary()} disabled={action.busy()}
+            onChange={(enabled) => { setAsyncSummary(enabled); action.setMessage(null) }} />
+        </div>
       </Show>
-      <p class="text-xs leading-relaxed text-muted-foreground">{text("no_restart_is_needed_changes_apply_to_the_next_run_acti_24de7c6e")}</p>
       <Show when={selected() === "retrieval_window"}>
-        <RetrievalWindowSettings draft={retrieval} disabled={action.busy()} onEdit={editContext} />
-        <p class="py-1.5 text-xs leading-relaxed text-muted-foreground">{text("sessions_with_existing_summaries_are_not_converted_auto_d1b0f8c0")}</p>
+        <div class="system-option-details">
+          <RetrievalWindowSettings draft={retrieval} disabled={action.busy()} onEdit={editContext} />
+          <p class="py-1.5 settings-help">{text("sessions_with_existing_summaries_are_not_converted_auto_d1b0f8c0")}</p>
+        </div>
       </Show>
-      <SaveSection action={action} disabled={(selected() === persisted() && !asyncSummaryChanged() && !editingRetrieval())
-        || (selected() === "retrieval_window" && !retrieval.canSave(persisted() === "retrieval_window"))} onSave={() => { void save() }} />
+      <SaveSection action={action} hint={text("no_restart_is_needed_changes_apply_to_the_next_run_acti_24de7c6e")}
+        disabled={(selected() === persisted() && !asyncSummaryChanged() && !editingRetrieval())
+          || (selected() === "retrieval_window" && !retrieval.canSave(persisted() === "retrieval_window"))} onSave={() => { void save() }} />
     </SystemSection>
   )
 }
@@ -225,7 +229,7 @@ export function SubagentSettings(props: ConfigProps) {
       <label class="flex items-center justify-between gap-2">
         <div>
           <div class="text-sm">{text("maximum_concurrency_dd9fd5ce")}</div>
-          <div class="text-xs text-muted-foreground">{text("maximum_simultaneous_subagent_processes_leave_blank_for_c6efded8")}</div>
+          <div class="settings-help">{text("maximum_simultaneous_subagent_processes_leave_blank_for_c6efded8")}</div>
         </div>
         <Input class="w-24 text-right" inputmode="numeric" placeholder="8" disabled={action.busy()}
           value={concurrency.value()}
@@ -243,7 +247,7 @@ export function SubagentSettings(props: ConfigProps) {
           value={idleSeconds.value()}
           onInput={(event) => idleSeconds.set(event.currentTarget.value)} />
       </label>
-      <p class="text-xs text-muted-foreground">{text("subagent_time_limits_defaults")}</p>
+      <p class="settings-help">{text("subagent_time_limits_defaults")}</p>
       <SaveSection action={action}
         disabled={!concurrency.dirty() && !totalSeconds.dirty() && !idleSeconds.dirty()}
         onSave={() => { void save() }} />
@@ -299,14 +303,14 @@ export function ToolSettings(props: ConfigProps) {
 
   return (
     <SystemSection title={text("tool_5ca6730d")}>
-      <p class="text-xs text-muted-foreground">{text("disabled_tools_are_removed_globally_from_models_availab_566d0b52")}</p>
+      <p class="settings-help">{text("disabled_tools_are_removed_globally_from_models_availab_566d0b52")}</p>
       <div class="flex items-center justify-end">
         <Button variant="ghost" size="icon" disabled={loading()} aria-label={text("reload_tool_list_979c8a01")} onClick={() => { void loadTools() }}>
           <RefreshCw class="size-3.5" />
         </Button>
       </div>
       <Show when={loadError()}><p role="alert" class="text-xs text-destructive">{text("could_not_load_tool_list_875327bd")}{loadError()}</p></Show>
-      <Show when={names().length > 0} fallback={<p class="text-xs text-muted-foreground">{text(loading() ? "loading_4927a53b" : "no_tools_yet_dae2b2c5")}</p>}>
+      <Show when={names().length > 0} fallback={<p class="settings-help">{text(loading() ? "loading_4927a53b" : "no_tools_yet_dae2b2c5")}</p>}>
         <ul class="max-h-56 space-y-1.5 overflow-y-auto pr-1">
           <For each={names()}>{(name) => (
             <li class="flex items-center justify-between gap-2">
