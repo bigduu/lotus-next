@@ -94,7 +94,7 @@ function ApprovalDefaults() {
   return (
     <>
       <section aria-labelledby={titleId} class="space-y-2 py-3">
-        <div id={titleId} class="text-sm font-semibold">{text("default_permissions_for_new_sessions_5ac6c44c")}</div>
+        <div id={titleId} class="settings-subheading">{text("default_permissions_for_new_sessions_5ac6c44c")}</div>
         <div class="grid gap-2">
           <For each={permissionModes}>{(option) => {
             const selected = () => policy()?.mode === option.value
@@ -111,8 +111,8 @@ function ApprovalDefaults() {
                 class={cn("h-auto w-full justify-between whitespace-normal border border-transparent px-3 py-2 text-start",
                   selected() && (option.danger ? "border-amber-600 dark:border-amber-400" : "border-primary"))}>
                 <span class="min-w-0">
-                  <span id={labelId} class="block">{text(option.label)}</span>
-                  <span id={hintId} class="block text-xs font-normal leading-relaxed text-muted-foreground">{text(option.hint)}</span>
+                  <span id={labelId} class="block settings-field-label">{text(option.label)}</span>
+                  <span id={hintId} class="mt-1 block font-normal settings-help">{text(option.hint)}</span>
                 </span>
                 <Show when={selected()}><Check aria-hidden="true" /></Show>
               </Button>
@@ -125,8 +125,8 @@ function ApprovalDefaults() {
       </section>
       <Show when={policy()?.supervisor_approval_handoff_enabled !== undefined}>
         <section class="space-y-2 py-3">
-          <div class="text-sm font-semibold">{text("supervisor_approval_handoff_setting")}</div>
-          <p class="text-xs text-muted-foreground">{text("supervisor_approval_handoff_description")}</p>
+          <div class="settings-subheading">{text("supervisor_approval_handoff_setting")}</div>
+          <p class="settings-help">{text("supervisor_approval_handoff_description")}</p>
           <Button type="button" variant="outline" size="sm" data-permission-handoff=""
             aria-pressed={policy()?.supervisor_approval_handoff_enabled ? "true" : "false"}
             disabled={loading() || saving()}
@@ -216,13 +216,13 @@ function ApprovalRules() {
   }
   return (
     <>
-      <p class="text-xs text-muted-foreground">
-        <For each={text("approval_rule_example").split(/(<code>[^<]*<\/code>)/u)}>
-          {(part) => part.startsWith("<code>") && part.endsWith("</code>") ? <code>{part.slice(6, -7)}</code> : part}
-        </For>
-      </p>
       <section class="space-y-2 py-3">
-        <div class="text-sm font-semibold">{text("add_rule_83009fcf")}</div>
+        <div class="settings-subheading">{text("add_rule_83009fcf")}</div>
+        <p class="settings-help">
+          <For each={text("approval_rule_example").split(/(<code>[^<]*<\/code>)/u)}>
+            {(part) => part.startsWith("<code>") && part.endsWith("</code>") ? <code>{part.slice(6, -7)}</code> : part}
+          </For>
+        </p>
         <div class="flex gap-2">
           <Input class="flex-1" aria-label={text("tool_name_pattern_a8384820")} placeholder={text("tool_name_pattern_a8384820")}
             disabled={blocked()} value={draft()} onInput={(event) => setDraft(event.currentTarget.value)}
@@ -238,13 +238,13 @@ function ApprovalRules() {
         </div>
       </section>
       <section class="py-3">
-        <div class="mb-2 text-sm font-semibold">
+        <div class="mb-2 settings-subheading">
           {text("settings_permission_rule_count", { v0: rules()?.length ?? "—" })}
         </div>
         <Show when={loading()}><p role="status" class="text-xs text-muted-foreground">{text("loading_4927a53b")}</p></Show>
         <Show when={rules()}>{(current) => (
           <Show when={current().length} fallback={
-            <p class="text-xs text-muted-foreground">{text("settings_permission_no_additional_rules")}</p>
+            <p class="settings-help">{text("settings_permission_no_additional_rules")}</p>
           }>
             <ul class="space-y-1.5">
               <For each={current()}>{(rule) => (
@@ -272,7 +272,7 @@ function ApprovalRules() {
 export function SettingsPermissions(props: { ownerAccess: boolean }) {
   return (
     <Show when={props.ownerAccess}>
-      <div class="space-y-4" data-settings-permissions="">
+      <div class="settings-groups space-y-4" data-settings-permissions="">
         <ApprovalDefaults />
         <ApprovalRules />
       </div>

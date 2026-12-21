@@ -52,9 +52,32 @@
 .task-view-list > .task-view-line { padding-block: .4rem; }
 .task-view-item { padding-block: .65rem; }
 .task-view summary { cursor: pointer; }
-.task-view .task-view-item summary > .task-view-line { display: inline-flex; width: calc(100% - 1.5rem); vertical-align: middle; }
+/* Keep expanded notes and actions with their task, and separate adjacent tasks. */
+.task-view-item + .task-view-item { border-block-start: 1px solid var(--border); }
+.task-view-item summary, .task-view-source summary {
+  display: flex;
+  align-items: center;
+  gap: .625rem;
+  list-style: none;
+}
+.task-view summary::-webkit-details-marker { display: none; }
+.task-view summary::before {
+  content: "";
+  flex: none;
+  width: .375rem;
+  height: .375rem;
+  border-block-end: 1.5px solid currentColor;
+  border-inline-end: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+}
+.task-view details[open] > summary::before { transform: rotate(45deg); }
+.task-view-item summary > .task-view-line { min-width: 0; flex: 1; }
+.task-view-item > .task-view-line, .task-view-item .task-view-note, .task-view-source pre {
+  padding-inline-start: 1rem;
+}
+.task-view .task-view-item .task-view-note { font-size: .875rem; }
 .task-view-note { margin-top: .45rem; white-space: pre-wrap; }
-.task-view-source { margin-top: .75rem; padding-top: .65rem; }
+.task-view-source { margin-top: .5rem; border-block-start: 1px solid var(--border); padding-top: .75rem; }
 .task-view-source pre { margin-top: .6rem; white-space: pre-wrap; max-height: 14rem; overflow: auto; }
 .task-view [data-task-review] {
   display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; justify-content: space-between;

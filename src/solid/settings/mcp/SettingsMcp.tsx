@@ -322,7 +322,7 @@ export function SettingsMcp() {
   return (
     <div class="space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <p class="text-xs text-muted-foreground">{text("connect_mcp_tool_servers_using_stdio_sse_or_streamable__1a4a9aec")}</p>
+        <p class="settings-help">{text("connect_mcp_tool_servers_using_stdio_sse_or_streamable__1a4a9aec")}</p>
         <div class="flex flex-wrap gap-2">
           <Button size="sm" variant="ghost" aria-label={text("refresh_mcp_list_7e60055b")}
             onClick={() => { if (!mutationInFlight) void reload() }}><RefreshCw class="size-4" /></Button>
@@ -335,12 +335,12 @@ export function SettingsMcp() {
         </div>
       </div>
       <Show when={skills.mode()}>{(mode) =>
-        <div class="flex items-center justify-between gap-4 py-3">
+        <div class="flex items-start justify-between gap-4 py-3">
           <div>
-            <p class="text-sm font-medium">Skill over MCP</p>
-            <p id={skillHelpId} class="mt-1 text-xs text-muted-foreground">{text("mcp_skill_help")}</p>
+            <p class="settings-field-label">Skill over MCP</p>
+            <p id={skillHelpId} class="settings-help mt-1">{text("mcp_skill_help")}</p>
           </div>
-          <Switch checked={mode().enabled} aria-label="Skill over MCP" aria-describedby={skillHelpId}
+          <Switch checked={mode().enabled} aria-label="Skill over MCP" aria-describedby={skillHelpId} class="mt-0.5"
             disabled={skills.busy() || skills.failed() || writing()}
             onCheckedChange={(value) => { void skills.update(value) }} />
         </div>
@@ -360,7 +360,7 @@ export function SettingsMcp() {
           <p class="text-xs text-muted-foreground">{text(inventory().confirmed ? "no_mcp_servers_yet_48ef8b92" : "server_list_unconfirmed_please_refresh_07249978")}</p>
         </Match>
         <Match when={true}>
-          <ul class="space-y-2">
+          <ul class="divide-y border-t">
             <For each={inventory().servers} keyed={(server: McpServer) => server.id}>
               {(server) => {
                 const nameId = createUniqueId()
@@ -370,20 +370,20 @@ export function SettingsMcp() {
                 const hint = () => inventory().confirmed && !pending() && runtimeHint(server())
                 const controlsLocked = () => writing() || !inventory().confirmed || importOpen() || Boolean(form() || deleting())
                 return (
-                  <li class="py-3">
+                  <li class="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 py-3">
+                    <button type="button" onClick={() => {
+                      const id = server().id
+                      setExpanded((previous) => ({ ...previous, [id]: !previous[id] }))
+                    }}
+                      aria-label={text(isOpen() ? "collapse_tool_list_6bba8d4b" : "expand_tool_list_cc4cd445")}
+                      aria-expanded={isOpen() ? "true" : "false"}
+                      class="rounded p-1 text-muted-foreground hover:text-foreground">
+                      <ChevronRight class={cn("size-4 transition-transform", isOpen() && "rotate-90")} />
+                    </button>
                     <div class="flex flex-wrap items-center gap-2">
-                      <button type="button" onClick={() => {
-                        const id = server().id
-                        setExpanded((previous) => ({ ...previous, [id]: !previous[id] }))
-                      }}
-                        aria-label={text(isOpen() ? "collapse_tool_list_6bba8d4b" : "expand_tool_list_cc4cd445")}
-                        aria-expanded={isOpen() ? "true" : "false"}
-                        class="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground">
-                        <ChevronRight class={cn("size-4 transition-transform", isOpen() && "rotate-90")} />
-                      </button>
                       <div class="min-w-0 flex-1 basis-52">
                         <div class="flex min-w-0 flex-wrap items-center gap-2">
-                          <span id={nameId} class="truncate text-sm font-medium" title={server().name || server().id}>{server().name || server().id}</span>
+                          <span id={nameId} class="settings-field-label truncate" title={server().name || server().id}>{server().name || server().id}</span>
                           <StatusBadge server={server()} connecting={pending()} confirmed={inventory().confirmed} />
                         </div>
                         <div class="truncate text-xs text-muted-foreground" title={title()}>{title()}</div>
@@ -414,21 +414,21 @@ export function SettingsMcp() {
                       </div>
                     </div>
                     <Show when={skills.mode()}>{(mode) =>
-                      <div class="mt-2 flex items-center justify-between gap-2 pt-2 text-xs text-muted-foreground">
+                      <div class="col-start-2 mt-3 flex items-start justify-between gap-2 text-sm text-muted-foreground">
                         <span>
                           {text("mcp_skill_use")}
                           <Show when={!mode().enabled && mode().servers.includes(server().id)}>
                             <span class="block">{text("mcp_skill_paused")}</span>
                           </Show>
                         </span>
-                        <Switch checked={mode().servers.includes(server().id)}
+                        <Switch checked={mode().servers.includes(server().id)} class="mt-px"
                           aria-label={text("mcp_skill_use") + " · " + server().id}
                           disabled={!mode().enabled || skills.busy() || skills.failed() || controlsLocked()}
                           onCheckedChange={(value) => { void skills.update(value, server().id) }} />
                       </div>
                     }</Show>
                     <Show when={canReconnect(server()) || hint()}>
-                      <div class="mt-2 flex flex-wrap items-center justify-end gap-2">
+                      <div class="col-start-2 mt-2 flex flex-wrap items-center justify-end gap-2">
                         <Show when={hint()}>{(key) => <p class="min-w-0 flex-1 basis-48 text-xs text-destructive">{text(key())}</p>}</Show>
                         <Show when={canReconnect(server())}>
                           <Button type="button" variant="secondary" size="sm" aria-describedby={nameId} disabled={controlsLocked()}
@@ -437,7 +437,7 @@ export function SettingsMcp() {
                       </div>
                     </Show>
                     <Show when={isOpen()}>
-                      <div class="mt-2 pt-2"><McpToolList serverId={server().id} version={toolsVersion()[server().id] ?? 0} /></div>
+                      <div class="col-start-2 mt-3"><McpToolList serverId={server().id} version={toolsVersion()[server().id] ?? 0} /></div>
                     </Show>
                   </li>
                 )

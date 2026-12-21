@@ -207,6 +207,13 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(boardButton).toHaveAttribute("aria-pressed", "true")
     await listButton.click()
     await expect(listButton).toHaveAttribute("aria-pressed", "true")
+    const firstRow = pane.getByTestId("project-work-work-0")
+    const nextRow = pane.getByTestId("project-work-work-1")
+    await expect(firstRow).toHaveCSS("border-bottom-width", "1px")
+    await expect(nextRow).toHaveCSS("border-top-width", "0px")
+    await expect(firstRow).toHaveCSS("border-left-width", "0px")
+    const firstTitle = firstRow.getByText("Draft the shared contract", { exact: true })
+    expect(Math.abs((await firstTitle.boundingBox())!.x - (await firstRow.boundingBox())!.x)).toBeLessThanOrEqual(1)
     await boardButton.click()
     const viewport = page.viewportSize()!
     const columns = await pane.locator(".project-work-stages").evaluate((element) => element.ownerDocument.defaultView!.getComputedStyle(element).gridTemplateColumns.trim().split(/\s+/).length)
@@ -278,6 +285,13 @@ for (const colorScheme of ["light", "dark"] as const) {
       expect(await patrol.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1)
     }
     await expectSavedIncident()
+    for (const section of [runtime, patrol, pane.getByTestId("assignment-history")]) {
+      await expect(section).toHaveCSS("border-top-width", "1px")
+      await expect(section).toHaveCSS("border-left-width", "0px")
+    }
+    const firstRuntimeValue = (await runtime.locator("dd").first().boundingBox())!
+    const firstPatrolValue = (await patrol.locator("dd").first().boundingBox())!
+    expect(Math.abs(firstRuntimeValue.x - firstPatrolValue.x)).toBeLessThanOrEqual(1)
     const patrolTime = (label: string) => patrolField(label).locator("time")
     await expect(patrolTime("记录的下次检查")).toHaveAttribute("datetime", new Date(at + 28_000).toISOString())
     await expect(patrolTime("诊断冷却结束时间")).toHaveAttribute("datetime", new Date(at + 118_000).toISOString())

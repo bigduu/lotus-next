@@ -1,3 +1,4 @@
+import { Image, Moon, Server, SlidersHorizontal, Wrench } from "@lucide/solid"
 import { createEffect, createSignal, For, Show, useContext } from "solid-js"
 import { experienceModeStore } from "@shared/store/experienceModeState"
 import { createUiText } from "../../shell/uiText"
@@ -27,10 +28,11 @@ export function SettingsSystem(props: { ownerAccess: boolean }) {
     maintenance: () => text("settings_maintenance"),
   }
   type Group = keyof typeof labels
+  const icons = { run: SlidersHorizontal, images: Image, dream: Moon, access: Server, maintenance: Wrench }
   const headings: Partial<Record<Group, HTMLElement>> = {}
   const heading = (group: Group) => (
-    <div class="flex flex-wrap items-baseline justify-between gap-x-3 pt-3">
-      <h3 class="text-base font-semibold" tabindex={-1} ref={(node) => {
+    <div class="system-heading">
+      <h3 tabindex={-1} ref={(node) => {
         headings[group] = node
         if (group === "images" || group === "dream") tasks?.arrive(group, node)
       }}>{labels[group]()}</h3>
@@ -53,7 +55,7 @@ export function SettingsSystem(props: { ownerAccess: boolean }) {
     return workFlags() ? ["run", "access", "maintenance"] : ["access", "maintenance"]
   }
   return (
-    <div class="space-y-3">
+    <div class="settings-system space-y-3">
       <Show when={props.ownerAccess}>
         <Show when={system.loading()}>
           <div role="status" aria-label={text("loading_4927a53b")} class="space-y-3">
@@ -74,11 +76,16 @@ export function SettingsSystem(props: { ownerAccess: boolean }) {
             <Button size="sm" variant="secondary" data-settings-task-recovery="" onClick={() => { void system.reload() }}>{text("retry_b8784c8d")}</Button>
           </section>
         )}</Show>
-        <div class="flex flex-wrap gap-2">
-          <For each={groups()}>{(group) =>
-            <button type="button" class="rounded-md px-3 py-1.5 text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
-              onClick={() => { const node = headings[group]; if (node) focusTask(node) }}>{labels[group]()}</button>
-          }</For>
+        <div class="system-links flex flex-wrap gap-x-4 gap-y-1">
+          <For each={groups()}>{(group) => {
+            const Icon = icons[group]
+            return (
+              <button type="button" class="inline-flex items-center gap-1.5 rounded-md py-2 text-start text-sm font-medium text-muted-foreground hover:text-foreground hover:underline"
+                onClick={() => { const node = headings[group]; if (node) focusTask(node) }}>
+                <Icon aria-hidden="true" class="size-4 shrink-0" />{labels[group]()}
+              </button>
+            )
+          }}</For>
         </div>
         <Show when={groups().includes("run")}>{heading("run")}</Show>
         <Show when={workFlags()}>{(flags) => (
@@ -106,9 +113,7 @@ export function SettingsSystem(props: { ownerAccess: boolean }) {
         <AccessPasswordSettings configReady={!!system.config() && !system.loading()} saveSection={system.saveSection}
           onChange={() => setPasswordRevision((previous) => previous + 1)} />
         {heading("maintenance")}
-        <p class="text-sm text-muted-foreground">{text("settings_server_sessions")}</p>
         <SessionMaintenanceSettings advanced={advanced()} />
-        <p class="text-sm text-muted-foreground">{text("settings_device_reset")}</p>
       </Show>
       <AppMaintenanceSettings ownerAccess={props.ownerAccess} />
     </div>

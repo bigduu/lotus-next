@@ -129,11 +129,11 @@ export function BackgroundCommandDetails(props: {
         )}</Show>
         <Show when={invocation()?.script}>{(script) => (
           <details class="group min-w-0">
-            <summary class="flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
-              <ChevronRight class="file-disclosure size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <summary class="flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-xl py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
               {text("background_command_script_source")}
+              <ChevronRight class="file-disclosure size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             </summary>
-            <div class="grid min-w-0 gap-2 px-3 pb-3">
+            <div class="grid min-w-0 gap-2 pb-3">
               <p class="text-xs text-muted-foreground">{text("background_command_script_capture")}</p>
               <Show when={script().path}>{(path) => (
                 <p class="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{path()}</p>
@@ -164,7 +164,7 @@ export function BackgroundCommandDetails(props: {
           </div>
         )}</Show>
         <Show when={snapshot()}>
-          <dl class="grid min-w-0 gap-1.5 pt-3 text-xs text-muted-foreground">
+          <dl class="grid min-w-0 gap-1.5 border-t pt-3 text-xs text-muted-foreground">
             <For each={timestamps()}>{(entry) => (
               <Show when={entry.at}>{(at) => (
                 <div class="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">

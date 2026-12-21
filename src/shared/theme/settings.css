@@ -1,5 +1,9 @@
 /* Loaded with the Settings feature so ordinary chat carries no layout styles. */
 .settings-layout {
+  --settings-secondary: color-mix(in srgb, var(--muted-foreground) 75%, var(--foreground));
+  --settings-icon: 1rem;
+  --settings-gap: .625rem;
+  --settings-indent: calc(var(--settings-icon) + var(--settings-gap));
   display: flex;
   flex: 1;
   min-height: 0;
@@ -18,9 +22,9 @@
 
 .settings-search {
   display: flex;
-  gap: 0.5rem;
+  gap: var(--settings-gap);
   align-items: center;
-  padding: 0 0.375rem 0 0.625rem;
+  padding: 0 .375rem 0 .9375rem;
   min-width: 0;
   width: 100%;
   height: 2.5rem;
@@ -69,10 +73,10 @@
   width: 100%;
   flex-shrink: 0;
   align-items: center;
-  gap: 0.625rem;
+  gap: var(--settings-gap);
   border-radius: var(--radius-md);
   padding: 0.5rem 0.75rem;
-  color: var(--muted-foreground);
+  color: var(--settings-secondary);
   font-size: 0.875rem;
   line-height: 1.25rem;
   text-align: left;
@@ -102,11 +106,13 @@
 .settings-layout summary::-webkit-details-marker { display: none; }
 .settings-nav-group > summary { min-height: 2.25rem; padding: .375rem .75rem; color: var(--muted-foreground); }
 .settings-nav-group > summary:hover { color: var(--foreground); }
-.settings-nav-heading { display: flex; align-items: center; gap: .625rem; font-size: .75rem; line-height: 1rem; font-weight: 500; }
-.settings-nav-group[open] .settings-nav-heading svg { display: none; }
-.settings-nav-group:not([open]) .settings-nav-heading { font-size: .875rem; color: var(--foreground); }
+.settings-nav-heading { display: flex; align-items: center; gap: var(--settings-gap); font-size: .8125rem; line-height: 1.125rem; font-weight: 600; }
+.settings-nav-heading svg { transition: rotate var(--motion-fast) var(--motion-ease); }
+.settings-nav-group[open] .settings-nav-heading svg { rotate: 90deg; }
+.settings-nav-group:not([open]) .settings-nav-heading { color: var(--foreground); }
 .settings-nav-group:not([open]) > summary:hover { background: var(--accent); }
-.settings-nav-group > summary::after, .settings-statistics > summary::after, .settings-color-details > summary::after {
+.settings-statistics > summary::after, .settings-color-details > summary::after,
+.settings-disclosure > summary::after, .settings-expand::after {
   content: "";
   flex: none;
   margin-inline-start: auto;
@@ -117,9 +123,8 @@
   transform: rotate(-45deg);
   transition: transform var(--motion-fast) var(--motion-ease);
 }
-.settings-layout details[open] > summary::after { transform: rotate(45deg); }
-.settings-statistics > summary { padding-block: 1rem; }
-.settings-statistics[open] { padding-bottom: 1rem; }
+.settings-layout details[open] > summary::after, .settings-expand[aria-expanded="true"]::after { transform: rotate(45deg); }
+.settings-statistics > summary { min-height: 2.75rem; }
 .settings-nav-links { display: flex; flex-direction: column; gap: 0.125rem; }
 
 .settings-scroll {
@@ -147,35 +152,111 @@
 }
 
 .settings-panel-heading { margin-bottom: 1.25rem; }
+[data-slot="settings-page"] header > h1:focus,
 .settings-title:focus { box-shadow: none; }
-.settings-panel-hint { margin-top: 0.5rem; color: var(--muted-foreground); font-size: 0.875rem; line-height: 1.625; }
+/* Keep reading text separate from compact metadata, even on a selected row. */
+.settings-panel-hint, .settings-description, .settings-help {
+  color: var(--settings-secondary);
+  font-size: .875rem;
+  line-height: 1.375rem;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+.settings-panel-hint { margin-top: .375rem; text-wrap: balance; }
+.settings-description { max-width: 30rem; margin-top: .25rem; }
+.settings-subheading { font-size: 1rem; line-height: 1.5rem; font-weight: 600; }
+.settings-field-label { font-size: .9375rem; line-height: 1.375rem; font-weight: 500; }
 
-/* Distinguish groups by spacing, with a single alignment for labels and controls. */
-.settings-general { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
-.settings-preferences { min-width: 0; }
+/* Only separate peer groups. Keep the controls inside each group on one surface. */
+.settings-groups > :is(section, form) ~ :is(section, form),
+.provider-defaults,
+.settings-system > .system-heading {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 1.25rem;
+}
+
+.settings-apps { container-type: inline-size; }
+/* The two 20rem columns stack below their combined width plus the gap. */
+@container (width < 41.5rem) {
+  .settings-apps > article + article { margin-block-start: .5rem; padding-block-start: 1.25rem; border-block-start: 1px solid var(--border); }
+}
+
+.settings-general { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); }
+.settings-general > .settings-preferences { min-width: 0; padding-block: .625rem; }
+.settings-general > .settings-preferences:first-child { padding-block-start: 0; }
+.settings-preferences + .settings-preferences { border-block-start: 1px solid var(--border); }
 
 .settings-label {
   display: flex;
   align-items: center;
-  gap: .625rem;
-  font-size: .9rem;
-  line-height: 1.4rem;
-  font-weight: 550;
+  gap: var(--settings-gap);
+  font-size: .9375rem;
+  line-height: 1.375rem;
+  font-weight: 600;
 }
-.settings-label svg {
+.settings-label > svg {
   flex: none;
-  width: 1.0625rem;
-  height: 1.0625rem;
-  color: var(--muted-foreground);
+  width: var(--settings-icon);
+  height: var(--settings-icon);
+  color: var(--settings-secondary);
 }
-.settings-row { padding-block: .625rem; }
-@media (min-width: 640px) {
-  .settings-label + .settings-description { padding-inline-start: 1.6875rem; }
+.settings-row { padding-block: .75rem; }
+.settings-label + .settings-description,
+.settings-color-details,
+.settings-stat-grid { padding-inline-start: var(--settings-indent); }
+
+.settings-system > .system-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .25rem 1rem;
 }
+.system-heading > h3 { font-size: 1.125rem; line-height: 1.625rem; font-weight: 600; }
+.settings-system > .system-heading + section { padding-block-start: 0; }
+.settings-system > section + section {
+  padding-block-start: 1.375rem;
+  border-block-start: 1px solid var(--border);
+}
+.settings-system { --system-option-padding: .75rem; container-type: inline-size; }
+@container (width < 40rem) {
+  .system-links {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(7rem, 100%), 1fr));
+    column-gap: .75rem;
+  }
+}
+/* Keep the complete selectable row, including its highlight, inside its section. */
+.system-option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--settings-gap);
+  padding: .625rem var(--system-option-padding);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+.system-option-details { margin-inline-start: calc(var(--system-option-padding) + var(--settings-indent)); }
+.system-option > input { flex: none; width: var(--settings-icon); height: var(--settings-icon); margin-top: .1875rem; }
+.system-option:hover { background: color-mix(in srgb, var(--accent) 50%, transparent); }
+.system-option:has(input:checked) { background: var(--card); }
+.settings-system .settings-field-label + .settings-help { margin-top: .1875rem; }
+.settings-system [data-slot="switch"], .settings-row [data-slot="switch"] { margin-top: .125rem; }
+.system-save { display: flex; align-items: center; gap: .75rem; }
+.system-save > div { min-width: 0; }
+@media (max-width: 30rem) {
+  .system-save { flex-wrap: wrap; }
+}
+
 .settings-row-responsive { display: grid; gap: 0.75rem; }
-.settings-language { width: 100%; }
+@media (width < 40rem) {
+  .settings-row-responsive > :is(.settings-language, .settings-choice-group) {
+    margin-inline-start: var(--settings-indent);
+    min-width: 0;
+  }
+}
 .settings-row:has(#app-language) { align-items: center; }
-.settings-row:has([role="switch"]) { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.settings-row:has([role="switch"]), .settings-row:has(> button) { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.settings-row:has([role="switch"]) { align-items: start; }
 
 .settings-choice-group {
   display: flex;
@@ -205,28 +286,24 @@
   box-shadow: 0 1px 3px #0000001a, 0 1px 2px -1px #0000001a;
 }
 
-.settings-description {
-  max-width: 28rem;
-  margin-top: 0.375rem;
-  color: var(--muted-foreground);
-  font-size: 0.875rem;
-  line-height: 1.625;
+/* A palette is one setting. Center the swatches against its label and value. */
+.settings-palette { display: grid; row-gap: .25rem; }
+.settings-palette-row { display: contents; }
+@container (width >= 33rem) {
+  .settings-palette { grid-template-columns: minmax(0, 1fr) auto; column-gap: 1rem; }
+  .settings-palette-row > [role="group"] { grid-area: 1 / 2 / 3; align-self: center; }
+  .settings-palette:has(details[open]) [role="group"] { grid-row: 1; }
+  .settings-color-details[open] { grid-column: 1 / -1; }
 }
-
-.settings-palette-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: .5rem;
+@container (width < 33rem) {
+  .settings-palette-row > [role="group"] { margin-inline-start: var(--settings-indent); justify-content: space-between; gap: 0; }
 }
 .settings-color-details > summary {
   width: fit-content;
-  min-height: 1.75rem;
+  min-height: 1.5rem;
   gap: .5rem;
-  padding-inline: .25rem;
-  color: var(--muted-foreground);
-  font-size: .8125rem;
+  color: var(--settings-secondary);
+  font-size: .875rem;
 }
 .settings-color-details > summary:hover { color: var(--foreground); }
 .settings-bubble-options, .settings-accent-options { display: flex; flex-wrap: wrap; gap: .125rem; }
@@ -266,8 +343,11 @@
   .settings-choice, .settings-nav-group > summary, .settings-color-details > summary { min-height: 2.75rem; }
   .settings-palette :is(.settings-bubble-option, .settings-accent-option) { width: 2.75rem; height: 2.75rem; }
 }
-@media (min-width: 640px) {
-  .settings-color-details > summary { margin-inline-start: 1.4375rem; }
+/* Eight 44px touch targets plus the icon gutter. */
+@container (width < 23.625rem) {
+  .settings-palette-row > [role="group"] { display: grid; justify-items: center; }
+  .settings-accent-options { grid-template-columns: repeat(4, 1fr); }
+  .settings-bubble-options { grid-template-columns: repeat(3, 1fr); }
 }
 .settings-bubble-custom,
 .settings-accent-custom { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-top: 1rem; color: var(--muted-foreground); font-size: 0.875rem; }
@@ -277,11 +357,12 @@
 .settings-bubble-preview p { max-width: 28rem; border-radius: 1rem 1rem 0.25rem 1rem; padding: 0.75rem 1rem; font-size: 0.875rem; line-height: 1.625; }
 .settings-accent-preview { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; margin-top: 1rem; }
 .settings-accent-preview-sample { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
-.settings-stat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+.settings-stat-grid { margin-top: .5rem; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
 .settings-stat { padding-block: .25rem; }
 .settings-stat-value { font-size: 1.5rem; line-height: 2rem; font-weight: 600; letter-spacing: -0.025em; }
 
 .settings-about {
+  padding-block: .5rem;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -316,21 +397,26 @@
 }
 
 /* Group related fields on a single surface, sized from the settings pane. */
-.settings-disclosure > summary {
+/* The trailing arrow leaves the title and the expanded content on the same edge. */
+.settings-disclosure > summary, .settings-expand {
   display: flex;
   align-items: center;
-  gap: .625rem;
-  min-height: 2.75rem;
+  gap: var(--settings-gap);
+  width: fit-content;
+  max-width: 100%;
+  min-height: 2.25rem;
+  padding-inline-end: .25rem;
   font-size: .875rem;
-  color: var(--muted-foreground);
+  font-weight: 500;
+  color: var(--settings-secondary);
   cursor: pointer;
+  text-align: start;
   list-style: none;
 }
-.settings-disclosure > summary::-webkit-details-marker { display: none; }
-.settings-disclosure > summary:hover { color: var(--foreground); }
-.settings-disclosure > summary svg { width: 1rem; height: 1rem; flex: none; }
-.settings-disclosure > summary svg:last-child { transition: rotate var(--motion-fast) var(--motion-ease); }
-.settings-disclosure[open] > summary svg:last-child { rotate: 90deg; }
+.settings-disclosure > summary:hover, .settings-expand:hover { color: var(--foreground); }
+.settings-expand:disabled { opacity: .5; cursor: default; }
+.provider-defaults summary { width: 100%; min-height: 2.75rem; }
+.limit-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .25rem .5rem; }
 .provider-page, [data-settings-model-limits] { container-type: inline-size; }
 .connection-row > button:not([role="switch"]) {
   display: inline-grid;
@@ -340,7 +426,6 @@
   border-radius: .625rem;
 }
 .connection-row > button:hover:not([role="switch"]) { background: var(--muted); }
-.provider-defaults summary svg:last-child { margin-inline-start: auto; }
 /* The last model menu extends beyond the disclosure. Keep it available to
    pointer users throughout the transition, including on short screens. */
 @media (prefers-reduced-motion: no-preference) {
@@ -359,17 +444,19 @@
   margin-top: .875rem;
 }
 .limit-fields > div { min-width: 0; font-size: .75rem; color: var(--muted-foreground); }
-.limit-fields > div > p:first-child { margin-bottom: .375rem; }
-.limit-fields input { color: var(--foreground); }
+.limit-fields > div > p:first-child { margin-bottom: .375rem; font-size: .875rem; color: var(--settings-secondary); }
+.limit-fields input, .limit-pattern input { color: var(--foreground); font-size: .875rem; }
+.limit-pattern { align-items: flex-start; }
 @container (width < 30rem) {
-  .limit-row-heading { flex-wrap: wrap; }
-  .limit-row-heading > div:first-child { flex-basis: 100%; }
+  .limit-row-heading:not(.limit-pattern) { flex-wrap: wrap; }
+  .limit-row-heading:not(.limit-pattern) > div:first-child { flex-basis: 100%; }
   .limit-row-heading > div:last-child { margin-inline-start: auto; }
   .connection-row { flex-wrap: wrap; }
   .connection-row > div:first-child { flex-basis: 100%; margin-block-end: .25rem; }
   .connection-row > button[role="switch"] { margin-inline-end: auto; }
 }
 @media (pointer: coarse) {
+  .limit-pattern > div:first-child { padding-block-start: .375rem; }
   .connection-row > button:not([role="switch"]), .limit-row-heading button[data-slot="button"] { min-width: 2.75rem; min-height: 2.75rem; }
 }
 .connection-fields {

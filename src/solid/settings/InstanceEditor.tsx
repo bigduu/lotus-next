@@ -1,5 +1,4 @@
 import { createEffect, createMemo, createSignal, createUniqueId, onSettled, Show, untrack } from "solid-js"
-import { ChevronDown, ChevronRight } from "@lucide/solid"
 import {
   getRuntimeModelIds, PROVIDER_KINDS, PROVIDER_LABELS, type DefaultsConfig,
   type NewProviderKind, type ProviderInstance, type ProviderKind,
@@ -356,8 +355,7 @@ export function InstanceEditor(props: InstanceEditorProps) {
           placeholder={preset()?.suggested_models.join(", ") ?? "glm-5.2"} />
         <button type="button" aria-expanded={advanced() ? "true" : "false"}
           onClick={() => setAdvanced((value) => !value)}
-          class="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-          {advanced() ? <ChevronDown class="size-3.5" /> : <ChevronRight class="size-3.5" />}
+          class="settings-expand">
           {text("advanced_settings_44455611")}
         </button>
         <Show when={advanced()}>

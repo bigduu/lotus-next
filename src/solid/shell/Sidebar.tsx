@@ -1301,6 +1301,7 @@ export function Sidebar(props: Props) {
             }}>
               <SquarePen class="size-4 text-primary" /><span class="truncate">{text("new_session_58e21b87")}</span>
             </Button>
+            <span aria-hidden="true" class="h-4 border-s" />
             <DropdownMenu>
               <DropdownMenuTrigger as={Button} type="button" variant="ghost" size="icon" class="rounded-r-xl text-muted-foreground"
                 ref={(element: HTMLButtonElement) => { newActionsTrigger = element }}
@@ -1494,7 +1495,7 @@ export function Sidebar(props: Props) {
             </Disclosure>
           </Show>
         </div>
-        <div class="px-3 py-2">
+        <footer class="mx-3 border-t border-sidebar-border py-2">
           <div class="flex items-center gap-1">
             <Button variant="ghost" class="min-w-0 flex-1 justify-start gap-2" onClick={(event) => { props.onOpenSettings(event.currentTarget); props.onClose() }}>
               <Cog class="size-4" /><span class="truncate">{text("system_settings_68ea5dd4")}</span>
@@ -1504,7 +1505,7 @@ export function Sidebar(props: Props) {
                 onClick={() => props.onOpenOnboarding?.()}><CircleHelp aria-hidden="true" class="size-4" /></Button>
             </Show>
           </div>
-        </div>
+        </footer>
       </aside>
       <Show when={props.categoryBrowsing && categoryTarget()} keyed>{(target) => (
         <Loading>

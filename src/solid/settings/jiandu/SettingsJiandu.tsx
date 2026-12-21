@@ -45,7 +45,7 @@ export function SettingsJiandu(props: { api?: JianduMemoryOverviewClient }) {
     ? new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeStyle: "short" }).format(new Date(value))
     : t("overview.noTimestamp")
 
-  return <div class="mx-auto max-w-3xl space-y-4" data-settings-jiandu="">
+  return <div class="mx-auto max-w-3xl settings-groups space-y-4" data-settings-jiandu="">
     <Switch>
       <Match when={management()}>
         <Button type="button" variant="outline" onClick={() => setManagement(false)}>{t("overview.back")}</Button>

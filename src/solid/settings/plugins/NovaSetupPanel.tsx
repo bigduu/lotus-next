@@ -97,8 +97,8 @@ export function NovaSetupPanel(props: {
       <p>{uiText(props.report?.launch_verification ? "nova_app_auto_permissions" : "plugin_nova_setup_permissions")}</p>
       {compatible() && !props.canReconnect ? <p>{uiText("plugin_nova_app_reconnect_unavailable")}</p> : null}
     </> : null}
-    {props.report ? <details class="space-y-1">
-      <summary class="cursor-pointer">{uiText("plugin_nova_details")}</summary>
+    {props.report ? <details class="settings-disclosure space-y-1">
+      <summary>{uiText("plugin_nova_details")}</summary>
       <p>{uiText("plugin_host", { os: props.report.host.os, arch: props.report.host.arch })}</p>
       {props.report.connector.version ? <p>{uiText("plugin_nova_version", { version: props.report.connector.version })}</p> : null}
       {readiness().installed ? <p class="break-all">{uiText("plugin_nova_app_location", { path: readiness().app?.path ?? "" })}</p> : null}

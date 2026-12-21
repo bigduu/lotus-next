@@ -216,12 +216,14 @@ function InspectorContent(props: InspectorProps) {
               <button type="button" onClick={() => props.onOpenReview?.()} class="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-2 text-xs text-primary hover:bg-accent">{text("workbench_review")}<ArrowRight class="size-3" /></button>
             </Show>
           </div>
-          <Show when={props.historyStatus}><p role="status" class="text-xs text-muted-foreground">{props.historyStatus}</p></Show>
-          {props.status}
-          <Show when={props.onIncludeChildren}>
-            <button type="button" class="mb-2 text-left text-xs text-primary hover:underline"
-              onClick={() => props.onIncludeChildren?.()}>{text("inspector_include_children")}</button>
-          </Show>
+          <div class="inspector-file-status">
+            <Show when={props.historyStatus}><p role="status" class="text-xs text-muted-foreground">{props.historyStatus}</p></Show>
+            {props.status}
+            <Show when={props.onIncludeChildren}>
+              <button type="button" class="mb-2 text-left text-xs text-primary hover:underline"
+                onClick={() => props.onIncludeChildren?.()}>{text("inspector_include_children")}</button>
+            </Show>
+          </div>
           <Show when={groups().length}>
             <details class="inspector-files">
               <summary>
