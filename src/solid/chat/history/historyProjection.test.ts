@@ -195,6 +195,8 @@ it("keeps a completed turn's stats when background work follows", () => {
     createdAt: "2026-11-08T06:50:20Z",
     turnStats: { completedAt: "2026-11-08T06:50:26Z", totalTokens: 1234 },
   }
+  const direct = buildDisplayItems(buildRenderItems([user, final]), true)
+  expect(direct[1]).toMatchObject({ durationMs: 26_000, totalTokens: 1234 })
   const turn = [user, tool("read", "2026-11-08T06:50:10Z"), final]
   const before = buildDisplayItems(buildRenderItems(turn), true)
   expect(before[1]).toMatchObject({ kind: "collapsedTurn", durationMs: 26_000, totalTokens: 1234 })

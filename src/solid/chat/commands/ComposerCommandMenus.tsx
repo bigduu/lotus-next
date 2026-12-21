@@ -62,13 +62,17 @@ export function ComposerCommandMenus(props: { commands: Commands }) {
     const taskView: Entry | null = matches("taskview", taskDescription) ? {
       kind: "command", id: "builtin-taskview", name: "taskview", description: taskDescription, select: () => control.pickVisual("taskview"),
     } : null
-    const exact = [compact, workflow, sideChat, loop, visual, taskView].find((entry) => entry?.name === query)
+    const description = text("library_command")
+    const library: Entry | null = matches("ui", description) ? {
+      kind: "command", id: "builtin-ui", name: "ui", description, select: () => control.pickVisual("ui"),
+    } : null
+    const exact = [compact, workflow, sideChat, loop, visual, taskView, library].find((entry) => entry?.name === query)
     if (exact) return [exact]
     const goal: Entry | null = control.canOpenGoal && matches("goal", goalDescription) ? {
       kind: "command", id: "builtin-goal", name: "goal", description: text("goal_goal_text_send_goal_alone_to_open_settings_b45f54c8"),
       select: control.openGoal,
     } : null
-    const builtins = [goal, compact, loop, workflow, sideChat, visual, taskView].filter((entry): entry is Entry => entry !== null)
+    const builtins = [goal, compact, loop, workflow, sideChat, visual, taskView, library].filter((entry): entry is Entry => entry !== null)
     const skills = control.skills.filter((skill) => matches(skill.name, skill.description)).map<Entry>((skill) => ({
       id: "skill-" + skill.id, kind: "skill", name: skill.name, description: skill.description, select: () => control.pickSkill(skill),
     }))

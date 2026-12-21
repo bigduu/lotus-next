@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createUniqueId, For, Show, untrack, useContext } from "solid-js"
+import { createEffect, createMemo, createUniqueId, For, lazy, Loading, Show, untrack, useContext } from "solid-js"
 import { FilePreviewContext } from "../chat/history/fileReviewContext"
 import { ArrowUpRight, FileText, Globe } from "@lucide/solid"
 import { Dynamic, type JSX } from "@solidjs/web"
@@ -19,6 +19,8 @@ import { ProviderMarkdown } from "./ProviderMarkdown"
 import "@/lib/markdown/layout.css"
 import "./markdown.css"
 import "../ui/result-tile.css"
+
+const LibraryAnswer = lazy(() => import("./library"), { export: "LibraryAnswer" })
 
 export interface AssistantMarkdownProps {
   children: string
@@ -298,7 +300,11 @@ function CodeElement(props: ElementProps) {
     <Show when={tag().toLowerCase() === "mermaid"}
       fallback={
         <Show when={layout()} keyed fallback={<CodeBlock code={code()} language={tag()} incomplete={incomplete()} />}>
-          {answer => answer.version === 2
+          {answer => answer.version === 3
+            ? <Loading fallback={<div role="status">{props.actions.text("library_loading")}</div>}>
+                <LibraryAnswer blocks={answer.blocks} source={code()} text={props.actions.text} onPreviewImage={props.actions.previewImage} />
+              </Loading>
+            : answer.version === 2
             ? <TaskAnswer blocks={answer.blocks} source={code()} text={props.actions.text} />
             : <ComparisonBlock data={answer.data} source={code()} text={props.actions.text}
             line={props.node().position?.start.line} messageId={props.actions.messageId} streaming={props.actions.streaming} />}

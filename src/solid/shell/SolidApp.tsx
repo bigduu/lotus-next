@@ -2275,6 +2275,15 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             <TaskSource value={{
               items: () => session.id && sessionView() === session && dagSession() === session.id ? taskList() : undefined,
               review: taskReview, requests: taskRequests,
+              sessionId: () => sessionView() === session && chat.currentSessionId === session.id ? session.id ?? undefined : undefined,
+              onDraft: (content) => {
+                const id = session.id
+                const store = appStore.getState()
+                if (!id || sessionView() !== session || !chatPageVisible() || store.currentSessionId !== id || !content.trim()) return
+                const draft = store.getInputState(id)
+                const value = draft.content ? draft.content + "\n\n" + content : content
+                if (store.setInputContentIfRevision(id, draft.contentRevision, value)) focusComposer()
+              },
             }}>
             <ChatViewport chat={chat} guidanceQueue={guidanceQueue} workspace={displayWorkspace()}
               workSummary={actors => <Show when={session.id && chat.currentChat?.id === session.id &&
