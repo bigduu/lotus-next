@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js"
-import { ChevronRight, CircleHelp, Plus, X } from "@lucide/solid"
+import { Plus, X } from "@lucide/solid"
 import { settingsService } from "@services/config/SettingsService"
 import { observeSettings } from "@services/config/settingsChanges"
 import { getErrorMessage, isApiError } from "@services/api"
@@ -84,6 +84,7 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
   const [unlimited, setUnlimited] = createSignal(props.initial.some((row) => row.unlimited_output === true))
   const [busy, setBusy] = createSignal(false)
   const [message, setMessage] = createSignal<SectionMessage>(null)
+  const [guideOpen, setGuideOpen] = createSignal(false)
   const [confirmReset, setConfirmReset] = createSignal(false)
   const [resetError, setResetError] = createSignal<string | null>(null)
   let active = true
@@ -264,10 +265,15 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
   }
 
   return <section data-settings-model-limits="" class="space-y-3">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <details class="settings-disclosure limit-guide min-w-0 flex-1">
-        <summary><CircleHelp aria-hidden="true" />{text("limits_guide")}<ChevronRight aria-hidden="true" /></summary>
-        <div class="space-y-2 pb-2 text-sm leading-relaxed text-muted-foreground">
+    <div class="limit-actions">
+      <button class="settings-expand" type="button" aria-expanded={guideOpen() ? "true" : "false"} onClick={() => setGuideOpen(open => !open)}>
+        {text("limits_guide")}
+      </button>
+      <Button size="sm" variant="secondary" disabled={busy()} onClick={add}>
+        <Plus class="size-4" aria-hidden="true" />{text("add_model_e552c2ac")}
+      </Button>
+      <Show when={guideOpen()}>
+        <div class="settings-help col-span-full space-y-2 pb-2">
           <p>{text("limits_plain")}</p>
           <p>{text("models_confirmed_through_sending_appear_automatically_u_1e3a1de2")}</p>
           <p>{text("choose_or_type_a_model_pattern_context_and_output_limit_eb2906c4")}</p>
@@ -280,10 +286,7 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
             </div>
           }</Show>
         </div>
-      </details>
-      <Button size="sm" variant="secondary" disabled={busy()} onClick={add}>
-        <Plus class="size-4" aria-hidden="true" />{text("add_model_e552c2ac")}
-      </Button>
+      </Show>
     </div>
 
     <Show when={windowLookupFailed()}>
@@ -295,7 +298,7 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
       </div>
     </Show>
 
-    <ul ref={(element) => { list = element }} class="model-capacities">
+    <ul ref={(element) => { list = element }} class="model-capacities divide-y">
       <For each={rows()} keyed={(row) => row.id}>{(row) => {
         const model = () => row().model_pattern || text("new_model")
         const disabled = () => busy() || !row().customized
@@ -344,7 +347,7 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
           return { variant: "success", label: "overridden_4ae1bfcb" } as const
         }
         return <li class="limit-row" data-customized={row().customized ? "" : undefined}>
-          <div class="limit-row-heading">
+          <div class={row().isCustom ? "limit-row-heading limit-pattern" : "limit-row-heading"}>
             <div class="min-w-0 flex-1">
               <Show when={row().isCustom} fallback={
                 <div class="flex min-w-0 items-center text-sm font-medium" title={row().model_pattern}>

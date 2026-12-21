@@ -139,7 +139,7 @@ export function AssignmentHealthPanel(props: AssignmentHealthPanelProps) {
         }>{(attempt) => (
           <AttemptFacts attempt={attempt()} copy={copy()} sessions={props.sessions} nowMs={props.nowMs} onOpenSession={props.onOpenSession} time={time} />
         )}</Show>
-        <div class="mt-5" data-testid="assignment-observation">
+        <div class="mt-4 border-t pt-4" data-testid="assignment-observation">
           <h6 class="mb-2 font-medium">{copy().runtimeTitle}</h6>
           <p class="mb-3 text-xs text-muted-foreground">{copy().runtimeSnapshot}</p>
           <dl class={grid}>
@@ -164,12 +164,12 @@ export function AssignmentHealthPanel(props: AssignmentHealthPanelProps) {
         </div>
       </div>
 
-      <details class="mt-4 min-w-0" data-testid="assignment-history">
+      <details class="mt-4 min-w-0 border-t pt-3" data-testid="assignment-history">
         <summary class="cursor-pointer py-1 font-medium">{copy().history} ({history().length})</summary>
         <Show when={history().length} fallback={<p class="mt-2 text-muted-foreground">{status() === "available" ? copy().emptyHistory : copy()[status()]}</p>}>
-          <ul class="mt-3 grid min-w-0 gap-6">
+          <ul class="mt-3 grid min-w-0 divide-y">
             <For each={history()}>{(attempt) => (
-              <li class="min-w-0">
+              <li class="min-w-0 py-3 first:pt-0 last:pb-0">
                 <AttemptFacts attempt={attempt} copy={copy()} sessions={props.sessions} nowMs={props.nowMs} onOpenSession={props.onOpenSession} time={time} />
               </li>
             )}</For>

@@ -51,9 +51,9 @@ function ExportSettings(props: { id: string; share: ConfigShare }) {
   const providerName = (id: string) => providerNames().get(id) ?? text("provider_9e218722")
   const providerTitle = (id: string) => text("share_provider_id", { id })
   return <section class="space-y-3 py-3" aria-labelledby={`${id}-export`}>
-    <h3 id={`${id}-export`} class="font-medium">{text("share_export_title")}</h3>
-    <p class="text-xs text-muted-foreground">{text("share_selection_hint")}</p>
-    <p class="text-xs text-muted-foreground">{text("share_contract_limits")}</p>
+    <h3 id={`${id}-export`} class="settings-subheading">{text("share_export_title")}</h3>
+    <p class="settings-help">{text("share_selection_hint")}</p>
+    <p class="settings-help">{text("share_contract_limits")}</p>
     <Show when={!share.loading()} fallback={<p>{text("share_loading")}</p>}>
       <fieldset disabled={locked() || !inventory()} class="space-y-3">
         <legend class="mb-2 text-sm font-medium">{text("share_providers")}</legend>
@@ -99,8 +99,17 @@ function ExportSettings(props: { id: string; share: ConfigShare }) {
         </div>}</For>
       </fieldset>
     </Show>
-    <Check label={text("share_sensitive_choice")} checked={includeSecrets()} disabled={locked()} onChange={share.allowSecrets} />
-    <Show when={includeSecrets()}><p class="text-xs text-destructive">{text("share_sensitive_warning")}</p></Show>
+    <div class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1">
+      <label class="col-span-2 grid grid-cols-subgrid items-start text-sm">
+        <input type="checkbox" class="mt-1" checked={includeSecrets()} disabled={locked()}
+          aria-describedby={includeSecrets() ? `${id}-sensitive-warning` : undefined}
+          onChange={(event) => share.allowSecrets(event.currentTarget.checked)} />
+        {text("share_sensitive_choice")}
+      </label>
+      <Show when={includeSecrets()}>
+        <p id={`${id}-sensitive-warning`} class="col-start-2 text-sm text-destructive">{text("share_sensitive_warning")}</p>
+      </Show>
+    </div>
     <label for={`${id}-export-password`} class="block text-sm">{text("share_export_passphrase")}</label>
     <Input id={`${id}-export-password`} type="password" autocomplete="new-password" maxlength={MAX_SHARE_PASSPHRASE_BYTES}
       value={share.exportPassphrase()} disabled={locked()} onInput={(event) => share.editExportPassphrase(event.currentTarget.value)} />
@@ -182,7 +191,7 @@ function ImportSettings(props: { id: string; share: ConfigShare }) {
   const { id, share } = props
   const { text, locked, busy, pending, receipt } = share
   return <section class="space-y-3 py-3" aria-labelledby={`${id}-import`}>
-    <h3 id={`${id}-import`} class="font-medium">{text("share_import_title")}</h3>
+    <h3 id={`${id}-import`} class="settings-subheading">{text("share_import_title")}</h3>
     <label for={`${id}-input`} class="block text-sm">{text("share_paste")}</label>
     <textarea id={`${id}-input`} class="w-full rounded border bg-background p-2 font-mono text-xs" rows={4}
       maxlength={MAX_SHARE_STRING_BYTES} autocomplete="off" spellcheck={false} value={share.shareString()} disabled={locked()}
@@ -194,7 +203,7 @@ function ImportSettings(props: { id: string; share: ConfigShare }) {
       {text(busy() === "preview" ? "share_working" : "share_preview")}
     </Button>
     <Show when={share.preview()} keyed>{(preview) => <div class="space-y-3" role="region" aria-label={text("share_preview")}>
-      <p class="text-xs text-muted-foreground">{text("share_redacted_hint")}</p>
+      <p class="settings-help">{text("share_redacted_hint")}</p>
       <Show when={preview.apply_blocked}><p role="alert" class="text-xs text-destructive">{text("share_boundary_blocked")}</p></Show>
       <Show when={preview.warnings?.includes("automatic_provider_authentication_blocked")}>
         <p class="text-xs text-destructive">{text("share_provider_auth_blocked")}</p>
@@ -204,7 +213,7 @@ function ImportSettings(props: { id: string; share: ConfigShare }) {
       </Show>
       <Show when={preview.preview.contains_secrets}><p class="text-xs text-destructive">{text("share_contains_secrets")}</p></Show>
       <For each={share.rows()}>{(row) => <PreviewEntry row={row} share={share} />}</For>
-      <p class="text-xs text-muted-foreground">{text("share_reference_hint")}</p>
+      <p class="settings-help">{text("share_reference_hint")}</p>
       <Check label={text("share_review_confirm")} checked={share.reviewed()} disabled={locked()} onChange={share.review} />
       <Button type="button" disabled={locked() || !share.canApply()} onClick={() => void share.apply()}>
         {text(busy() === "apply" ? "share_working" : "share_apply")}
@@ -235,8 +244,8 @@ function ImportSettings(props: { id: string; share: ConfigShare }) {
 export function SettingsConfigShare() {
   const id = createUniqueId()
   const share = createConfigShare()
-  return <div class="space-y-6">
-    <p class="text-sm text-muted-foreground">{share.text("share_description")}</p>
+  return <div class="settings-groups space-y-6">
+    <p class="settings-help">{share.text("share_description")}</p>
     <ExportSettings id={id} share={share} />
     <ImportSettings id={id} share={share} />
     <Button type="button" variant="ghost" onClick={share.cancel} disabled={!share.canCancel()}>{share.text("share_cancel")}</Button>

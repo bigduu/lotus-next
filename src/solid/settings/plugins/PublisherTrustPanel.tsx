@@ -131,9 +131,9 @@ export function PublisherTrustPanel(props: Props) {
     </div>}
     <section class="py-3 text-sm" aria-label={uiText("plugin_publishers_title")}>
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <Button size="sm" variant="ghost" aria-expanded={expanded() ? "true" : "false"} onClick={() => { const opening = !expanded(); setExpanded(opening); if (opening) void load() }} disabled={busy()}>
+      <button type="button" class="settings-expand" aria-expanded={expanded() ? "true" : "false"} onClick={() => { const opening = !expanded(); setExpanded(opening); if (opening) void load() }} disabled={busy()}>
         {uiText("plugin_publishers_title")}
-      </Button>
+      </button>
       {policy() && <Badge variant="secondary">{modeLabel()}</Badge>}
     </div>
     {expanded() && <div class="mt-3 space-y-3">

@@ -154,7 +154,7 @@ export function ThresholdSweepCard(props: { state: SweepState }) {
     <section class={cn("min-w-0 space-y-2 py-3 text-xs", ready()?.refreshing && "opacity-60")}
       aria-label={uiText("sweep_title")} aria-busy={props.state.status === "loading" || ready()?.refreshing ? "true" : "false"}>
       <div class="flex flex-wrap items-center gap-2">
-        <h3 class="text-sm font-semibold">{uiText("sweep_title")}</h3>
+        <h3 class="settings-subheading">{uiText("sweep_title")}</h3>
         <Badge variant="outline">{uiText("sweep_read_only")}</Badge>
       </div>
       <Switch fallback={<p class="text-muted-foreground">{uiText("metrics_data_unavailable")}</p>}>

@@ -20,7 +20,7 @@ function PromptToggle(props: { label: string; description: string; checked: bool
     <div class="flex items-start justify-between gap-3">
       <div class="min-w-0">
         <div class="text-sm font-medium">{props.label}</div>
-        <p class="mt-0.5 text-xs leading-relaxed text-muted-foreground">{props.description}</p>
+        <p class="mt-0.5 settings-help">{props.description}</p>
       </div>
       <Switch checked={props.checked} onCheckedChange={props.onChange} aria-label={props.label} class="mt-0.5 shrink-0" />
     </div>
@@ -99,16 +99,16 @@ export function SettingsPrompts() {
   }
 
   return (
-    <div class="space-y-4">
+    <div class="settings-groups space-y-4">
       <section class="py-3">
         <div class="mb-2 flex items-center justify-between">
-          <div class="text-sm font-semibold">{text("system_prompt_presets_3aced1c3")}</div>
+          <div class="settings-subheading">{text("system_prompt_presets_3aced1c3")}</div>
           <Button size="sm" variant="secondary" disabled={busy()} onClick={() => openEditor(null)}>
             <Plus class="size-4" />{text("add_0006d696")}
           </Button>
         </div>
         <Show when={listError()}><p role="alert" class="mb-2 text-xs text-destructive">{listError()}</p></Show>
-        <Show when={prompts().length > 0} fallback={<p class="text-xs text-muted-foreground">{text("no_presets_yet_0c75be1d")}</p>}>
+        <Show when={prompts().length > 0} fallback={<p class="settings-help">{text("no_presets_yet_0c75be1d")}</p>}>
           <ul class="space-y-2">
             <For each={prompts()} keyed={(preset) => preset.id}>{(preset) => (
               <li class="flex items-center gap-2 py-3">
@@ -136,8 +136,8 @@ export function SettingsPrompts() {
       </section>
 
       <section class="py-3">
-        <div class="mb-2 text-sm font-semibold">{text("prompt_enhancement_e4500793")}</div>
-        <p class="mb-2 text-xs leading-relaxed text-muted-foreground">{text("custom_content_appended_to_system_prompts_for_all_sessi_7e014a9a")}</p>
+        <div class="mb-2 settings-subheading">{text("prompt_enhancement_e4500793")}</div>
+        <p class="mb-2 settings-help">{text("custom_content_appended_to_system_prompts_for_all_sessi_7e014a9a")}</p>
         <Textarea class="min-h-24 resize-y text-sm" aria-label={text("prompt_enhancement_e4500793")} placeholder={text("enter_enhancement_text_to_append_bb366915")}
           value={enhancement()} onInput={(event) => { setEnhancement(event.currentTarget.value); setSaved(false) }} />
         <div class="mt-2 flex items-center justify-end gap-2">
@@ -147,7 +147,7 @@ export function SettingsPrompts() {
       </section>
 
       <section class="py-3">
-        <div class="mb-2 text-sm font-semibold">{text("enhancement_switches_e2a6a5a8")}</div>
+        <div class="mb-2 settings-subheading">{text("enhancement_switches_e2a6a5a8")}</div>
         <div class="space-y-3">
           <PromptToggle label={text("mermaid_diagram_enhancement_267bc7a4")}
             description={text("encourage_mermaid_diagrams_when_explaining_workflows_an_d05fbd2a")}

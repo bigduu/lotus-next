@@ -32,12 +32,12 @@ function AppCard(props: {
   const title = () => props.integration ? pluginName(props.integration) : appNames[props.id]
   return <article aria-label={title()} class="flex min-w-0 flex-col py-3">
     <div class="flex items-start gap-3">
-      <div class="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+      <div class="order-last flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
         {props.id === "nova" ? <Monitor class="size-5" /> : <Database class="size-5" />}
       </div>
       <div class="min-w-0 flex-1">
         <div class="flex flex-wrap items-center gap-2">
-          <h3 class="break-all text-sm font-semibold">{title()}</h3>
+          <h3 class="settings-subheading break-all">{title()}</h3>
           <Badge variant="outline">{uiText(custom() ? "plugin_custom_source" : "plugin_official")}</Badge>
         </div>
         <p class="mt-1 text-xs text-muted-foreground">{custom() ? props.id : uiText(props.id === "nova" ? "plugin_nova_subtitle" : "plugin_jiandu_subtitle")}</p>
@@ -76,7 +76,7 @@ export function OfficialPluginCards(props: {
 }) {
   const uiText = createUiText()
   return (
-    <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-6">
+    <div class="settings-apps grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-x-6">
       <AppCard id="nova" integration={props.nova} onManage={props.onManage}>
         {props.novaVerified ? props.novaSetup : <>
           {props.novaSetup ?? <p class="text-xs leading-relaxed text-muted-foreground">{uiText("plugin_nova_setup_macos")}</p>}

@@ -115,9 +115,9 @@ export function ComparisonBlock(props: {
         </div>
       </Show>
     </div>
-    <details class="py-2 text-xs text-muted-foreground">
+    <details class="border-t py-3 text-xs text-muted-foreground">
       <summary class="cursor-pointer">{props.text("comparison_source")}</summary>
-      <pre class="mt-2 max-h-64 overflow-auto whitespace-pre-wrap font-mono">{props.source}</pre>
+      <pre class="mt-2 max-h-64 overflow-auto whitespace-pre-wrap ps-4 font-mono">{props.source}</pre>
     </details>
   </section>
 }

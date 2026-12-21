@@ -133,12 +133,18 @@
 }
 
 .home-history h2 {
-  padding: .625rem .25rem;
+  padding-block: .5rem;
   overflow-wrap: anywhere;
 }
 
-.home-history section + section {
-  margin-block-start: .5rem;
+.home-browser > section + section, .home-history section + section {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 1rem;
+}
+.home-browser h2 {
+  font-size: 1rem;
+  line-height: 1.5rem;
+  font-weight: 600;
 }
 
 .home-grid {

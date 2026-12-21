@@ -380,14 +380,14 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
     })
   }
   const cards = (items: () => ProjectBoardRow[]) => (
-    <div class="grid min-w-0 gap-1.5">
+    <div class="grid min-w-0 divide-y">
       <For each={items()} keyed={(row) => row.ticket.id}>{(row) => (
         <button type="button" aria-pressed={selectedId() === row().ticket.id ? "true" : "false"}
           onClick={() => openDetails(row().ticket.id)}
-          class="min-w-0 w-full rounded-md p-2.5 text-start hover:bg-accent focus-visible:bg-accent"
+          class="min-w-0 w-full py-3 text-start hover:bg-accent focus-visible:bg-accent"
           data-testid={`project-work-${row().ticket.id}`}>
           <span class="flex items-start justify-between gap-1.5">
-            <span class="line-clamp-3 min-w-0 text-[13px] leading-snug font-semibold wrap-anywhere" title={row().ticket.contract.title}>{row().ticket.contract.title}</span>
+            <span class="line-clamp-3 min-w-0 text-sm leading-snug font-semibold wrap-anywhere" title={row().ticket.contract.title}>{row().ticket.contract.title}</span>
             <ChevronRight class="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           </span>
           <span class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -483,7 +483,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
           planningOpen={planningOpen()} onPlanningToggle={setPlanningOpen}
           onFilterChange={(next) => { setSelectedId(null); setPlanningOpen(false); setFilter(next) }} />
         <details class="min-w-0 text-xs text-muted-foreground open:w-full">
-          <summary class="w-fit cursor-pointer rounded px-0.5 py-1.5 hover:text-foreground">{text("project_work_context")}</summary>
+          <summary class="w-fit cursor-pointer rounded py-1.5 hover:text-foreground">{text("project_work_context")}</summary>
           <p class="mt-1"><ContextRevision context={{ project_id: props.project.id, project_revision: props.project.revision, resource_revision: props.project.resource_revision }} /></p>
           <p class="mt-2 font-medium">{text("project_work_repos")}</p>
           <ul>
@@ -518,7 +518,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
             <p role="status" class="mb-3 text-sm">{text("project_work_partial")}</p>
           </Show>
           <Show when={!detailKey()}>
-            <p class="mb-2 text-xs text-muted-foreground tabular-nums">
+            <p class="mb-2 border-t pt-3 text-xs text-muted-foreground tabular-nums">
               {text("total_76e547a8")} {count("total")} · {text("ticket_blocked_9059acb4")} {count("blocked")} · {text("cancelled_a37778f1")} {count("cancelled")}
             </p>
           </Show>
@@ -531,7 +531,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
               <For each={stageNames}>{(stage) => {
                 const items = createMemo(() => rows().filter((row) => row.stage === stage))
                 return (
-                  <section aria-label={stageLabel(stage)} data-stage={stage} class="min-w-0 rounded-lg bg-muted/50 p-1.5">
+                  <section aria-label={stageLabel(stage)} data-stage={stage} class="min-w-0 rounded-lg bg-muted/50 p-1.5 [&_button]:px-1.5">
                     <h3 class="flex min-h-8 min-w-0 items-center gap-1.5 px-1.5 pb-1 text-xs font-semibold">
                       <Dynamic component={stages[stage].icon} class="project-work-stage-icon size-3.5 shrink-0" aria-hidden="true" />
                       <span class="min-w-0 flex-1">{stageLabel(stage)}</span>
