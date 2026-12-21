@@ -211,7 +211,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     const viewport = page.viewportSize()!
     const columns = await pane.locator(".project-work-stages").evaluate((element) => element.ownerDocument.defaultView!.getComputedStyle(element).gridTemplateColumns.trim().split(/\s+/).length)
     const docked = info.project.name === "desktop-chromium"
-    expect(columns).toBe(phone ? 1 : 4)
+    expect(columns).toBe(phone ? 1 : 2)
+    expect(await pane.locator(".project-work-stages").evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
     await expect(page.getByRole("dialog")).toHaveCount(0)
     const chat = page.locator("#chat-panel > main")
     const divider = page.locator('[role="separator"][aria-controls="project-work-pane"]')
