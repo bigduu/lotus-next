@@ -35,7 +35,6 @@ import type { OpenWorkSession } from "../project-work/WorkDetails"
 import { Badge } from "../ui/badge"
 import { Button } from "../ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu"
-import { ImagePreviewDialog } from "./ImagePreviewDialog"
 import type { HistoryReadingAnchor } from "../history/VirtualHistory"
 import { createChat } from "../chat/createChat"
 import { createExternalSnapshot } from "../chat/snapshots"
@@ -131,6 +130,7 @@ import type { DiscussionActions, DiscussionRequest } from "./DiscussionActions"
 import { forgetDiscussionDraft, type DiscussionDrafts } from "./discussionDraft"
 
 const ProjectManagerModal = lazy(() => importWithLocalPreloadRecovery(() => import("./ProjectManagerModal")), { export: "ProjectManagerModal" })
+const ImagePreviewDialog = lazy(() => importWithLocalPreloadRecovery(() => import("./ImagePreviewDialog")), { export: "ImagePreviewDialog" })
 const WorkflowRunsDialog = lazy(() => import("../workbench/workflows/WorkflowRunsDialog"), { export: "WorkflowRunsDialog" })
 const WorktreeManager = lazy(() => import("../workspace/WorktreeManager"), { export: "WorktreeManager" })
 const MagpieHandoffNotice = lazy(() => import("../settings/MagpieHandoffNotice"), { export: "MagpieHandoffNotice" })
@@ -248,10 +248,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const deletion = createSessionDeletion()
   const [sessionToClear, setSessionToClear] = createSignal<ChatItem | null>(null)
   const [link, setLink] = createSignal<{ url: string; sessionId: string | null; navigation: number } | null>(null)
-  const [image, setImage] = createSignal<string | null>(null)
+  // Keep the loaded dialog mounted with a null source for its close animation
+  // and focus return. Undefined leaves a first load unmounted or dismissed.
+  const [image, setImage] = createSignal<string | null>()
   let imageOpener: HTMLElement | null = null
   const openImagePreview = (src: string) => {
-    if (image() === null) {
+    if (!image()) {
       const active = document.activeElement
       imageOpener = active instanceof HTMLElement && active !== document.body ? active : null
     }
@@ -261,7 +263,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const opener = imageOpener
     imageOpener = null
     requestAnimationFrame(() => {
-      if (image() !== null || !opener?.isConnected) return
+      if (image() || !opener?.isConnected) return
       const active = document.activeElement
       if (active === document.body || active?.closest('[data-slot="responsive-dialog-content"][data-state="closed"]')) {
         opener.focus({ preventScroll: true })
@@ -680,20 +682,24 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       restoreCommandFocus(opener?.isConnected ? opener : document.getElementById("lotus-message-input"))
     })
   }
-  const projectManagerPlaceholder = (failed: boolean) => (
-    <Dialog open onOpenChange={(open) => {
-      if (open) return
-      setProjectManager("unopened")
-      restoreProjectManagerFocus(false)
-    }}>
+  const dialogPlaceholder = (failed: boolean, title: "manage_projects_302f96cf" | "image_preview_viewport", dismiss: () => void) => (
+    <Dialog open onOpenChange={(open) => { if (!open) dismiss() }}>
       <DialogContent closeLabel={text("close_3fd47edc")} onCloseAutoFocus={(event: Event) => event.preventDefault()}>
-        <DialogTitle>{text("manage_projects_302f96cf")}</DialogTitle>
+        <DialogTitle>{text(title)}</DialogTitle>
         {failed
-          ? <p role="alert">{text("could_not_load_content_1df3cf32", { v0: text("manage_projects_302f96cf") })}</p>
+          ? <p role="alert">{text("could_not_load_content_1df3cf32", { v0: text(title) })}</p>
           : <p role="status">{text("loading_4927a53b")}</p>}
       </DialogContent>
     </Dialog>
   )
+  const projectManagerPlaceholder = (failed: boolean) => dialogPlaceholder(failed, "manage_projects_302f96cf", () => {
+    setProjectManager("unopened")
+    restoreProjectManagerFocus(false)
+  })
+  const imagePreviewPlaceholder = (failed: boolean) => dialogPlaceholder(failed, "image_preview_viewport", () => {
+    setImage(undefined)
+    restoreImageFocus()
+  })
   const openSidebar = () => {
     setFocusVisit(undefined)
     if (mobileSidebar()) { setSidebarOpen(true); return }
@@ -2546,7 +2552,13 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       <Show when={link()} keyed>{(origin) => <ExternalLinkDialog url={origin.url}
         onClose={() => { if (link() === origin) setLink(null) }}
         onOpenInApp={browserEnabled() && currentSession() ? openLinkInBrowser : undefined} />}</Show>
-      <ImagePreviewDialog src={image()} onClose={() => setImage(null)} onRestoreFocus={restoreImageFocus} />
+      <Show when={image() !== undefined}>
+        <Errored fallback={() => imagePreviewPlaceholder(true)}>
+          <Loading fallback={imagePreviewPlaceholder(false)}>
+            <ImagePreviewDialog src={image() ?? null} onClose={() => setImage(null)} onRestoreFocus={restoreImageFocus} />
+          </Loading>
+        </Errored>
+      </Show>
       <Show when={paletteOpen()}>
         <Loading fallback={<Dialog open onOpenChange={(open) => { if (!open) closePalette() }}>
           <DialogContent data-command-palette="" showCloseButton={false}

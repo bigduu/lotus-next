@@ -23,6 +23,18 @@ describe("English UI localization", () => {
   })
 
   it.each([
+    ["en-US", "Could not load content: Image viewing area"],
+    ["zh-CN", "加载内容失败:图片查看区"],
+    ["zh-TW", "無法載入「圖片檢視區」。"],
+    ["ja-JP", "「画像表示領域」を読み込めませんでした。"],
+    ["fr-FR", "Impossible de charger « Zone de visualisation de l’image »."],
+    ["hi-IN", "“चित्र देखने का क्षेत्र” लोड नहीं हो सका।"],
+  ] as const)("localizes the image viewer download failure in %s", async (locale, expected) => {
+    await changeLocale(locale)
+    expect(uiText("could_not_load_content_1df3cf32", { v0: uiText("image_preview_viewport") })).toBe(expected)
+  })
+
+  it.each([
     ["en-US", "Sessions", "Tickets", "New Session"],
     ["zh-CN", "会话", "工单", "新建会话"],
     ["zh-TW", "對話", "工單", "新增對話"],
