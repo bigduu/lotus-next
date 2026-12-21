@@ -56,11 +56,12 @@ it("requires a runner command and separates reported counts from command exits",
     pair("echo sample"), pair("npm test && echo success"), pair("npm run test:run", "Tests  2 failed | 4 passed (6)", 1),
     pair("cargo test", "test result: ok. 9 passed; 0 failed; 1 ignored;\ntest result: ok. 2 passed; 0 failed; 0 ignored;"),
     pair("python -m pytest", "=== 3 failed, 7 passed in 0.02s ===", 1), pair("node --test", "# pass 18\n# fail 0"),
+    pair("node --test", "ℹ pass 3\nℹ fail 0\nℹ skipped 1"),
     pair("npx playwright test", "  2 failed\n  4 passed (3.4s)", 1), pair("npm test", "No summary", 0),
   ])
   expect(testRuns(commands).map(run => run.counts)).toEqual([
     { passed: 4, failed: 2 }, { passed: 11, failed: 0, skipped: 1 }, { failed: 3, passed: 7 },
-    { passed: 18, failed: 0 }, { passed: 4, failed: 2 }, undefined,
+    { passed: 18, failed: 0 }, { passed: 3, failed: 0, skipped: 1 }, { passed: 4, failed: 2 }, undefined,
   ])
 })
 

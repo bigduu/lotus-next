@@ -50,10 +50,12 @@ function mount(block: ReviewBlock, initial: Message[][] = [], sessionId?: string
 
 it("shows only this reply and switches split, wrap and unified modes, preserving text", () => {
   const view = mount({ type: "diff", source: "turn.fileChanges", mode: "split" }, [
-    edit("/repo/src/code.ts"), edit("src/code.ts", "+second"),
+    edit("/repo/src/code.ts", "--- a//repo/src/code.ts\n+++ b//repo/src/code.ts\n" + patch),
+    edit("src/code.ts", "+second"),
   ])
   expect(view.host.querySelectorAll(".lv-file")).toHaveLength(1)
   expect(view.host.querySelectorAll("table")).toHaveLength(2)
+  expect(view.host.textContent).not.toContain("a//repo/")
   expect(view.host.textContent).toContain("<img src=x>")
   expect(view.host.querySelector("img")).toBeNull()
   view.click("Unified")

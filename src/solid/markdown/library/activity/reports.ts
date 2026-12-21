@@ -24,9 +24,9 @@ function reportedTotals(output: string, command: string): Counts | undefined {
       totals.skipped = (totals.skipped ?? 0) + Number(cargo[3])
       continue
     }
-    const tap = text.match(/^# (pass|fail|skipped) (\d{1,8})$/)
-    if (tap && command.startsWith("node --test")) {
-      totals[tap[1] === "pass" ? "passed" : tap[1] === "fail" ? "failed" : "skipped"] = Number(tap[2])
+    const nodeSummary = text.match(/^(?:#|ℹ) (pass|fail|skipped) (\d{1,8})$/)
+    if (nodeSummary && command.startsWith("node --test")) {
+      totals[nodeSummary[1] === "pass" ? "passed" : nodeSummary[1] === "fail" ? "failed" : "skipped"] = Number(nodeSummary[2])
       continue
     }
     // Jest/Vitest summary, pytest footer, or an individual Playwright total.

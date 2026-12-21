@@ -77,7 +77,13 @@ function Entries(props: BranchProps) {
 
 // Bound DOM work even if a tool returns a very large patch. Never cut a line in half.
 function displayPatch(entry: Entry) {
-  const body = entry.group ? entry.group.changes.map(change => change.payload.diff.unified) : [entry.git!]
+  const body = entry.group ? entry.group.changes.map(({ payload }) => {
+    // The recorded file already has a workspace-relative caption. Remove
+    // only Bamboo's matching path headers. Keep rename and Git metadata.
+    const header = "--- a/" + payload.file_path + "\n+++ b/" + payload.file_path + "\n"
+    const patch = payload.diff.unified
+    return patch.startsWith(header) ? patch.slice(header.length) : patch
+  }) : [entry.git!]
   const patches: string[] = []
   let remaining = 600
   let chars = 65536
