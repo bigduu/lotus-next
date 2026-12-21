@@ -415,6 +415,9 @@ export function createTicketWork(options: TicketWorkOptions) {
     },
     initialize,
     respond,
+    // The regular refresh may coalesce with another read or fail. Retry
+    // consent requires the complete inspection from this particular call.
+    reinspectSubmission: async () => (await refreshCurrent())?.current,
     refresh: async () => { await refreshCurrent() },
   }
 }

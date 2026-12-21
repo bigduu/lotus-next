@@ -212,7 +212,7 @@ function WorkOverview(props: TicketWorkPanelProps & { state: TicketState }) {
               </details>
             </div>
           }</For>
-          <Show when={view().ticket.kind === "work" && view().ticket.state === "submitted" && !isHidden(view().ticket.id)}>
+          <Show when={view().ticket.kind === "work" && !isHidden(view().ticket.id)}>
             <SupervisorSubmission view={view()} controller={props.controller} />
           </Show>
           <details class="mt-2 text-xs text-muted-foreground">

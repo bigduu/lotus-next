@@ -247,6 +247,34 @@ it("blocks every owner operation after reopening an in-flight review and reconci
   expect(projectBoardClient.acceptSubmission).toHaveBeenCalledTimes(1)
 })
 
+it("keeps a late optional User acceptance available to the reopened detail for exact attribution", async () => {
+  board.data.rows[0].ticket.contract.user_acceptance_required = false
+  await reviewSubmission()
+  let acknowledge!: () => void
+  vi.mocked(projectBoardClient.acceptSubmission).mockImplementationOnce((_work, _submission, operationId) =>
+    new Promise(resolve => { acknowledge = () => resolve({ operationId }) }))
+  await settle(() => approval().click())
+  await click("Accept as User")
+  const operation_id = vi.mocked(projectBoardClient.acceptSubmission).mock.calls[0][2]
+  await click("Close details")
+  await settle(() => document.querySelector<HTMLButtonElement>('[data-testid="project-work-A"]')!.click())
+  const latest = { ...board, owner_actions: { A: [] }, snapshot: ticketSnapshot(11).snapshot, data: { ...board.data, rows: [{
+    ...board.data.rows[0], ticket: { ...board.data.rows[0].ticket, state: "accepted" as const, accepted_submission: "result", record_revision: 3 },
+  }] } }
+  vi.mocked(projectBoardClient.page).mockResolvedValue(latest)
+  await settle(acknowledge)
+  expect(document.body.textContent).toContain(operation_id)
+  expect(document.body.textContent).not.toContain("Accepted by User")
+  const lookup = vi.spyOn(apiClient, "postOnce").mockResolvedValueOnce({
+    operation_id, authority_epoch: 1, observed_seq: 11, committed_seq: 11,
+  })
+  try {
+    await click("Reconcile same operation")
+    expect(document.body.textContent).toContain("Accepted by User")
+    expect(projectBoardClient.acceptSubmission).toHaveBeenCalledTimes(1)
+  } finally { lookup.mockRestore() }
+})
+
 it("shows the exact request while blocked and never offers a parallel start", async () => {
   board.owner_actions = { A: ["pause"] }
   Object.assign(board.data.rows[0].ticket, fixture.views[0].ticket)

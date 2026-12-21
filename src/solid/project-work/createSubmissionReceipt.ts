@@ -24,7 +24,7 @@ export function createSubmissionReceipt(props: {
   boardBusy: boolean
   onRefresh: () => Promise<void>
   onResult?: (result?: ControlResult) => void
-}, reviewAgain: () => void) {
+}, reviewAgain?: () => Promise<boolean>) {
   const text = createUiText()
   const backend = getBackendStorageScope()
   const controller = new AbortController()
@@ -98,13 +98,22 @@ export function createSubmissionReceipt(props: {
       if (!current()) return
       if (receipt.observed_seq < snapshot.seq) throw new Error(text("project_work_inconsistent"))
       if (receipt.committed_seq === null && receipt.observed_seq === original.snapshot.seq) {
+        if (!reviewAgain) {
+          setRequest({ phase: "outcome_unknown", operationId, detail: text("project_work_control_missing") })
+          return
+        }
         if (!sameControlTarget(ticket, snapshot, original)) {
           setRequest({ phase: "conflict", operationId })
           return
         }
         // The first write can still be in transit. Reset the per-attempt guard
         // and require a new inspection and confirmation, keeping the CAS and ID.
-        reviewAgain()
+        const reviewed = await reviewAgain()
+        if (!current()) return
+        if (!reviewed) {
+          setRequest({ phase: "outcome_unknown", operationId, detail: text("project_work_controls_unavailable_context") })
+          return
+        }
         setRequest({ phase: "idle" })
         setRound(n => n + 1)
         setRetrying(original)

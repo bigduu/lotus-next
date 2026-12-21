@@ -72,7 +72,7 @@ async function open(snapshot: TicketSnapshot, connected = true, running = false)
       refreshing: false, canRefresh: true, initializing: false, initializationError: null, canInitialize: false,
       initialize: async () => false, error: null, busy: {}, uncertain: {}, respond: async () => false,
       refresh: async () => {}, canRespond: false, canSendIngress: false, canConfigureTokenLimits: false, canDecideSubmission: false,
-      answerDraft: () => "", setAnswerDraft: () => {},
+      reinspectSubmission: async () => undefined, answerDraft: () => "", setAnswerDraft: () => {},
     }} />, host)
   })
   await settleWorkTest(() => host.querySelector<HTMLButtonElement>('[data-testid="ticket-work-status"]')!.click())

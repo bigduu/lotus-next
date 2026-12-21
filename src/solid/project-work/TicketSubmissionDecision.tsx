@@ -25,6 +25,7 @@ export function TicketSubmissionDecision(props: {
   canAccept: boolean
   // Supervisor already inspected this submission at the same pinned commit.
   inspected?: WorkAcceptanceRead
+  onReinspect?: () => Promise<boolean>
   onRefresh: () => Promise<void>
   onResult?: (result?: ControlResult) => void
 }) {
@@ -33,11 +34,14 @@ export function TicketSubmissionDecision(props: {
   const [reloads, reload] = createSignal(0)
   const [reason, setReason] = createSignal("")
   const [confirmation, setConfirmation] = createSignal<WorkAcceptanceConfirmation | null>(null)
-  const recovery = createSubmissionReceipt(props, () => {
+  const recovery = createSubmissionReceipt(props, async () => {
     setReason("")
     setConfirmation(null)
-    if (props.inspected) void props.onRefresh()
-    else reload(n => n + 1)
+    if (props.inspected) return (await props.onReinspect?.()) === true
+    // Invalidates current() synchronously. The board cannot offer a command
+    // until readAcceptance returns proof for this exact target again.
+    reload(n => n + 1)
+    return true
   })
   const { request, setRequest } = recovery
   const copy = createMemo(() => ({
@@ -150,7 +154,9 @@ export function TicketSubmissionDecision(props: {
       attempt = recovery.begin(decision, operationId, binding)
       if (decision.kind === "reject") await updateTicket(ticket, binding, snapshot, decision, operationId)
       else await projectBoardClient.acceptSubmission(ticket.id, decision.submissionId, operationId, binding, snapshot)
-      definitive = true
+      // A detached form cannot hand its accepted-by-User proof to the new
+      // view. Keep the exact command available there for a read-only check.
+      definitive = alive
       if (decision.kind === "reject") report?.({ operationId, message: "project_work_rejected" })
       if (alive) recovery.acknowledge(attempt.sent)
       return { operationId }
