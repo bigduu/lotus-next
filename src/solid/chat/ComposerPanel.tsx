@@ -10,7 +10,7 @@ import { isSessionLoopCommand, supportsAutomaticSessionLoopStatus } from "@servi
 import { getDraftCompletionEnabled, subscribeDraftCompletionEnabled } from "@shared/store/draftCompletionPreferenceState"
 import type { SideChatIntent } from "@/lib/sideChatIntent"
 import { fileToAttachment, type ChatImageAttachment } from "@/lib/chatImageAttachments"
-import { peekPendingTemplatePrompt } from "@/lib/taskTemplates"
+import { peekPendingTemplatePrompt } from "@/lib/pendingTemplatePrompt"
 import { getRootModeFenceState } from "@/lib/rootModeTransitionState"
 import { cn } from "@/lib/utils"
 import { Button } from "../ui/button"

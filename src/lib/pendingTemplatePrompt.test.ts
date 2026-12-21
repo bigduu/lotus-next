@@ -3,7 +3,7 @@ import {
   acknowledgePendingTemplatePrompt,
   peekPendingTemplatePrompt,
   setPendingTemplatePrompt,
-} from "./taskTemplates"
+} from "./pendingTemplatePrompt"
 
 describe("pending template prompt acknowledgement", () => {
   beforeEach(() => {

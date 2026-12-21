@@ -259,6 +259,7 @@ describe("ordinary-chat production bundle budget", () => {
     "src/solid/markdown/AssistantMarkdown.tsx",
     "src/solid/chat/export/renderPdf.ts",
     "src/solid/markdown/renderMermaid.ts",
+    "src/lib/taskTemplates.ts",
     "src/shared/i18n/generated/frAutoOverrides.ts",
     "src/shared/i18n/generated/hiAutoOverrides.ts",
   ])("rejects optional application ownership leaked through a shared startup chunk: %s", async (module) => {
