@@ -211,16 +211,21 @@ for (const colorScheme of ["light", "dark"] as const) {
     const viewport = page.viewportSize()!
     const columns = await pane.locator(".project-work-stages").evaluate((element) => element.ownerDocument.defaultView!.getComputedStyle(element).gridTemplateColumns.trim().split(/\s+/).length)
     const docked = info.project.name === "desktop-chromium"
-    expect(columns).toBe(phone ? 1 : 4)
+    expect(columns).toBe(phone ? 1 : 2)
+    expect(await pane.locator(".project-work-stages").evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
     await expect(page.getByRole("dialog")).toHaveCount(0)
     const chat = page.locator("#chat-panel > main")
+    const divider = page.locator('[role="separator"][aria-controls="project-work-pane"]')
     if (docked) {
       await expect(chat.getByText(conversation, { exact: true })).toBeInViewport()
-      const [chatBounds, boardBounds] = await Promise.all([chat.boundingBox(), pane.boundingBox()])
-      expect(boardBounds!.x).toBeCloseTo(chatBounds!.x + chatBounds!.width, 0)
-      expect(boardBounds!.width).toBeGreaterThan(chatBounds!.width)
+      await expect(divider).toBeVisible()
+      const [chatBounds, dividerBounds, boardBounds] = await Promise.all([chat.boundingBox(), divider.boundingBox(), pane.boundingBox()])
+      expect(dividerBounds!.x).toBeCloseTo(chatBounds!.x + chatBounds!.width, 0)
+      expect(boardBounds!.x).toBeCloseTo(dividerBounds!.x + dividerBounds!.width, 0)
+      expect(boardBounds!.width).toBeLessThanOrEqual(chatBounds!.width)
       expect(boardBounds!.height).toBeCloseTo(chatBounds!.height, 0)
     } else {
+      await expect(divider).toHaveCount(0)
       await expect(chat).toBeHidden()
       expect((await pane.boundingBox())!.width).toBeCloseTo((await page.locator("#chat-panel").boundingBox())!.width, 0)
       if (phone) expect((await pane.boundingBox())!.width).toBeCloseTo(viewport.width, 0)

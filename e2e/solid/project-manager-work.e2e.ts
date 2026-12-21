@@ -259,6 +259,70 @@ for (const { layout, width } of [{ layout: "full-pane", width: 900 }, { layout: 
   }
 }
 
+test("the docked Work board resizes by dragging and remembers its width without losing the chat draft", async ({ page, baseURL, isMobile }) => {
+  test.skip(isMobile, "Desktop split view")
+  await page.setViewportSize({ width: 1920, height: 900 })
+  const fixture = await installProjectManagerWork(page, new URL("/", baseURL).href)
+  const composer = page.locator("[data-composer-editor][contenteditable=true]")
+  const open = page.getByRole("button", { name: "Documentation 工单看板", exact: true })
+  const pane = page.locator("#project-work-pane")
+  const handle = page.locator('[role="separator"][aria-controls="project-work-pane"]')
+  const paneWidth = () => pane.evaluate(element => element.getBoundingClientRect().width)
+  const chatWidth = () => page.locator("#chat-panel > main").evaluate(element => element.getBoundingClientRect().width)
+  const drag = async (delta: number) => {
+    const { x, y, height } = (await handle.boundingBox())!
+    // The draggable hit area extends beyond the visible one-pixel rule.
+    await page.mouse.move(x + 3, y + height / 2)
+    await page.mouse.down()
+    await page.mouse.move(x + 3 + delta, y + height / 2, { steps: 5 })
+    await page.mouse.up()
+  }
+
+  await expect(page.getByText(`History for ${ordinaryId}`, { exact: true })).toBeVisible()
+  const draft = "Keep editing while reviewing Work."
+  await composer.fill(draft)
+  await open.click()
+  const card = pane.getByTestId(`project-work-${projectTicket.id}`)
+  await expect(card).toBeVisible()
+  await expect(handle).toHaveAttribute("aria-valuemin", "360")
+  const columns = () => pane.locator(".project-work-stages").evaluate(element => getComputedStyle(element).gridTemplateColumns.split(" ").length)
+  const initial = await paneWidth()
+  expect(await columns()).toBe(4)
+  const chat = await chatWidth()
+  expect(initial).toBe(720)
+  expect(initial).toBeLessThanOrEqual(chat)
+  await drag(120)
+  await expect.poll(paneWidth).toBeCloseTo(initial - 120, 0)
+  await expect.poll(chatWidth).toBeCloseTo(chat + 120, 0)
+  expect(await columns()).toBe(2)
+
+  await pane.getByRole("button", { name: "关闭工单看板", exact: true }).click()
+  await expect(pane).toHaveCount(0)
+  await open.click()
+  await expect.poll(paneWidth).toBeCloseTo(initial - 120, 0)
+  await drag(360)
+  await expect.poll(paneWidth).toBeCloseTo(360, 0)
+  expect(await columns()).toBe(1)
+  await expect(card).toBeInViewport()
+  expect(await pane.getByTestId("project-work-board").evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
+  await expect(composer).toBeEditable()
+  await expect(composer).toHaveText(draft)
+
+  await handle.press("Home")
+  await expect.poll(chatWidth).toBeCloseTo(416, 0)
+  await expect(composer).toBeInViewport()
+  await handle.dblclick()
+  await expect.poll(paneWidth).toBe(initial)
+  await page.setViewportSize({ width: 900, height: 900 })
+  await expect(handle).toHaveCount(0)
+  await expect(card).toBeVisible()
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(handle).toBeVisible()
+  await expect.poll(paneWidth).toBeCloseTo(await chatWidth(), 0)
+  await expect(composer).toHaveText(draft)
+  expect(fixture.observation.pageErrors).toEqual([])
+})
+
 test("the filtered Project Manager header opens Work for its current project", async ({ page, baseURL, isMobile }, info) => {
   const fixture = await installProjectManagerWork(page, new URL("/", baseURL).href)
   const banner = page.getByRole("banner")

@@ -228,7 +228,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const sidebarWidth = createStoredPanelWidth("lotus_next_sidebar_w", 288, () => ({ min: 220, max: 420 }))
   const mobileSidebar = () => containerWidth() < 768
   const prefersSidebar = () => !mobileSidebar() && !sidebarCollapsed()
-  const projectWorkDocked = () => containerWidth() - (prefersSidebar() ? sidebarWidth.width() + 1 : 0) >= MIN_PROJECT_WORK_SPLIT_WIDTH
+  const projectWorkSpace = () => containerWidth() - (prefersSidebar() ? sidebarWidth.width() + 1 : 0)
+  const projectWorkDocked = () => projectWorkSpace() >= MIN_PROJECT_WORK_SPLIT_WIDTH
+  const projectWorkWidth = createStoredPanelWidth("lotus_next_project_work_w",
+    () => Math.min(720, Math.floor((projectWorkSpace() - 1) / 2)),
+    () => ({ min: MIN_WORKBENCH_WIDTH, max: getWorkbenchMaxWidth(containerWidth(), prefersSidebar() ? sidebarWidth.width() : 0) }))
   const projectWorkFull = () => Boolean(projectWork()) && !projectWorkDocked()
   const chatPageVisible = () => !settingsOpen() && !projectWorkFull() && !activeDiscussion()
   const tabDrag = { current: null as WorkbenchTabDrag | null }
@@ -1782,12 +1786,20 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       </Show>
       <div ref={(element) => { shell = element }} data-slot="chat-shell" inert={settingsOpen()} aria-hidden={settingsOpen() ? "true" : undefined}
         class={`relative h-full min-h-0 overflow-hidden ${settingsOpen() ? "hidden" : "flex"}`}>
-        <ResizableLayout desktopSidebar={desktopSidebar()} workbenchDocked={docked()}
+        <ResizableLayout desktopSidebar={desktopSidebar()} containerWidth={containerWidth()}
           sidebarWidth={{ width: sidebarWidth.width(), setWidth: sidebarWidth.setWidth }}
-          workbenchWidth={{ width: workbenchWidth.width(), setWidth: workbenchWidth.setWidth,
-            reset: () => workbench.capture().setField("dockWidth", "auto") }}
-          workbenchMaxWidth={workbenchWidth.maxWidth()} containerWidth={containerWidth()}
-          suspended={settingsOpen() || paletteOpen()} scopeKey={workbench.key()}
+          dock={projectWork() && projectWorkDocked() ? "project-work" : docked() ? "workbench" : null}
+          dockWidth={projectWork()
+            ? { width: projectWorkWidth.width(), setWidth: projectWorkWidth.setWidth, reset: projectWorkWidth.reset }
+            : { width: workbenchWidth.width(), setWidth: workbenchWidth.setWidth,
+              reset: () => workbench.capture().setField("dockWidth", "auto") }}
+          suspended={settingsOpen() || paletteOpen()} scopeKey={projectWork()?.id ?? workbench.key()}
+          projectWork={<Show when={projectWork()} keyed>{(scope) => (
+            <ProjectWorkPane project={projects()[scope.id] ?? null} metadataError={projectWorkError()} docked={projectWorkDocked()}
+              ownerAccess={props.ownerAccess} onClose={dismissProjectWork} onOpenSession={openProjectWorkSession}
+              initialTicketId={scope.initialTicketId}
+              executionSession={scope.executionSession?.id === currentSession() ? scope.executionSession : undefined} />
+          )}</Show>}
           sidebar={<Sidebar
           open={sidebarOpen()} mobile={mobileSidebar()} collapsed={sidebarHidden()} width="100%"
           compactHeaders={!mobileSidebar() && sidebarWidth.width() < 266}
@@ -2007,7 +2019,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             )}</Show>
           )}</Show>}
         </Show>
-        <main class={`relative min-h-0 min-w-0 flex-col ${activeDiscussion() || projectWorkFull() ? "hidden" : projectWork() ? "flex flex-[3]" : "flex flex-1"}`}
+        <main class={`relative min-h-0 min-w-0 flex-col ${activeDiscussion() || projectWorkFull() ? "hidden" : "flex flex-1"}`}
           inert={!!activeDiscussion() || projectWorkFull()} data-conversation-focus={focused() ? "" : undefined}
           onDragOver={(event) => {
             const transfer = event.dataTransfer
@@ -2444,12 +2456,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           </div>
           </div>
         </main>
-        <Show when={projectWork()} keyed>{(scope) => (
-          <ProjectWorkPane project={projects()[scope.id] ?? null} metadataError={projectWorkError()} docked={projectWorkDocked()}
-            ownerAccess={props.ownerAccess} onClose={dismissProjectWork} onOpenSession={openProjectWorkSession}
-            initialTicketId={scope.initialTicketId}
-            executionSession={scope.executionSession?.id === currentSession() ? scope.executionSession : undefined} />
-        )}</Show>
         </ResizableLayout>
       </div>
       <Show when={settingsOpen()}>

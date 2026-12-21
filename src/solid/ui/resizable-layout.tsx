@@ -14,7 +14,7 @@ export function getWorkbenchMaxWidth(containerWidth: number, sidebarWidth: numbe
   return Math.max(0, containerWidth - sidebarWidth - MIN_DOCKED_CHAT_WIDTH - (sidebarWidth > 0 ? 2 : 1))
 }
 
-type Side = "sidebar" | "workbench"
+type Side = "sidebar" | "dock"
 type WidthPreference = { width: number; setWidth: (width: number) => void }
 
 interface ResizeGesture {
@@ -31,10 +31,10 @@ interface ResizableLayoutProps {
   children: JSX.Element
   workbench: JSX.Element
   desktopSidebar: boolean
-  workbenchDocked: boolean
+  projectWork: JSX.Element
+  dock: "workbench" | "project-work" | null
   sidebarWidth: WidthPreference
-  workbenchWidth: WidthPreference & { reset?: () => void }
-  workbenchMaxWidth: number
+  dockWidth: WidthPreference & { reset: () => void }
   containerWidth: number
   suspended: boolean
   scopeKey: string | null
@@ -46,20 +46,17 @@ export function ResizableLayout(props: ResizableLayoutProps) {
   let gesture: ResizeGesture | undefined
   const [preview, setPreview] = createSignal<{ side: Side; width: number }>()
   const display = createMemo(() => {
-    const minimumChat = props.workbenchDocked ? MIN_DOCKED_CHAT_WIDTH : props.desktopSidebar ? MIN_CHAT_WIDTH : 0
-    const separators = Number(props.desktopSidebar) + Number(props.workbenchDocked)
+    const minimumChat = props.dock ? MIN_DOCKED_CHAT_WIDTH : props.desktopSidebar ? MIN_CHAT_WIDTH : 0
+    const separators = Number(props.desktopSidebar) + Number(!!props.dock)
     const space = props.containerWidth > 0 ? Math.max(0, props.containerWidth - minimumChat - separators) : Infinity
     const sidebar = props.desktopSidebar
       ? Math.min(space, clampPanelWidth(props.sidebarWidth.width, { min: 220, max: 420 }))
       : 0
-    const workbench = props.workbenchDocked
-      ? Math.max(0, Math.min(
-        space - sidebar,
-        clampPanelWidth(props.workbenchWidth.width, { min: MIN_WORKBENCH_WIDTH, max: props.workbenchMaxWidth }),
-      ))
+    const dock = props.dock
+      ? clampPanelWidth(props.dockWidth.width, { min: MIN_WORKBENCH_WIDTH, max: space - sidebar })
       : 0
 
-    return { sidebar, workbench, space }
+    return { sidebar, dock, space }
   })
 
   const visibleWidth = (side: Side) => {
@@ -70,8 +67,8 @@ export function ResizableLayout(props: ResizableLayoutProps) {
   const boundsFor = (side: Side): WidthBounds => {
     const current = display()
     const max = Math.max(0, side === "sidebar"
-      ? Math.min(420, current.space - current.workbench)
-      : Math.min(props.workbenchMaxWidth, current.space - current.sidebar))
+      ? Math.min(420, current.space - current.dock)
+      : current.space - current.sidebar)
     return { min: Math.min(max, side === "sidebar" ? 220 : MIN_WORKBENCH_WIDTH), max }
   }
 
@@ -84,8 +81,8 @@ export function ResizableLayout(props: ResizableLayoutProps) {
   }
 
   const gestureOwner = createMemo(() => [
-    props.scopeKey, props.suspended, props.desktopSidebar, props.workbenchDocked, props.containerWidth,
-    props.sidebarWidth.width, props.workbenchWidth.width, props.workbenchMaxWidth,
+    props.scopeKey, props.suspended, props.desktopSidebar, props.dock, props.containerWidth,
+    props.sidebarWidth.width, props.dockWidth.width,
   ] as const, { equals: (previous, next) => Boolean(previous && previous.every((value, index) => value === next[index])) })
   createEffect(gestureOwner, cancelGesture)
 
@@ -109,25 +106,26 @@ export function ResizableLayout(props: ResizableLayoutProps) {
 
   const changeWidth = (side: Side, width: number) => {
     if (props.suspended || width === display()[side]) return
-    const preference = side === "sidebar" ? props.sidebarWidth : props.workbenchWidth
+    const preference = side === "sidebar" ? props.sidebarWidth : props.dockWidth
     preference.setWidth(roundedWidth(width))
   }
 
   const widthAt = (active: ResizeGesture, x: number) =>
     clampPanelWidth(active.width + (x - active.from) * (active.side === "sidebar" ? 1 : -1), active.bounds)
 
-  const handle = (side: Side) => {
-    const id = `${side}-resize`
+  const handle = (panel: "sidebar" | "workbench" | "project-work") => {
+    const side: Side = panel === "sidebar" ? "sidebar" : "dock"
+    const label = panel === "sidebar" ? "resize_sidebar" : panel === "project-work" ? "resize_project_work" : "resize_workbench"
     return (
       <ResizeHandle
-        id={id}
-        data-resize-panel={side}
-        aria-label={uiText(side === "sidebar" ? "resize_sidebar" : "resize_workbench")}
-        aria-controls={`${side}-panel`}
-        aria-keyshortcuts={side === "workbench" ? "Enter" : undefined}
-        title={side === "workbench" ? uiText("workbench_reset_width") : undefined}
+        id={`${panel}-resize`}
+        data-resize-panel={panel}
+        aria-label={uiText(label)}
+        aria-controls={panel === "project-work" ? "project-work-pane" : `${panel}-panel`}
+        aria-keyshortcuts={side === "dock" ? "Enter" : undefined}
+        title={side === "dock" ? uiText("workbench_reset_width") : undefined}
         onDblClick={() => {
-          if (!props.suspended && side === "workbench") props.workbenchWidth.reset?.()
+          if (!props.suspended && side === "dock") props.dockWidth.reset()
         }}
         aria-valuemin={roundedWidth(boundsFor(side).min)}
         aria-valuemax={roundedWidth(boundsFor(side).max)}
@@ -164,9 +162,9 @@ export function ResizableLayout(props: ResizableLayoutProps) {
         }}
         onKeyDown={(event) => {
           if (props.suspended) return
-          if (side === "workbench" && event.key === "Enter" && props.workbenchWidth.reset) {
+          if (side === "dock" && event.key === "Enter") {
             event.preventDefault()
-            props.workbenchWidth.reset()
+            props.dockWidth.reset()
             return
           }
           const bounds = boundsFor(side)
@@ -195,9 +193,15 @@ export function ResizableLayout(props: ResizableLayoutProps) {
       <Show when={props.desktopSidebar}>{handle("sidebar")}</Show>
       <div id="chat-panel" class="flex min-h-0 min-w-0 flex-1 overflow-hidden touch-auto">
         {props.children}
+        <Show when={props.dock === "project-work"}>{handle("project-work")}</Show>
+        <div class={props.dock === "project-work" ? "flex min-h-0 min-w-0 shrink-0" : "contents"}
+          style={{ width: props.dock === "project-work" ? `${visibleWidth("dock")}px` : undefined }}>
+          {props.projectWork}
+        </div>
       </div>
-      <Show when={props.workbenchDocked}>{handle("workbench")}</Show>
-      <div id="workbench-panel" class="flex min-h-0 min-w-0 shrink-0 touch-auto" style={{ width: `${visibleWidth("workbench")}px` }}>
+      <Show when={props.dock === "workbench"}>{handle("workbench")}</Show>
+      <div id="workbench-panel" class="flex min-h-0 min-w-0 shrink-0 touch-auto"
+        style={{ width: props.dock === "workbench" ? `${visibleWidth("dock")}px` : "0px" }}>
         {props.workbench}
       </div>
     </div>
