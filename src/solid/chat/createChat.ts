@@ -1005,8 +1005,7 @@ export function createChat(
   }
 
   const pushToken = (c: string) => {
-      // Text is flowing again — the "running tool…" status line is stale.
-      setStreamStatus(null)
+      // Text can interleave with a tool batch. Only tool events or a stream reset end its status.
       setProviderConnection(undefined)
       setUpstreamRetryNotice(null)
       recordOutput(c)

@@ -93,6 +93,33 @@ describe("Solid tool-stream terminal evidence", () => {
     expect(calls(pane).map((call) => call.status)).toEqual(["error", "completed", "completed"])
   })
 
+  it("keeps sibling status through interleaved text and clears all tool state on cancellation", async () => {
+    const { pane, stream } = await mountRun()
+    const h = stream.handlers
+    await settleChat(() => {
+      h.onToolStart("one", "Read", {})
+      h.onToolStart("two", "Grep", {})
+      h.onToolLifecycle("two", "Grep", "cancelled", 3)
+      h.onToolLifecycle("two", "Grep", "cancelled", 3)
+      h.onToolStart("two", "Grep", {})
+      h.onToolLifecycle("unknown", "Glob", "finished", 4)
+    })
+    expect(pane.chat.streamStatus).toContain("Read")
+    await settleChat(() => h.onToken("interleaved text"))
+    expect(pane.chat.streamStatus).toContain("Read")
+    await settleChat(() => {
+      h.onCancelled()
+      stream.subscription.resolve()
+    })
+    await frame()
+    expect(pane.chat.streamStatus).toBeNull()
+    await settleChat(() => {
+      h.onToolStart("late", "Glob", {})
+      h.onToolLifecycle("one", "Read", "finished", 5)
+    })
+    expect(pane.chat.streamStatus).toBeNull()
+  })
+
   it("keeps one tool per run and preserves the first completion through duplicate and late events", async () => {
     const { pane, stream } = await mountRun()
     await settleChat(async () => {
