@@ -94,27 +94,27 @@ export function AccessPasswordSettings(props: { configReady: boolean; saveSectio
         <Button size="sm" variant="secondary" onClick={() => { void load() }}>{text("retry_b8784c8d")}</Button>
       </div></Show>
       <Show when={status()}>{(observed) => (
-        <p class="text-xs text-muted-foreground">{text(!observed().password_enabled ? "access_password_off"
+        <p class="settings-help">{text(!observed().password_enabled ? "access_password_off"
           : observed().local_bypass ? "enabled_password_entry_is_not_required_for_local_or_lan_3daa946f" : "enabled_a_password_is_required_for_remote_access_65f39105")}</p>
       )}</Show>
       <form class="space-y-2" onSubmit={(event) => { event.preventDefault(); void apply("update") }}>
         <Show when={needsCurrent()}>
-          <label class="block space-y-1 text-xs text-muted-foreground">
+          <label class="block space-y-1 settings-help">
             {text("current_password_a114cfb6")}
             <Input type="password" autocomplete="current-password" value={current()} disabled={!!busy()} onInput={(event) => setCurrent(event.currentTarget.value)} />
           </label>
         </Show>
-        <label class="block space-y-1 text-xs text-muted-foreground">
+        <label class="block space-y-1 settings-help">
           {passwordLabel()}
           <Input type="password" autocomplete="new-password" value={password()} disabled={!!busy()} onInput={(event) => setPassword(event.currentTarget.value)} />
         </label>
-        <label class="block space-y-1 text-xs text-muted-foreground">
+        <label class="block space-y-1 settings-help">
           {text("confirm_password_81b17bc0")}
           <Input type="password" autocomplete="new-password" value={confirmation()} disabled={!!busy()} onInput={(event) => setConfirmation(event.currentTarget.value)} />
         </label>
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <StatusLine message={message()} />
-          <div class="ml-auto flex gap-2">
+          <div class="ml-auto flex flex-wrap justify-end gap-2">
             <Show when={status()?.password_enabled}>
               <Button type="button" variant="secondary" size="sm" disabled={!!cannotDisable()} onClick={() => { setDisableError(null); setConfirmDisable(true) }}>
                 {text("disable_password_a9e26288")}

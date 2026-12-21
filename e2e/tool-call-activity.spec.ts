@@ -93,6 +93,10 @@ test("one process disclosure shows every compact call and reveals individual det
   await expect(rows.first()).toHaveAttribute("aria-expanded", "true")
   await expect(page.locator("[data-tool-call-entry-detail]")).toHaveCount(1)
   await expect(page.locator("[data-tool-call-entry-detail]")).toContainText("/tmp/zenith/src/MessageList.tsx")
+  const output = page.locator("[data-tool-call-entry-detail] > pre")
+  await expect(output).toHaveCSS("border-top-width", "1px")
+  const label = rows.first().locator("span").first()
+  expect(Math.abs((await label.boundingBox())!.x - (await output.boundingBox())!.x)).toBeLessThanOrEqual(1)
   await expect(rows.nth(1)).toHaveAttribute("aria-expanded", "false")
 
   await page.setViewportSize({ width: 760, height: 720 })

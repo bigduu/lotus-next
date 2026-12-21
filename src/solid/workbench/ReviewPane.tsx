@@ -217,7 +217,7 @@ export function ReviewPane(props: {
             <p role="status" class="mb-3 text-xs text-muted-foreground">{props.historyStatus}</p>
           </Show>
           {props.status}
-          <div class="space-y-1">
+          <div class="divide-y divide-border [&>details]:py-1">
             <For each={props.groups} keyed={key}>{(group, index) => (
               <FileChanges group={group()} workspace={props.workspace ?? undefined}
                 reviewed={reviewed(group())} onToggleReviewed={() => toggle(group())}

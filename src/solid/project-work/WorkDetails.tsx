@@ -150,7 +150,7 @@ export function WorkDetails(props: {
           } as const)[status()])}</p>}</Show>
         </div>
       </Show>
-      <h4 class="mt-3 font-medium">{text("project_work_contract")}</h4>
+      <h4 class="mt-3 mb-1 font-semibold">{text("project_work_contract")}</h4>
       <p class="whitespace-pre-wrap break-words">{ticket().contract.objective}</p>
       <ul class="list-inside list-disc break-words">
         <For each={[...ticket().contract.constraints, ...ticket().contract.acceptance]}>{(line) => <li>{line}</li>}</For>
@@ -167,7 +167,7 @@ export function WorkDetails(props: {
           <><dt>{text("project_work_repos")}</dt><dd class="break-all">{workspace().repo}<br />{workspace().branch}<br />{workspace().worktree}</dd></>
         )}</Show>
       </dl>
-      <div class="my-6">
+      <div class="mt-4 border-t pt-4">
         <AssignmentHealthPanel workId={ticket().id} generation={ticket().generation} authorityEpoch={scope().snapshot.authority_epoch}
           currentAssignmentId={ticket().active_assignment} attempts={attempts()}
           patrolStatus={readTargets()?.patrol ? patrolStatus() : { status: "unknown" }}
@@ -190,7 +190,7 @@ export function WorkDetails(props: {
                 attempt.id === item.assignment_id && attempt.work_id === item.work_id && attempt.generation === item.generation
                 && attempt.contract_revision === item.contract_revision && attempt.awaiting_request === item.id))))}>
             {(item) => (
-              <details class="mt-3 break-words">
+              <details class="mt-4 break-words border-t pt-4">
                 <summary class="cursor-pointer py-1 font-medium">
                   {text(item.kind.kind === "approval" ? "project_work_approval" : "project_work_question")} · {item.id}
                 </summary>
@@ -205,7 +205,7 @@ export function WorkDetails(props: {
               </details>
             )}
           </For>
-          <h4 class="mt-3 font-medium">{text("project_work_evidence")}</h4>
+          <h4 class="mt-4 border-t pt-4 font-semibold">{text("project_work_evidence")}</h4>
           <For each={submissions()} keyed={(submission) => submission.id}>{(submission) => (
             <div class="mt-2 break-words">
               <p>{text(submission().stale ? "ticket_previous_submission_for_reference_only_8540a39f"

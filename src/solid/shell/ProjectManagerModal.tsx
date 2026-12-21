@@ -251,7 +251,7 @@ export function ProjectManagerModal(props: {
               </div>
             }</Show>
           </section>
-          <section class={cn(managementPane, "bg-muted/30")}>
+          <section class={cn(managementPane, "border-t lg:border-t-0 lg:border-s")}>
             <h3 class="flex items-center gap-2 text-base font-semibold">
               {text("discussion_session_all_projects")}
               <span class="text-sm font-normal text-muted-foreground tabular-nums">{sorted().length}</span>
@@ -272,12 +272,12 @@ export function ProjectManagerModal(props: {
             ) : sorted().length === 0 ? (
               <p class="text-xs text-muted-foreground">{text("no_projects_yet_4550442e")}</p>
             ) : (
-              <ul class="space-y-6">
+              <ul class="divide-y">
                 <For each={sorted()} keyed={(project) => project.id}>{(entry) => {
                   const project = entry
                   const archived = () => project().status === "archived"
                   return (
-                    <li class={archived() ? "opacity-60" : undefined}>
+                    <li class={cn("py-3 first:pt-0 last:pb-0", archived() && "opacity-60")}>
                       <div class="flex items-start gap-2">
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-2">
@@ -286,7 +286,7 @@ export function ProjectManagerModal(props: {
                               <span class="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">{text("archived_82395d42")}</span>
                             ) : null}
                           </div>
-                          <div class="truncate text-xs text-muted-foreground" title={project().project_path ?? undefined}>
+                          <div class="mt-1 truncate text-sm text-muted-foreground" title={project().project_path ?? undefined}>
                             {project().project_path || text("no_primary_directory_configured_095fa19f")}
                           </div>
                           {project().workspace_bindings.length > 0 ? (

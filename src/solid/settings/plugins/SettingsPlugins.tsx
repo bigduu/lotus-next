@@ -595,7 +595,7 @@ export function SettingsPlugins() {
           ) : !confirmed() && plugins().length === 0 ? null : (
             <>
               <p class="text-xs text-muted-foreground">{uiText("total_76e547a8")} {plugins().length} {uiText("plugins_07219a59")}</p>
-              <ul ref={(node) => { installedList = node }} class="space-y-2">
+              <ul ref={(node) => { installedList = node }} class="divide-y">
                 <For each={plugins()} keyed={(plugin) => plugin.id}>{(plugin) => {
                   const name = createMemo(() => pluginName(plugin()))
                   const official = createMemo(() => isOfficialSource(plugin()))

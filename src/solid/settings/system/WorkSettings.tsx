@@ -93,7 +93,7 @@ export function WorkSettings(props: { flags: WorkFeatureFlags; saveSection: Save
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="min-w-0 space-y-1">
               <p class="text-sm">{text("work_settings_reasoning")}</p>
-              <p class="text-xs text-muted-foreground">{text(isUltra() ? "work_settings_ultra_description" : "work_settings_reasoning_description")}</p>
+              <p class="settings-help">{text(isUltra() ? "work_settings_ultra_description" : "work_settings_reasoning_description")}</p>
             </div>
             <Select selectOnly label={text("work_settings_reasoning")} class="w-36" options={options()} disabled={action.busy()}
               value={isUltra() ? "ultra" : execution().reasoning_effort ?? "auto"} onValueChange={setEffort} />
@@ -101,7 +101,7 @@ export function WorkSettings(props: { flags: WorkFeatureFlags; saveSection: Save
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="min-w-0 space-y-1">
               <label for={parallelId} class="block text-sm">{text("work_settings_parallel")}</label>
-              <p id={`${parallelId}-description`} class="text-xs text-muted-foreground">{text("work_settings_parallel_description")}</p>
+              <p id={`${parallelId}-description`} class="settings-help">{text("work_settings_parallel_description")}</p>
             </div>
             <Input id={parallelId} aria-describedby={`${parallelId}-description`} aria-invalid={parallelValid() ? "false" : "true"}
               class="w-36" inputmode="numeric" placeholder={text("auto_7eb336e4")} disabled={action.busy()}
