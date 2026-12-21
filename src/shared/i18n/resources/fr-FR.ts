@@ -90,6 +90,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     "sessions_with_existing_summaries_are_not_converted_auto_d1b0f8c0": "Bamboo vérifie l’historique d’origine. Si le nombre de messages associés à un ancien résumé diffère du nombre enregistré, Bamboo conserve le résumé et utilise la fenêtre de recherche pour les messages suivants.",
     "reasoning_a62acb18": "Raisonnement",
     "could_not_load_content_1df3cf32": "Impossible de charger « {{v0}} ».",
+    "sidebar_session_pin_failed": "Impossible d’enregistrer l’épinglage de la session. Réessayez.",
     "loading_4927a53b": "Chargement…",
     "reply_output_limit": "La réponse a atteint la limite de longueur et peut être incomplète. Vous pouvez demander à l’assistant de continuer.",
     "plugin_npm_source": "Source des extensions",

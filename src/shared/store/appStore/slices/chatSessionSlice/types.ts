@@ -62,7 +62,7 @@ export interface ChatSlice {
   updateSession: (
     sessionId: string,
     updates: Partial<ChatItem>,
-    options?: { skipBackendPatch?: boolean; onPersisted?: () => void },
+    options?: { skipBackendPatch?: boolean },
   ) => void;
   /** Persist a model choice before showing it as the session's active model. */
   changeSessionModel: (sessionId: string, model: ProviderModelRef, liveModelSelection?: boolean) => Promise<void>;
@@ -87,8 +87,9 @@ export interface ChatSlice {
    * `patchSession` — the SSE event implies persistence.
    */
   applyServerPinned: (sessionId: string, pinned: boolean, updatedAt: string) => void;
-  pinSession: (sessionId: string, onPersisted?: () => void) => void;
-  unpinSession: (sessionId: string, onPersisted?: () => void) => void;
+  /** Resolve true only for the latest saved toggle. Superseded clicks stay silent. */
+  pinSession: (sessionId: string) => Promise<boolean>;
+  unpinSession: (sessionId: string) => Promise<boolean>;
 
   addMessage: (sessionId: string, message: Message) => Promise<void>;
   setMessages: (sessionId: string, messages: Message[]) => void;
