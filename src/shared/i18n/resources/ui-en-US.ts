@@ -1,5 +1,8 @@
 // Application-owned UI copy.
 export const uiEnUs = {
+  "ui_review_changes": "Changes",
+  "ui_review_full": "Full diff",
+  "ui_value_unavailable": "Calculation unavailable",
   "library_title": "Interactive view",
   "library_command": "Compose interactive views for this answer",
   "library_model": "Model suggestion · unapplied",
@@ -27,6 +30,8 @@ export const uiEnUs = {
   "library_loading": "Loading view…",
   "library_split": "Side by side",
   "library_unified": "Unified",
+  "ui_composition_prompt": "Use version 4 and put version before blocks. Lead with the conclusion. Pick just the controls needed. Group related values and avoid repeated headings. Use plain text fields without markup. Put inputs before their results and declare each ID once. Only the examples with source need it. Omit extra properties.",
+  "ui_expression_prompt": "Use numeric expressions. A string references an earlier ID. Selected points give their numeric value. Two-series bars give the sum. A bound table exposes a numeric column of the selected row. A bound form exposes one numeric field. Only the selected inputs and calculated results are local. Use the shapes below.",
   "library_prompt": "Design a view for my request. Include one fenced code block with language lotus-ui containing only strict JSON. Choose relevant blocks. Never invent tool results or execute a command just to populate a view. Use the current reply's evidence only for turn.*. Example and allowed shapes follow.",
   "library_request": "My request",
   "activity_no_command": "No command output in this reply.",

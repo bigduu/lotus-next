@@ -1,4 +1,5 @@
-import { createSignal, For, Show } from "solid-js"
+import { createSignal, For, Show, untrack } from "solid-js"
+import type { NumericBinding } from "./DataView"
 import type { Field, Form } from "./model"
 import { ReviewAnswer, type Interaction } from "./ReviewAnswer"
 
@@ -16,13 +17,18 @@ function valid(field: Field, value: Value) {
   return value.length <= 512
 }
 
-export function AnswerForm(props: Interaction & { data: Form }) {
+export function AnswerForm(props: Interaction & { data: Form; binding?: NumericBinding }) {
   const { fields, title } = props.data
-  const [values, setValues] = createSignal<Value[]>(fields.map(f => f.type === "toggle" ? false : ""))
+  const linked = fields.findIndex(field => field.label === props.binding?.field)
+  const saved = untrack(() => props.binding?.read())
+  const initial = Number.isFinite(saved) ? String(saved) : ""
+  const [values, setValues] = createSignal<Value[]>(fields.map((f, i) =>
+    i === linked ? initial : f.type === "toggle" ? false : ""))
   const [submitted, setSubmitted] = createSignal(false)
   const [review, setReview] = createSignal("")
   const invalid = (i: number) => submitted() && !valid(fields[i], values()[i])
   const change = (index: number, value: Value) => {
+    if (index === linked) props.binding?.write(value === "" ? NaN : Number(value))
     setReview("")
     setValues(current => current.with(index, value))
   }
@@ -52,7 +58,7 @@ export function AnswerForm(props: Interaction & { data: Form }) {
               onChange={e => change(i, e.currentTarget.checked)} />
           : field.type === "number" ?
             <>
-              <input type="number" step="any" required={field.required} min={field.min} max={field.max}
+              <input type="number" step="any" value={i === linked ? initial : undefined} required={field.required} min={field.min} max={field.max}
                 autocomplete="off" aria-invalid={invalid(i) ? "true" : "false"}
                 onInput={e => change(i, e.currentTarget.validity.badInput ? "NaN" : e.currentTarget.value)} />
               <Show when={field.min !== undefined || field.max !== undefined}>

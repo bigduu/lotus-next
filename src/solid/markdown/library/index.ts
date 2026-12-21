@@ -1,4 +1,8 @@
 // Public Solid entry point. Keep the full component tree behind the Markdown lazy boundary.
+export { ComposedAnswer, ComposedNode } from "./v4/Answer"
+export { Range, Options, Result } from "./v4/Controls"
+export { createAnswerState, type AnswerState } from "./v4/runtime"
+export { readComposedBlocks, type ComposedBlock } from "./v4/model"
 export { LibraryAnswer, LibraryNode } from "./LibraryAnswer"
 export { ActivityView, type ActivityProps } from "./activity"
 export { ReviewView } from "./review"
