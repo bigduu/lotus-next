@@ -106,6 +106,7 @@ import { reorderVisibleWorkbenchTabIds, visibleWorkbenchTabIds } from "@/lib/wor
 import { type SessionFileChangeGroup, collectLiveSessionFileChanges, collectSessionFileChanges, groupSessionFileChanges, sessionFileLocation, mergeSessionFileChanges, orderPersistedFileChanges, summarizeSessionFileChangeGroups } from "@/lib/sessionFileChanges"
 import { isPhoneDevice } from "@/lib/browserAvailability"
 import { getRuntimeConfig } from "@/runtime/runtimeConfig"
+import { importWithLocalPreloadRecovery } from "@/runtime/preloadErrorPolicy"
 import { createBrowserSession } from "../workbench/browser/createBrowserSession"
 import { LazyBrowserPaneView } from "../workbench/browser/LazyBrowserPaneView"
 import {
@@ -120,7 +121,6 @@ import { createWorkbenchBrowserSelection } from "../workbench/createWorkbenchBro
 import { createTaskRequests } from "../chat/taskRequests"
 import { TaskSource } from "../markdown/taskSource"
 import { createSessionTaskDag } from "../workbench/tasks/createSessionTaskDag"
-import { ProjectManagerModal } from "./ProjectManagerModal"
 import { WorkspacePicker } from "./WorkspacePicker"
 import { finishOnboarding, initialOnboardingStep, Onboarding, type OnboardingStep } from "./Onboarding"
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog"
@@ -130,6 +130,7 @@ import { createHistoryPrefix } from "../workbench/review/createHistoryPrefix"
 import type { DiscussionActions, DiscussionRequest } from "./DiscussionActions"
 import { forgetDiscussionDraft, type DiscussionDrafts } from "./discussionDraft"
 
+const ProjectManagerModal = lazy(() => importWithLocalPreloadRecovery(() => import("./ProjectManagerModal")), { export: "ProjectManagerModal" })
 const WorkflowRunsDialog = lazy(() => import("../workbench/workflows/WorkflowRunsDialog"), { export: "WorkflowRunsDialog" })
 const WorktreeManager = lazy(() => import("../workspace/WorktreeManager"), { export: "WorktreeManager" })
 const MagpieHandoffNotice = lazy(() => import("../settings/MagpieHandoffNotice"), { export: "MagpieHandoffNotice" })
@@ -667,6 +668,32 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     projectManagerLauncher = opener
     setProjectManager("open")
   }
+  const restoreProjectManagerFocus = (startedChat: boolean) => {
+    requestAnimationFrame(() => {
+      if (projectsOpen() || settingsOpen()) return
+      if (startedChat) {
+        focusComposer()
+        return
+      }
+      const opener = !desktopSidebar() && projectManagerLauncher?.closest('[data-slot="sidebar"]')
+        ? sidebarLauncher : projectManagerLauncher
+      restoreCommandFocus(opener?.isConnected ? opener : document.getElementById("lotus-message-input"))
+    })
+  }
+  const projectManagerPlaceholder = (failed: boolean) => (
+    <Dialog open onOpenChange={(open) => {
+      if (open) return
+      setProjectManager("unopened")
+      restoreProjectManagerFocus(false)
+    }}>
+      <DialogContent closeLabel={text("close_3fd47edc")} onCloseAutoFocus={(event: Event) => event.preventDefault()}>
+        <DialogTitle>{text("manage_projects_302f96cf")}</DialogTitle>
+        {failed
+          ? <p role="alert">{text("could_not_load_content_1df3cf32", { v0: text("manage_projects_302f96cf") })}</p>
+          : <p role="status">{text("loading_4927a53b")}</p>}
+      </DialogContent>
+    </Dialog>
+  )
   const openSidebar = () => {
     setFocusVisit(undefined)
     if (mobileSidebar()) { setSidebarOpen(true); return }
@@ -2478,22 +2505,15 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         </Loading>
       </Show>
       <Show when={projectManager() !== "unopened"}>
-        <ProjectManagerModal open={projectsOpen()} hasNewChatDraft={hasNewChatText() || draftAttachments().length > 0}
-          onClose={() => setProjectManager("closed")} onStartChat={(id) => {
-            newChat(id)
-            return true
-          }} onRestoreFocus={(startedChat) => {
-            requestAnimationFrame(() => {
-              if (projectsOpen() || settingsOpen()) return
-              if (startedChat) {
-                focusComposer()
-                return
-              }
-              const opener = !desktopSidebar() && projectManagerLauncher?.closest('[data-slot="sidebar"]')
-                ? sidebarLauncher : projectManagerLauncher
-              restoreCommandFocus(opener?.isConnected ? opener : document.getElementById("lotus-message-input"))
-            })
-          }} />
+        <Errored fallback={() => projectManagerPlaceholder(true)}>
+          <Loading fallback={projectManagerPlaceholder(false)}>
+            <ProjectManagerModal open={projectsOpen()} hasNewChatDraft={hasNewChatText() || draftAttachments().length > 0}
+              onClose={() => setProjectManager("closed")} onStartChat={(id) => {
+                newChat(id)
+                return true
+              }} onRestoreFocus={restoreProjectManagerFocus} />
+          </Loading>
+        </Errored>
       </Show>
       <Show when={supportsDiscussions() && supportsManagement() && discussionRequest()} keyed>{request => (
         <Loading fallback={null}>

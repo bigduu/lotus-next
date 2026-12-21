@@ -100,6 +100,46 @@ async function manager(page: Page) {
   }
 }
 
+test("dismissing a delayed first project manager load keeps it closed until reopened", async ({ page }) => {
+  await install(page)
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const chunk = "**/assets/ProjectManagerModal-*.js"
+  await page.route(chunk, async route => {
+    await gate
+    await route.fallback()
+  })
+  const loaded = page.waitForResponse(chunk)
+  const first = await manager(page)
+  try {
+    await expect(first.dialog.getByRole("status")).toHaveText("加载中…")
+    await expect(first.dialog.getByRole("button", { name: "关闭", exact: true })).toBeFocused()
+    await page.keyboard.press("Escape")
+    await expect(first.dialog).toHaveCount(0)
+    const returnTarget = page.viewportSize()!.width >= 768 ? first.trigger : page.getByRole("button", { name: "菜单", exact: true })
+    await expect(returnTarget).toBeFocused()
+  } finally {
+    release()
+  }
+  await loaded
+  await expect(first.dialog).toHaveCount(0)
+  const second = await manager(page)
+  await expect(second.projectName).toBeFocused()
+})
+
+test("a failed project manager download can be dismissed without leaving chat", async ({ page }) => {
+  await install(page)
+  const navigations: string[] = []
+  page.on("framenavigated", frame => { if (frame === page.mainFrame()) navigations.push(frame.url()) })
+  await page.route("**/assets/ProjectManagerModal-*.js", route => route.abort("failed"))
+  const { dialog } = await manager(page)
+  await expect(dialog.getByRole("alert")).toContainText("管理项目")
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
+  expect(navigations).toEqual([])
+})
+
 test("shows localized field errors and recovers the project draft and focus after closing", async ({ page }) => {
   const { validates, creates } = await install(page, { legacy: true })
   const first = await manager(page)
@@ -355,6 +395,7 @@ test("opening autofocus respects a folder field focused before the first paint",
     opening.observe(document.body, { childList: true, subtree: true })
   })
   const { dialog, path, projectName } = await manager(page)
+  await expect(path).toBeFocused()
   await expectManagementLayout(dialog)
   await page.keyboard.insertText(projectPath)
   await expect(path).toHaveValue(projectPath)

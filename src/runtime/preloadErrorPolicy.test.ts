@@ -24,6 +24,7 @@ describe("local feature preload error policy", () => {
     new Error("Failed to fetch dynamically imported module: https://app.example/assets/TicketWorkPanel-AbC_123.js"),
     new Error("Failed to fetch dynamically imported module: https://app.example/assets/ConversationClearDialogContent-AbC_123.js"),
     new Error("Failed to fetch dynamically imported module: https://app.example/assets/ProjectWorkBoard-AbC_123.js"),
+    new Error("Failed to fetch dynamically imported module: https://app.example/assets/ProjectManagerModal-AbC_123.js"),
     "Unable to preload CSS for /base/assets/ProjectWorkBoard-z9-Y.css",
     new Error("Failed to fetch dynamically imported module: https://app.example/assets/SupervisorManagedSessions-AbC_123.js"),
   ])("routes only known shell-preserving feature failures locally", (payload) => {
