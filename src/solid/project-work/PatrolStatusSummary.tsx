@@ -87,7 +87,13 @@ export function PatrolStatusSummary(props: { read: PatrolStatusRead; locale?: st
       <span class="text-xs text-muted-foreground" data-testid="patrol-checkpoint-state">{uiText(states[props.read.status])}</span>
     </div>
     <p class="mt-2 text-xs text-muted-foreground">{uiText("patrol_status_hint")}</p>
-    {props.read.status === "stale" ? <p class="mt-2 text-xs">{uiText("patrol_status_historical_hint")}</p> : null}
+    {"checkpoint" in props.read ? <p class="mt-2 break-words text-xs tabular-nums" data-testid="patrol-execution-revision">
+      {props.read.status === "stale"
+        ? uiText("patrol_status_historical_hint", {
+          checked: props.read.checkpoint.checkedRevision, current: props.read.checkpoint.currentRevision,
+        })
+        : uiText("patrol_status_current_hint", { checked: props.read.checkpoint.checkedRevision })}
+    </p> : null}
     {checkpoint() ? <dl class="mt-3 grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
       <For each={fields()}>{([label, value]) => <div class="min-w-0">
         <dt class="text-xs text-muted-foreground">{uiText(label)}</dt>
