@@ -30,7 +30,11 @@ export function createSubmissionReceipt(props: {
   const controller = new AbortController()
   const { signal } = controller
   onCleanup(() => controller.abort())
-  const pending = createMemo(() => pendingOwnerControl(props.ticket, props.snapshot))
+  const pending = createMemo(() => pendingOwnerControl(props.ticket, props.snapshot), {
+    // A Supervisor poll can create new objects for the same immutable view.
+    // Compare the complete reservation, including its original command.
+    equals: (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b),
+  })
   const item = () => {
     const value = pending()
     return value && value !== "unreadable" && isSubmission(value) ? value : null
@@ -84,6 +88,10 @@ export function createSubmissionReceipt(props: {
     if (!original || operationId !== original.operationId || busy()) return
     const { ticket, snapshot, onRefresh, onResult } = props
     const current = () => !signal.aborted && item() === original && !props.boardBusy && backend === getBackendStorageScope()
+      && props.snapshot.commit === snapshot.commit && props.snapshot.seq === snapshot.seq
+      && props.snapshot.authority_epoch === snapshot.authority_epoch && props.ticket.record_revision === ticket.record_revision
+      && props.ticket.scope_id === ticket.scope_id && props.ticket.id === ticket.id && props.ticket.generation === ticket.generation
+      && props.ticket.contract_revision === ticket.contract_revision && props.ticket.current_submission === ticket.current_submission
     setChecking(true)
     setRetrying(null)
     try {

@@ -139,6 +139,50 @@ it("keeps retry locked while fresh Supervisor inspection is outstanding or drops
   expect(apiClient.postOnce).toHaveBeenCalledTimes(2)
 })
 
+it("does not unlock a retry from the cached view when full reinspection reads an older snapshot", async () => {
+  await mount()
+  vi.mocked(apiClient.postOnce).mockRejectedValueOnce(new Error("response lost"))
+  await settle(() => check().click())
+  await settle(() => accept()!.click())
+  const sent = vi.mocked(apiClient.postOnce).mock.calls[0][1] as { operation_id: string }
+  vi.mocked(apiClient.postOnce).mockImplementationOnce(async () => {
+    data.scope.overview.snapshot = { commit: "older", seq: 9, authority_epoch: 1 }
+    data.scope.overview.index_seq = 9
+    return { operation_id: sent.operation_id, authority_epoch: 1, observed_seq: 10, committed_seq: null }
+  })
+  await settle(() => button("Reconcile same operation")!.click())
+  expect(controller.state?.current.snapshot.seq).toBe(10)
+  expect(check().disabled).toBe(true)
+  expect(button("Reconcile same operation")).toBeDefined()
+  expect(apiClient.postOnce).toHaveBeenCalledTimes(2)
+})
+
+it("keeps a delayed receipt across an unchanged Supervisor poll after the action disappears", async () => {
+  vi.useFakeTimers()
+  await mount()
+  vi.mocked(apiClient.postOnce).mockImplementationOnce(async () => {
+    data.scope.overview.snapshot = { commit: "committed", seq: 11, authority_epoch: 1 }
+    data.scope.overview.index_seq = 11
+    Object.assign(data.ticket, { record_revision: 3, state: "accepted", accepted_submission: "result" })
+    data.actions = []
+    throw new Error("response lost")
+  })
+  await settle(() => check().click())
+  await settle(() => accept()!.click())
+  const sent = vi.mocked(apiClient.postOnce).mock.calls[0][1] as { operation_id: string }
+  let finish!: () => void
+  vi.mocked(apiClient.postOnce).mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ operation_id: sent.operation_id, authority_epoch: 1, observed_seq: 11, committed_seq: 11 })
+  }))
+  await settle(() => button("Reconcile same operation")!.click())
+  await settle(() => vi.advanceTimersByTimeAsync(2600))
+  expect(apiClient.post).toHaveBeenCalledWith("tickets/changes", { since_seq: 11, limit: 100, cursor: null }, expect.anything())
+  await settle(finish)
+  expect(button("Reconcile same operation")).toBeUndefined()
+  expect(document.body.textContent).toContain("Bamboo recorded the acceptance")
+  expect(apiClient.postOnce).toHaveBeenCalledTimes(2)
+})
+
 it.each(["accept", "reject"])("can still check a committed Supervisor %s after the action disappears", async decision => {
   await mount()
   vi.mocked(apiClient.postOnce).mockImplementationOnce(async () => {
