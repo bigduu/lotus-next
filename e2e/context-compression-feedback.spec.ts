@@ -1057,7 +1057,7 @@ test("optional background model review supports cancel, retry and source navigat
   let starts = 0
   let attempt: string | null = null
   let status = "idle"
-  await page.route(base + "history", route => route.fulfill({ json: {
+  await page.route(url => url.pathname === "/api/v1/sessions/" + primary + "/compact/history" && url.searchParams.get("limit") === "5", route => route.fulfill({ json: {
     session_id: primary, revision: "review-v1", current: { content, tokens: 10, updated_at: at, info: { number: 1, origin: "generated" } },
     capabilities: { edit: true }, versions: [],
     events: [{ id: "event-1", strategy: "summary", created_at: at, first: source, last: source, messages: 1,
