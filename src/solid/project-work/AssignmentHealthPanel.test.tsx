@@ -306,16 +306,19 @@ it("distinguishes advice, delivery and patrol resolution across updates and lang
   expect(host.querySelectorAll("[data-testid='assignment-patrol'] time")).toHaveLength(0)
 })
 
-it("shows a separate saved cooldown end and clears it on phase or checkpoint changes", async () => {
-  const cooling = { phase: "cooldown" as const, attempts: 1, lastDiagnosis: now - 2000 }
+it.each([
+  ["cooldown", "cooldownUntil", "patrol_status_cooldown_end"],
+  ["diagnosing", "diagnosticDeadline", "patrol_status_diagnostic_deadline"],
+] as const)("shows the saved %s deadline and clears it on phase or checkpoint changes", async (phase, field, label) => {
+  const record = { phase, attempts: 1, lastDiagnosis: now - 2000 }
   const end = now + 120_000
   const deadline = () => [...host.querySelectorAll("[data-testid='assignment-patrol'] dt")]
-    .find((element) => element.textContent === uiText("patrol_status_cooldown_end"))?.nextElementSibling
-  update({ patrolStatus: { status: "available", checkpoint: checkpoint(cooling) } })
+    .find((element) => element.textContent === uiText(label))?.nextElementSibling
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint(record) } })
   expect(deadline()?.textContent).toBe(uiText("assignment_health_unknown"))
   expect(deadline()?.querySelector("time")).toBeNull()
 
-  update({ patrolStatus: { status: "stale", checkpoint: staleCheckpoint({ ...cooling, cooldownUntil: end }) } })
+  update({ patrolStatus: { status: "stale", checkpoint: staleCheckpoint({ ...record, [field]: end }) } })
   for (const locale of ["en-US", "zh-CN", "zh-TW", "fr-FR", "ja-JP", "hi-IN"] as const) {
     await changeLocale(locale, { persist: false })
     flush()
@@ -324,7 +327,7 @@ it("shows a separate saved cooldown end and clears it on phase or checkpoint cha
   }
   update({ patrolStatus: { status: "available", checkpoint: checkpoint() } })
   expect(deadline()).toBeUndefined()
-  update({ patrolStatus: { status: "available", checkpoint: checkpoint({ ...cooling, cooldownUntil: end }) } })
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint({ ...record, [field]: end }) } })
   expect(deadline()?.querySelector("time")?.dateTime).toBe(new Date(end).toISOString())
   update({ patrolStatus: { status: "busy" } })
   expect(deadline()).toBeUndefined()

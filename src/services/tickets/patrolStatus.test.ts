@@ -98,6 +98,29 @@ describe("readPatrolStatus", () => {
     expect(await read()).toEqual({ status: "unknown" })
   })
 
+  it("keeps the saved diagnostic deadline separate from the next check, including stale history", async () => {
+    const active = { ...incident, phase: "diagnosing", blocked_reason: null, diagnostic_deadline_ms: 1500 }
+    post.mockResolvedValueOnce({ ...wire, checkpoint: { ...checkpoint, incident: active } })
+    expect(await read()).toMatchObject({ status: "available", checkpoint: {
+      nextCheck: 2000, incident: { diagnosticDeadline: 1500, cooldownUntil: null },
+    } })
+    post.mockResolvedValueOnce({ ...wire, state: "stale", execution_facts_revision: 21,
+      checkpoint: { ...checkpoint, execution_facts_match: false, incident: { ...active, diagnostic_deadline_ms: 950 } } })
+    expect(await read()).toMatchObject({ status: "stale", checkpoint: { incident: { diagnosticDeadline: 950 } } })
+  })
+
+  it.each([
+    { phase: "resolved", diagnostic_deadline_ms: 1500 },
+    { phase: "diagnosing", diagnostic_deadline_ms: "1500" },
+    { phase: "diagnosing", diagnostic_deadline_ms: 253402300800000 },
+    { phase: "diagnosing", diagnostic_deadline_ms: 500, opened: resolved.opened },
+  ])("rejects an inconsistent diagnosis deadline %#", async (fields) => {
+    post.mockResolvedValueOnce({ ...wire, checkpoint: { ...checkpoint, incident: {
+      ...incident, blocked_reason: null, ...fields,
+    } } })
+    expect(await read()).toEqual({ status: "unknown" })
+  })
+
   it("keeps the cooldown end independent of an earlier check and supports older servers", async () => {
     const cooling = { ...incident, phase: "cooldown", blocked_reason: null, last_diagnosis_at_ms: 900 }
     post.mockResolvedValueOnce({ ...wire, checkpoint: { ...checkpoint,

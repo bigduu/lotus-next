@@ -65,6 +65,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     "patrol_status_stale": "Point de contrôle obsolète",
     "patrol_status_hint": "La surveillance indique les vérifications et la remise des messages dans la boîte de réception du Supervisor. Les données d’exécution et l’acceptation par le propriétaire sont consignées séparément.",
     "patrol_status_last_check": "Dernière vérification automatique",
+    "patrol_status_diagnostic_deadline": "Échéance du diagnostic",
     "patrol_status_cooldown_end": "Fin du délai entre diagnostics",
     "patrol_status_next_check": "Prochaine vérification enregistrée",
     "patrol_status_project_id": "ID du projet",

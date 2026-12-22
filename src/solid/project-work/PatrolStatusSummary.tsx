@@ -96,6 +96,7 @@ export function PatrolStatusSummary(props: { read: PatrolStatusRead; locale?: st
         </> : uiText("patrol_advise_observe")],
         ["patrol_uncertainty", uiText(assessment.uncertain ? "patrol_uncertain" : "patrol_not_flagged")],
       ] as const : []),
+      ...(incident?.phase === "diagnosing" ? [["patrol_status_diagnostic_deadline", time(incident.diagnosticDeadline ?? null)]] as const : []),
       ...(incident?.phase === "cooldown" ? [["patrol_status_cooldown_end", time(incident.cooldownUntil)]] as const : []),
       ...(block ? [["patrol_status_block_reason", blockLabel ? uiText(blockLabel) : <code>{block}</code>]] as const : []),
       ...(escalation ? [

@@ -65,6 +65,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     "patrol_status_stale": "檢查點已過期",
     "patrol_status_hint": "巡檢記錄顯示檢查和投遞至 Supervisor 收件匣的情況。執行階段的證據與擁有者的驗收結果會另行記錄。",
     "patrol_status_last_check": "上次程式檢查",
+    "patrol_status_diagnostic_deadline": "診斷截止時間",
     "patrol_status_cooldown_end": "診斷冷卻結束時間",
     "patrol_status_next_check": "記錄中的下次檢查",
     "patrol_status_project_id": "專案 ID",
