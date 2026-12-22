@@ -24,6 +24,13 @@ function statusBadge(item: ScheduleEntry, text: ReturnType<typeof createUiText>)
   return { variant: "secondary", label: text("idle_dae661d1") } as const
 }
 
+function hasChatContext({ run_config, trigger }: ScheduleEntry) {
+  // Legacy servers do not return a context policy. Workflow and one-shot
+  // triggers have their own execution lifecycle.
+  return typeof run_config?.isolated_context === "boolean" && !!run_config.task_message?.trim()
+    && !("workflow_target" in run_config && run_config.workflow_target) && String(trigger.type) !== "once"
+}
+
 export function SettingsSchedules() {
   const text = createUiText()
   const locale = createUiLocale()
@@ -181,7 +188,9 @@ export function SettingsSchedules() {
                   <Show when={item().timezone}><span>· {item().timezone}</span></Show>
                   <span>· {misfire(item().misfire_policy)}</span><span>· {overlap(item().overlap_policy)}</span>
                   <Show when={item().run_config?.auto_execute}><span>{text("automatic_execution_ad0af2bd")}</span></Show>
-                  <span>· {text(item().run_config?.isolated_context ? "schedule_isolated_context" : "schedule_shared_context")}</span>
+                  <Show when={hasChatContext(item())}>
+                    <span>· {text(item().run_config.isolated_context ? "schedule_isolated_context" : "schedule_shared_context")}</span>
+                  </Show>
                   <Show when={item().run_config?.model}><span>· {item().run_config?.model}</span></Show>
                 </div>
                 <div class="flex flex-wrap gap-x-2 text-xs text-muted-foreground">

@@ -702,7 +702,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     schedule_disabled_trigger_hint: "このスケジュールは有効にすると実行されます。",
     schedule_isolated_context: "実行ごとに個別のコンテキストを使用",
     schedule_shared_context: "共有コンテキスト",
-    schedule_context_hint: "既定では同じ会話で実行を続けます。有効にすると、実行のたびに新しい会話を作成します。",
+    schedule_context_hint: "対応する Bamboo では定期チャットを既定で同じ会話内で実行します。有効にすると、実行のたびに新しい会話を作成します。",
     schedule_parallel_hint: "並列実行には個別のコンテキストが必要です。共有時は重複する実行をスキップします。",
     schedule_history: "スケジュールの実行履歴",
     schedule_view_run: "この実行を表示",

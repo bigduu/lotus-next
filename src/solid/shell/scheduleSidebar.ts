@@ -6,6 +6,10 @@ function scheduleKey(chat: ChatItem) {
     : null
 }
 
+export function failedSchedule(chat: ChatItem) {
+  return !!chat.createdByScheduleId && (chat.lastRunStatus === "error" || chat.lastRunStatus === "failed" || chat.lastRunStatus === "timeout")
+}
+
 export function quietSchedule(chat: ChatItem) {
   return Boolean(chat.createdByScheduleId?.trim()) && chat.activity !== "waiting_user"
     && (chat.lastRunStatus === "completed" || chat.lastRunStatus === "success")

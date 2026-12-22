@@ -3546,7 +3546,7 @@ export const uiEnUs = {
   "schedule_disabled_trigger_hint": "This schedule will only trigger after you enable it.",
   "schedule_isolated_context": "Use a separate context for each run",
   "schedule_shared_context": "Shared context",
-  "schedule_context_hint": "By default, runs continue the same conversation. Turn this on to start a new conversation each time.",
+  "schedule_context_hint": "On compatible Bamboo versions, recurring chat tasks continue the same conversation by default. Turn this on to start a new conversation each time.",
   "schedule_parallel_hint": "Parallel runs require separate contexts. Overlapping triggers will be skipped in shared mode.",
   "schedule_history": "Schedule history",
   "schedule_view_run": "View run",

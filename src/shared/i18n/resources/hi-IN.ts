@@ -702,7 +702,7 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     schedule_disabled_trigger_hint: "यह शेड्यूल आपके इसे सक्षम करने के बाद ही ट्रिगर होगा।",
     schedule_isolated_context: "हर बार अलग संदर्भ का उपयोग करें",
     schedule_shared_context: "साझा संदर्भ",
-    schedule_context_hint: "डिफ़ॉल्ट रूप से हर बार उसी बातचीत में काम जारी रहता है। हर बार नई बातचीत शुरू करने के लिए यह विकल्प चालू करें।",
+    schedule_context_hint: "संगत Bamboo संस्करणों में आवर्ती चैट कार्य डिफ़ॉल्ट रूप से उसी बातचीत में जारी रहते हैं। हर बार नई बातचीत शुरू करने के लिए यह विकल्प चालू करें।",
     schedule_parallel_hint: "समानांतर निष्पादन के लिए अलग संदर्भ ज़रूरी हैं। साझा संदर्भ में एक साथ होने वाले ट्रिगर छोड़ दिए जाएँगे।",
     schedule_history: "शेड्यूल का इतिहास",
     schedule_view_run: "निष्पादन देखें",

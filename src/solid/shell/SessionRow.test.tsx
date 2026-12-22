@@ -228,7 +228,8 @@ it("only separates a generated run time for a scheduled session and follows rena
   const { row } = mount(() => <SessionRow chat={item()} active={false} unread={false} {...actions} />)
   expect(row("a").querySelector("[data-session-title]")?.textContent).toBe(title)
   expect(row("a").querySelector("time")).toBeNull()
-  setItem(chat("a", { title, createdByScheduleId: "daily" }))
+  const lastActivityAt = "2026-12-13T08:30:00Z"
+  setItem(chat("a", { title, createdByScheduleId: "daily", lastActivityAt }))
   flush()
   expect(row("a").querySelector("[data-session-title]")?.textContent).toBe("Daily")
   expect(row("a").querySelector("time")?.getAttribute("datetime")).toBe("2026-12-12T07:29:59.316602+00:00")
@@ -238,4 +239,7 @@ it("only separates a generated run time for a scheduled session and follows rena
   expect(row("a").querySelector("time")).toBeNull()
   expect(row("a").querySelector("button")?.getAttribute("aria-label")).toBeNull()
   expect(row("a").querySelector("[data-session-title]")?.textContent).toBe("Renamed")
+  setItem(chat("a", { title: "Shared", createdByScheduleId: "daily", lastActivityAt }))
+  flush()
+  expect(row("a").querySelector("time")?.getAttribute("datetime")).toBe(lastActivityAt)
 })

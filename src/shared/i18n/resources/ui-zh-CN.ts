@@ -3544,7 +3544,7 @@ export const uiZhCn = {
   "schedule_disabled_trigger_hint": "启用后，此计划才会触发。",
   "schedule_isolated_context": "每次使用独立上下文",
   "schedule_shared_context": "共享上下文",
-  "schedule_context_hint": "默认在同一会话中继续执行。开启后，每次执行都会新建会话。",
+  "schedule_context_hint": "支持共享上下文的 Bamboo 默认在同一会话中继续执行定时对话任务。开启后，每次执行都会新建会话。",
   "schedule_parallel_hint": "并行执行需要独立上下文。共享时会跳过重叠触发。",
   "schedule_history": "定时任务执行历史",
   "schedule_view_run": "查看本次执行",

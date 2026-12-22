@@ -43,7 +43,7 @@ import { SidebarProjectTree } from "./project-drag/SidebarProjectTree"
 import type { SidebarDragParts } from "./project-drag/SidebarProjectDrag"
 import { SessionRunningIndicator } from "./SessionRunningIndicator"
 import { SessionRow, SidebarUnreadDot } from "./SessionRow"
-import { quietSchedule, scheduleSidebar } from "./scheduleSidebar"
+import { failedSchedule, quietSchedule, scheduleSidebar } from "./scheduleSidebar"
 import { SessionContentSearch } from "./SessionContentSearch"
 import { SupervisorEntry } from "./SupervisorEntry"
 import { createUiLocale, createUiText } from "./uiText"
@@ -501,17 +501,20 @@ export function Sidebar(props: Props) {
   }
   const homeRow = (chat: ChatItem) => ungrouped() || !schedules().parent.has(chat.id)
   const actionableSchedule = (chat: ChatItem) => !!chat.createdByScheduleId && (chat.activity === "waiting_user"
-    || (chat.lastRunStatus === "error" && props.viewingSessionId !== chat.id && isSessionUnread(chat, readMarkers())))
-  const priorityChats = createMemo(() => {
+    || (failedSchedule(chat) && props.viewingSessionId !== chat.id && isSessionUnread(chat, readMarkers())))
+  const priorityCandidates = createMemo(() => {
     const ids = runningIds()
     const pending = pendingPriority()
     if (ungrouped()) return []
-    const sessionOrder = order()
-    const rank = (chat: ChatItem) => props.mobile ? 0 : needsApproval(chat) ? 0 : ids.has(chat.id) ? 1 : 2
-    const candidates = rootChats().filter((chat) =>
+    return rootChats().filter((chat) =>
       (needsApproval(chat) || ids.has(chat.id) || actionableSchedule(chat)
         || (pending.get(chat.id) === sessionBirth(chat) && !quietSchedule(chat)))
       && !(projectMode() && managerProjects().has(chat.id)))
+  })
+  const priorityChats = createMemo(() => {
+    const candidates = priorityCandidates()
+    const sessionOrder = order()
+    const rank = (chat: ChatItem) => props.mobile ? 0 : scheduleRank(chat)
     // A failed isolated run still needs a shortcut after a newer run succeeds.
     const { parent } = scheduleSidebar(candidates, scheduleRank)
     return candidates.filter(chat => !parent.has(chat.id))
@@ -519,8 +522,12 @@ export function Sidebar(props: Props) {
   })
   const approvalCount = createMemo(() => priorityChats().filter(needsApproval).length)
   const runningCount = createMemo(() => priorityChats().filter(chat => !needsApproval(chat) && runningIds().has(chat.id)).length)
-  const pendingChats = createMemo(() => priorityChats().filter(chat => !needsApproval(chat) && !runningIds().has(chat.id)))
-  const pendingCount = () => pendingChats().length
+  const inactive = (chat: ChatItem) => !needsApproval(chat) && !runningIds().has(chat.id)
+  const questionCount = createMemo(() => priorityChats().filter(chat => inactive(chat) && chat.activity === "waiting_user").length)
+  // Read all finished members, including older failures behind the same shortcut.
+  // Never dismiss questions, approvals or live work.
+  const pendingChats = createMemo(() => priorityCandidates().filter(chat => inactive(chat) && chat.activity !== "waiting_user"))
+  const pendingCount = createMemo(() => new Set(pendingChats().map(chat => schedules().parent.get(chat.id) ?? chat.id)).size)
   const mixedCounts = () => pendingCount() > 0 && runningCount() > 0
   const compactCounts = () => props.compactHeaders && !approvalCount() && mixedCounts()
   function markAllRead() {
@@ -918,8 +925,8 @@ export function Sidebar(props: Props) {
               chat={entry()}
               scheduleDisclosure={<Show when={history()}>{(members) => (
                 <button type="button" data-schedule-history={entry().id}
-                  aria-label={`${text("review_session_history_e0929a0e")} · ${text("project_sessions", { count: members().length })}`}
-                  aria-expanded={historyCount() > 0}
+                  aria-label={`${text("schedule_history")} · ${text("project_sessions", { count: members().length })}`}
+                  aria-expanded={historyCount() > 0 ? "true" : "false"}
                   class="ml-1 shrink-0 rounded p-1 text-muted-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                   onClick={() => setHistoryCount(count => count ? 0 : PROJECT_PREVIEW_STEP)}>
                   <ChevronRight aria-hidden="true" class={cn("size-3", historyCount() > 0 && "rotate-90")} />
@@ -1485,7 +1492,7 @@ export function Sidebar(props: Props) {
                   <CheckCheck class="size-4" aria-hidden="true" />
                 </Button>
               </Show>
-              <details class="sidebar-activity" open={approvalCount() > 0 || undefined}>
+              <details class="sidebar-activity" open={approvalCount() > 0 || questionCount() > 0 || undefined}>
                 <summary class={cn("flex cursor-pointer list-none items-center rounded-md px-2 py-2 text-xs tabular-nums text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
                   mixedCounts() || approvalCount() || props.compactHeaders ? "gap-1.5" : "gap-3")}>
                   <Show when={!props.mobile && !(props.compactHeaders && mixedCounts())}><span class="shrink-0 font-medium text-sidebar-foreground">{text("sidebar_now")}</span></Show>
@@ -1493,6 +1500,12 @@ export function Sidebar(props: Props) {
                     <span class="flex shrink-0 items-center gap-1 text-sidebar-foreground" title={text("sidebar_approval")}>
                       <ShieldQuestionMark class="size-3.5" aria-hidden="true" />
                       <span class="sr-only">{text("sidebar_approval")}</span>{approvalCount()}
+                    </span>
+                  </Show>
+                  <Show when={questionCount() > 0}>
+                    <span class="flex shrink-0 items-center gap-1 text-sidebar-foreground" title={text("org_wait_user")}>
+                      <CircleHelp class="size-3.5" aria-hidden="true" />
+                      <span class="sr-only">{text("org_wait_user")}</span>{questionCount()}
                     </span>
                   </Show>
                   <Show when={runningCount() > 0}>

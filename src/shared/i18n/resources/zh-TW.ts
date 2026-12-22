@@ -702,7 +702,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     schedule_disabled_trigger_hint: "啟用後，此排程才會觸發。",
     schedule_isolated_context: "每次使用獨立上下文",
     schedule_shared_context: "共用上下文",
-    schedule_context_hint: "預設在同一對話中繼續執行。開啟後，每次執行都會建立新對話。",
+    schedule_context_hint: "支援共用上下文的 Bamboo 預設在同一對話中繼續執行排程聊天任務。開啟後，每次執行都會建立新對話。",
     schedule_parallel_hint: "並行執行需要獨立上下文。共用時會略過重疊觸發。",
     schedule_history: "排程執行記錄",
     schedule_view_run: "查看此次執行",

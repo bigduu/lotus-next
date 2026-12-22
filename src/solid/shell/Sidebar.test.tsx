@@ -280,11 +280,35 @@ describe("Sidebar schedules", () => {
     render({ chats: [earlier, latest] })
     expect(shortcuts()).toEqual([])
     expect(Object.keys(localStorage).filter(key => key.startsWith("lotus.sidebar.priority."))).toEqual([])
-    render({ chats: [{ ...earlier, lastRunStatus: "error" }, latest] })
-    expect(shortcuts()).toEqual(["earlier"])
+    for (const lastRunStatus of ["error", "failed", "timeout"]) {
+      render({ chats: [{ ...earlier, lastRunStatus }, latest] })
+      expect(shortcuts()).toEqual(["earlier"])
+    }
     expect(row("latest")).not.toBeNull()
     render({ chats: [{ ...earlier, activity: "waiting_user" }, latest] })
     expect(shortcuts()).toEqual(["earlier"])
+  })
+
+  it("marks grouped failures read together and keeps live work, approvals and questions", () => {
+    const birth = "2026-09-05T12:00:00Z"
+    const failed = ["older-error", "later-error"].map((id, i) => scheduled(id, 2 + i, { lastRunStatus: "error" }))
+    const live = scheduled("live-review", 4, { isRunning: true, lastRunStatus: "running" })
+    const question = scheduled("question", 5, { createdByScheduleId: "ask", activity: "waiting_user" })
+    const approval = scheduled("needs-approval", 5, { createdByScheduleId: "approve", createdAtExact: birth })
+    const action = () => container.querySelector<HTMLButtonElement>('button[aria-label="全部标为已读"]')
+    const chats = [...failed, live, question, approval]
+    render({ chats: chats.map(chat => ({ ...chat, isRunning: true, lastRunStatus: "running" })) })
+    render({ chats, approvalBirths: new Map([[approval.id, birth]]) })
+    expect(shortcuts()).toEqual([approval.id, question.id, live.id])
+    run(() => action()!.click())
+    expect(action()).toBeNull()
+    expect(shortcuts()).toEqual([approval.id, question.id, live.id])
+    const markers = JSON.parse(localStorage.getItem("lotus-next.session-read.v1")!)
+    expect(Object.keys(markers).sort()).toEqual(["later-error", "older-error"])
+    render({ chats: [...failed, { ...live, isRunning: false, lastRunStatus: "completed" }, question, approval] })
+    expect(shortcuts()).toEqual([approval.id, question.id])
+    localStorage.clear()
+    run(() => window.dispatchEvent(new StorageEvent("storage", { key: null })))
   })
 
   it("separates projects, bounds expansion and reveals deep links to historical sessions", () => {

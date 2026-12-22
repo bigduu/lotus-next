@@ -15,6 +15,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu"
+import { failedSchedule } from "./scheduleSidebar"
 import { createSidebarContextMenu } from "./createSidebarContextMenu"
 import { createSessionTitleMotion } from "./createSessionTitleMotion"
 import { SessionRunningIndicator } from "./SessionRunningIndicator"
@@ -92,14 +93,15 @@ export function SessionRow(props: {
     })
   }
   const locale = createUiLocale()
-  const runTitle = createMemo(() => props.chat.createdByScheduleId ? sessionRunTitle(props.chat.title, locale()) : undefined)
+  const runTitle = createMemo(() => props.chat.createdByScheduleId
+    ? sessionRunTitle(props.chat.title, locale(), props.chat.lastActivityAt) : undefined)
   const animateTitle = createSessionTitleMotion(() => props.chat, () => props.active)
   let dragged = false
   let categoryAfterMenu = false
   let renameAfterMenu = false
 
   const running = () => props.running ?? props.chat.isRunning === true
-  const runFailed = () => !props.approval && !running() && props.chat.lastRunStatus === "error"
+  const runFailed = () => !props.approval && !running() && (props.chat.lastRunStatus === "error" || failedSchedule(props.chat))
   const failureDetail = () => runFailed()
     ? props.chat.lastRunError?.trim() || text("session_last_run_failed_hint")
     : undefined
@@ -249,7 +251,8 @@ export function SessionRow(props: {
                 <span title={props.shortcutProject} id={projectLabelId} style={{ "max-width": "60%" }} class="shrink-0 truncate">{props.shortcutProject}</span>
                 <span>·</span>
                 <span class="min-w-0 truncate">{text(props.approval ? "sidebar_approval_short" : running()
-                  ? props.activityUnconfirmed ? "session_activity_unconfirmed" : "running_1f0eb99b" : "sidebar_unread_short")}</span>
+                  ? props.activityUnconfirmed ? "session_activity_unconfirmed" : "running_1f0eb99b"
+                  : props.chat.activity === "waiting_user" ? "org_wait_user" : "sidebar_unread_short")}</span>
               </span>
             </Show>
             <Show when={props.active && props.mergeState}>{(merge) => (

@@ -22,6 +22,14 @@ beforeEach(() => {
   clearSessionOrder()
 })
 
+it("uses server activity for recurring tasks without moving ordinary sessions", () => {
+  const ordinary = { ...chat("old", 1_000), lastActivityAt: new Date(9_000).toISOString() }
+  const task = { ...ordinary, createdByScheduleId: "daily" }
+  expect(sessionSortTime(ordinary)).toBe(1_000)
+  expect(sessionSortTime(task)).toBe(9_000)
+  expect(sessionSortTime({ ...task, lastActivityAt: "invalid" })).toBe(1_000)
+})
+
 describe("session order storage", () => {
   it("ignores malformed snapshots instead of throwing", () => {
     expect(parseSessionOrder(null)).toEqual({ version: 1, ranks: {}, activity: {} })

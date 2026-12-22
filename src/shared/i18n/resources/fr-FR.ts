@@ -702,7 +702,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     schedule_disabled_trigger_hint: "Cette tâche planifiée se déclenchera une fois activée.",
     schedule_isolated_context: "Utiliser un contexte distinct à chaque exécution",
     schedule_shared_context: "Contexte partagé",
-    schedule_context_hint: "Par défaut, les exécutions se poursuivent dans la même conversation. Activez cette option pour en créer une à chaque fois.",
+    schedule_context_hint: "Avec une version compatible de Bamboo, les tâches de chat récurrentes se poursuivent par défaut dans la même conversation. Activez cette option pour en créer une à chaque fois.",
     schedule_parallel_hint: "Les exécutions parallèles nécessitent des contextes distincts. En mode partagé, les déclenchements simultanés sont ignorés.",
     schedule_history: "Historique des exécutions",
     schedule_view_run: "Voir cette exécution",
