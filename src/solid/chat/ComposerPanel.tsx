@@ -25,6 +25,7 @@ import { GuidanceQueueControls, GuidanceTimingControl } from "./guidance/Guidanc
 import type { createRootModeAuthority } from "./model/createRootModeAuthority"
 import type { createTicketIngress } from "./createTicketIngress"
 import { createComposerModelControls } from "./model/createComposerModelControls"
+import { ImagePrivacy, ImageRouteStatus } from "./ImagePrivacy"
 import { RunInteractions } from "./RunInteractions"
 import { ComposerModelControls } from "./model/ComposerModelControls"
 import { createUiLocale, createUiText } from "../shell/uiText"
@@ -652,6 +653,9 @@ export function ComposerPanel(props: {
           </Show>
         </p>}
       </Show>
+      <Show when={!localText() && Boolean(draftKey()) && !attachments().length && props.chat.imageRequestStatus}>
+        {(status) => <ImageRouteStatus status={status()} />}
+      </Show>
       <ContextCompressionNotice feedback={props.pageVisible === false ? null : props.chat.contextCompression}
         sessionId={props.pageVisible !== false && !localText() && props.chat.currentChat?.kind === "root" ? props.chat.currentSessionId : null}
         onActivity={commands.observeCompaction} onRestart={commands.restartCompaction} restartReady={!commands.compactUnavailable}
@@ -780,6 +784,10 @@ export function ComposerPanel(props: {
               </div>
             )}</For>
           </div>
+          <Show when={!localText() && props.pageVisible !== false}>
+            <ImagePrivacy message={value()} session={draftKey()} revision={inputs()[draftKey()]?.contentRevision}
+              attachments={attachments()} />
+          </Show>
         </Show>
         <ComposerCommandMenus commands={commands} />
         <Loading fallback={<div data-composer-editor="" aria-hidden="true" class="min-h-11 w-full px-2 py-2 text-base" />}>

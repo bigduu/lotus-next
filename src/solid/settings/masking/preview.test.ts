@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest"
-import { createPreviewRequest, readPreview } from "./preview"
+import { createPreviewRequest, readImagePreview, readPreview } from "./preview"
 
 const rules = [{ pattern: "\\p{Han}+", match_type: "regex", enabled: true }] as const
 const checked = {
@@ -58,4 +58,21 @@ it("drops a stale error and returns no private Host details for a current error"
   expect(receive).not.toHaveBeenCalled()
   await request.run(reject, receive)
   expect(receive.mock.calls).toEqual([[null]])
+})
+
+it("only accepts checked published text on the selected Host and never retains the original or output", () => {
+  const data = { ...checked, source: "published", version: 2, placeholder_scope: "preview", strict: true,
+    configured_roles: {chat: {provider:"a", model:"chat"},vision: null}, hold: "unchecked_media",
+    coverage:{...checked.coverage,scope:"outbound_text",text:"checked"},
+    categories:{path:{action:"mask",count:1}} }
+  const {text: _text, ...held} = data
+  const read = (changes: object) => readImagePreview({...held, ...changes}, "/Users/demo_user/file.rs")
+  expect(read({})).toMatchObject({checked:true, hold:"unchecked_media", roles:{chat:"a / chat", vision:null},revision:4})
+  const allowed = read({strict:false,hold:null,text:"/Users/[PATH_123]/file.rs"})
+  expect(allowed?.replacements).toBe(1)
+  expect(allowed).not.toHaveProperty("text")
+  expect(read({enabled_rules:0, categories:{}, replacements:0, coverage:{...data.coverage,text:"not_checked"}})?.checked).toBe(false)
+  for(const bad of [{source:"draft"},{matches_published:false},{text:"leak"},{provider_runtime:null},
+    {categories:{unknown:{action:"mask",count:1}}},{enabled_rules:-1},{coverage:{...data.coverage,image_pixels:"checked"}},
+    {provider_runtime:{...checked.provider_runtime,applied_revision:3}}]) expect(read(bad)).toBeNull()
 })

@@ -344,6 +344,8 @@ class HttpUtilityService implements UtilityService {
 
   async previewPresetPolicy(input: {
     text: string; entries: object[]; presets_v2: object; has_media: boolean;
+  } | {
+    text: string; has_media: true; entries?: never; presets_v2?: never;
   }, signal: AbortSignal): Promise<unknown> {
     return apiClient.postOnce("bamboo/keyword-masking/preview", { ...input, version: 2 }, {
       signal, redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",

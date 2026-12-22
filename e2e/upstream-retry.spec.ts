@@ -4,13 +4,13 @@ import { installArtifactRuntime, standaloneScenario } from "./support/artifactRu
 
 // Synthetic HTTP and WebSocket responses only; no provider or user data is used.
 const sid = "all-surface-session", at = "2026-10-27T00:00:00Z", originalRun = "synthetic-original-run"
-type Options = { supported?: boolean; abortConfirmation?: boolean; refuseConfirmation?: boolean; expires?: number; error?: boolean; transport?: boolean }
+type Options = { locale?: string; supported?: boolean; abortConfirmation?: boolean; refuseConfirmation?: boolean; expires?: number; error?: boolean; transport?: boolean }
 async function fixture(page: Page, options: Options = {}) {
-  await page.addInitScript((id) => {
+  await page.addInitScript(({ id, locale }) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
-    localStorage.setItem("lotus_ui_locale_v1", "en-US")
+    localStorage.setItem("lotus_ui_locale_v1", locale)
     localStorage.setItem("lotus_next_last_session", id)
-  }, sid)
+  }, { id: sid, locale: options.locale ?? "en-US" })
   const runtime = await installArtifactRuntime(page, standaloneScenario, [], { bootstrapRequestState: "local_bypass" })
   let supported = options.supported !== false, reads = 0, activeRun: string | null = options.transport ? originalRun : null, offer = true
   let socket: WebSocketRoute | undefined, pendingWelcome: WebSocketRoute | undefined, seq = 0, paused = false
@@ -113,7 +113,7 @@ async function fixture(page: Page, options: Options = {}) {
       pendingWelcome?.send(JSON.stringify({ type: "welcome" }))
       pendingWelcome = undefined
     },
-    reportConnection,
+    reportConnection, emit,
     recoverModel() { transportWaiting = false; reportConnection(originalRun, false) },
     failModel() {
       transportWaiting = false
@@ -124,6 +124,69 @@ async function fixture(page: Page, options: Options = {}) {
     },
   }
 }
+for (const locale of ["zh-CN", "en-US"]) {
+  test("image privacy distinguishes checked text, unchecked pixels and actual requests in " + locale, async ({ page }, info) => {
+    if (info.project.name.startsWith("phone")) await page.setViewportSize({ width: 390, height: 844 })
+    const zh = locale === "zh-CN"
+    const f = await fixture(page, { transport: true, locale })
+    await expect.poll(() => f.observations).toBeGreaterThan(0)
+    f.recoverModel()
+    const sample = "/Users/demo_user/file.rs"
+    const input = page.getByRole("textbox", { name: zh ? "消息" : "Messages", exact: true }).first()
+    await input.fill(sample)
+    const screenshot = await input.screenshot({ animations: "disabled" })
+    await page.locator('input[type="file"][accept="image/*"]').first().setInputFiles({
+      name: "demo_user.png", mimeType: "image/png", buffer: screenshot,
+    })
+    const panel = page.locator("[data-image-privacy]")
+    const summary = panel.locator("summary")
+    await expect(summary).toContainText(zh ? "截图文字未检查" : "Text inside screenshot not checked")
+    await expect(summary).toContainText(zh ? "消息文本未检查" : "Message text not checked")
+    const checks: unknown[] = []
+    await page.route("**/api/v1/bamboo/keyword-masking/preview", async (route) => {
+      checks.push(route.request().postDataJSON())
+      return route.fulfill({ json: {
+        version: 2, source: "published", matches_published: true, strict: true, enabled_rules: 0,
+        hold: "unchecked_media", replacements: 1, placeholder_scope: "preview", categories: { path: { action: "mask", count: 1 } },
+        provider_runtime: { state: "applied", published_revision: 6, applied_revision: 6 },
+        configured_roles: { chat: { provider: "demo", model: "demo-chat" }, vision: null },
+        coverage: { scope: "outbound_text", text: "checked", image_pixels: "not_checked", file_bytes: "not_checked",
+          protocol_fields: "not_checked", external_tools: "not_checked" },
+      } })
+    })
+    await summary.click()
+    expect(checks).toEqual([])
+    const check = panel.getByRole("button", { name: zh ? "在 Host 检查" : "Check on Host" })
+    await check.click()
+    await expect(summary).toContainText(zh ? "消息文本已检查" : "Message text checked")
+    await expect(panel).toContainText(zh ? "不会发送" : "Nothing would be sent")
+    await expect(panel).toContainText("demo / demo-chat")
+    await expect(panel).toContainText(zh ? "已配置的视觉模型 · 未知" : "Configured Vision · Unknown")
+    await expect(check).toBeFocused()
+    expect(checks).toEqual([{ text: sample, has_media: true, version: 2 }])
+    await expect(page.locator("html")).toHaveJSProperty("scrollWidth", page.viewportSize()!.width)
+    await input.fill("changed")
+    await expect(summary).toContainText(zh ? "消息文本未检查" : "Message text not checked")
+    await expect(panel).not.toContainText("demo-chat")
+    await page.getByRole("button", { name: zh ? "移除图片" : "Remove image", exact: true }).click()
+    const status = page.locator("[data-image-route]")
+    const route = (chat: string, vision: string, run = originalRun) => f.emit({
+      type: "image_request_status", session_id: sid, run_id: run, chat, vision,
+    })
+    route("not_attempted", "held")
+    await expect(status).toContainText(zh ? "聊天模型未发起请求" : "Chat no request started")
+    await expect(status).toContainText(zh ? "视觉模型已在本地拦截" : "Vision held locally")
+    route("held", "failed")
+    await expect(status).toContainText(zh ? "视觉模型已尝试但失败" : "Vision attempted and failed")
+    await expect(status).toContainText(zh ? "聊天模型已在本地拦截" : "Chat held locally")
+    route("attempted", "failed")
+    route("held", "held", "stale-run")
+    await expect(status).toContainText(zh ? "聊天模型已尝试发送" : "Chat send attempted")
+    expect(f.runtime.pageErrors).toEqual([])
+    expect(executeWrites(f.writes)).toHaveLength(0)
+  })
+}
+
 test("model connection waiting is confirmed again after reconnect and clears on recovery or failure", async ({ page }, info) => {
   if (info.project.name.startsWith("phone")) await page.setViewportSize({ width: 320, height: 740 })
   const f = await fixture(page, { transport: true })

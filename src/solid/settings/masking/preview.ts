@@ -91,13 +91,38 @@ function modelLabel(value: unknown) {
 
 /** Decline a partial reply. A missing category must never read as a clean scan. */
 export function readPresetPreview(data: unknown, rules: MaskRule[], sample: string, draft: Presets, media: boolean): Preview | null {
-  const hasChecks = rules.some((rule) => rule.enabled) || Object.keys(draft.actions).length > 0
-  if (!record(data) || data.version !== 2 || data.source !== "draft" || typeof data.matches_published !== "boolean"
+  return readV2(data, sample, "draft", rules.filter((rule) => rule.enabled).length, draft, media)
+}
+
+/** Only the published policy is needed beside an attachment. Discard sample and transformed text. */
+export function readImagePreview(data: unknown, sample: string) {
+  if (!record(data) || data.matches_published !== true || !record(data.categories)
+    || !count(data.enabled_rules) || typeof data.strict !== "boolean") return null
+  const actions: Presets["actions"] = {}
+  for (const category of categories) {
+    const hit = data.categories[category]
+    if (record(hit) && (hit.action === "mask" || hit.action === "warn" || hit.action === "block")) {
+      actions[category] = hit.action
+    }
+  }
+  const result = readV2(data, sample, "published", data.enabled_rules, { actions, strict: data.strict }, true)
+  if (!result || result.runtime.state !== "applied" || result.runtime.applied_revision === null) return null
+  return {
+    revision: result.runtime.applied_revision, roles: result.roles, hold: result.hold,
+    checked: sample.length > 0 && (data.enabled_rules > 0 || Object.keys(actions).length > 0),
+    replacements: result.replacements, warned: result.checks?.some((hit) => hit.action === "warn" && hit.count > 0),
+  }
+}
+
+function readV2(data: unknown, sample: string, source: "draft" | "published", enabled: number,
+  draft: Pick<Presets, "actions" | "strict">, media: boolean): Preview | null {
+  const hasChecks = enabled > 0 || Object.keys(draft.actions).length > 0
+  if (!record(data) || data.version !== 2 || data.source !== source || typeof data.matches_published !== "boolean"
     || !record(data.coverage) || data.coverage.scope !== "outbound_text" || data.coverage.text !== (hasChecks ? "checked" : "not_checked")
     || data.coverage.image_pixels !== "not_checked" || data.coverage.file_bytes !== "not_checked"
     || data.coverage.external_tools !== "not_checked" || data.coverage.protocol_fields !== "not_checked"
     || data.placeholder_scope !== "preview" || data.strict !== draft.strict || !record(data.categories)
-    || data.enabled_rules !== rules.filter((rule) => rule.enabled).length || !count(data.replacements)
+    || data.enabled_rules !== enabled || !count(data.replacements)
     || Object.keys(data.categories).length !== Object.keys(draft.actions).length) return null
   const checks: CategoryCheck[] = []
   for (const category of categories) {

@@ -82,6 +82,7 @@ export type AgentEventType =
   | "execution_started"
   | "runner_progress"
   | "upstream_retry_scheduled"
+  | "image_request_status"
   | "upstream_connection_retry"
   | "goal_status_changed"
   | "complete"
@@ -369,6 +370,8 @@ export interface AgentEvent {
   round_count?: number;
   http_status?: number;
   retry_delay_ms?: number;
+  chat?: unknown;
+  vision?: unknown;
   waiting?: boolean;
   retry_at?: string | null;
   // SessionTitleUpdated event
@@ -1292,7 +1295,15 @@ export interface SessionPinnedUpdatedEvent {
   updated_at: string;
 }
 
+const imageDispatch = (value: unknown) => value === "held" || value === "failed" ||
+  value === "attempted" || value === "not_attempted" || value === "unknown" ? value : null;
+export type ImageRequestStatus = {
+  chat: NonNullable<ReturnType<typeof imageDispatch>>;
+  vision: NonNullable<ReturnType<typeof imageDispatch>>;
+};
+
 export interface AgentEventHandlers {
+  onImageRequestStatus?: (runId: string, status: ImageRequestStatus) => void;
   onToken?: (content: string) => void;
   onLocalChatSnapshot?: (text: string, reasoning: string) => void;
   onReasoningToken?: (content: string) => void;
@@ -2314,6 +2325,14 @@ export class AgentClient {
         if (event.session_id !== sessionId) break;
         handlers.onExecutionStarted?.(event.run_id || "", event.started_at);
         break;
+      case "image_request_status": {
+        const chat = imageDispatch(event.chat);
+        const vision = imageDispatch(event.vision);
+        if (event.session_id === sessionId && isRetryRunId(event.run_id) && chat && chat !== "failed" && vision) {
+          handlers.onImageRequestStatus?.(event.run_id, { chat, vision });
+        }
+        break;
+      }
       case "upstream_connection_retry":
         if (event.run_id && typeof event.waiting === "boolean") {
           handlers.onConnectionRetry?.(event.run_id, event.waiting, event.retry_at ?? null);
