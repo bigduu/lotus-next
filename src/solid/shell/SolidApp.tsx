@@ -1913,7 +1913,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                   onManageProjects={props.ownerAccess && !Object.values(projects()).some((project) => project.project_path)
                     ? openProjects : undefined} />
               }>
-                <LazyTicketWorkPanel controller={tickets} selectedWorkId={currentWorkSelection()?.id}
+                <LazyTicketWorkPanel controller={tickets} onSelectWork={openTicketWork} selectedWorkId={currentWorkSelection()?.id}
                   onShowAll={() => openTicketWork(null)} onReady={() => { requestAnimationFrame(focusWorkPanel) }}
                   onReference={tickets.canSendIngress && ticketScope()?.capabilities?.message_references_v1 === true && !ingress.pending
                     ? (request) => {

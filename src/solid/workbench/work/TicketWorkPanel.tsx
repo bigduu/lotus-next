@@ -3,22 +3,15 @@ import { getErrorMessage } from "@services/api"
 import { ticketClient } from "@services/tickets/client"
 import { artifactDownloadName } from "@services/tickets/artifactDownload"
 import { effectiveStatus, type TicketState } from "@services/tickets/state"
-import type { AssignmentState, IngressPreview, PendingIngressMessage, PendingRequest, ScopeBinding, WorkView } from "@services/tickets/types"
-import { ticketWorkStatusLabel, workExecutionRecord } from "@services/tickets/ticketWorkLabels"
+import type { IngressPreview, PendingIngressMessage, PendingRequest, ScopeBinding, WorkView } from "@services/tickets/types"
+import { executionLabels, ticketWorkStatusLabel, workExecutionRecord } from "@services/tickets/ticketWorkLabels"
 import { createUiLocale, createUiText } from "../../shell/uiText"
 import { WorkTokenLimitsSettings } from "./WorkTokenLimitsSettings"
 import type { TicketWorkController } from "./createTicketWork"
 
 import { SupervisorSubmission } from "./SupervisorSubmission"
+import { ObjectiveOverview } from "./ObjectiveOverview"
 import { RequestCard } from "./RequestCard"
-
-const executionLabels = {
-  planned: "work_execution_planned", dispatch_pending: "work_execution_dispatch_pending",
-  admitted: "work_execution_admitted", running: "running_1f0eb99b",
-  submitted: "work_execution_submitted", blocked: "ticket_blocked_9059acb4",
-  failed: "failed_28384d7a", cancelling: "work_execution_cancelling",
-  cancelled: "cancelled_a37778f1", outcome_unknown: "work_execution_unknown",
-} as const satisfies Record<AssignmentState, string>
 
 function ExecutionRecord(props: { view: WorkView }) {
   const text = createUiText()
@@ -100,6 +93,7 @@ interface TicketWorkPanelProps {
   controller: TicketWorkController
   onReference?: (request: PendingRequest) => void
   selectedWorkId?: string | null
+  onSelectWork?: (id: string) => void
   onShowAll?: () => void
   onReady?: () => void
 }
@@ -112,7 +106,7 @@ export function TicketWorkPanel(props: TicketWorkPanelProps) {
   createEffect(() => !!bindingKey(), (hasState) => { if (hasState) props.onReady?.() })
   return <Show when={bindingKey()} keyed>
     <Show when={props.controller.state}>{(state) =>
-      <WorkOverview state={state()} controller={props.controller} onReference={props.onReference} selectedWorkId={props.selectedWorkId} onShowAll={props.onShowAll} />
+      <WorkOverview state={state()} controller={props.controller} onReference={props.onReference} selectedWorkId={props.selectedWorkId} onSelectWork={props.onSelectWork} onShowAll={props.onShowAll} />
     }</Show>
   </Show>
 }
@@ -172,6 +166,10 @@ function WorkOverview(props: TicketWorkPanelProps & { state: TicketState }) {
     </div>
     <p class="my-2 text-xs text-muted-foreground">{text("ticket_work_count", { count: overview().work_count })} · {text("ticket_question_count", { count: overview().open_questions })} · {text("ticket_approval_count", { count: overview().open_approvals })} · {text("ticket_acceptance_count", { count: overview().needs_acceptance })}</p>
     <p class="my-2 text-xs text-muted-foreground">{text("supervisor_work_management_scope")}</p>
+    <Show when={!selected() && props.controller.connected && scope().readable === true
+      && scope().capabilities?.objective_world_v1 === true}>
+      <ObjectiveOverview state={props.state} onSelectWork={props.onSelectWork} refresh={props.controller.refresh} />
+    </Show>
     <Show when={!props.state.current.complete}><p role="status" class="text-sm text-muted-foreground">{text("ticket_only_some_work_is_shown_other_work_may_still__ee267ea7")}</p></Show>
     <Show when={!props.controller.connected}><p role="status" class="text-sm text-muted-foreground">{text("ticket_the_connection_is_not_confirmed_answers_and_a_aaac8c0d")}</p></Show>
     <Show when={!scope().mutation_enabled}><p role="status" class="text-sm text-muted-foreground">{text("supervisor_work_mutation_disabled")}</p></Show>
@@ -200,11 +198,13 @@ function WorkOverview(props: TicketWorkPanelProps & { state: TicketState }) {
             <div class="mt-2">
               <p>{text(submission().stale ? "ticket_previous_submission_for_reference_only_8540a39f" : submission().id === view().ticket.accepted_submission ? "ticket_accepted_submission_a269d4af" : "ticket_submitted_awaiting_acceptance_14447588")}</p>
               <p class="mt-1 text-xs text-muted-foreground">{text("supervisor_work_result_count", { count: submission().artifacts.length })}</p>
-              <For each={submission().artifacts} keyed={(artifact) => artifact.sha256}>{(artifact, index) =>
-                <button type="button" class="mr-2 underline" onClick={() => void downloadArtifact(artifact().sha256, artifact().uri)}>
-                  {text("ticket_artifact_label", { number: index() + 1 })}
-                </button>
-              }</For>
+              <div class="flex flex-wrap gap-2">
+                <For each={submission().artifacts} keyed={(artifact) => artifact.sha256}>{(artifact, index) =>
+                  <button type="button" class="underline" onClick={() => void downloadArtifact(artifact().sha256, artifact().uri)}>
+                    {text("ticket_artifact_label", { number: index() + 1 })}
+                  </button>
+                }</For>
+              </div>
               <details class="mt-2 text-xs text-muted-foreground">
                 <summary class="cursor-pointer">{text("supervisor_work_submission_diagnostics")}</summary>
                 <p class="mt-1 break-all font-mono">{submission().id}</p>
