@@ -368,6 +368,19 @@ it.each([
   expect(content("assignment-patrol")).not.toContain(label)
 })
 
+it("keeps delivery history without scheduling a retry on a resolved incident", () => {
+  const escalation = { reason: "uncertain", deliveries: 1, queued: false, nextDelivery: now }
+  const patrol = () => content("assignment-patrol")
+  const next = uiText("patrol_status_escalation_next")
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint({ escalation }) } })
+  expect(patrol()).toContain(next)
+  // Older hosts can omit the resolution timestamp.
+  update({ patrolStatus: { status: "stale", checkpoint: staleCheckpoint({ escalation, phase: "resolved" }) } })
+  expect(patrol()).not.toContain(next)
+  expect(patrol()).toContain(uiText("patrol_status_escalation_unconfirmed"))
+  expect(patrol()).toContain(uiText("patrol_escalation_uncertain"))
+})
+
 it("translates a historical escalation reason when the language changes", async () => {
   update({ patrolStatus: { status: "stale", checkpoint: staleCheckpoint({ escalation: {
     reason: "uncertain", deliveries: 0, queued: false, nextDelivery: now,
