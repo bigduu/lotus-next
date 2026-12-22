@@ -112,7 +112,12 @@ function validModelReview(r: ModelReviewState, content?: string) {
     && (f.summary === null ? ["goal_missing", "condition_lost"].includes(f.kind) : quote(f.summary) && content.includes(f.summary)));
 }
 
+export const HISTORY_PAGE_SIZE = 5;
+export const SOURCE_PAGE_SIZE = 10;
+
 export interface CompactionHistory {
+  /** Absent on servers that return a single window with inline excerpts. */
+  next_cursor?: string | null;
   model_review?: ModelReviewState | null;
   review?: CurrentSummaryReview | null;
   session_id: string;
@@ -132,19 +137,62 @@ export interface CompactionHistory {
   }>;
 }
 
+const string = (v: unknown) => typeof v === "string" && v.length > 0;
+const date = (v: string) => string(v) && Number.isFinite(Date.parse(v));
+const count = (v: number) => Number.isSafeInteger(v) && v >= 0 && v <= 0xffffffff;
+const version = (v?: SummaryVersionInfo | null) => v == null || (count(v.number) && v.number > 0
+  && ["generated", "exact", "restored", "edited", "rebuilt"].includes(v.origin)
+  && (v.restored_from === undefined || (v.origin === "restored" && count(v.restored_from) && v.restored_from > 0 && v.restored_from < v.number)));
+const quality = (q?: SummaryQuality | null) => q == null || (
+  [q.sources, q.retained, q.recovered, q.missing, q.redirected, q.ambiguous, q.notes, q.generated_tokens].every(count)
+  && q.sources > 0 && q.sources <= 128 && q.retained + q.recovered + q.missing <= q.sources * 8
+  && Array.isArray(q.examples) && q.examples.length <= 12
+  && q.examples.every(x => string(x?.source) && string(x.code) && ["retained", "recovered", "missing"].includes(x.outcome)));
+
+type Events = CompactionHistory["events"];
+type Sources = CompactionHistory["sources"];
+
+function validEvents(events: Events) {
+  return Array.isArray(events) && events.every(e => string(e?.id) && date(e.created_at) && isCompactionStrategy(e.strategy)
+      && (e.projection == null || (count(e.projection.before) && count(e.projection.after))) && quality(e.quality)
+      && [e.messages, e.source_tokens, e.summary_tokens, e.latency_ms].every(nonnegativeFinite)
+      && [e.first, e.last].every(v => v === null || string(v)) && Array.isArray(e.parts)
+      && e.parts.every(p => [p?.key, p?.first, p?.last].every(string) && nonnegativeFinite(p.tokens) && typeof p.reused === "boolean"));
+}
+
+function validSources(sources: Sources) {
+  return Array.isArray(sources) && sources.every(s => string(s?.id) && string(s.preview) && string(s.event)
+      && ["user", "assistant"].includes(s.role) && [s.pinned, s.can_pin, s.truncated].every(v => typeof v === "boolean"));
+}
+
+function validPage(rows: { id: string }[], limit: number, next: string | null, previous?: string) {
+  return rows.length <= limit && new Set(rows.map(row => row.id)).size === rows.length
+    && (next === null || (string(next) && next !== previous && rows.length > 0));
+}
+
+type Page = Pick<CompactionHistory, "session_id" | "revision"> & { next_cursor: string | null };
+
+export function readEventPage(value: unknown, id: string, revision: string, cursor: string) {
+  const page = value as Page & { events: Events };
+  if (page?.session_id !== id || page.revision !== revision || !validEvents(page.events)
+    || !validPage(page.events, HISTORY_PAGE_SIZE, page.next_cursor, cursor)) {
+    throw new Error("Invalid compaction event page");
+  }
+  return { rows: page.events, next: page.next_cursor };
+}
+
+export function readSourcePage(value: unknown, id: string, revision: string, event: string, cursor?: string) {
+  const page = value as Page & { event: string; sources: Sources };
+  if (page?.session_id !== id || page.revision !== revision || page.event !== event || !validSources(page.sources)
+    || !page.sources.every(row => row.event === event)
+    || !validPage(page.sources, SOURCE_PAGE_SIZE, page.next_cursor, cursor)) {
+    throw new Error("Invalid compaction source page");
+  }
+  return { rows: page.sources, next: page.next_cursor };
+}
+
 export function readHistory(value: unknown, id: string): CompactionHistory {
   const data = value as CompactionHistory;
-  const string = (v: unknown) => typeof v === "string" && v.length > 0;
-  const date = (v: string) => string(v) && Number.isFinite(Date.parse(v));
-  const count = (v: number) => Number.isSafeInteger(v) && v >= 0 && v <= 0xffffffff;
-  const version = (v?: SummaryVersionInfo | null) => v == null || (count(v.number) && v.number > 0
-    && ["generated", "exact", "restored", "edited", "rebuilt"].includes(v.origin)
-    && (v.restored_from === undefined || (v.origin === "restored" && count(v.restored_from) && v.restored_from > 0 && v.restored_from < v.number)));
-  const quality = (q?: SummaryQuality | null) => q == null || (
-    [q.sources, q.retained, q.recovered, q.missing, q.redirected, q.ambiguous, q.notes, q.generated_tokens].every(count)
-    && q.sources > 0 && q.sources <= 128 && q.retained + q.recovered + q.missing <= q.sources * 8
-    && Array.isArray(q.examples) && q.examples.length <= 12
-    && q.examples.every(x => string(x?.source) && string(x.code) && ["retained", "recovered", "missing"].includes(x.outcome)));
   const review = (r?: CurrentSummaryReview | null) => {
     if (r == null) return true;
     if (!data.current || ![r.goals, r.constraints, r.withdrawn, r.tasks, r.total].every(count)
@@ -165,13 +213,9 @@ export function readHistory(value: unknown, id: string): CompactionHistory {
     && review(data.review)
     && Array.isArray(data.versions) && data.versions.every(v => string(v?.content) && date(v.updated_at)
       && Number.isSafeInteger(v.version) && v.version >= 0 && version(v.info) && (v.tokens === undefined || count(v.tokens)))
-    && Array.isArray(data.events) && data.events.every(e => string(e?.id) && date(e.created_at) && isCompactionStrategy(e.strategy)
-      && (e.projection == null || (count(e.projection.before) && count(e.projection.after))) && quality(e.quality)
-      && [e.messages, e.source_tokens, e.summary_tokens, e.latency_ms].every(nonnegativeFinite)
-      && [e.first, e.last].every(v => v === null || string(v)) && Array.isArray(e.parts)
-      && e.parts.every(p => [p?.key, p?.first, p?.last].every(string) && nonnegativeFinite(p.tokens) && typeof p.reused === "boolean"))
-    && Array.isArray(data.sources) && data.sources.every(s => string(s?.id) && string(s.preview) && string(s.event)
-      && ["user", "assistant"].includes(s.role) && [s.pinned, s.can_pin, s.truncated].every(v => typeof v === "boolean"))) {
+    && validEvents(data.events) && validSources(data.sources)
+    && (data.next_cursor === undefined || (data.sources.length === 0
+      && validPage(data.events, HISTORY_PAGE_SIZE, data.next_cursor)))) {
     if (data.model_review != null && !validModelReview(data.model_review, data.current?.content)) {
       return { ...data, model_review: null };
     }

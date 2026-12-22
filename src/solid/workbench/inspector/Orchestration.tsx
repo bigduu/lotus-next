@@ -156,7 +156,7 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
     if (active) groups.push({ source: "active", request: active, observations: [], receipt: activeReceipt })
     if (!active && last && (!delivery || last.request.delivery === false))
       groups.push({ source: "last", request: last.request, observations: last.observations, receipt: last })
-    if (delivery && !delivery.request.delivery_task && (!active || active.delivery_task))
+    if (delivery && !delivery.request.delivery_task && (!active?.delivery || active.delivery_task))
       groups.push({ source: "delivery", request: delivery.request, observations: delivery.observations, receipt: delivery })
     for (const [index, target] of (targets ?? []).entries()) {
       if (target === activeReceipt) continue
@@ -169,6 +169,37 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
     return groups
   })
   const status = () => data().delivery_status
+  const conditionLabel = (request: Until, kind: string) => {
+    if (request.delivery_v3?.source.provider === "gitlab") {
+      if (kind === "pr_created" || kind === "change_created") return text("org_mr_created")
+      if (kind === "pr_merged" || kind === "change_merged") return text("org_mr_merged")
+    }
+    return text(Object.hasOwn(conditions, kind) ? conditions[kind as keyof typeof conditions] : "org_condition")
+  }
+  const statusLabel = () => text(status() === "verified" ? "org_verified"
+    : status() === "completed_with_open_loops" ? "org_open" : "org_missing")
+  const resultLabel = (result: string) => text(result === "satisfied" ? "org_met" :
+    Object.hasOwn(reasons, result) ? reasons[result as keyof typeof reasons] : "org_unavailable")
+  const conditionTitle = (request: Until, item: Observation) =>
+    conditionLabel(request, item.kind) + (request.delivery_v3 ? "" : " · " + label(data(), props.projectId, item))
+  const handoff = createMemo(() => {
+    if (status() === "untracked") return
+    const lines: string[] = []
+    for (const { source, request, receipt, observations } of plans()) {
+      if ((source === "last" || source === "active") && !request.delivery) continue
+      if (request.repository || request.delivery_v3) lines.push(requirementTitle(request))
+      if (request.conditions[0]?.target === "unbound") lines.push(text("org_awaiting_binding"))
+      if (source !== "active" && receipt?.timed_out) lines.push(text("org_expired"))
+      for (const [index, item] of request.conditions.entries()) {
+        const result = source === "active" ? "pending" : observations[index] ?? "unavailable"
+        const detail = receipt?.evidence?.[index]?.detail ?? ""
+        const reason = source !== "active" && Object.hasOwn(details, detail) ? text(details[detail as keyof typeof details]) : ""
+        const check = result === "satisfied" ? "[x]" : "[ ]"
+        lines.push([check + " " + conditionTitle(request, item), resultLabel(result), reason].filter(Boolean).join(" · "))
+      }
+    }
+    if (lines.length) return [text("org_responsible", { id: data().session_id }), statusLabel(), ...lines].join("\n")
+  })
   const next = () => {
     const key = data().next_action
     return Object.hasOwn(steps, key) ? steps[key as keyof typeof steps] : undefined
@@ -186,7 +217,14 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
       </div>
       <p class="text-muted-foreground">{text("org_responsible", { id: data().session_id })}</p>
       <Show when={status() !== "untracked"}>
-        <p class="font-medium">{text(status() === "verified" ? "org_verified" : status() === "completed_with_open_loops" ? "org_open" : "org_missing")}</p>
+        <p class="font-medium">{statusLabel()}</p>
+        <Show when={handoff()}>{(summary) =>
+          <details data-delivery-handoff>
+            <summary class="cursor-pointer py-1 text-primary">{text("org_handoff")}</summary>
+            <textarea class="mt-1 w-full rounded border border-border bg-transparent p-2 font-mono" rows={8}
+              aria-label={text("org_handoff")} readonly value={summary()} onFocus={event => event.currentTarget.select()} />
+          </details>
+        }</Show>
       </Show>
       <Show when={data().process_v1}>{plan =>
         <Process plan={plan()} snapshot={data()} />
@@ -220,13 +258,6 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
       <Show when={!wait() && data().last_wait?.timed_out}><p>{text("org_expired")}</p></Show>
       <For each={plans()} keyed={group => group.source}>{group => {
         const request = () => group().request
-        const conditionLabel = (kind: string) => {
-          if (request().delivery_v3?.source.provider === "gitlab") {
-            if (kind === "pr_created" || kind === "change_created") return text("org_mr_created")
-            if (kind === "pr_merged" || kind === "change_merged") return text("org_mr_merged")
-          }
-          return text(Object.hasOwn(conditions, kind) ? conditions[kind as keyof typeof conditions] : "org_condition")
-        }
         const dateText = (time?: string) => {
           const date = Date.parse(time ?? "")
           return Number.isFinite(date) ? new Date(date).toLocaleString(locale(), { dateStyle: "short", timeStyle: "short" }) : ""
@@ -273,7 +304,7 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
             if (time) return { at, label: text(closed ? "org_closed_at" : "org_merged_at", { time }) }
           })
           return <li class="flex flex-wrap justify-between gap-x-2 gap-y-0.5">
-            <span>{conditionLabel(kind())}{request().delivery_v3 ? "" : " · " + label(data(), props.projectId, item())}</span>
+            <span>{conditionTitle(request(), item())}</span>
             <Show when={!data().scoped_actions_v2 && route(data(), props.projectId, item())}>{(link) =>
               <Show when={link().session_id ? props.onProjectSession : props.onProjectBoard}>
                 <button type="button" class="text-primary hover:underline focus-visible:ring-2"
@@ -282,8 +313,7 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
                 </button>
               </Show>
             }</Show>
-            <span class="text-muted-foreground">{text(observed() === "satisfied" ? "org_met" :
-              Object.hasOwn(reasons, observed()) ? reasons[observed() as keyof typeof reasons] : "org_unavailable")}</span>
+            <span class="text-muted-foreground">{resultLabel(observed())}</span>
             <Show when={eventTime()}>{event =>
               <time datetime={event().at} class="w-full text-muted-foreground">{event().label}</time>
             }</Show>

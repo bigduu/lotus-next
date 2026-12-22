@@ -107,6 +107,19 @@ export function AssignmentHealthPanel(props: AssignmentHealthPanelProps) {
   })
   // An observed HTTP snapshot does not assert execution or recovery state.
   const runtime = createMemo(() => props.runtimeObservation.status === "sample" ? props.runtimeObservation.facts : undefined)
+  const incidentProgress = createMemo(() => {
+    const read = props.patrolStatus
+    const incident = "checkpoint" in read ? read.checkpoint.incident : null
+    if (!incident || incident.phase === "resolved" || incident.workId !== props.workId
+      || incident.generation !== props.generation || incident.assignmentId !== owner().attempt?.id) return
+    const facts = runtime()
+    const progress = facts?.progress
+    if (!incident.opened || incident.opened.at > props.nowMs || facts?.startedAt == null || facts.outcomeUnknown
+      || (progress && progress.at > props.nowMs)) return copy().unknown
+    // Compare runtime evidence against the saved baseline. Only patrol can record resolution.
+    return progress && progress.sequence > incident.progressSequence && progress.at >= incident.opened.at
+      ? copy().progress_observed : copy().noNewProgress
+  })
   const wait = () => runtime()?.wait
   const format = createMemo(() => new Intl.DateTimeFormat(props.locale, { dateStyle: "medium", timeStyle: "long" }))
   const time = (value: string | null | undefined) => {
@@ -147,6 +160,7 @@ export function AssignmentHealthPanel(props: AssignmentHealthPanelProps) {
             <Fact label={copy().heartbeat}>{runtimeTime(runtime()?.heartbeatAt)}</Fact>
             <Fact label={copy().progress}>{runtimeTime(runtime()?.progress?.at)}</Fact>
             <Show when={runtime()?.progress}>{(progress) => <Fact label={copy().progressSequence}>{progress().sequence}</Fact>}</Show>
+            <Show when={incidentProgress()}>{(value) => <Fact label={copy().incidentProgress}>{value()}</Fact>}</Show>
             <Fact label={copy().waitReason}>{wait() ? copy()[wait()!.kind] : copy().unknown}</Fact>
             <Fact label={copy().blockReason}>{props.blockReason || copy().notRecorded}</Fact>
             <Show when={wait()}>{(value) => (

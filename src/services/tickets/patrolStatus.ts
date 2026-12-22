@@ -1,5 +1,6 @@
 import { matchesPatrolScope, nonNegativeInteger, object, readPatrol, timestamp, type PatrolReadTarget } from "./patrolRead"
 
+const usageStates = ["diagnosing", "awaiting_provider", "known", "over_cap", "unknown"] as const
 const phases = ["open", "diagnosing", "cooldown", "blocked", "resolved"] as const
 const reasons = ["no_progress", "repeated_errors", "missing_heartbeat", "wait_expired", "execution_unknown", "evidence_unknown"] as const
 
@@ -24,6 +25,7 @@ interface SavedIncident extends SavedTimeline, Pick<PatrolReadTarget,
   cooldownUntil: number | null
   blockedReason: string | null
   accountingPending: boolean
+  pendingDiagnosticUsage?: typeof usageStates[number]
   escalation: { reason: string; deliveries: number; queued: boolean; nextDelivery: number } | null
 }
 
@@ -94,6 +96,11 @@ function decodeIncident(value: unknown, target: PatrolReadTarget, bounds: CheckB
     || typeof item.accounting_pending !== "boolean"
     || (item.attempts === 0 && (item.phase === "diagnosing" || item.last_diagnosis_at_ms !== null || item.accounting_pending))) return
 
+  // Older Hosts only report the pending flag. Keep that notice for unfamiliar details.
+  const usage = item.pending_diagnostic_usage
+  const showUsage = item.accounting_pending && enumValue(usage, usageStates)
+    && (usage === "diagnosing") === (item.phase === "diagnosing")
+
   const timeline = decodeTimeline(item, bounds)
   if (!timeline) return
   const cooldownUntil = item.cooldown_until_ms ?? null
@@ -121,6 +128,7 @@ function decodeIncident(value: unknown, target: PatrolReadTarget, bounds: CheckB
     progressSequence: sequence, reason: item.reason, phase: item.phase,
     attempts: item.attempts, lastDiagnosis: item.last_diagnosis_at_ms, cooldownUntil, blockedReason,
     accountingPending: item.accounting_pending, escalation,
+    ...(showUsage ? { pendingDiagnosticUsage: usage } : {}),
   }
 }
 

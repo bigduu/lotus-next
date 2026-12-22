@@ -1,4 +1,4 @@
-import { createMemo, For } from "solid-js"
+import { createMemo, For, Show } from "solid-js"
 import { createUiText } from "../shell/uiText"
 import type { PatrolStatusRead } from "@services/tickets/patrolStatus"
 
@@ -6,6 +6,11 @@ const states = {
   available: "patrol_status_saved", stale: "patrol_status_stale", unknown: "assignment_health_unknown",
   denied: "patrol_status_denied", unavailable: "patrol_status_unavailable", not_checked: "patrol_status_not_checked",
   busy: "patrol_status_busy", corrupt: "patrol_status_corrupt", unsupported: "assignment_health_unsupported",
+} as const
+
+const usageLabels = {
+  diagnosing: "patrol_usage_diagnosing", awaiting_provider: "patrol_usage_awaiting_provider",
+  known: "patrol_usage_known", over_cap: "patrol_usage_over_cap", unknown: "patrol_usage_unknown",
 } as const
 
 const phases = {
@@ -125,6 +130,11 @@ export function PatrolStatusSummary(props: { read: PatrolStatusRead; locale?: st
       </div>}</For>
     </dl> : null}
     {checkpoint() && !incident() && props.read.status === "available" ? <p class="mt-2">{uiText("assignment_health_no_incidents")}</p> : null}
-    {incident()?.accountingPending ? <p class="mt-2">{uiText("patrol_status_accounting_pending")}</p> : null}
+    {incident()?.accountingPending ? <p class="mt-2 break-words">
+      {uiText("patrol_status_accounting_pending")}
+      <Show when={incident()?.pendingDiagnosticUsage}>{(usage) =>
+        <span class="block text-xs text-muted-foreground">{uiText(usageLabels[usage()])}</span>
+      }</Show>
+    </p> : null}
   </div>
 }

@@ -20,6 +20,7 @@ const featureEntries = [
   ["src/solid/shell/ProjectManagerModal.tsx", "ProjectManagerModal"],
   ["src/solid/chat/status/BackgroundCommandDetails.tsx", "BackgroundCommandDetails"],
   ["src/solid/shell/ImagePreviewDialog.tsx", "ImagePreviewDialog"],
+  ["src/solid/workbench/work/SupervisorOverview.tsx", "SupervisorOverview"],
   ["src/solid/workbench/browser/BrowserPane.tsx", "BrowserPane"],
   ["src/solid/composer/ComposerEditor.tsx", "ComposerEditor"],
   ["src/solid/settings/SettingsPage.tsx", "SettingsPage"],
@@ -260,6 +261,7 @@ describe("ordinary-chat production bundle budget", () => {
     "src/solid/chat/export/renderPdf.ts",
     "src/solid/markdown/renderMermaid.ts",
     "src/lib/taskTemplates.ts",
+    "src/solid/workbench/work/SupervisorOverview.tsx",
     "src/shared/i18n/generated/frAutoOverrides.ts",
     "src/shared/i18n/generated/hiAutoOverrides.ts",
   ])("rejects optional application ownership leaked through a shared startup chunk: %s", async (module) => {

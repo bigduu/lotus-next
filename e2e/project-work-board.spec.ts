@@ -143,7 +143,9 @@ for (const colorScheme of ["light", "dark"] as const) {
             last_diagnosis_at_ms: at - 3000,
             last_diagnosis: { through_cursor: 8, source_revision: 8, advice: "observe", uncertain: true },
             ...(resolved ? { resolution: { at_ms: at - 250, cursor: 9 } } : !stale ? { cooldown_until_ms: at + 118_000 } : {}),
-            accounting_pending: false, blocked_reason: stale ? { budget: "daily" } : null,
+            accounting_pending: !resolved,
+            ...(stale ? { pending_diagnostic_usage: "awaiting_provider" } : {}),
+            blocked_reason: stale ? { budget: "daily" } : null,
             escalation: { operation: { kind: "escalation", incident: id }, reason: stale ? "budget_blocked" : "uncertain", deliveries: 1, queued: true, next_delivery_ms: at },
           },
         },
@@ -295,6 +297,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       expect(await patrol.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1)
     }
     await expectSavedIncident()
+    await expect(fact("异常记录后的进展")).toHaveText("尚未确认新进展")
     for (const section of [runtime, patrol, pane.getByTestId("assignment-history")]) {
       await expect(section).toHaveCSS("border-top-width", "1px")
       await expect(section).toHaveCSS("border-left-width", "0px")
@@ -307,6 +310,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(patrolTime("诊断冷却结束时间")).toHaveAttribute("datetime", new Date(at + 118_000).toISOString())
     await expect(patrol).not.toContainText("恢复成功")
     await expect(patrolField("巡检记录的解决时间")).toHaveCount(0)
+    await expect(patrol.getByText("巡检用量待对账", { exact: true })).toBeVisible()
+    await expect(patrol).not.toContainText("等待服务提供方返回用量")
     await info.attach(`project-work-patrol-queued-${colorScheme}`, { body: await patrol.screenshot(), contentType: "image/png" })
     await info.attach(`project-work-runtime-heartbeat-only-${colorScheme}`, { body: await runtime.screenshot(), contentType: "image/png" })
     if (info.project.name === "desktop-chromium" && colorScheme === "light") {
@@ -317,6 +322,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await openWork()
       await pane.getByTestId("project-work-work-1").click()
       await expectSavedIncident()
+      await expect(fact("异常记录后的进展")).toHaveText("尚未确认新进展")
       await expect(fact("最后心跳").locator("time")).toHaveAttribute("datetime", new Date(at).toISOString())
       expect(statusReads).toBe(1)
       expect(runtimeReads).toBe(1)
@@ -324,6 +330,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await pane.getByRole("button", { name: "刷新", exact: true }).click()
     await expect(fact("最后有效进展").locator("time")).toHaveAttribute("datetime", new Date(at - 500).toISOString())
     await expect(fact("已核验进展序号")).toHaveText("9")
+    await expect(fact("异常记录后的进展")).toHaveText("已观察到有效进展")
     await expect(fact("等待原因")).toHaveText("等待依赖项")
     await expect(fact("巡检诊断宽限至").locator("time")).toHaveAttribute("datetime", new Date(at + 300_000).toISOString())
     expect(runtimeReads).toBe(2)
@@ -335,12 +342,16 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(patrol).not.toContainText("诊断结论不确定")
     await expect(patrol).not.toContainText("诊断冷却结束时间")
     await expect(patrolField("巡检记录的解决时间")).toHaveCount(0)
+    await expect(patrol).toContainText("等待服务提供方返回用量")
     await info.attach(`project-work-patrol-stale-${colorScheme}`, { body: await patrol.screenshot(), contentType: "image/png" })
     await info.attach(`project-work-runtime-progress-and-wait-${colorScheme}`, { body: await runtime.screenshot(), contentType: "image/png" })
     await pane.getByRole("button", { name: "刷新", exact: true }).click()
     await expect(patrolTime("巡检记录的解决时间")).toHaveAttribute("datetime", new Date(at - 250).toISOString())
     await expect(patrolField("巡检记录的解决时间")).toContainText("事件 9")
     await expect(patrol).toContainText("巡检记录为已解决")
+    await expect(patrol).not.toContainText("巡检用量待对账")
+    await expect(patrol).not.toContainText("等待服务提供方返回用量")
+    await expect(fact("异常记录后的进展")).toHaveCount(0)
     await expect(patrol).not.toContainText("恢复成功")
     await expectSavedIncident()
     expect(statusReads).toBe(3)
