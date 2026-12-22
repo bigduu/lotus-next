@@ -1,4 +1,4 @@
-import { AlertCircle, Check, ShieldQuestionMark, Copy, List, MessageSquare, MoreHorizontal, Pencil, Pin, PinOff, RotateCcw, Sparkles, Trash2 } from "@lucide/solid"
+import { AlertCircle, CalendarClock, Check, ShieldQuestionMark, Copy, List, MessageSquare, MoreHorizontal, Pencil, Pin, PinOff, RotateCcw, Sparkles, Trash2 } from "@lucide/solid"
 import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js"
 import type { JSX } from "@solidjs/web"
 import { hasWorkerOrigin, type ChatItem } from "@shared/types/chatMessages"
@@ -15,6 +15,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu"
+import { failedSchedule } from "./scheduleSidebar"
 import { createSidebarContextMenu } from "./createSidebarContextMenu"
 import { createSessionTitleMotion } from "./createSessionTitleMotion"
 import { SessionRunningIndicator } from "./SessionRunningIndicator"
@@ -48,6 +49,7 @@ export function SessionRow(props: {
   sectionId?: string | null
   mergeState?: CheckoutMergeState
   dragHandle?: JSX.Element
+  scheduleDisclosure?: JSX.Element
   projectDragBound?: boolean
   actionsPending?: boolean
   sections?: readonly ProjectSidebarSection[]
@@ -91,14 +93,15 @@ export function SessionRow(props: {
     })
   }
   const locale = createUiLocale()
-  const runTitle = createMemo(() => props.chat.createdByScheduleId ? sessionRunTitle(props.chat.title, locale()) : undefined)
+  const runTitle = createMemo(() => props.chat.createdByScheduleId
+    ? sessionRunTitle(props.chat.title, locale(), props.chat.lastActivityAt) : undefined)
   const animateTitle = createSessionTitleMotion(() => props.chat, () => props.active)
   let dragged = false
   let categoryAfterMenu = false
   let renameAfterMenu = false
 
   const running = () => props.running ?? props.chat.isRunning === true
-  const runFailed = () => !props.approval && !running() && props.chat.lastRunStatus === "error"
+  const runFailed = () => !props.approval && !running() && (props.chat.lastRunStatus === "error" || failedSchedule(props.chat))
   const failureDetail = () => runFailed()
     ? props.chat.lastRunError?.trim() || text("session_last_run_failed_hint")
     : undefined
@@ -181,6 +184,7 @@ export function SessionRow(props: {
           props.active && "bg-sidebar-accent text-sidebar-accent-foreground",
         )}
       >
+        {props.scheduleDisclosure}
         <button
           type="button"
           data-sidebar-session-open=""
@@ -223,7 +227,9 @@ export function SessionRow(props: {
               <AlertCircle aria-hidden="true" class="size-3.5 text-destructive" />
             ) : props.chat.pinned ? (
               <Pin class="size-3.5 text-muted-foreground" aria-hidden="true" />
-            ) : props.unread ? null : (
+            ) : props.unread ? null : props.chat.createdByScheduleId ? (
+              <CalendarClock aria-hidden="true" class="size-3.5 text-muted-foreground" />
+            ) : (
               <MessageSquare aria-hidden="true" class="size-3.5 text-muted-foreground" />
             )}
             <Show when={props.unread && !runFailed()}>
@@ -245,7 +251,8 @@ export function SessionRow(props: {
                 <span title={props.shortcutProject} id={projectLabelId} style={{ "max-width": "60%" }} class="shrink-0 truncate">{props.shortcutProject}</span>
                 <span>·</span>
                 <span class="min-w-0 truncate">{text(props.approval ? "sidebar_approval_short" : running()
-                  ? props.activityUnconfirmed ? "session_activity_unconfirmed" : "running_1f0eb99b" : "sidebar_unread_short")}</span>
+                  ? props.activityUnconfirmed ? "session_activity_unconfirmed" : "running_1f0eb99b"
+                  : props.chat.activity === "waiting_user" ? "org_wait_user" : "sidebar_unread_short")}</span>
               </span>
             </Show>
             <Show when={props.active && props.mergeState}>{(merge) => (

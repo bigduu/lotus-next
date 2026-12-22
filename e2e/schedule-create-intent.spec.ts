@@ -11,7 +11,7 @@ const locales = {
     saveDisabled: "Save disabled", disabledOutcome: "This schedule will only trigger after you enable it.",
     createEnabled: "Create and enable", every: "Every", triggerType: "Trigger Type", daily: "Daily",
     advanced: "Advanced options (policies / time zone / effective period)", timezone: "Time zone (optional)",
-    autoExecute: "Auto execute", autoExecuteHint: "Starts the task when an enabled schedule triggers.",
+    isolated: "Use a separate context for each run", autoExecute: "Auto execute", autoExecuteHint: "Starts the task when an enabled schedule triggers.",
     unavailable: "Preview unavailable. Bamboo will calculate the first trigger when you save.",
   },
   "zh-CN": {
@@ -20,7 +20,7 @@ const locales = {
     saveDisabled: "保存为停用", disabledOutcome: "启用后，此计划才会触发。",
     createEnabled: "创建并启用", every: "每隔", triggerType: "触发类型", daily: "每天",
     advanced: "高级选项(策略 / 时区 / 生效时间)", timezone: "时区(可选)",
-    autoExecute: "自动执行", autoExecuteHint: "已启用的计划触发时会自动执行任务。",
+    isolated: "每次使用独立上下文", autoExecute: "自动执行", autoExecuteHint: "已启用的计划触发时会自动执行任务。",
     unavailable: "暂时无法预览。Bamboo 会在保存时计算首次触发时间。",
   },
 }
@@ -97,7 +97,7 @@ for (const [locale, copy] of Object.entries(locales)) {
     await expect(saved.getByText(copy.disabled, { exact: true })).toBeVisible()
     await expect(saved.getByText(copy.disabledOutcome, { exact: true })).toBeVisible()
     expect(writes).toEqual([expect.objectContaining({
-      enabled: false, run_config: expect.objectContaining({ auto_execute: true }),
+      enabled: false, run_config: expect.objectContaining({ auto_execute: true, isolated_context: false }),
     })])
     expect(otherActions).toEqual([])
     expect(observation.pageErrors).toEqual([])
@@ -157,6 +157,10 @@ for (const [locale, copy] of Object.entries(locales)) {
     await expect.poll(() => delayedResponses).toBe(2)
     await expect(outcome).toContainText("Asia/Shanghai")
 
+    const isolated = form.getByRole("switch", { name: copy.isolated, exact: true })
+    await expect(isolated).not.toBeChecked()
+    await isolated.click()
+    await expect(isolated).toBeChecked()
     const autoExecute = form.getByRole("switch", { name: copy.autoExecute, exact: true })
     await expect(autoExecute).toHaveAccessibleDescription(new RegExp(copy.autoExecuteHint))
     await autoExecute.click()
@@ -169,7 +173,7 @@ for (const [locale, copy] of Object.entries(locales)) {
     const saved = settings.getByRole("listitem").filter({ hasText: "Enabled schedule" })
     await expect(saved.getByRole("switch")).toBeChecked()
     expect(writes).toEqual([expect.objectContaining({
-      enabled: true, timezone: "Asia/Shanghai", run_config: expect.objectContaining({ auto_execute: false }),
+      enabled: true, timezone: "Asia/Shanghai", run_config: expect.objectContaining({ auto_execute: false, isolated_context: true }),
     })])
     expect(previewRequests.at(-1)).toEqual({
       trigger: { type: "daily", hour: 9, minute: 0, second: 0 },

@@ -1124,6 +1124,7 @@ export interface PatchSessionMessageRequest {
 }
 
 export interface ScheduleRunConfig {
+  isolated_context?: boolean;
   system_prompt?: string;
   task_message?: string;
   model?: string;
@@ -1245,6 +1246,7 @@ export interface PatchScheduleRequest {
 }
 
 export interface ScheduleRunRecord {
+  task_message_id?: string | null;
   run_id: string;
   schedule_id: string;
   scheduled_for: string;

@@ -68,6 +68,7 @@ export interface ScheduleFormValues {
   workspace_path: string
   enhance_prompt: string
   auto_execute: boolean
+  isolated_context: boolean
 }
 
 export const DEFAULT_FORM_VALUES: ScheduleFormValues = {
@@ -94,6 +95,7 @@ export const DEFAULT_FORM_VALUES: ScheduleFormValues = {
   workspace_path: "",
   enhance_prompt: "",
   auto_execute: true,
+  isolated_context: false,
 }
 
 export function normalizedString(value: string): string | undefined {
@@ -213,6 +215,7 @@ export function buildRunConfig(
     workspace_path: normalizedString(values.workspace_path),
     enhance_prompt: normalizedString(values.enhance_prompt),
     auto_execute: values.auto_execute,
+    isolated_context: values.isolated_context,
   }
 }
 
@@ -233,6 +236,7 @@ export function scheduleToFormValues(schedule: ScheduleEntry): ScheduleFormValue
     workspace_path: schedule.run_config?.workspace_path ?? "",
     enhance_prompt: schedule.run_config?.enhance_prompt ?? "",
     auto_execute: Boolean(schedule.run_config?.auto_execute),
+    isolated_context: schedule.run_config?.isolated_context === true,
   }
 
   if (schedule.misfire_policy?.type === "catch_up_window") {
