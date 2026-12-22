@@ -15,6 +15,8 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     "concurrent_tools_running": "{{v0}} 件のツールを実行中…",
     "processing_tool_results": "ツールの結果を処理中…",
     "running_29ee24a4": "{{v0}} を実行中…",
+    "org_merged_at": "マージ日時：{{time}}",
+    "org_closed_at": "Issue のクローズ日時：{{time}}",
     "patrol_status_current_hint": "巡回時に確認した実行記録は最新版（バージョン {{checked}}）です。",
     "patrol_status_historical_hint": "巡回時に確認した実行記録はバージョン {{checked}} です。現在はバージョン {{current}} です。以下は巡回時の記録です。",
     "patrol_status_heading": "巡回記録",

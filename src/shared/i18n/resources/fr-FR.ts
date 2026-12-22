@@ -15,6 +15,8 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     "concurrent_tools_running": "Exécution de {{v0}} outils…",
     "processing_tool_results": "Traitement des résultats des outils…",
     "running_29ee24a4": "Exécution de {{v0}}…",
+    "org_merged_at": "Fusion le {{time}}",
+    "org_closed_at": "Ticket fermé le {{time}}",
     "patrol_status_current_hint": "La vérification a porté sur la version actuelle du journal d’exécution (version {{checked}}).",
     "patrol_status_historical_hint": "La vérification a porté sur la version {{checked}} du journal d’exécution. La version actuelle est la {{current}}. Les informations ci-dessous datent de la vérification.",
     "patrol_status_heading": "État de la surveillance",

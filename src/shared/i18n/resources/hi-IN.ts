@@ -15,6 +15,8 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     "concurrent_tools_running": "{{v0}} टूल चल रहे हैं…",
     "processing_tool_results": "टूल के परिणाम संसाधित हो रहे हैं…",
     "running_29ee24a4": "{{v0}} चल रहा है…",
+    "org_merged_at": "मर्ज का समय {{time}}",
+    "org_closed_at": "इश्यू बंद होने का समय {{time}}",
     "patrol_status_current_hint": "जाँच में निष्पादन रिकॉर्ड का मौजूदा संस्करण {{checked}} इस्तेमाल हुआ।",
     "patrol_status_historical_hint": "जाँच में निष्पादन रिकॉर्ड का संस्करण {{checked}} इस्तेमाल हुआ था। मौजूदा संस्करण {{current}} है। नीचे जाँच के समय का रिकॉर्ड है।",
     "patrol_status_heading": "निगरानी का रिकॉर्ड",

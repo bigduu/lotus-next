@@ -139,6 +139,46 @@ it("shows outstanding delivery evidence in both languages and refreshes to verif
   expect(document.body.textContent).not.toContain("版本已变化")
 })
 
+it("shows only the event time for each satisfied condition and removes it on refresh", async () => {
+  const item = delivery("reader")
+  const mergedAt = "2026-12-11T10:02:00Z"
+  const closedAt = "2026-12-11T10:03:00Z"
+  const receipt = { ...item.delivery!, observations: ["satisfied", "satisfied"], satisfied: true,
+    observed_at: "2026-12-11T11:00:00Z",
+    evidence: { "0": { mergedAt }, "1": { mergedAt, closedAt } } }
+  const issue = { ...receipt, request: { repository: "example/lotus", delivery: true, delivery_task: "ship",
+    delivery_v3: { id: "issue", revision: 1, source: { provider: "github" as const } },
+    conditions: [{ kind: "issue_closed", target: "21" }] }, observations: ["satisfied"], evidence: { "0": { closedAt } } }
+  vi.mocked(orchestrationClient.read)
+    .mockResolvedValueOnce({ ...item, delivery: receipt, delivery_targets: [issue] })
+    .mockResolvedValueOnce({ ...item, delivery: { ...receipt, observations: ["satisfied", "revision_changed"], satisfied: false },
+      delivery_targets: [{ ...issue, timed_out: true, satisfied: false }] })
+  dispose = render(() => <Organization session={session("reader")} />, mount())
+  await settle()
+  const times = () => Array.from(document.querySelectorAll<HTMLTimeElement>("[data-orchestration] li time"))
+  expect(times().map(node => node.dateTime)).toEqual([mergedAt, closedAt])
+  expect(times()[0]?.textContent).toContain("Merged")
+  expect(times()[1]?.textContent).toContain("Issue closed")
+  await changeLocale("zh-CN")
+  await settle()
+  expect(times()[0]?.textContent).toContain("合并于")
+  expect(times()[1]?.textContent).toContain("关闭于")
+  document.querySelector<HTMLButtonElement>("[data-orchestration] button")!.click()
+  await settle()
+  expect(times()).toHaveLength(0)
+})
+
+it.each([undefined, "not-a-date", "1234"])("omits absent or invalid event time %s even with an observation time", async (mergedAt) => {
+  const item = delivery("reader")
+  vi.mocked(orchestrationClient.read).mockResolvedValue({ ...item, delivery: {
+    ...item.delivery!, observed_at: "2026-12-11T11:00:00Z", observations: ["satisfied", "satisfied"],
+    evidence: { "1": { mergedAt } },
+  } })
+  dispose = render(() => <Organization session={session("reader")} />, mount())
+  await settle()
+  expect(document.querySelectorAll("[data-orchestration] li time")).toHaveLength(0)
+})
+
 it("never displays late delivery details for another session or an older Host", async () => {
   let finish!: (data: Snapshot) => void
   const client = vi.mocked(orchestrationClient.read).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
