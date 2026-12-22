@@ -2969,7 +2969,7 @@ export const uiEnUs = {
   "environment_variables_ae27b474": "Environment Variables",
   "scheduled_tasks_3c39e9bd": "Scheduled tasks",
   "notifications_4b6ded8a": "Notifications",
-  "keyword_masking_62e701d9": "Mask before sending to the model",
+  "keyword_masking_62e701d9": "Outbound masking",
   "mask_unknown": "Coverage unknown",
   "mask_unavailable": "Protection status unavailable",
   "mask_scope": "Saved custom rules {{saved}} · Selected {{enabled}}. This Host does not report the active revision or which model requests use these rules.",

@@ -2967,7 +2967,7 @@ export const uiZhCn = {
   "environment_variables_ae27b474": "环境变量",
   "scheduled_tasks_3c39e9bd": "定时任务",
   "notifications_4b6ded8a": "通知",
-  "keyword_masking_62e701d9": "发送给模型前脱敏",
+  "keyword_masking_62e701d9": "发送前脱敏",
   "mask_unknown": "生效范围未知",
   "mask_unavailable": "无法获取保护状态",
   "mask_scope": "已保存 {{saved}} 条自定义规则，其中 {{enabled}} 条已勾选。此 Host 未报告生效版本或哪些模型请求使用这些规则。",

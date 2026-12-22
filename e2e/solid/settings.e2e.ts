@@ -109,7 +109,7 @@ test("Solid masking settings preserve existing rules after a failed read", async
   const settings = await openSettings(page, entryUrl, isMobile)
   const choose = async (tab: "masking" | "general") => {
     if (isMobile) await settings.locator("#settings-category").selectOption(tab)
-    else await settings.getByRole("button", { name: tab === "masking" ? "发送给模型前脱敏" : "通用", exact: true }).click()
+    else await settings.getByRole("button", { name: tab === "masking" ? "发送前脱敏" : "通用", exact: true }).click()
   }
   await choose("masking")
   await expect(settings.getByRole("alert")).toBeVisible()
@@ -191,7 +191,7 @@ for (const locale of ["zh-CN", "en-US"]) {
     await click(zh ? "系统设置" : "System Settings")
     const settings = page.locator('[data-slot="settings-page"]')
     if (isMobile) await settings.locator("#settings-category").selectOption("masking")
-    else await click(zh ? "发送给模型前脱敏" : "Mask before sending to the model")
+    else await click(zh ? "发送前脱敏" : "Outbound masking")
     await expect(settings.getByText(zh ? "生效范围未知" : "Coverage unknown", { exact: true })).toBeVisible()
     await expect(settings.getByText(zh ? /暂不支持预设/ : /Presets unavailable/)).toBeVisible()
     await expect(settings.getByText(pattern, { exact: true })).toHaveCount(0)
