@@ -9,15 +9,9 @@ import { createExternalSnapshot, createObservableCell } from "../../chat/snapsho
 import { createUiLocale, createUiText } from "../../shell/uiText"
 import { ModelReview } from "./ModelReview"
 import { SemanticReview } from "./SemanticReview"
-import { EarlierVersion, SummaryReview, VersionLabel } from "./SummaryReview"
+import { EarlierVersion, VersionLabel } from "./SummaryReview"
+import { CompactionEvents } from "./CompactionEvents"
 import { Button } from "../../ui/button"
-
-const strategies = {
-  summary: "context_full_summary_label",
-  message_summary: "context_message_summary_label",
-  retrieval_window: "context_retrieval_window_label",
-  state_first: "context_state_first_label",
-} as const
 
 type Props = { sessionId: string; running: boolean; onRevealSource?: (session: string, id: string) => void }
 
@@ -208,48 +202,10 @@ function HistoryBody(props: Props) {
             }</For>
           </details>
         }</Show>
-        <Show when={!data().events.length}><p>{text("summary_history_empty")}</p></Show>
-        <For each={data().events} keyed={event => event.id}>{(event, index) => (
-          <details class="pt-2" open={index() === 0}>
-            <summary class="cursor-pointer font-medium">{text(strategies[event().strategy])} · {date(event().created_at)}</summary>
-            <div class="my-2 text-muted-foreground">{text("summary_history_stats", {
-              count: event().messages, input: event().source_tokens, output: event().summary_tokens, time: event().latency_ms,
-            })}</div>
-            <SummaryReview event={event()} disabled={saving() || loading() || failed()}
-              reveal={props.onRevealSource ? id => props.onRevealSource?.(props.sessionId, id) : undefined} />
-            <Show when={event().first} fallback={<p>{text("summary_history_stats_only")}</p>}>
-              <For each={event().parts}>{(part, number) => (
-                <div class="my-1 space-y-1 py-2">
-                  <div>{text("summary_history_part", { number: number() + 1 })} · {text(part.reused ? "summary_history_reused" : "summary_history_generated")} · {part.tokens} tokens</div>
-                  <code class="block select-text text-muted-foreground">{part.first} → {part.last}</code>
-                  <Show when={index() === 0 && data().capabilities.rebuild}>
-                    <Button size="sm" variant="outline" disabled={locked()} onClick={() => void submit({ action: "rebuild", key: part.key })}>{text("summary_history_retry")}</Button>
-                  </Show>
-                </div>
-              )}</For>
-              <details class="mt-2">
-                <summary class="cursor-pointer">{text("summary_history_sources")}</summary>
-                <code class="block select-text text-muted-foreground">{event().first} → {event().last}</code>
-                <Show when={event().strategy === "retrieval_window"}><p>{text("summary_history_preview")}</p></Show>
-                <For each={data().sources.filter(source => source.event === event().id)}>{source => (
-                  <div class="mt-2 space-y-1">
-                    <span class="text-muted-foreground">{text(source.role === "user" ? "user_0d0e1a86" : "assistant_e5ce5f6d")} · {source.id}</span>
-                    <p class="whitespace-pre-wrap select-text">{source.preview}{source.truncated ? "…" : ""}</p>
-                    <Show when={props.onRevealSource}>
-                      <Button size="sm" variant="ghost" disabled={saving() || loading() || failed()}
-                        onClick={() => props.onRevealSource?.(props.sessionId, source.id)}>{text("summary_history_reveal")}</Button>
-                    </Show>
-                    <Show when={data().capabilities.pin && source.can_pin && source.role === "user"}>
-                      <Button size="sm" variant="outline" disabled={locked()} onClick={() => void submit({ action: "pin", source: source.id, pinned: !source.pinned })}>
-                        {text(source.pinned ? "summary_history_unpin" : "summary_history_pin")}
-                      </Button>
-                    </Show>
-                  </div>
-                )}</For>
-              </details>
-            </Show>
-          </details>
-        )}</For>
+        <Show when={!loading() && !failed() && data()} keyed>{snapshot =>
+          <CompactionEvents history={snapshot} backend={backend} locked={locked()} saving={saving()}
+            submit={submit} onRevealSource={props.onRevealSource} />
+        }</Show>
         <Show when={data().capabilities.reopen}>
           <Show when={confirm()} fallback={<Button size="sm" variant="outline" disabled={locked()} onClick={() => setConfirm(true)}>{text("summary_history_reopen")}</Button>}>
             <p>{text("summary_history_confirm")}</p>

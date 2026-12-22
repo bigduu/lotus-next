@@ -383,3 +383,84 @@ it.each(["none", "usage", "truncation"])("invalidates history usage snapshots wh
   expect(config.segmentsRemoved).toBe(newer === "truncation" ? 8 : undefined)
   expect(state.chats[1].config.tokenUsage).toEqual(old)
 })
+
+function records(count: number): CompactionHistory {
+  const data = history("a")
+  data.events = Array.from({ length: count }, (_, i) => ({
+    id: "e" + i, created_at: data.current!.updated_at, strategy: "summary", messages: 1, first: "first-" + i, last: "last-" + i,
+    source_tokens: 60, summary_tokens: 12, latency_ms: 50, parts: [],
+  }))
+  return data
+}
+const excerpt = (i: number) => ({
+  id: "m" + i, event: "e0", role: "user", pinned: false, can_pin: true, truncated: false, preview: "excerpt-" + i,
+})
+const moreButton = (name: string) => Array.from(host.querySelectorAll("button")).find(node => node.textContent === name)
+const countEvents = () => host.querySelectorAll("[data-compaction-event]").length
+function openExcerpts() {
+  const el = host.querySelector<HTMLDetailsElement>("[data-compaction-event] details:last-child")!
+  el.open = true
+  el.dispatchEvent(new Event("toggle"))
+  flush()
+}
+
+it("reveals older server windows gradually without probing for more data", async () => {
+  setBackendFeatures(["session_compaction_history"])
+  const data = records(12)
+  data.sources = Array.from({ length: 13 }, (_, i) => excerpt(i))
+  vi.spyOn(agentClient, "getCompactionHistory").mockResolvedValue(data)
+  const pages = vi.spyOn(agentClient, "getCompactionEvents")
+  const sources = vi.spyOn(agentClient, "getCompactionSources")
+  mount()
+  open()
+  await visible("加载更早的记录")
+  expect(countEvents()).toBe(5)
+  expect(host.textContent).not.toContain("first-1")
+  expect(host.textContent).not.toContain("excerpt-0")
+  openExcerpts()
+  await visible("excerpt-9")
+  expect(host.textContent).not.toContain("excerpt-10")
+  moreButton("加载更多摘录")!.click()
+  await visible("excerpt-12")
+  moreButton("加载更早的记录")!.click()
+  flush()
+  expect(countEvents()).toBe(10)
+  moreButton("加载更早的记录")!.click()
+  flush()
+  expect(countEvents()).toBe(12)
+  expect(moreButton("加载更早的记录")).toBeUndefined()
+  expect(pages).not.toHaveBeenCalled()
+  expect(sources).not.toHaveBeenCalled()
+})
+
+it("retries without losing the first page, fetches excerpts only on demand and cancels on navigation", async () => {
+  setBackendFeatures(["session_compaction_history"])
+  const data = { ...records(5), next_cursor: "next" }
+  vi.spyOn(agentClient, "getCompactionHistory").mockResolvedValueOnce(data).mockResolvedValueOnce(history("b"))
+  const pages = vi.spyOn(agentClient, "getCompactionEvents").mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ rows: records(6).events.slice(5), next: null })
+  const sources = vi.spyOn(agentClient, "getCompactionSources")
+    .mockResolvedValueOnce({ rows: [excerpt(0)], next: "more" })
+    .mockImplementationOnce(() => new Promise(() => {}))
+  const select = mount()
+  open()
+  await visible("加载更早的记录")
+  moreButton("加载更早的记录")!.click()
+  await visible("加载失败")
+  expect(countEvents()).toBe(5)
+  moreButton("加载更早的记录")!.click()
+  await vi.waitFor(() => { flush(); expect(countEvents()).toBe(6) })
+  expect(moreButton("加载更早的记录")).toBeUndefined()
+  expect(pages).toHaveBeenCalledWith("a", "rev-a", "next", expect.anything())
+  expect(sources).not.toHaveBeenCalled()
+  openExcerpts()
+  await visible("excerpt-0")
+  moreButton("加载更多摘录")!.click()
+  moreButton("加载更多摘录")!.click()
+  expect(sources).toHaveBeenCalledTimes(2)
+  expect(sources).toHaveBeenLastCalledWith("a", "rev-a", "e0", expect.anything(), "more")
+  select("b")
+  await visible("summary-b")
+  expect(sources.mock.calls[1][3].aborted).toBe(true)
+  expect(host.textContent).not.toContain("excerpt-0")
+})

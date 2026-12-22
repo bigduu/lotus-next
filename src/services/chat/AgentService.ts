@@ -1,9 +1,11 @@
 import type { ReasoningEffort } from "../../shared/types/providerModelRef";
 import {
   readCompactionReceipt, readHistory, readSessionCompactionStatus,
+  HISTORY_PAGE_SIZE, SOURCE_PAGE_SIZE, readEventPage, readSourcePage,
   type CompactionHistory, type HistoryChange, type ModelReviewState, type SessionCompactionReceipt,
   type SessionCompactionStatus, type TokenBudgetUsage,
 } from "./compactionProtocol";
+export { HISTORY_PAGE_SIZE, SOURCE_PAGE_SIZE };
 export type {
   ActiveCompaction, CompactionHistory, CompactionStrategy, CurrentSummaryReview, HistoryChange,
   ModelReviewState, SessionCompactionReceipt, SessionCompactionStatus, SummaryQuality, SummaryRecovery,
@@ -1839,11 +1841,25 @@ export class AgentClient {
     return apiClient.postOnce<ChatResponse>(`sessions/${encodeURIComponent(sessionId)}/goal/resume`);
   }
 
-  async getCompactionHistory(sessionId: string, signal: AbortSignal): Promise<CompactionHistory> {
-    const raw = await apiClient.getOnce<unknown>(`sessions/${encodeURIComponent(sessionId)}/compact/history`, {
+  private historyPage(sessionId: string, signal: AbortSignal, limit: number, params: Record<string, string> = {}) {
+    const query = new URLSearchParams({ limit: String(limit), ...params });
+    return apiClient.getOnce<unknown>(`sessions/${encodeURIComponent(sessionId)}/compact/history?${query}`, {
       cache: "no-store", signal,
     });
-    return readHistory(raw, sessionId);
+  }
+
+  async getCompactionHistory(sessionId: string, signal: AbortSignal): Promise<CompactionHistory> {
+    return readHistory(await this.historyPage(sessionId, signal, HISTORY_PAGE_SIZE), sessionId);
+  }
+
+  async getCompactionEvents(id: string, revision: string, cursor: string, signal: AbortSignal) {
+    const raw = await this.historyPage(id, signal, HISTORY_PAGE_SIZE, { revision, cursor });
+    return readEventPage(raw, id, revision, cursor);
+  }
+
+  async getCompactionSources(id: string, revision: string, event: string, signal: AbortSignal, cursor?: string) {
+    const raw = await this.historyPage(id, signal, SOURCE_PAGE_SIZE, { revision, event, ...(cursor ? { cursor } : {}) });
+    return readSourcePage(raw, id, revision, event, cursor);
   }
 
   async startSummaryReview(sessionId: string, revision: string, review: ModelReviewState): Promise<void> {
