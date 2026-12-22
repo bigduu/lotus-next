@@ -89,7 +89,7 @@ it("reads scoped history without caching and rejects wrong-session or malformed 
   mock.getOnce.mockResolvedValueOnce(history).mockResolvedValueOnce({ ...history, session_id: "another" })
     .mockResolvedValueOnce({ ...history, capabilities: { edit: "true" } })
   await expect(agentClient.getCompactionHistory(sessionId, signal)).resolves.toEqual(history)
-  expect(mock.getOnce).toHaveBeenCalledWith("sessions/fixture%2Fsession/compact/history", { signal, cache: "no-store" })
+  expect(mock.getOnce).toHaveBeenCalledWith("sessions/fixture%2Fsession/compact/history?limit=5", { signal, cache: "no-store" })
   await expect(agentClient.getCompactionHistory(sessionId, signal)).rejects.toThrow(/history/)
   await expect(agentClient.getCompactionHistory(sessionId, signal)).rejects.toThrow(/history/)
 })
@@ -207,4 +207,31 @@ it("never promotes a stale decision and posts to the exact active attempt once",
   expect(mock.postOnce).toHaveBeenCalledExactlyOnceWith(
     "sessions/fixture%2Fsession/compact/the%2Fturn/recovery", { action: "compress_less" },
   )
+})
+
+it("binds history continuations to the session, revision, cursor and excerpt owner", async () => {
+  const signal = new AbortController().signal
+  const base = { session_id: sessionId, revision: "r1", next_cursor: null }
+  const event = { id: "e/1", strategy: "summary", created_at: "2026-10-12T12:03:00Z", first: "m", last: "m",
+    messages: 1, source_tokens: 80, summary_tokens: 30, latency_ms: 100, parts: [] }
+  const events = { ...base, events: [event] }
+  const source = { id: "m", role: "user", preview: "example", pinned: false, can_pin: true, truncated: false, event: event.id }
+  const sources = { ...base, event: event.id, sources: [source] }
+  const read = () => agentClient.getCompactionEvents(sessionId, "r1", "c+1", signal)
+  const excerpts = () => agentClient.getCompactionSources(sessionId, "r1", event.id, signal)
+  mock.getOnce.mockResolvedValueOnce(events).mockResolvedValueOnce(sources)
+  await expect(read()).resolves.toEqual({ rows: [event], next: null })
+  await expect(excerpts()).resolves.toEqual({ rows: [source], next: null })
+  expect(mock.getOnce).toHaveBeenCalledWith("sessions/fixture%2Fsession/compact/history?limit=5&revision=r1&cursor=c%2B1", { signal, cache: "no-store" })
+  expect(mock.getOnce).toHaveBeenCalledWith("sessions/fixture%2Fsession/compact/history?limit=10&revision=r1&event=e%2F1", { signal, cache: "no-store" })
+  for (const patch of [{ revision: "r2" }, { session_id: "other" }, { next_cursor: "c+1" }, { next_cursor: undefined },
+    { events: [event, event] }, { events: [{ ...event, parts: null }] }]) {
+    mock.getOnce.mockResolvedValueOnce({ ...events, ...patch })
+    await expect(read()).rejects.toThrow(/event page/)
+  }
+  for (const patch of [{ event: "other" }, { revision: "r2" }, { sources: [{ ...source, event: "other" }] },
+    { sources: [], next_cursor: "more" }, { sources: [{ ...source, preview: null }] }]) {
+    mock.getOnce.mockResolvedValueOnce({ ...sources, ...patch })
+    await expect(excerpts()).rejects.toThrow(/source page/)
+  }
 })

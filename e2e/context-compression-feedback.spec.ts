@@ -907,7 +907,7 @@ test("summary history edits preserve the composer and use a fresh revision", asy
   let content = original
   let revision = "initial"
   let reads = 0
-  await page.route("**/api/v1/sessions/" + primary + "/compact/history", async route => {
+  await page.route("**/api/v1/sessions/" + primary + "/compact/history*", async route => {
     if (route.request().method() === "POST") {
       expect(route.request().postDataJSON()).toEqual({ revision, action: "edit", content: "Do not release" })
       revision = "revised"
@@ -1236,4 +1236,60 @@ test("a composed task answer follows this session's feed without regenerating it
   await expect(card).not.toContainText("Needs feedback")
   expect(await card.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
   expect(f.observation.pageErrors).toEqual([])
+})
+
+test("summary history pages older events and only requests excerpts for the expanded event", async ({ page }, info) => {
+  const f = await prepare(page, info, { running: false, history: true })
+  const base = { session_id: primary, revision: "r1" }
+  const events = Array.from({ length: 34 }, (_, i) => ({
+    id: "e" + i, strategy: "summary", created_at: new Date(Date.parse(at) - i * 60000).toISOString(),
+    first: "start-" + i, last: "end-" + i, messages: 11, source_tokens: 400, summary_tokens: 20, latency_ms: 100, parts: [],
+  }))
+  const sources = Array.from({ length: 11 }, (_, i) => ({
+    id: "m" + i, event: "e33", role: "user", pinned: false, can_pin: true, truncated: false, preview: "Excerpt " + i,
+  }))
+  let sourceReads = 0
+  await page.route("**/api/v1/sessions/" + primary + "/compact/history*", async route => {
+    const query = new URL(route.request().url()).searchParams
+    const event = query.get("event")
+    const start = Number(query.get("cursor") ?? 0)
+    expect(query.get("limit")).toBe(event ? "10" : "5")
+    expect(query.get("revision")).toBe(event || start ? "r1" : null)
+    if (event) {
+      sourceReads++
+      expect(event).toBe("e33")
+      return route.fulfill({ json: { ...base, event, sources: sources.slice(start, start + 10), next_cursor: start ? null : "10" } })
+    }
+    return route.fulfill({ json: {
+      ...base, events: events.slice(start, start + 5), next_cursor: start + 5 < events.length ? String(start + 5) : null,
+      ...(start ? {} : { current: { content: "Current summary", updated_at: at, tokens: 2 }, capabilities: {}, versions: [], sources: [] }),
+    } })
+  })
+  await page.getByRole("button", { name: f.copy("open_side_panel_732ea38b"), exact: true }).click()
+  await page.getByRole("button", { name: f.copy("inspector_fc48a7f2") + " " + f.copy("view_current_session_ea4cbea5"), exact: true }).click()
+  const panel = page.locator("[data-summary-history]")
+  await panel.locator(":scope > summary").click()
+  const rows = panel.locator("[data-compaction-event]")
+  const older = panel.getByRole("button", { name: f.copy("summary_history_older") })
+  await expect(rows).toHaveCount(5)
+  await expect(panel.getByText("Current summary")).toBeVisible()
+  await expect(panel.locator("[data-compaction-event][open]")).toHaveCount(1)
+  await older.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: info.outputPath("history-page.png") })
+  for (const n of [10, 15, 20, 25, 30, 34]) {
+    await older.click()
+    await expect(rows).toHaveCount(n)
+  }
+  await expect(older).toHaveCount(0)
+  await rows.last().locator(":scope > summary").click()
+  const toggle = rows.last().getByText(f.copy("summary_history_sources"), { exact: true })
+  await expect(toggle).toBeVisible()
+  expect(sourceReads).toBe(0)
+  await toggle.click()
+  await expect(rows.last().getByText("Excerpt 9", { exact: true })).toBeVisible()
+  await expect(rows.last().getByText("Excerpt 10", { exact: true })).toHaveCount(0)
+  await panel.getByRole("button", { name: f.copy("summary_history_more_sources") }).click()
+  await expect(rows.last().getByText("Excerpt 10", { exact: true })).toBeVisible()
+  expect(sourceReads).toBe(2)
+  await expect.poll(() => panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
 })

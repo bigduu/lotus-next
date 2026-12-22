@@ -93,12 +93,15 @@
 .inspector-body { padding-block-end: .75rem; padding-inline: var(--inspector-indent) .25rem; }
 .inspector-files summary { min-height: 2.25rem; margin-top: -.375rem; padding-inline-start: var(--inspector-indent); font-weight: 400; font-size: .75rem; color: var(--muted-foreground); }
 
+.inspector-row [data-compaction-event] summary { min-height: 2.25rem; font-size: .8125rem; }
+.inspector-row [data-compaction-event]:not([open]) > summary { font-weight: 400; }
+
 .inspector-content [data-actor-tree-scroll] { max-height: min(16rem, 32dvh); }
 .inspector-content > details[open] { padding-block-end: .75rem; }
 
 @media (pointer: coarse) {
   .inspector-action { width: 2.75rem; height: 2.75rem; top: .125rem; }
-  .inspector-files summary { min-height: 2.75rem; }
+  .inspector-files summary, .inspector-row [data-compaction-event] summary { min-height: 2.75rem; }
 }
 
 [data-context-usage-details] > summary {
