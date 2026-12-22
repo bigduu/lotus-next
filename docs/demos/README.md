@@ -1,12 +1,19 @@
-# Project workspace recording
+# Project workspace recordings
 
-![Lotus Next creates a demo project and selects it for the next task.](project-workspace.gif)
+[English demo](project-workspace-en.gif) · [简体中文演示](project-workspace-zh.gif)
 
-The recording uses Linux Chromium with Lotus Next 1131c275cb441694a41f996228d9f91473d920f5
+The bilingual recordings show the web client in Chromium using a simulated
+host, following the [project creation tests](../../e2e/project-creation.spec.ts).
+Choose the Harbor folder, create a project and start a chat in that directory.
+The typed message stays in the composer. No request goes to a model.
+
+## Earlier live-host recording
+
+The [earlier recording](project-workspace.gif) uses Linux Chromium with Lotus Next 1131c275cb441694a41f996228d9f91473d920f5
 and Bamboo 025641317c5703226052a4b94a52d1844615c352. It creates and selects a
 temporary project without submitting a task. [Frame](project-workspace.png) · [Project response](project-evidence.json) · [Isolation evidence](isolation-evidence.json)
 
-## Reproduce
+### Reproduce the earlier recording
 
 Build Bamboo from the recorded revision. Start a disposable loopback host with
 separate fresh Bamboo and Jiandu data directories.
