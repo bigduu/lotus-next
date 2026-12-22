@@ -984,7 +984,7 @@ export function Sidebar(props: Props) {
               selection={selection()}
             />
             <Show when={history() && historyCount() > 0}>
-              <div class="ml-3 border-l border-sidebar-border pl-1">
+              <div class="ml-2 border-l border-sidebar-border pl-2">
                 <SessionBucket chats={visibleHistory()} />
                 <Show when={historyCount() < (history()?.length ?? 0)}>
                   <button type="button" class="w-full rounded px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-sidebar-accent"

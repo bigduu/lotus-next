@@ -16,7 +16,7 @@ export function ScheduleHistory(props: {
       title={text("schedule_history")} aria-label={text("schedule_history")}>
       <CalendarClock class="size-4" />
     </DialogTrigger>
-    <DialogContent responsive class="max-h-[80dvh] overflow-y-auto" closeLabel={text("close_3fd47edc")}>
+    <DialogContent responsive class="gap-3 overflow-y-auto p-4" closeLabel={text("close_3fd47edc")}>
       <DialogTitle>{text("schedule_history")}</DialogTitle>
       <Show when={open()}>
         <Loading fallback={<p role="status">{text("loading_run_history_0ea0960f")}</p>}>
