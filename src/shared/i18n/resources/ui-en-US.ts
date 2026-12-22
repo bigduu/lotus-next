@@ -4155,6 +4155,8 @@ export const uiEnUs = {
   "the_previous_submission_is_unconfirmed_and_the_current__c5a7efbd": "The previous submission is unconfirmed and the current request cannot be read. Refresh or retry the last submission.",
   "the_confirmation_request_cannot_be_read_right_now_refre_05a4bdbe": "The confirmation request cannot be read right now. Refresh and try again.",
   "the_root_permission_change_is_unconfirmed_your_message__64f12563": "The Root permission change is unconfirmed. Your message was saved, but execution has not started. Resolve the mode change first.",
+  "concurrent_tools_running": "Running {{v0}} tools…",
+  "processing_tool_results": "Processing tool results…",
   "running_29ee24a4": "Running {{v0}}…",
   "runtime_notice_background_exec_title_1b8a7ef0": "Background command",
   "background_command_inspect": "View details",

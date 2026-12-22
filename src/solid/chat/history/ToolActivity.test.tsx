@@ -49,7 +49,7 @@ function mount(messages: Message[], options: { process?: boolean; preview?: bool
   const part = () => ({ kind: "tools" as const, items: snapshot().messages,
     runningCallIds: snapshot().running ? new Set(snapshot().running) : undefined })
   const stop = render(() => options.process
-    ? <RenderHistoryRow item={{ kind: "process", key: "test-process", parts: [part()] }} disclosure={disclosure}
+    ? <RenderHistoryRow item={{ kind: "process", key: "test-process", active: !!snapshot().running, parts: [part()] }} disclosure={disclosure}
         theme="light" onOpenLink={() => {}} onPreviewImage={onPreviewImage} />
     : <ToolActivity part={part()} groupKey="group" preview={options.preview} expandedSingle={options.single}
         disclosure={disclosure} onPreviewImage={onPreviewImage} />, host)
@@ -58,6 +58,28 @@ function mount(messages: Message[], options: { process?: boolean; preview?: bool
   return { host, onPreviewImage,
     update(next: Message[], running?: string[]) { setSnapshot({ messages: next, running }); flush() } }
 }
+
+it("shows the localized live count separately from the total in a collapsed process", async () => {
+  const messages = [call("one"), call("two"), call("three"), result("one", "done")]
+  const view = mount(messages, { process: true, running: ["two", "three"] })
+  const brief = () => view.host.querySelector("[data-process-brief]")?.textContent
+  try {
+    for (const [locale, label] of [
+      ["zh-CN", "正在运行 2 个工具…"],
+      ["zh-TW", "正在執行 2 個工具…"],
+      ["en-US", "Running 2 tools…"],
+      ["fr-FR", "Exécution de 2 outils…"],
+      ["ja-JP", "2 件のツールを実行中…"],
+      ["hi-IN", "2 टूल चल रहे हैं…"],
+    ] as const) {
+      await changeLocale(locale, { persist: false })
+      flush()
+      expect(brief()).toBe(label)
+    }
+  } finally { await changeLocale("zh-CN", { persist: false }); flush() }
+  view.update(messages, ["two"])
+  expect(brief()).not.toContain("正在运行 2 个工具")
+})
 
 it("keeps the first directly inspected result visible when another call joins the Process", () => {
   const view = mount(read(), { process: true })
