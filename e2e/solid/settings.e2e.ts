@@ -161,8 +161,17 @@ test("Solid masking settings preserve existing rules after a failed read", async
   await expect(settings.getByRole("alert")).toContainText("Host 上的规则已更改")
   await expect(save).toBeDisabled()
   expect(writes).toHaveLength(2)
+  allowRead = false
   await settings.getByRole("button", { name: "取消", exact: true }).click()
+  await expect(settings.getByRole("alert")).toContainText("无法读取规则")
   await expect(settings.getByText("draft-after-conflict")).toHaveCount(0)
+  await expect(settings.getByText("fixture-existing", { exact: true })).toHaveCount(0)
+  await expect(settings.getByText("有未保存的更改")).toHaveCount(0)
+  await choose("general")
+  await expect(settings.getByRole("heading", { name: "通用", exact: true })).toBeVisible()
+  allowRead = true
+  await choose("masking")
+  await custom.click()
   await expect(settings.getByText("fixture-existing", { exact: true })).toBeVisible()
   expect(observation.pageErrors).toEqual([])
 })

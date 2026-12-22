@@ -47,6 +47,7 @@ export function SettingsMasking() {
   const load = async () => {
     setLoading(true)
     setSaved(null)
+    setDraft([])
     setMessage(undefined)
     try {
       const entries = await read()
@@ -84,9 +85,11 @@ export function SettingsMasking() {
   const cancel = () => {
     setPattern("")
     setMatchType("exact")
-    setDraft(saved() ?? [])
     if (needsReload()) void load()
-    else setMessage(undefined)
+    else {
+      setDraft(saved() ?? [])
+      setMessage(undefined)
+    }
   }
 
   const save = async () => {
