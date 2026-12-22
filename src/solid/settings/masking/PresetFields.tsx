@@ -62,7 +62,7 @@ export function PresetFields(props: {
             </Show>
           </div>
         }</For>
-        <Show when={props.editable && (title === "mask_paths" || (title === "mask_contact" && props.draft.actions.username))}>
+        <Show when={props.editable && (title === "mask_paths" || (title === "mask_contact" && (props.draft.actions.username || props.draft.accounts.length > 0)))}>
           <label class="block space-y-1 py-2">
             <span class="settings-field-label">{text(title === "mask_paths" ? "mask_folders" : "mask_accounts")}</span>
             <Textarea class="min-h-16 border p-2 text-sm" autocomplete="off" spellcheck={false} disabled={props.disabled}

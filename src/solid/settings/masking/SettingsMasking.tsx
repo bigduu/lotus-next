@@ -1,6 +1,6 @@
 import { Plus, Trash2 } from "@lucide/solid"
 import { createMemo, createSignal, For, onSettled, Show, useContext } from "solid-js"
-import { getBackendHost, getBackendStorageScope } from "@services/api"
+import { getBackendHost, getBackendStorageScope, isApiError } from "@services/api"
 import { serviceFactory } from "@services/common/ServiceFactory"
 import { experienceModeStore } from "@shared/store/experienceModeState"
 import { createStoreSelector } from "../../state/createStoreSelector"
@@ -75,9 +75,8 @@ export function SettingsMasking() {
   const canSave = () => current() && valid() && !disabled() && changed() && !pattern() && message() !== "mask_conflict"
   const enabled = () => saved()?.filter((rule) => rule.enabled).length ?? 0
   const active = () => draft().some((rule) => rule.enabled) || !!enabledCount(presets())
-  const evidence = () => !changed() && checked()?.matches ? checked()!.runtime : runtime()
   const applied = () => !needsReload() && (policy()
-    ? evidence().state === "applied" && evidence().published_revision === policy()!.revision
+    ? runtime().state === "applied" && runtime().published_revision === policy()!.revision
     : !changed() && !!enabled() && checked()?.matches && checked()?.runtime.state === "applied")
   const statusTitle = () => {
     if (loading()) return text("loading_4927a53b")
@@ -86,8 +85,8 @@ export function SettingsMasking() {
     const stored = policy()
     if (!stored) return text(applied() ? "mask_applied" : "mask_unknown")
     if (needsReload()) return text("mask_unknown")
-    if (evidence().state === "pending") return text("mask_pending")
-    if (evidence().state === "failed") return text("mask_apply_failed")
+    if (runtime().state === "pending") return text("mask_pending")
+    if (runtime().state === "failed") return text("mask_apply_failed")
     if (!applied()) return text("mask_unknown")
     return text(enabled() || enabledCount(stored.presets) || stored.presets.strict ? "mask_presets_loaded" : "mask_policy_off")
   }
@@ -108,8 +107,12 @@ export function SettingsMasking() {
         : serviceFactory.previewKeywordMasking(original, entries, signal),
       (value) => {
         const preview = policy() ? readPresetPreview(value, entries, original, selected, hasMedia) : readPreview(value, entries, original)
-        if (preview && !changed() && (!preview.matches || (policy() && preview.runtime.published_revision !== null
-          && preview.runtime.published_revision !== policy()!.revision))) {
+        const stored = policy()
+        const revision = preview?.runtime.published_revision
+        // Host publication evidence outlives a single sample, even for a draft.
+        // A denial or a malformed reply invalidates any earlier success.
+        if (stored) setRuntime(preview && revision === stored.revision ? preview.runtime : receipt(null))
+        if (preview && ((!changed() && !preview.matches) || (stored && revision != null && revision !== stored.revision))) {
           setMessage("mask_conflict")
           invalidate()
         } else {
@@ -239,8 +242,11 @@ export function SettingsMasking() {
       }
       setSaved(next)
       setMessage("mask_saved")
-    } catch {
-      if (mounted) setMessage("mask_failed")
+    } catch (error) {
+      if (current()) {
+        setRuntime(receipt(null))
+        setMessage(isApiError(error) && error.status === 409 ? "mask_conflict" : "mask_failed")
+      }
     } finally {
       if (mounted) setSaving(false)
     }

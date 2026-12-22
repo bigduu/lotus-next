@@ -195,6 +195,7 @@ for (const locale of ["zh-CN", "en-US"]) {
     const selected = { actions: { china_resident_id: "mask", path: "mask" }, accounts: [], private_folders: [], strict: false }
     await page.route("**/api/v1/bamboo/config/sections/model-policy", (route) => {
       if (route.request().method() === "PUT") {
+        if (revision === 8) return route.fulfill({ status: 409, json: { message: "conflict" } })
         const payload = route.request().postDataJSON()
         expect(payload).toEqual({ expected_revision: 7, data: {
           ...data, keyword_masking: { entries, presets_v2: selected },
@@ -213,11 +214,13 @@ for (const locale of ["zh-CN", "en-US"]) {
       const payload = route.request().postDataJSON()
       const n = ++checks
       if (n === 1) await pending.promise
+      if (n === 3) return route.fulfill({ status: 403, json: { message: "denied" } })
       const held = payload.has_media && payload.presets_v2.strict
       expect(payload).toMatchObject({ version: 2, entries, presets_v2: { ...selected, strict: held } })
       expect(payload.text).toContain("119999200002290015")
       return route.fulfill({ json: {
-        version: 2, source: "draft", matches_published: false, enabled_rules: 1, provider_runtime: runtime(),
+        version: 2, source: "draft", matches_published: false, enabled_rules: 1,
+        provider_runtime: n === 2 ? { ...runtime(), state: "failed" } : runtime(),
         strict: held, placeholder_scope: "preview", replacements: 2,
         configured_roles: { chat: { provider: "fixture-a", model: "text-model" },
           vision: held ? null : { provider: "fixture-b", model: "image-model" } },
@@ -246,6 +249,18 @@ for (const locale of ["zh-CN", "en-US"]) {
     await expect(settings.getByText(zh ? "策略已加载" : "Policy loaded", { exact: true })).toBeVisible()
     await expect(idField).toHaveCount(0)
     await click(zh ? "切换到高级模式编辑规则" : "Switch to Advanced to edit rules")
+    const contact = summary(zh ? "姓名与联系方式" : "Names & contact details")
+    await contact.click()
+    const user = trigger(zh ? "指定用户名" : "Account names")
+    await user.click()
+    await page.getByRole("option", { name: zh ? "脱敏" : "Mask", exact: true }).click()
+    const names = settings.getByRole("textbox", { name: zh ? "用户名，每行一个" : "Account names, one per line" })
+    await names.fill("demo_user\n")
+    await user.click()
+    await page.getByRole("option", { name: zh ? "关闭" : "Off", exact: true }).click()
+    await expect(names).toBeVisible()
+    await names.fill("")
+    await contact.click()
     await ids.click()
     await paths.click()
     const selectBoth = async () => {
@@ -275,7 +290,13 @@ for (const locale of ["zh-CN", "en-US"]) {
     await expect(settings.getByText(zh ? /截图文字和文件字节未检查/ : /Screenshot text and file bytes/i)).toBeVisible()
     await expect(settings.locator("mark")).toHaveCount(0)
     await expect(settings).not.toContainText("stale-result")
+    const failed = settings.getByRole("heading", { name: zh ? /加载规则失败/ : /Loading failed/ })
+    await expect(failed).toBeVisible()
     await strict.click()
+    await expect(failed).toBeVisible()
+    await check.click()
+    await expect(settings.getByText(zh ? /Host 未返回/ : /Host could not provide/)).toBeVisible()
+    await expect(settings.getByText(zh ? "生效范围未知" : "Coverage unknown", { exact: true })).toBeVisible()
     await check.click()
     await expect(settings.locator("mark")).toHaveText([path, id])
     await expect(settings.getByText("fixture-b / image-model", { exact: false })).toBeVisible()
@@ -289,6 +310,15 @@ for (const locale of ["zh-CN", "en-US"]) {
     await expect(loaded).toBeVisible()
     await paths.click()
     await expect(settings.getByText(zh ? "脱敏" : "Mask", { exact: true }).filter({ visible: true })).toHaveCount(1)
+    await click(zh ? "切换到高级模式编辑规则" : "Switch to Advanced to edit rules")
+    await strict.click()
+    await click(zh ? "保存" : "Save")
+    await expect(settings.getByText(zh ? /Host 上的规则已更改/ : /Rules changed on the Host/)).toBeVisible()
+    await expect(settings.getByRole("button", { name: zh ? "保存" : "Save", exact: true })).toBeDisabled()
+    await expect(strict).toHaveAttribute("aria-checked", "true")
+    await click(zh ? "取消" : "Cancel")
+    await expect(loaded).toBeVisible()
+    await expect(strict).toHaveAttribute("aria-checked", "false")
     expect(observation.pageErrors).toEqual([])
   })
 
