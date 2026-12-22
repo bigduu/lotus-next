@@ -645,6 +645,8 @@ export const uiEnUs = {
   "assignment_health_runtime_snapshot": "Runtime snapshot. Refresh the project’s tickets to read it again.",
   "assignment_health_task_entry": "Task entered at",
   "assignment_health_progress_sequence": "Verified progress sequence",
+  "assignment_health_incident_progress": "Progress since the incident opened",
+  "assignment_health_no_new_progress": "No new progress confirmed",
   "assignment_health_wait_issued": "Wait registered at",
   "assignment_health_diagnostic_allowance": "Patrol diagnostic allowance until",
   "assignment_health_wait_user": "Waiting for user input",

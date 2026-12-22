@@ -67,7 +67,7 @@ import { LazyTicketWorkPanel } from "../workbench/work/LazyTicketWorkPanel"
 import { TicketWorkAvailability } from "../workbench/work/TicketWorkAvailability"
 import { sessionGoal } from "../chat/status/goalStatusLabel"
 import type { SessionFeaturePage, SessionFeatureTools } from "../chat/status/sessionFeatures"
-import { conversationTicket, SupervisorOverview } from "../workbench/work/SupervisorOverview"
+import { conversationTicket } from "../workbench/work/conversationTicket"
 import type { PendingRequest } from "@services/tickets/types"
 import { createRunInteractionTimeline, createTaskPermissionReview } from "../chat/RunInteractions"
 import { SessionVersionMigrationGate } from "../chat/status/version-migration/SessionVersionMigrationAction"
@@ -136,6 +136,7 @@ const WorktreeManager = lazy(() => import("../workspace/WorktreeManager"), { exp
 const MagpieHandoffNotice = lazy(() => import("../settings/MagpieHandoffNotice"), { export: "MagpieHandoffNotice" })
 const SettingsPage = lazy(() => import("../settings/SettingsPage"), { export: "SettingsPage" })
 const SubagentsPane = lazy(() => import("../workbench/subagents/SubagentsPane"), { export: "SubagentsPane" })
+const SupervisorOverview = lazy(() => importWithLocalPreloadRecovery(() => import("../workbench/work/SupervisorOverview")), { export: "SupervisorOverview" })
 const ConversationWork = lazy(() => import("../chat/ConversationWork"), { export: "ConversationWork" })
 const SessionTaskDag = lazy(() => import("../workbench/tasks/SessionTaskDag"), { export: "SessionTaskDag" })
 const SideChatPane = lazy(() => import("../workbench/side-chat/SideChatPane"), { export: "SideChatPane" })
@@ -1188,6 +1189,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const selection = workSelection()
     return selection?.session === sessionView() && selection.binding === workBinding() ? selection : null
   }
+  const workTabButton = () => (
+    <Button size="icon" variant="ghost" aria-label={text("supervisor_work_tab")}
+      data-testid="ticket-work-status" onClick={() => openWorkbenchTab("work")}>
+      <ListChecks class="size-4" />
+    </Button>
+  )
   const openTicketWork = (id: string | null) => {
     const binding = workBinding()
     if (!supervisorWorkEnabled() || !binding) return
@@ -2110,14 +2117,13 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               </Button>
             </Show>
             <Show when={supervisorWorkEnabled()}>
-              <Show when={workBinding()} keyed fallback={
-                <Button size="icon" variant="ghost" aria-label={text("supervisor_work_tab")}
-                  data-testid="ticket-work-status" onClick={() => openWorkbenchTab("work")}>
-                  <ListChecks class="size-4" />
-                </Button>
-              }>
-                <SupervisorOverview controller={tickets} onSelectWork={openTicketWork}
-                  running={Boolean(chat.currentChat && sessionHasLiveWork(chat.currentChat, executions()[chat.currentChat.id], backgroundBash()))} />
+              <Show when={workBinding()} keyed fallback={workTabButton()}>
+                <Errored fallback={workTabButton}>
+                  <Loading fallback={<span class="size-9 shrink-0" role="status" aria-label={text("supervisor_work_loading")} />}>
+                    <SupervisorOverview controller={tickets} onSelectWork={openTicketWork}
+                      running={Boolean(chat.currentChat && sessionHasLiveWork(chat.currentChat, executions()[chat.currentChat.id], backgroundBash()))} />
+                  </Loading>
+                </Errored>
               </Show>
             </Show>
             <Show when={managerWorkProjectId()}>

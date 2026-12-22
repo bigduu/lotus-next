@@ -645,6 +645,8 @@ export const uiZhCn = {
   "assignment_health_runtime_snapshot": "运行时快照。刷新项目工单可重新读取。",
   "assignment_health_task_entry": "任务进入执行时间",
   "assignment_health_progress_sequence": "已核验进展序号",
+  "assignment_health_incident_progress": "异常记录后的进展",
+  "assignment_health_no_new_progress": "尚未确认新进展",
   "assignment_health_wait_issued": "等待登记时间",
   "assignment_health_diagnostic_allowance": "巡检诊断宽限至",
   "assignment_health_wait_user": "等待用户输入",

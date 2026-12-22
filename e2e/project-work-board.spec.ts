@@ -295,6 +295,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       expect(await patrol.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1)
     }
     await expectSavedIncident()
+    await expect(fact("异常记录后的进展")).toHaveText("尚未确认新进展")
     for (const section of [runtime, patrol, pane.getByTestId("assignment-history")]) {
       await expect(section).toHaveCSS("border-top-width", "1px")
       await expect(section).toHaveCSS("border-left-width", "0px")
@@ -317,6 +318,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await openWork()
       await pane.getByTestId("project-work-work-1").click()
       await expectSavedIncident()
+      await expect(fact("异常记录后的进展")).toHaveText("尚未确认新进展")
       await expect(fact("最后心跳").locator("time")).toHaveAttribute("datetime", new Date(at).toISOString())
       expect(statusReads).toBe(1)
       expect(runtimeReads).toBe(1)
@@ -324,6 +326,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await pane.getByRole("button", { name: "刷新", exact: true }).click()
     await expect(fact("最后有效进展").locator("time")).toHaveAttribute("datetime", new Date(at - 500).toISOString())
     await expect(fact("已核验进展序号")).toHaveText("9")
+    await expect(fact("异常记录后的进展")).toHaveText("已观察到有效进展")
     await expect(fact("等待原因")).toHaveText("等待依赖项")
     await expect(fact("巡检诊断宽限至").locator("time")).toHaveAttribute("datetime", new Date(at + 300_000).toISOString())
     expect(runtimeReads).toBe(2)
@@ -341,6 +344,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(patrolTime("巡检记录的解决时间")).toHaveAttribute("datetime", new Date(at - 250).toISOString())
     await expect(patrolField("巡检记录的解决时间")).toContainText("事件 9")
     await expect(patrol).toContainText("巡检记录为已解决")
+    await expect(fact("异常记录后的进展")).toHaveCount(0)
     await expect(patrol).not.toContainText("恢复成功")
     await expectSavedIncident()
     expect(statusReads).toBe(3)
