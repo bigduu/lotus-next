@@ -606,6 +606,7 @@ export const uiZhCn = {
   "patrol_status_current_hint": "巡检依据当前执行记录（第 {{checked}} 版）。",
   "patrol_status_historical_hint": "巡检时的执行记录为第 {{checked}} 版，当前为第 {{current}} 版。以下字段显示历史记录。",
   "patrol_status_last_check": "上次程序检查",
+  "patrol_status_diagnostic_deadline": "诊断截止时间",
   "patrol_status_cooldown_end": "诊断冷却结束时间",
   "patrol_status_next_check": "记录的下次检查",
   "patrol_status_project_id": "项目 ID",
