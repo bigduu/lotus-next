@@ -96,6 +96,7 @@ vi.mock("./SessionRow", () => ({
     return (
       <div data-session={props.priority || props.pinnedShortcut ? undefined : props.chat.id}
         data-sidebar-pinned-session={props.pinnedShortcut ? props.chat.id : undefined} data-active={String(props.active)}>
+        {props.scheduleDisclosure}
         <button data-sidebar-session-shortcut={props.priority ? props.chat.id : undefined}
           aria-describedby={description() ? descriptionId : undefined} onClick={props.onSelect}>
           <Show when={props.running}><span data-session-running="" /></Show>
@@ -239,6 +240,68 @@ afterEach(() => {
   unmount()
   container.remove()
   vi.useRealTimers()
+})
+
+describe("Sidebar schedules", () => {
+  const scheduled = (id: string, day: number, extra: Partial<ChatItem> = {}) =>
+    chat(id, day, { createdByScheduleId: "review", lastRunStatus: "completed", messageCount: 2, ...extra })
+  const shortcuts = () => Array.from(container.querySelectorAll("[data-sidebar-session-shortcut]"),
+    node => node.getAttribute("data-sidebar-session-shortcut"))
+
+  it("groups by schedule across dates, preserving pins, history, search and individual actions", () => {
+    const latest = scheduled("latest", 5)
+    render({ chats: [scheduled("past", 2, { pinned: true }), latest,
+      scheduled("other", 4, { title: "latest", createdByScheduleId: "different" }), chat("ordinary", 3, { title: "latest" })] })
+    expect(row("latest")?.textContent).not.toContain("未读消息")
+    expect(row("past")).toBeNull()
+    expect(container.querySelector('[data-sidebar-pinned-session="past"]')).not.toBeNull()
+    expect(row("ordinary")).not.toBeNull()
+    expect(row("other")).not.toBeNull()
+    const toggle = row("latest")!.querySelector<HTMLButtonElement>("[data-schedule-history]")!
+    run(() => toggle.click())
+    expect(row("past")).not.toBeNull()
+    run(() => row("past")!.querySelector("button")!.click())
+    expect(props.onSelect).toHaveBeenCalledWith("past")
+    run(() => toggle.click())
+    expect(row("past")).toBeNull()
+    search("past")
+    expect(row("past")).not.toBeNull()
+    expect(row("latest")).toBeNull()
+  })
+
+  it("keeps one shortcut for active work and clears observed successful runs while surfacing failures and questions", () => {
+    const latest = scheduled("latest", 5)
+    const earlier = scheduled("earlier", 3, { createdAtExact: "2026-09-03T12:00:00Z" })
+    const running = { ...latest, isRunning: true, lastRunStatus: "running" }
+    render({ chats: [earlier, running], approvalBirths: new Map([[earlier.id, earlier.createdAtExact!]]) })
+    expect(shortcuts()).toEqual(["earlier"])
+    render({ approvalBirths: undefined, chats: [{ ...earlier, isRunning: true }, running] })
+    expect(shortcuts()).toEqual(["latest"])
+    render({ chats: [earlier, latest] })
+    expect(shortcuts()).toEqual([])
+    expect(Object.keys(localStorage).filter(key => key.startsWith("lotus.sidebar.priority."))).toEqual([])
+    render({ chats: [{ ...earlier, lastRunStatus: "error" }, latest] })
+    expect(shortcuts()).toEqual(["earlier"])
+    expect(row("latest")).not.toBeNull()
+    render({ chats: [{ ...earlier, activity: "waiting_user" }, latest] })
+    expect(shortcuts()).toEqual(["earlier"])
+  })
+
+  it("separates projects, bounds expansion and reveals deep links to historical sessions", () => {
+    installProjectBackend({ p1: project("p1", "Zenith"), p2: project("p2", "Lotus") })
+    const chats = Array.from({ length: 90 }, (_, index) => projectChat(`run-${index}`, "p1",
+      { createdAt: 100 - index, createdByScheduleId: "review" }))
+    chats.push(projectChat("different-project", "p2", { createdByScheduleId: "review" }))
+    render({ chats, currentSessionId: "run-0" })
+    run(() => buttonByLabel("切换为项目视图").click())
+    expect(button("Zenith").textContent).toBe("Zenith1 个会话")
+    expect(button("Lotus").textContent).toBe("Lotus1 个会话")
+    expect(row("run-0")).not.toBeNull()
+    expect(row("run-1")).toBeNull()
+    render({ currentSessionId: "run-89" })
+    expect(row("run-89")?.getAttribute("data-active")).toBe("true")
+    expect(row("run-51")).toBeNull()
+  })
 })
 
 describe("Sidebar session priority", () => {

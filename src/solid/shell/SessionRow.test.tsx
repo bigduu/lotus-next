@@ -10,7 +10,7 @@ vi.mock("@lucide/solid", () => {
   const Icon = (props: Pick<JSX.IntrinsicElements["svg"], "class">) => <svg class={props.class} />
   return {
     AlertCircle: Icon, ShieldQuestionMark: Icon, CircleHelp: Icon, MessageSquare: Icon, Check: Icon, Copy: Icon, GitBranch: Icon, GitMerge: Icon, List: Icon, LoaderCircle: Icon,
-    MoreHorizontal: Icon, Pencil: Icon, Pin: Icon, PinOff: Icon, RotateCcw: Icon, Sparkles: Icon, Trash2: Icon,
+    CalendarClock: Icon, MoreHorizontal: Icon, Pencil: Icon, Pin: Icon, PinOff: Icon, RotateCcw: Icon, Sparkles: Icon, Trash2: Icon,
   }
 })
 

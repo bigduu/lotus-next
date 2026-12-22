@@ -36,6 +36,7 @@ import { Badge } from "../ui/badge"
 import { Button } from "../ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu"
 import type { HistoryReadingAnchor } from "../history/VirtualHistory"
+import { ScheduleHistory } from "./ScheduleHistory"
 import { createChat } from "../chat/createChat"
 import { createExternalSnapshot } from "../chat/snapshots"
 import { useBambooCapabilities } from "../bootstrap/Root"
@@ -1420,7 +1421,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     if (booted) void appStore.getState().loadProjects().catch(openError)
   })
 
-  const select = async (id: string, messageId?: string, categoryProjectId?: string | null) => {
+  const select = async (id: string, messageId?: string, categoryProjectId?: string | null, scheduleId?: string) => {
     const version = ++navigationVersion
     const revealToken = ++historyRevealToken
     setHistoryReveal(undefined)
@@ -1438,11 +1439,14 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       await appStore.getState().refreshChatsNow()
       if (version !== navigationVersion || previousSession !== appStore.getState().currentSessionId) return
     }
-    if ((messageId || scoped) && !cached) {
+    if ((messageId || scoped || scheduleId) && !cached) {
       const restored = await appStore.getState().restoreSession(id)
       if (version !== navigationVersion || revealToken !== historyRevealToken
         || previousSession !== appStore.getState().currentSessionId) return
       if (!restored) throw new Error(text(scoped ? "project_category_session_gone" : "session_content_search_message_unavailable"))
+    }
+    if (scheduleId && selectSessionById(id)(appStore.getState())?.createdByScheduleId !== scheduleId) {
+      throw new Error(text("session_content_search_message_unavailable"))
     }
     if (scoped) {
       const session = selectSessionById(id)(appStore.getState())
@@ -2101,6 +2105,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 </Badge>
               )}</Show>
             </div>
+            <Show when={props.ownerAccess && !settingsOpen() && chat.currentChat?.id === currentSession()
+              && chat.currentChat?.createdByScheduleId} keyed>{(scheduleId) =>
+              <ScheduleHistory scheduleId={scheduleId}
+                onOpenRun={(id, messageId) => { void select(id, messageId, undefined, scheduleId).catch(openError) }} />
+            }</Show>
             <Show when={!compactHeader() && currentSession()}>
               <Button size={headerWorkspace() ? "sm" : "icon"} variant="ghost" title={displayWorkspace() ?? undefined}
                 class="max-w-36 gap-1.5" aria-label={text("select_working_directory_18240aa3")} onClick={openWorkspacePicker}>

@@ -181,6 +181,7 @@ export function SettingsSchedules() {
                   <Show when={item().timezone}><span>· {item().timezone}</span></Show>
                   <span>· {misfire(item().misfire_policy)}</span><span>· {overlap(item().overlap_policy)}</span>
                   <Show when={item().run_config?.auto_execute}><span>{text("automatic_execution_ad0af2bd")}</span></Show>
+                  <span>· {text(item().run_config?.isolated_context ? "schedule_isolated_context" : "schedule_shared_context")}</span>
                   <Show when={item().run_config?.model}><span>· {item().run_config?.model}</span></Show>
                 </div>
                 <div class="flex flex-wrap gap-x-2 text-xs text-muted-foreground">

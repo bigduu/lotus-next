@@ -1,4 +1,4 @@
-import { AlertCircle, Check, ShieldQuestionMark, Copy, List, MessageSquare, MoreHorizontal, Pencil, Pin, PinOff, RotateCcw, Sparkles, Trash2 } from "@lucide/solid"
+import { AlertCircle, CalendarClock, Check, ShieldQuestionMark, Copy, List, MessageSquare, MoreHorizontal, Pencil, Pin, PinOff, RotateCcw, Sparkles, Trash2 } from "@lucide/solid"
 import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js"
 import type { JSX } from "@solidjs/web"
 import { hasWorkerOrigin, type ChatItem } from "@shared/types/chatMessages"
@@ -48,6 +48,7 @@ export function SessionRow(props: {
   sectionId?: string | null
   mergeState?: CheckoutMergeState
   dragHandle?: JSX.Element
+  scheduleDisclosure?: JSX.Element
   projectDragBound?: boolean
   actionsPending?: boolean
   sections?: readonly ProjectSidebarSection[]
@@ -181,6 +182,7 @@ export function SessionRow(props: {
           props.active && "bg-sidebar-accent text-sidebar-accent-foreground",
         )}
       >
+        {props.scheduleDisclosure}
         <button
           type="button"
           data-sidebar-session-open=""
@@ -223,7 +225,9 @@ export function SessionRow(props: {
               <AlertCircle aria-hidden="true" class="size-3.5 text-destructive" />
             ) : props.chat.pinned ? (
               <Pin class="size-3.5 text-muted-foreground" aria-hidden="true" />
-            ) : props.unread ? null : (
+            ) : props.unread ? null : props.chat.createdByScheduleId ? (
+              <CalendarClock aria-hidden="true" class="size-3.5 text-muted-foreground" />
+            ) : (
               <MessageSquare aria-hidden="true" class="size-3.5 text-muted-foreground" />
             )}
             <Show when={props.unread && !runFailed()}>

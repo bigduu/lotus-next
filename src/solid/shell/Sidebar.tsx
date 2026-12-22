@@ -43,6 +43,7 @@ import { SidebarProjectTree } from "./project-drag/SidebarProjectTree"
 import type { SidebarDragParts } from "./project-drag/SidebarProjectDrag"
 import { SessionRunningIndicator } from "./SessionRunningIndicator"
 import { SessionRow, SidebarUnreadDot } from "./SessionRow"
+import { quietSchedule, scheduleSidebar } from "./scheduleSidebar"
 import { SessionContentSearch } from "./SessionContentSearch"
 import { SupervisorEntry } from "./SupervisorEntry"
 import { createUiLocale, createUiText } from "./uiText"
@@ -414,16 +415,27 @@ export function Sidebar(props: Props) {
     }
     return bySession
   })
+  const runningIds = createMemo(() => {
+    const ids = new Map<string, string>()
+    for (const chat of rootChats()) {
+      if (props.isRunning(chat)) ids.set(chat.id, sessionBirth(chat))
+    }
+    return ids
+  }, { equals: (previous, next) => previous?.size === next.size && [...previous].every(([id, birth]) => next.get(id) === birth) })
+  const needsApproval = (chat: ChatItem) => !props.mobile && props.ownerAccess && !props.activityUnconfirmed
+    && !!chat.createdAtExact && props.approvalBirths?.get(chat.id) === chat.createdAtExact
+  const scheduleRank = (chat: ChatItem) => needsApproval(chat) ? 0 : chat.activity === "waiting_user" ? 1
+    : runningIds().has(chat.id) ? 2 : 3
+  const schedules = createMemo(() => scheduleSidebar(rootChats(), scheduleRank))
   const projectSessionCounts = createMemo(() => {
     const counts = new Map<string, number>()
     if (!projectMode()) return counts
     const managers = managerProjects()
     // Bound managers already have a row even before their summary is loaded.
     for (const projectId of managers.values()) counts.set(projectId, 1)
-    // The inventory, not rendered rows, carries Project membership. A pinned
-    // Session still belongs here, and a Manager's summary is not a second row.
+    // Count each schedule once, including its pinned shortcuts.
     for (const chat of rootChats()) {
-      if (managers.has(chat.id)) continue
+      if (managers.has(chat.id) || schedules().parent.has(chat.id)) continue
       const projectId = chat.config?.projectId?.trim()
       if (projectId) counts.set(projectId, (counts.get(projectId) ?? 0) + 1)
     }
@@ -441,13 +453,6 @@ export function Sidebar(props: Props) {
   }
   const mergeStates = createWorktreeMergeStates(rootChats)
   const supervisor = createMemo(() => props.chats.find(isDefaultSupervisor))
-  const runningIds = createMemo(() => {
-    const ids = new Map<string, string>()
-    for (const chat of rootChats()) {
-      if (props.isRunning(chat)) ids.set(chat.id, sessionBirth(chat))
-    }
-    return ids
-  }, { equals: (previous, next) => previous?.size === next.size && [...previous].every(([id, birth]) => next.get(id) === birth) })
   function clearShortcut(next: Map<string, string>, id: string, birth: string) {
     if (next.get(id) !== birth) return
     next.delete(id)
@@ -465,10 +470,11 @@ export function Sidebar(props: Props) {
       let changed = false
       if (booted) {
         const births = new Map(chats.map((chat) => [chat.id, sessionBirth(chat)]))
+        const quiet = new Set(chats.filter(quietSchedule).map(chat => chat.id))
         for (const [id, birth] of previous) {
           const current = births.get(id) === birth
           const removed = !current && knownBirths.get(id) === birth
-          const seen = current && id === viewed && !running.has(id)
+          const seen = current && (id === viewed || quiet.has(id)) && !running.has(id)
           if (!removed && !seen) continue
           clearShortcut(next, id, birth)
           changed = true
@@ -488,17 +494,27 @@ export function Sidebar(props: Props) {
       if (changed) setPendingPriority(next)
     },
   )
-  const needsApproval = (chat: ChatItem) => !props.mobile && props.ownerAccess && !props.activityUnconfirmed
-    && !!chat.createdAtExact && props.approvalBirths?.get(chat.id) === chat.createdAtExact
+  const ungrouped = () => !!query() || selecting()
+  const homeId = () => {
+    const id = props.currentSessionId
+    return !id || ungrouped() ? id : schedules().parent.get(id) ?? id
+  }
+  const homeRow = (chat: ChatItem) => ungrouped() || !schedules().parent.has(chat.id)
+  const actionableSchedule = (chat: ChatItem) => !!chat.createdByScheduleId && (chat.activity === "waiting_user"
+    || (chat.lastRunStatus === "error" && props.viewingSessionId !== chat.id && isSessionUnread(chat, readMarkers())))
   const priorityChats = createMemo(() => {
     const ids = runningIds()
     const pending = pendingPriority()
-    if (query() || selecting() || (!ids.size && !pending.size && !props.approvalBirths?.size)) return []
+    if (ungrouped()) return []
     const sessionOrder = order()
     const rank = (chat: ChatItem) => props.mobile ? 0 : needsApproval(chat) ? 0 : ids.has(chat.id) ? 1 : 2
-    return rootChats().filter((chat) =>
-      (needsApproval(chat) || ids.has(chat.id) || pending.get(chat.id) === sessionBirth(chat))
+    const candidates = rootChats().filter((chat) =>
+      (needsApproval(chat) || ids.has(chat.id) || actionableSchedule(chat)
+        || (pending.get(chat.id) === sessionBirth(chat) && !quietSchedule(chat)))
       && !(projectMode() && managerProjects().has(chat.id)))
+    // A failed isolated run still needs a shortcut after a newer run succeeds.
+    const { parent } = scheduleSidebar(candidates, scheduleRank)
+    return candidates.filter(chat => !parent.has(chat.id))
       .sort((left, right) => rank(left) - rank(right) || sessionSortTime(right, sessionOrder) - sessionSortTime(left, sessionOrder))
   })
   const approvalCount = createMemo(() => priorityChats().filter(needsApproval).length)
@@ -517,6 +533,8 @@ export function Sidebar(props: Props) {
   const groups = createMemo(() => {
     locale()
     if (!projectMode()) return groupChats(rootChats(), new Date(), order())
+      .map(group => group.key === "__pinned" ? group : { ...group, chats: group.chats.filter(homeRow) })
+      .filter(group => group.chats.length > 0)
     const projects = props.projects
     const projectLabel = (project: ProjectManifest) =>
       project.status === "archived" ? text("archived_01a84e81", { v0: project.name }) : project.name
@@ -527,7 +545,7 @@ export function Sidebar(props: Props) {
       return projectLabel(project)
     }, order()).map((group) => ({
       ...group,
-      chats: group.chats.filter((chat) => !managerProjects().has(chat.id)),
+      chats: group.chats.filter((chat) => !managerProjects().has(chat.id) && (group.key === "__pinned" || homeRow(chat))),
     }))
     const pinnedSessions = grouped.find((group) => group.key === "__pinned" && group.chats.length > 0)
     const projectGroups = grouped.filter((group) => group.key !== "__pinned")
@@ -548,7 +566,7 @@ export function Sidebar(props: Props) {
       bindings.some((binding) => binding.group_id === discussion))?.[0]
     const project = activeManagerProject() ?? discussionProject
     return groups().find((group) => group.key !== "__pinned" &&
-      (group.key === project || group.chats.some((chat) => chat.id === props.currentSessionId)))
+      (group.key === project || group.chats.some((chat) => chat.id === homeId())))
   })
   // Pinned sessions, when present, precede the five most recent dates.
   const recentGroupCount = () => groups()[0]?.key === "__pinned" ? 6 : 5
@@ -630,7 +648,7 @@ export function Sidebar(props: Props) {
 
   const activePath = createMemo(() => {
     const group = activeGroup()
-    const id = props.currentSessionId
+    const id = homeId()
     const inProject = projectMode()
     const project = group && inProject ? props.projects[group.key] : undefined
     const preferences = props.sections.preferences()
@@ -651,7 +669,7 @@ export function Sidebar(props: Props) {
     // Rows the preview must reveal so the selected session stays mounted.
     const previewRows = preview ? bucketIndex + 1 - PROJECT_PREVIEW_COUNT : 0
     const olderIndex = older().findIndex((item) => item.key === group?.key)
-    const selection = props.booted ? JSON.stringify([id, props.discussions?.selected]) : null
+    const selection = props.booted ? JSON.stringify([props.currentSessionId, props.discussions?.selected]) : null
     return [group?.key, project?.id, section, olderIndex, selection, inProject, preview, previewRows, (!!id && !manager) || location !== undefined] as const
   }, { equals: (previous, next) => previous?.every((value, index) => value === next[index]) ?? false })
   let previousSelection: string | null = null
@@ -798,7 +816,7 @@ export function Sidebar(props: Props) {
     section?: ProjectSidebarSection | { id: null; name: string }
     sections?: readonly ProjectSidebarSection[]
     drag?: SidebarDragParts
-  }) => {
+  }): JSX.Element => {
     const drag = untrack(() => bucket.drag)
     const previewKey = () => `preview:${bucket.disclosureKey}`
     const expanded = () => disclosures().get(previewKey()) === true
@@ -854,6 +872,26 @@ export function Sidebar(props: Props) {
       <>
         <For each={rows()} keyed={(chat) => chat.id}>{(entry) => {
           const running = () => runningIds().has(entry().id)
+          const history = () => !bucket.priority && bucket.disclosureKey !== "__pinned" && !ungrouped()
+            ? schedules().history.get(entry().id) : undefined
+          const [historyCount, setHistoryCount] = createSignal(0)
+          const selectedHistory = () => homeId() === entry().id && props.currentSessionId !== entry().id
+            ? props.currentSessionId : null
+          createEffect(selectedHistory, (id) => {
+            if (id) setHistoryCount(count => Math.max(count, PROJECT_PREVIEW_STEP))
+          })
+          const visibleHistory = () => {
+            const members = history() ?? []
+            const visible = members.slice(0, historyCount())
+            // A deep link may target an older run. Reveal it without mounting
+            // the entire intervening history.
+            const active = selectedHistory()
+            if (active && !visible.some(member => member.id === active)) {
+              const selected = members.find(member => member.id === active)
+              if (selected) visible.push(selected)
+            }
+            return visible
+          }
           const sessionProjectId = () => entry().config?.projectId?.trim() || undefined
           const sessionProject = () => props.projects[sessionProjectId() ?? ""]
           const movableProjectId = () => {
@@ -875,15 +913,25 @@ export function Sidebar(props: Props) {
             }
           }
           return (
+            <>
             <SessionRow
               chat={entry()}
+              scheduleDisclosure={<Show when={history()}>{(members) => (
+                <button type="button" data-schedule-history={entry().id}
+                  aria-label={`${text("review_session_history_e0929a0e")} · ${text("project_sessions", { count: members().length })}`}
+                  aria-expanded={historyCount() > 0}
+                  class="ml-1 shrink-0 rounded p-1 text-muted-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => setHistoryCount(count => count ? 0 : PROJECT_PREVIEW_STEP)}>
+                  <ChevronRight aria-hidden="true" class={cn("size-3", historyCount() > 0 && "rotate-90")} />
+                </button>
+              )}</Show>}
               priority={bucket.priority}
               pinnedShortcut={bucket.disclosureKey === "__pinned"}
               mergeState={mergeStateFor(mergeStates(), sessionProjectId(), entry().config?.workspacePath)}
               active={!bucket.priority && bucket.disclosureKey !== "__pinned" && props.currentSessionId === entry().id}
               shortcutProject={bucket.priority && !props.mobile ? sessionProject()?.name || text("no_project_4fdaa950") : undefined}
               approval={needsApproval(entry())}
-              unread={!needsApproval(entry()) && (bucket.priority ? !running() : props.currentSessionId !== entry().id && isSessionUnread(entry(), readMarkers()))}
+              unread={!needsApproval(entry()) && !quietSchedule(entry()) && (bucket.priority ? !running() : props.currentSessionId !== entry().id && isSessionUnread(entry(), readMarkers()))}
               running={running() && !needsApproval(entry())}
               activityUnconfirmed={props.activityUnconfirmed}
               projectId={sessionProjectId()}
@@ -928,6 +976,18 @@ export function Sidebar(props: Props) {
               onDelete={() => props.onDelete(entry())}
               selection={selection()}
             />
+            <Show when={history() && historyCount() > 0}>
+              <div class="ml-3 border-l border-sidebar-border pl-1">
+                <SessionBucket chats={visibleHistory()} />
+                <Show when={historyCount() < (history()?.length ?? 0)}>
+                  <button type="button" class="w-full rounded px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-sidebar-accent"
+                    onClick={() => setHistoryCount(count => count + PROJECT_PREVIEW_STEP)}>
+                    {text("ui_review_show_more")}
+                  </button>
+                </Show>
+              </div>
+            </Show>
+            </>
           )
         }}</For>
         <Show when={hasPreview() && hiddenCount() > 0}>

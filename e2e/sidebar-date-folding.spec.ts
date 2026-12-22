@@ -236,7 +236,7 @@ for (const scenario of [standaloneScenario, embeddedScenario, secureRemoteScenar
   })
 }
 
-test("scheduled runs keep their local times visible beside truncated names", async ({ page }, info) => {
+test("scheduled runs share one row and expand to show each local time beside truncated names", async ({ page }, info) => {
   if (info.project.name === "desktop-chromium") await page.setViewportSize({ width: 1000, height: 720 })
   const name = "Lotus dev auto-merge 补 update-branch（strict 守卫）"
   const rows = Array.from({ length: 15 }, (_, index) => {
@@ -263,6 +263,8 @@ test("scheduled runs keep their local times visible beside truncated names", asy
   await expect(first).toBeVisible()
   await expect(first).not.toContainText("T07:29:59")
   const times = sidebar.locator('[data-sidebar-session^="scheduled-"] time')
+  await expect(times).toHaveCount(1)
+  await first.locator("[data-schedule-history]").click()
   await expect(times).toHaveCount(15)
   expect(new Set(await times.allTextContents()).size).toBe(15)
   await expect(first.locator("time")).toHaveText("15:29:59")

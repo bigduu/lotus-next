@@ -20,7 +20,11 @@ function formatDuration(ms: number | null | undefined) {
   return ms < 1000 ? ms + "ms" : (ms / 1000).toFixed(1) + "s"
 }
 
-export function ScheduleRuns(props: { scheduleId: string; revision: number }) {
+export function ScheduleRuns(props: {
+  scheduleId: string
+  revision: number
+  onOpenRun?: (sessionId: string, messageId?: string) => void
+}) {
   const text = createUiText()
   const locale = createUiLocale()
   const time = (value: string | null | undefined) => { locale(); return formatTime(value) }
@@ -65,7 +69,16 @@ export function ScheduleRuns(props: { scheduleId: string; revision: number }) {
                 {text("started_d2bb025a")} {time(run().started_at)} {text("ended_66d5238f")} {time(run().completed_at)}
                 {duration() ? text("duration_dd4a49ef", { v0: duration() }) : ""}
               </div>
-              <Show when={run().session_id}><div class="truncate text-xs text-muted-foreground">{text("session_a6328025")} {run().session_id}</div></Show>
+              <Show when={run().session_id}>{(id) =>
+                <Show when={props.onOpenRun && run().schedule_id === props.scheduleId}
+                  fallback={<div class="truncate text-xs text-muted-foreground">{text("session_a6328025")} {id()}</div>}>
+                  <Button type="button" size="sm" variant="link" class="h-6 px-0 text-xs"
+                    onClick={() => props.onOpenRun?.(id(), run().task_message_id ?? undefined)}>
+                    {text(run().task_message_id ? "schedule_view_run" : "schedule_open_session")}
+                    <span class="sr-only">{time(run().scheduled_for)}</span>
+                  </Button>
+                </Show>
+              }</Show>
               <Show when={run().outcome_reason}><div class="text-xs text-muted-foreground">{text("reason_0a38db58")}{run().outcome_reason}</div></Show>
             </li>
           }}</For>
