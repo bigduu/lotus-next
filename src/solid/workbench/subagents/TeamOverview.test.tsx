@@ -40,6 +40,28 @@ it("counts only confirmed members, preserves zero, and rejects duplicate or malf
   expect(projectTeam(tree(), null, [cost("root", Number.MAX_SAFE_INTEGER), cost("actor-0", 1)]).total).toBeNull()
 })
 
+it("labels open offers and renders a measured zero without a misleading share", async () => {
+  vi.spyOn(apiClient, "getOnce").mockResolvedValue({
+    contributions: [{ session_id: "actor-0", counts: { offer: 2, claim: 1 } }],
+  })
+  vi.spyOn(metricsService, "getSessions").mockResolvedValue([cost("actor-0", 0)] as SessionMetrics[])
+  const topology = tree()
+  const host = document.createElement("div")
+  document.body.append(host)
+  const dispose = render(() => <TeamOverview topology={topology} onSelect={vi.fn()} />, host)
+  try {
+    flush()
+    host.querySelector("button")!.click()
+    await vi.waitFor(() => {
+      flush()
+      expect(host.textContent).toContain("待认领 2 · 认领 1")
+      expect(host.textContent).toContain("0 tokens")
+      expect(host.querySelector('li div[aria-hidden="true"]')).toBeNull()
+      expect(host.textContent).not.toContain("0 tokens0")
+    })
+  } finally { dispose(); host.remove() }
+})
+
 it("reads only while open, isolates late completions and remains usable without the board", async () => {
   let resolve!: (data: unknown) => void
   const pending = new Promise(r => { resolve = r })
@@ -84,9 +106,13 @@ it("reads only while open, isolates late completions and remains usable without 
     })
     host.querySelector("li button")!.dispatchEvent(new MouseEvent("click", { bubbles: true }))
     expect(select).toHaveBeenCalledWith("actor-0")
+    setTree(tree("other", 1))
+    flush()
+    expect(host.textContent).not.toContain("actor-1")
+    expect(metrics.mock.calls[2][1]?.aborted).toBe(true)
     toggle.click()
     flush()
-    expect(metrics.mock.calls[2][1]?.aborted).toBe(true)
+    expect(metrics.mock.calls[3][1]?.aborted).toBe(true)
     expect(host.querySelector("ul")).toBeNull()
   } finally { dispose(); host.remove() }
 })

@@ -3,7 +3,7 @@ import { metricsService } from "@services/metrics"
 import { ACTOR_SNAPSHOT_MAX_NODES } from "./actorSnapshot"
 import type { ActorTreeData } from "./actorTreeView"
 
-export const contributionKinds = ["claim", "contract", "finding", "blocker", "evidence"] as const
+export const contributionKinds = ["offer", "claim", "contract", "finding", "blocker", "evidence"] as const
 type Contribution = {
   counts: Partial<Record<typeof contributionKinds[number], number>>
   state?: "waiting" | "retired" | "active"

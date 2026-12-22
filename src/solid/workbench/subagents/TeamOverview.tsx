@@ -18,7 +18,7 @@ export function TeamOverview(props: Props) {
   const running = () => members().filter(node => node.lifecycle === "running").length
 
   return (
-    <section class="mx-3 flex max-h-[45%] shrink-0 flex-col overflow-hidden rounded-lg border" data-team-overview="">
+    <section class="mx-3 flex shrink-0 flex-col overflow-hidden rounded-lg border" style={{ "max-height": "45%" }} data-team-overview="">
       <Button variant="ghost" size="sm" class="h-auto w-full flex-wrap justify-start gap-1.5 py-2 text-xs"
         aria-expanded={open() ? "true" : "false"} onClick={() => setOpen(!open())}>
         <ChartColumn aria-hidden="true" />
@@ -92,8 +92,8 @@ function TeamDetails(props: Props) {
                     <span class="shrink-0">{row().tokens === null ? text("team_usage_missing")
                       : text("team_tokens", { tokens: number().format(row().tokens!) })}</span>
                   </div>
-                  <Show when={row().tokens !== null && report().total}>
-                    <div aria-hidden="true" class="h-1 overflow-hidden rounded-full bg-muted">
+                  <Show when={row().tokens !== null && (report().total ?? 0) > 0}>
+                    <div aria-hidden="true" class="h-1.5 overflow-hidden rounded-full bg-muted">
                       <div class="h-full rounded-full bg-primary" style={{ width: `${100 * row().tokens! / report().total!}%` }} />
                     </div>
                   </Show>

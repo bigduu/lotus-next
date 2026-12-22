@@ -11,6 +11,7 @@ export const uiEnUs = {
   "team_waiting": "Waiting for team",
   "team_retired": "Left team",
   "team_parent": "Parent · {{parent}}",
+  "team_offer": "Open offers {{n}}",
   "team_claim": "Claims {{n}}",
   "team_contract": "Contracts {{n}}",
   "team_finding": "Findings {{n}}",

@@ -11,6 +11,7 @@ export const uiZhCn = {
   "team_waiting": "等待团队唤醒",
   "team_retired": "已退出团队",
   "team_parent": "上级 · {{parent}}",
+  "team_offer": "待认领 {{n}}",
   "team_claim": "认领 {{n}}",
   "team_contract": "约定 {{n}}",
   "team_finding": "发现 {{n}}",
