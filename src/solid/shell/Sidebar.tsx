@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, CalendarDays, ChevronDown, ChevronRight, CircleHelp, Cog, FolderClosed, FolderOpen, GitBranch, GripVertical, Hash, Kanban, List, ListChecks, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, ShieldQuestionMark, SquarePen, X } from "@lucide/solid"
+import { Archive, ArchiveRestore, CalendarDays, CheckCheck, ChevronDown, ChevronRight, CircleHelp, Cog, FolderClosed, FolderOpen, GitBranch, GripVertical, Hash, Kanban, List, ListChecks, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, ShieldQuestionMark, SquarePen, X } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, omit, onSettled, Show, untrack } from "solid-js"
 import type { JSX } from "@solidjs/web"
 import type { QuickEntry } from "../chat/QuickTaskEntry"
@@ -23,7 +23,7 @@ import {
   removeProjectSection, writePinnedProjectIds, writeProjectDisclosure,
   type ProjectSidebarSection,
 } from "@/lib/projectSidebarPreferences"
-import { isSessionUnread, sessionReadMarkersSnapshot, subscribeSessionReadMarkers } from "@/lib/sessionReadMarkers"
+import { isSessionUnread, markSessionsRead, sessionReadMarkersSnapshot, subscribeSessionReadMarkers } from "@/lib/sessionReadMarkers"
 import { sessionOrderSnapshot, sessionSortTime, subscribeSessionOrder } from "@/lib/sidebarSessionOrderState"
 import { DEFAULT_SUPERVISOR_SESSION_ID, isDefaultSupervisor } from "@/lib/supervisor"
 import { cn } from "@/lib/utils"
@@ -448,6 +448,14 @@ export function Sidebar(props: Props) {
     }
     return ids
   }, { equals: (previous, next) => previous?.size === next.size && [...previous].every(([id, birth]) => next.get(id) === birth) })
+  function clearShortcut(next: Map<string, string>, id: string, birth: string) {
+    if (next.get(id) !== birth) return
+    next.delete(id)
+    try {
+      const key = priorityPrefix + id
+      if (localStorage.getItem(key) === birth) localStorage.removeItem(key)
+    } catch { /* The shortcut can still be cleared for this page. */ }
+  }
   let observedRunning = new Map<string, string>()
   let knownBirths = new Map<string, string>()
   createEffect(
@@ -462,16 +470,12 @@ export function Sidebar(props: Props) {
           const removed = !current && knownBirths.get(id) === birth
           const seen = current && id === viewed && !running.has(id)
           if (!removed && !seen) continue
-          next.delete(id)
+          clearShortcut(next, id, birth)
           changed = true
-          try {
-            const key = priorityPrefix + id
-            if (localStorage.getItem(key) === birth) localStorage.removeItem(key)
-          } catch { /* Keep pending shortcuts for this page. */ }
         }
         knownBirths = births
       }
-      // Remember each live shortcut until the finished conversation is viewed.
+      // Remember each live shortcut until the finished conversation is read.
       // The terminal event can arrive before the transcript summary is updated.
       for (const [id, birth] of running) {
         if (observedRunning.get(id) === birth) continue
@@ -499,8 +503,16 @@ export function Sidebar(props: Props) {
   })
   const approvalCount = createMemo(() => priorityChats().filter(needsApproval).length)
   const runningCount = createMemo(() => priorityChats().filter(chat => !needsApproval(chat) && runningIds().has(chat.id)).length)
-  const pendingCount = () => priorityChats().length - runningCount() - approvalCount()
-  const compactCounts = () => props.compactHeaders && !approvalCount() && runningCount() > 0 && pendingCount() > 0
+  const pendingChats = createMemo(() => priorityChats().filter(chat => !needsApproval(chat) && !runningIds().has(chat.id)))
+  const pendingCount = () => pendingChats().length
+  const compactCounts = () => !approvalCount() && pendingCount() > 0 && (props.compactHeaders || runningCount() > 0 && Number(props.width) < 320)
+  function markAllRead() {
+    const chats = pendingChats()
+    const next = new Map(pendingPriority())
+    for (const chat of chats) clearShortcut(next, chat.id, sessionBirth(chat))
+    setPendingPriority(next)
+    markSessionsRead(chats)
+  }
   const groups = createMemo(() => {
     locale()
     if (!projectMode()) return groupChats(rootChats(), new Date(), order())
@@ -1405,11 +1417,17 @@ export function Sidebar(props: Props) {
               onSelect={(match) => { void select(match.session_id, match.message_id) }} />
           </Show>
           <Show when={priorityChats().length > 0}>
-            <section aria-label={text(props.mobile ? "sidebar_priority" : "sidebar_now")} class="mb-1">
+            <section aria-label={text(props.mobile ? "sidebar_priority" : "sidebar_now")} class="relative mb-1">
+              <Show when={pendingCount() > 0}>
+                <Button type="button" variant="ghost" size="icon" class="absolute right-0 top-0 size-8 text-muted-foreground pointer-coarse:size-11"
+                  aria-label={text("sidebar_mark_all_read")} title={text("sidebar_mark_all_read")} onClick={markAllRead}>
+                  <CheckCheck class="size-4" aria-hidden="true" />
+                </Button>
+              </Show>
               <details class="sidebar-activity" open={approvalCount() > 0 || undefined}>
                 <summary class={cn("flex cursor-pointer list-none items-center rounded-md px-2 py-2 text-xs tabular-nums text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-                  compactCounts() ? "gap-2" : "gap-3")}>
-                  <Show when={!props.mobile}><span class="shrink-0 font-medium text-sidebar-foreground">{text("sidebar_now")}</span></Show>
+                  pendingCount() > 0 && "mr-8 pointer-coarse:mr-11", compactCounts() || approvalCount() ? "gap-1.5" : "gap-3")}>
+                  <Show when={!props.mobile && !(props.compactHeaders && pendingCount() && runningCount())}><span class="shrink-0 font-medium text-sidebar-foreground">{text("sidebar_now")}</span></Show>
                   <Show when={approvalCount() > 0}>
                     <span class="flex shrink-0 items-center gap-1 text-sidebar-foreground" title={text("sidebar_approval")}>
                       <ShieldQuestionMark class="size-3.5" aria-hidden="true" />

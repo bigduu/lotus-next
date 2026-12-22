@@ -1,19 +1,28 @@
 import { describe, expect, it } from "vitest"
-import { isSessionUnread, mergeReadMarker, parseReadState } from "./sessionReadMarkers"
+import { isSessionUnread, mergeReadMarkers, parseReadState } from "./sessionReadMarkers"
 
 describe("session read markers", () => {
   it("marks opened content read and detects later activity", () => {
     const chat = { id: "a", messageCount: 2, lastActivityAt: "2026-09-07T00:00:00Z" }
     expect(isSessionUnread(chat, {})).toBe(true)
-    const state = mergeReadMarker({}, chat, 1)
+    const state = mergeReadMarkers({}, [chat], 1)
     expect(isSessionUnread(chat, state)).toBe(false)
     expect(isSessionUnread({ ...chat, messageCount: 3 }, state)).toBe(true)
     expect(isSessionUnread({ ...chat, lastActivityAt: "2026-09-07T00:01:00Z" }, state)).toBe(true)
-    expect(mergeReadMarker(state, { ...chat, messageCount: 1 })).toBe(state)
+    expect(mergeReadMarkers(state, [{ ...chat, messageCount: 1 }])).toBe(state)
+  })
+  it("retains the furthest activity and message count in a single batch", () => {
+    const first = { id: "a", messageCount: 3 }
+    const later = { id: "a", messageCount: 2, lastActivityAt: "2026-09-07T00:01:00Z" }
+    const chats = [first, later, { id: "b", messageCount: 1 }]
+    const state = mergeReadMarkers({}, chats, 42)
+    expect(state.a).toEqual({ at: Date.parse(later.lastActivityAt), count: 3, readAt: 42 })
+    expect(state.b).toEqual({ at: 0, count: 1, readAt: 42 })
+    expect(mergeReadMarkers(state, chats)).toBe(state)
   })
   it("does not mark empty sessions or title-only updates unread", () => {
     const chat = { id: "a", messageCount: 2 }
-    const state = mergeReadMarker({}, chat)
+    const state = mergeReadMarkers({}, [chat])
     expect(isSessionUnread({ ...chat, updatedAt: "2026-09-08T00:00:00Z" }, state)).toBe(false)
     expect(isSessionUnread({ id: "empty", messageCount: 0 }, {})).toBe(false)
   })

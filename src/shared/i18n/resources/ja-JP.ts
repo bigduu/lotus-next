@@ -6,6 +6,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    "sidebar_mark_all_read": "すべて既読にする",
     "provider_protocol": "OpenAI API",
     "provider_protocol_legacy": "従来の方式（自動選択）",
     "provider_protocol_unknown": "プロトコル未確認",

@@ -6,6 +6,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
   ...zhCnTranslation,
   ui: {
     ...zhCnTranslation.ui,
+    "sidebar_mark_all_read": "全部標為已讀",
     "provider_protocol": "OpenAI 介面",
     "provider_protocol_legacy": "相容模式（自動選擇）",
     "provider_protocol_unknown": "協定未確認",

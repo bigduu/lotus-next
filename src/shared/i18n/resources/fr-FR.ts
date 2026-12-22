@@ -6,6 +6,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    "sidebar_mark_all_read": "Tout marquer comme lu",
     "provider_protocol": "API OpenAI",
     "provider_protocol_legacy": "Mode historique (automatique)",
     "provider_protocol_unknown": "Protocole non confirmé",
