@@ -7,9 +7,9 @@ import { TicketWorkPanel } from "./TicketWorkPanel"
 import { flushWorkTest, settleWorkTest } from "./workTestHarness"
 import { scopeAvailability, TicketScopeUnavailableError } from "@services/tickets/availability"
 import { ticketClient } from "@services/tickets/client"
-import { initializableTicketScope, readyTicketScopeV1, ticketSnapshot } from "@services/tickets/testFixtures"
+import { initializableTicketScope, objectivePage, readyTicketScopeV1, ticketSnapshot } from "@services/tickets/testFixtures"
 import type { Assignment, ResponseCommand, TicketSnapshot } from "@services/tickets/types"
-import { ApiError } from "@services/api"
+import { apiClient, ApiError } from "@services/api"
 import { changeLocale } from "@shared/i18n/runtime"
 
 vi.mock("@services/tickets/client", () => ({ ticketClient: {
@@ -83,6 +83,24 @@ const mount = (session = "root", ownerAccess = true, authorityKey = "", authorit
     showReference = setReference
     dispose = render(() => <Harness owner={owner()} reference={reference()} />, container)
   })
+
+it("requires the objective capability and clears the view when owner access is lost", async () => {
+  snapshot.scope = readyTicketScopeV1()
+  const read = vi.spyOn(apiClient, "postOnce").mockResolvedValue(objectivePage())
+  try {
+    await mount()
+    expect(container.querySelector('[data-testid="ticket-work-overview"]')).not.toBeNull()
+    expect(read).not.toHaveBeenCalled()
+    snapshot.scope.capabilities!.objective_world_v1 = true
+    await settleWorkTest(() => controller.refresh())
+    expect(container.textContent).toContain("Export compatibility")
+    await mount("root", false)
+    expect(container.textContent).not.toContain("Export compatibility")
+    expect(read).toHaveBeenCalledTimes(1)
+  } finally {
+    read.mockRestore()
+  }
+})
 
 it.each(["read-only", "saved proposal"])("allows reviewing the oldest pending message with a %s but keeps it intact", async (reason) => {
   await changeLocale("zh-CN")

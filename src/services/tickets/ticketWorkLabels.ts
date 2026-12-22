@@ -1,7 +1,15 @@
 import { uiText } from "@shared/i18n/text"
-import type { Assignment, WorkState, WorkView } from "@services/tickets/types"
+import type { Assignment, AssignmentState, WorkState, WorkView } from "@services/tickets/types"
 
 export const ticketWorkLabels: Record<WorkState, string> = { get draft() { return uiText("ticket_draft_2a2fd29b") }, get ready() { return uiText("ticket_ready_to_dispatch_918dbc75") }, get active() { return uiText("ticket_in_progress_5026a63b") }, get submitted() { return uiText("ticket_awaiting_acceptance_3aabdf81") }, get accepted() { return uiText("ticket_accepted_2b9fcea2") }, get blocked() { return uiText("ticket_blocked_9059acb4") }, get cancelled() { return uiText("cancelled_a37778f1") } }
+
+export const executionLabels = {
+  planned: "work_execution_planned", dispatch_pending: "work_execution_dispatch_pending",
+  admitted: "work_execution_admitted", running: "running_1f0eb99b",
+  submitted: "work_execution_submitted", blocked: "ticket_blocked_9059acb4",
+  failed: "failed_28384d7a", cancelling: "work_execution_cancelling",
+  cancelled: "cancelled_a37778f1", outcome_unknown: "work_execution_unknown",
+} as const satisfies Record<AssignmentState, string>
 
 const workerStates = new Set<Assignment["state"]>([
   "admitted", "running", "submitted", "blocked", "failed", "cancelling", "cancelled", "outcome_unknown",

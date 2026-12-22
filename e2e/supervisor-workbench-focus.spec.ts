@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
-import { ticketSnapshot } from "../src/services/tickets/testFixtures.js"
+import { objectivePage, readyTicketScopeV1, ticketSnapshot } from "../src/services/tickets/testFixtures.js"
 import { artifactFilesForModule, installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
 const id = "bamboo-default-supervisor"
@@ -16,7 +16,7 @@ const supervisor = {
   root_mode_transition_epoch: 0, root_mode_birth_token: "a".repeat(64),
 }
 
-async function install(page: Page, session: Omit<typeof supervisor, "parent_session_id"> & { parent_session_id: string | null }) {
+async function install(page: Page, session: Omit<typeof supervisor, "parent_session_id"> & { parent_session_id: string | null }, objectives = false) {
   const ordinary = { ...supervisor, id: ordinaryId, title: ordinaryTitle, root_session_id: ordinaryId }
   await page.addInitScript((id) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
@@ -24,6 +24,10 @@ async function install(page: Page, session: Omit<typeof supervisor, "parent_sess
   }, session.id)
   const observation = await installArtifactRuntime(page, standaloneScenario, [], { sessionId: session.id })
   const { scope, views } = ticketSnapshot()
+  if (objectives) {
+    Object.assign(scope, readyTicketScopeV1())
+    scope.capabilities!.objective_world_v1 = true
+  }
   scope.binding.supervisor_session_id = session.id
   await page.route("**/api/v1/sessions?*", (route) => {
     const child = new URL(route.request().url()).searchParams.get("kind") === "child"
@@ -142,5 +146,47 @@ test("Work stays reachable if the floating Supervisor overview fails to load", a
   await expect(page.getByTestId("ticket-work-overview")).toBeVisible()
   expect(navigations).toBe(1)
   await info.attach("supervisor-work-fallback", { body: await page.screenshot(), contentType: "image/png" })
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("Supervisor objective progress links to existing Work controls", async ({ page }, info) => {
+  const observation = await install(page, supervisor, true)
+  const response = objectivePage()
+  response.data.rows[0].attempt!.session_id = "worker-" + "a".repeat(96)
+  response.data.rows.push({
+    ...response.data.rows[0], id: "G", kind: "goal", title: "Prepare release", state: "ready",
+    blocked: null, attempt: null, open_questions: 0, outcomes: 4, completed_outcomes: 2,
+    dependencies_ready: true, depends_on: [],
+    opportunity: { id: "shared", work_id: "B", kind: "shared_blocker", affected: 2, suggestion_only: true },
+  })
+  response.data.total = 2
+  await page.route("**/api/v1/tickets/world", (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({ view: "global", fixed_commit: "commit-10" })
+    return route.fulfill({ json: response })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  const status = page.getByTestId("ticket-work-status")
+  await expect(status).toContainText("5 张工单")
+  await status.click()
+  await page.getByRole("button", { name: "查看全部工单", exact: true }).click()
+  const panel = page.getByTestId("supervisor-objectives")
+  await expect(panel).toContainText("Export compatibility")
+  await expect(panel).toContainText("Waiting for sample data")
+  await expect(panel).toContainText("worker-")
+  expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await expect(panel.getByRole("progressbar", { name: "Prepare release" })).toHaveAttribute("value", "2")
+  await expect(panel).toContainText("共同阻塞")
+  const screenshot = info.outputPath("objectives.png")
+  await panel.screenshot({ path: screenshot })
+  await info.attach("objectives", { path: screenshot, contentType: "image/png" })
+  await panel.getByRole("button", { name: "隐藏此建议" }).click()
+  await expect(panel).not.toContainText("共同阻塞")
+  await panel.getByRole("button", { name: "打开工单" }).click()
+  await expect(page.getByTestId("ticket-work-A")).toBeVisible()
+  const request = page.getByTestId("ticket-request-q-A")
+  await expect(request).toContainText("颜色？")
+  await expect(request.getByRole("textbox")).toBeEditable()
+  await expect(page.getByTestId("ticket-work-B")).toBeHidden()
+  await expect(panel).toHaveCount(0)
   expect(observation.pageErrors).toEqual([])
 })
