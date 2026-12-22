@@ -12,7 +12,8 @@ interface Props {
   onSelectWork?: (id: string) => void
 }
 
-const link = "rounded text-xs font-medium text-primary underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-ring"
+const link = "rounded text-xs font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+const controls = "flex flex-wrap gap-x-4 gap-y-2"
 const headings = { global: "objectives_title", objective: "objectives_outcomes", focus: "objectives_dependencies" } as const
 
 const actions = {
@@ -155,7 +156,7 @@ function ObjectiveBrowser(props: BoundProps & { snapshot: SnapshotRef }) {
             <div class="flex flex-wrap items-baseline justify-between gap-x-2">
               <span class="min-w-0 font-medium">
                 <Show when={row().priority === "critical" || row().priority === "high"}>
-                  <span class="mr-1.5 text-xs text-primary">{text(row().priority === "critical" ? "task_priority_critical" : "task_priority_high")}</span>
+                  <span class="mr-1 text-xs text-primary">{text(row().priority === "critical" ? "task_priority_critical" : "task_priority_high")}</span>
                 </Show>
                 {row().title}
               </span>
@@ -191,16 +192,18 @@ function ObjectiveBrowser(props: BoundProps & { snapshot: SnapshotRef }) {
               <Show when={suggestions().get(suggestion().id) === row().id}>
                 <div class="rounded-lg bg-muted px-2 py-1.5 text-xs">
                   <p>{text(ideas[suggestion().kind], { affected: suggestion().affected })}</p>
-                  <Show when={row().id !== suggestion().work_id && current().view !== "focus"}>
-                    <button type="button" class={link + " mr-4 mt-1"} onClick={() => visit({ view: "focus", id: suggestion().work_id })}>
-                      {text("objectives_suggestion_work")}
-                    </button>
-                  </Show>
-                  <button type="button" class={link + " mt-1"} onClick={() => props.dismiss(suggestion().id)}>{text("objectives_dismiss")}</button>
+                  <div class={controls + " mt-1"}>
+                    <Show when={row().id !== suggestion().work_id && current().view !== "focus"}>
+                      <button type="button" class={link} onClick={() => visit({ view: "focus", id: suggestion().work_id })}>
+                        {text("objectives_suggestion_work")}
+                      </button>
+                    </Show>
+                    <button type="button" class={link} onClick={() => props.dismiss(suggestion().id)}>{text("objectives_dismiss")}</button>
+                  </div>
                 </div>
               </Show>
             }</Show>
-            <div class="flex flex-wrap gap-x-4 gap-y-2">
+            <div class={controls}>
               <Show when={row().kind === "goal" && current().view === "global"}>
                 <button type="button" class={link} onClick={() => visit({ view: "objective", id: row().id })}>{text("objectives_outcomes")}</button>
               </Show>

@@ -198,11 +198,13 @@ function WorkOverview(props: TicketWorkPanelProps & { state: TicketState }) {
             <div class="mt-2">
               <p>{text(submission().stale ? "ticket_previous_submission_for_reference_only_8540a39f" : submission().id === view().ticket.accepted_submission ? "ticket_accepted_submission_a269d4af" : "ticket_submitted_awaiting_acceptance_14447588")}</p>
               <p class="mt-1 text-xs text-muted-foreground">{text("supervisor_work_result_count", { count: submission().artifacts.length })}</p>
-              <For each={submission().artifacts} keyed={(artifact) => artifact.sha256}>{(artifact, index) =>
-                <button type="button" class="mr-2 underline" onClick={() => void downloadArtifact(artifact().sha256, artifact().uri)}>
-                  {text("ticket_artifact_label", { number: index() + 1 })}
-                </button>
-              }</For>
+              <div class="flex flex-wrap gap-2">
+                <For each={submission().artifacts} keyed={(artifact) => artifact.sha256}>{(artifact, index) =>
+                  <button type="button" class="underline" onClick={() => void downloadArtifact(artifact().sha256, artifact().uri)}>
+                    {text("ticket_artifact_label", { number: index() + 1 })}
+                  </button>
+                }</For>
+              </div>
               <details class="mt-2 text-xs text-muted-foreground">
                 <summary class="cursor-pointer">{text("supervisor_work_submission_diagnostics")}</summary>
                 <p class="mt-1 break-all font-mono">{submission().id}</p>
