@@ -15,7 +15,7 @@ export const settingsSearchTerms = {
   schedules: ["scheduled tasks", "schedules", "定时任务", "计划任务"],
   jiandu: ["jiandu memory", "记忆", "简牍"],
   permissions: ["permissions", "approval", "权限", "审批"],
-  masking: ["keyword masking", "关键词掩码", "脱敏"],
+  masking: ["keyword masking", "privacy", "redaction", "regex", "关键词掩码", "脱敏", "隐私", "正则"],
   env: ["environment variables", "环境变量"],
   metrics: ["metrics", "statistics", "指标", "统计"],
   system: ["system", "系统"],

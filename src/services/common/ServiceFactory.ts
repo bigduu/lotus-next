@@ -307,18 +307,10 @@ class HttpUtilityService implements UtilityService {
   async getKeywordMaskingConfig(): Promise<{
     entries: Array<{ pattern: string; match_type: string; enabled: boolean }>;
   }> {
-    try {
-      return await apiClient.get<{
-        entries: Array<{
-          pattern: string;
-          match_type: string;
-          enabled: boolean;
-        }>;
-      }>("bamboo/keyword-masking");
-    } catch (error) {
-      console.error("Failed to fetch keyword masking config:", error);
-      return { entries: [] };
-    }
+    // A failed read cannot authorize a whole-list replacement.
+    return apiClient.get<{
+      entries: Array<{ pattern: string; match_type: string; enabled: boolean }>;
+    }>("bamboo/keyword-masking");
   }
 
   async updateKeywordMaskingConfig(
