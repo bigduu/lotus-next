@@ -505,7 +505,8 @@ export function Sidebar(props: Props) {
   const runningCount = createMemo(() => priorityChats().filter(chat => !needsApproval(chat) && runningIds().has(chat.id)).length)
   const pendingChats = createMemo(() => priorityChats().filter(chat => !needsApproval(chat) && !runningIds().has(chat.id)))
   const pendingCount = () => pendingChats().length
-  const compactCounts = () => !approvalCount() && pendingCount() > 0 && (props.compactHeaders || runningCount() > 0 && Number(props.width) < 320)
+  const mixedCounts = () => pendingCount() > 0 && runningCount() > 0
+  const compactCounts = () => props.compactHeaders && !approvalCount() && mixedCounts()
   function markAllRead() {
     const chats = pendingChats()
     const next = new Map(pendingPriority())
@@ -1426,8 +1427,8 @@ export function Sidebar(props: Props) {
               </Show>
               <details class="sidebar-activity" open={approvalCount() > 0 || undefined}>
                 <summary class={cn("flex cursor-pointer list-none items-center rounded-md px-2 py-2 text-xs tabular-nums text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-                  pendingCount() > 0 && "mr-8 pointer-coarse:mr-11", compactCounts() || approvalCount() ? "gap-1.5" : "gap-3")}>
-                  <Show when={!props.mobile && !(props.compactHeaders && pendingCount() && runningCount())}><span class="shrink-0 font-medium text-sidebar-foreground">{text("sidebar_now")}</span></Show>
+                  pendingCount() > 0 && "mr-8 pointer-coarse:mr-11", mixedCounts() || approvalCount() || props.compactHeaders ? "gap-1.5" : "gap-3")}>
+                  <Show when={!props.mobile && !(props.compactHeaders && mixedCounts())}><span class="shrink-0 font-medium text-sidebar-foreground">{text("sidebar_now")}</span></Show>
                   <Show when={approvalCount() > 0}>
                     <span class="flex shrink-0 items-center gap-1 text-sidebar-foreground" title={text("sidebar_approval")}>
                       <ShieldQuestionMark class="size-3.5" aria-hidden="true" />
@@ -1444,7 +1445,7 @@ export function Sidebar(props: Props) {
                   <Show when={pendingCount() > 0}>
                     <span class="flex min-w-0 items-center gap-1.5 font-medium text-sidebar-foreground">
                       <Show when={!compactCounts()}><SidebarUnreadDot /></Show>
-                      <span class={approvalCount() ? "sr-only" : "truncate"}>{text(compactCounts() ? "sidebar_unread_short" : "unread_messages_519491f4")}</span>
+                      <span class={approvalCount() ? "sr-only" : "truncate"}>{text(props.compactHeaders || mixedCounts() ? "sidebar_unread_short" : "unread_messages_519491f4")}</span>
                       {pendingCount()}
                     </span>
                   </Show>
