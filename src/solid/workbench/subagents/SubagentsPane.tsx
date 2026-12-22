@@ -219,8 +219,8 @@ export function SubagentsPane(props: SubagentsPaneProps) {
               </div>
             </div>
           </Show>
-          <Show when={props.active && !reading() && statusReady() && (snapshot()?.nodes.length ?? 0) > 1 && props.rootId} keyed>
-            {(_rootId) => <TeamOverview topology={topology()} onSelect={(id) => {
+          <Show when={props.active && !reading() && (snapshot()?.nodes.length ?? 0) > 1 && props.rootId} keyed>
+            {(_rootId) => <TeamOverview unconfirmed={!statusReady()} topology={topology()} onSelect={(id) => {
               nextFocus = "messages"
               selectChild(id)
             }} />}

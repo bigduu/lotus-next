@@ -116,3 +116,29 @@ it("reads only while open, isolates late completions and remains usable without 
     expect(host.querySelector("ul")).toBeNull()
   } finally { dispose(); host.remove() }
 })
+
+it("keeps an expanded report mounted and pauses requests across a snapshot gap", () => {
+  const [gap, setGap] = createSignal(false)
+  const board = vi.spyOn(apiClient, "getOnce").mockResolvedValue({ contributions: [] })
+  vi.spyOn(metricsService, "getSessions").mockResolvedValue([])
+  const topology = tree()
+  const host = document.createElement("div")
+  document.body.append(host)
+  const dispose = render(() => <TeamOverview topology={topology} unconfirmed={gap()} onSelect={vi.fn()} />, host)
+  try {
+    flush()
+    const toggle = host.querySelector("button")!
+    toggle.click()
+    flush()
+    setGap(true)
+    flush()
+    expect(host.querySelector("button")).toBe(toggle)
+    expect(toggle.getAttribute("aria-expanded")).toBe("true")
+    expect(board).toHaveBeenCalledTimes(1)
+    expect(board.mock.calls[0][1]?.signal?.aborted).toBe(true)
+    setGap(false)
+    flush()
+    expect(board).toHaveBeenCalledTimes(2)
+    expect(board.mock.calls[1][1]?.signal?.aborted).toBe(false)
+  } finally { dispose(); host.remove() }
+})

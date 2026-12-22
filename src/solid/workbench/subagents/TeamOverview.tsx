@@ -7,6 +7,7 @@ import { Button } from "../../ui/button"
 import { actorLifecycleLabel, actorTitle } from "./actorLabels"
 
 interface Props {
+  unconfirmed?: boolean
   topology: ActorTreeData
   onSelect: (id: string) => void
 }
@@ -18,12 +19,15 @@ export function TeamOverview(props: Props) {
   const running = () => members().filter(node => node.lifecycle === "running").length
 
   return (
-    <section class="mx-3 flex shrink-0 flex-col overflow-hidden rounded-lg border" style={{ "max-height": "45%" }} data-team-overview="">
+    // Preserve the last confirmed layout across stream gaps, including an
+    // expanded report. The adjacent snapshot notice explains the pause.
+    <section class="mx-3 flex shrink-0 flex-col overflow-hidden rounded-lg border" style={{ "max-height": "45%" }}
+      inert={props.unconfirmed} aria-busy={props.unconfirmed ? "true" : "false"} data-team-overview="">
       <Button variant="ghost" size="sm" class="h-auto w-full flex-wrap justify-start gap-1.5 py-2 text-xs"
         aria-expanded={open() ? "true" : "false"} onClick={() => setOpen(!open())}>
         <ChartColumn aria-hidden="true" />
         {text("team_usage")}
-        <span class="ml-auto font-normal text-muted-foreground">{text("team_members", { members: members().length, running: running() })}</span>
+        <span class="ml-auto font-normal text-muted-foreground" style={{ visibility: props.unconfirmed ? "hidden" : undefined }}>{text("team_members", { members: members().length, running: running() })}</span>
         <ChevronDown class={open() ? "size-4 rotate-180" : "size-4"} aria-hidden="true" />
       </Button>
       <Show when={open()}><TeamDetails {...props} /></Show>
@@ -41,7 +45,8 @@ function TeamDetails(props: Props) {
   // Tree status can change rapidly. Refresh costs separately from lifecycle events.
   const scope = createMemo(() => JSON.stringify(Object.values(props.topology.byId).map(n => [n.actorId, n.parentActorId])))
   const current = () => report()?.scope === scope() ? report()?.data : undefined
-  createEffect(() => [scope(), revision()] as const, ([key]) => {
+  createEffect(() => [scope(), revision(), props.unconfirmed] as const, ([key, , paused]) => {
+    if (paused) return
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     async function read() {
