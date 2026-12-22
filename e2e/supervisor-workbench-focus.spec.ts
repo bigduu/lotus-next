@@ -125,6 +125,8 @@ test("Work stays reachable if the floating Supervisor overview fails to load", a
   test.skip(info.project.name !== "desktop-chromium", "desktop Workbench navigation")
   const observation = await install(page, supervisor)
   const files = await artifactFilesForModule("src/solid/workbench/work/SupervisorOverview.tsx")
+  let navigations = 0
+  page.on("framenavigated", (frame) => { if (frame === page.mainFrame()) navigations += 1 })
   let failed = false
   for (const file of files) {
     await page.route(`**/${file}`, (route) => {
@@ -136,8 +138,9 @@ test("Work stays reachable if the floating Supervisor overview fails to load", a
   await expect.poll(() => failed).toBe(true)
   const button = page.getByTestId("ticket-work-status")
   await expect(button).toBeVisible()
-  await info.attach("supervisor-work-fallback", { body: await button.screenshot(), contentType: "image/png" })
   await button.click()
   await expect(page.getByTestId("ticket-work-overview")).toBeVisible()
+  expect(navigations).toBe(1)
+  await info.attach("supervisor-work-fallback", { body: await page.screenshot(), contentType: "image/png" })
   expect(observation.pageErrors).toEqual([])
 })
