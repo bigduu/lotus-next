@@ -85,39 +85,135 @@ test("Solid masking settings preserve existing rules after a failed read", async
   const { entryUrl, observation } = await installSettingsFixture(page, baseURL)
   const existing = { pattern: "fixture-existing", match_type: "exact", enabled: true }
   let allowRead = false
+  let entries = [existing]
+  let failSave = true
   const writes: unknown[] = []
+  const validations: unknown[] = []
+  await page.route("**/api/v1/bamboo/keyword-masking/validate", async (route) => {
+    validations.push(route.request().postDataJSON())
+    return route.fulfill({ json: { valid: true } })
+  })
   await page.route("**/api/v1/bamboo/keyword-masking", async (route) => {
     if (route.request().method() === "GET") {
       return allowRead
-        ? route.fulfill({ json: { entries: [existing] } })
+        ? route.fulfill({ json: { entries } })
         : route.fulfill({ status: 403, json: { message: "fixture-read-unavailable" } })
     }
-    const entries = route.request().postDataJSON()
-    writes.push(entries)
+    const next = route.request().postDataJSON()
+    writes.push(next)
+    if (failSave) return route.fulfill({ status: 503, json: { message: "private-error-detail" } })
+    entries = next
     return route.fulfill({ json: { entries } })
   })
 
   const settings = await openSettings(page, entryUrl, isMobile)
-  if (isMobile) await settings.getByRole("combobox", { name: "系统设置" }).selectOption("masking")
-  else await settings.getByRole("button", { name: "关键词掩码", exact: true }).click()
+  const choose = async (tab: "masking" | "general") => {
+    if (isMobile) await settings.locator("#settings-category").selectOption(tab)
+    else await settings.getByRole("button", { name: tab === "masking" ? "发送给模型前脱敏" : "通用", exact: true }).click()
+  }
+  await choose("masking")
   await expect(settings.getByRole("alert")).toBeVisible()
   const pattern = settings.getByLabel("要掩码的内容 / 模式")
-  await pattern.fill("fixture-new")
   const add = settings.getByRole("button", { name: "新增规则" })
+  const save = settings.getByRole("button", { name: "保存", exact: true })
+  const custom = settings.getByText("高级 · 自定义规则", { exact: true })
+  await expect(pattern).not.toBeVisible()
+  await custom.click()
+  await expect(pattern).toBeDisabled()
   await expect(add).toBeDisabled()
-  await pattern.press("Enter")
+  await expect(save).toBeDisabled()
   expect(writes).toEqual([])
 
   allowRead = true
   await settings.getByRole("button", { name: "重试", exact: true }).click()
   await expect(settings.getByText("fixture-existing", { exact: true })).toBeVisible()
+  await pattern.fill("fixture-new")
   await add.click()
   await expect(settings.getByText("fixture-new", { exact: true })).toBeVisible()
-  expect(writes).toEqual([[existing, { pattern: "fixture-new", match_type: "exact", enabled: true }]])
-  await settings.getByLabel("输入一段文本,看看掩码后的效果…").fill("fixture-existing and fixture-new")
-  await expect(settings.getByText("*** and ***", { exact: true })).toBeVisible()
+  const sample = settings.getByRole("textbox", { name: "原文", exact: true })
+  await sample.fill("fixture-existing SAMPLE-LOCAL fixture-new")
+  await expect(settings.getByText("[MASKED] SAMPLE-LOCAL [MASKED]", { exact: true })).toBeVisible()
+  expect(writes).toEqual([])
+  expect(validations).toEqual([])
+  await choose("general")
+  await expect(page.getByText("放弃未保存的脱敏规则？")).toBeVisible()
+  await page.getByRole("button", { name: "继续编辑" }).click()
+  await save.click()
+  await expect(settings.getByRole("alert")).toContainText("无法确认保存结果")
+  await expect(settings).not.toContainText("private-error-detail")
+  await expect(settings.getByText("fixture-new", { exact: true })).toBeVisible()
+  failSave = false
+  await save.click()
+  await expect(settings.getByText("规则已保存，尚未确认生效。")).toBeVisible()
+  const next = [existing, { pattern: "fixture-new", match_type: "exact", enabled: true }]
+  expect(writes).toEqual([next, next])
+  expect(validations).toEqual([next, next])
+  await choose("general")
+  await choose("masking")
+  await custom.click()
+  await expect(settings.getByText("fixture-new", { exact: true })).toBeVisible()
+  await expect(sample).toHaveValue("")
+  await settings.getByRole("button", { name: "删除规则 2" }).click()
+  entries = [existing]
+  await pattern.fill("draft-after-conflict")
+  await add.click()
+  await save.click()
+  await expect(settings.getByRole("alert")).toContainText("Host 上的规则已更改")
+  await expect(save).toBeDisabled()
+  expect(writes).toHaveLength(2)
+  await settings.getByRole("button", { name: "取消", exact: true }).click()
+  await expect(settings.getByText("draft-after-conflict")).toHaveCount(0)
+  await expect(settings.getByText("fixture-existing", { exact: true })).toBeVisible()
   expect(observation.pageErrors).toEqual([])
 })
+
+for (const locale of ["zh-CN", "en-US"]) {
+  test("Masking summary distinguishes unsupported presets and Unicode rules in " + locale, async ({ page, baseURL, isMobile }) => {
+    if (isMobile) await page.setViewportSize({ width: 390, height: 844 })
+    const zh = locale === "zh-CN"
+    const { entryUrl, observation } = await installSettingsFixture(page, baseURL)
+    await page.addInitScript((language) => {
+      localStorage.setItem("lotus_ui_locale_v1", language)
+      localStorage.setItem("lotus_experience_mode_v1", "simple")
+    }, locale)
+    const sent: string[] = []
+    const pattern = "\\p{Han}+"
+    page.on("request", (request) => {
+      if ((request.url() + request.postData()).includes("LOCAL_1067")) sent.push(request.method())
+    })
+    await page.route("**/api/v1/bamboo/keyword-masking", (route) => {
+      expect(route.request().method()).toBe("GET")
+      return route.fulfill({ json: { entries: [{ pattern, match_type: "regex", enabled: true }] } })
+    })
+    await page.goto(entryUrl)
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click()
+    if (isMobile) await click(zh ? "菜单" : "Menu")
+    await click(zh ? "系统设置" : "System Settings")
+    const settings = page.locator('[data-slot="settings-page"]')
+    if (isMobile) await settings.locator("#settings-category").selectOption("masking")
+    else await click(zh ? "发送给模型前脱敏" : "Mask before sending to the model")
+    await expect(settings.getByText(zh ? "生效范围未知" : "Coverage unknown", { exact: true })).toBeVisible()
+    await expect(settings.getByText(zh ? /暂不支持预设/ : /Presets unavailable/)).toBeVisible()
+    await expect(settings.getByText(pattern, { exact: true })).toHaveCount(0)
+    await settings.getByText("ID-DEMO-0000", { exact: true }).click()
+    await expect(settings.getByText(zh ? /中国居民身份证号/ : /Chinese resident IDs/)).toBeVisible()
+    await settings.getByText("/Users/demo/notes.txt", { exact: true }).click()
+    await expect(settings.getByText(zh ? /主目录用户名/ : /Home folder usernames/)).toBeVisible()
+    await click(zh ? "切换到高级模式编辑规则" : "Switch to Advanced to edit rules")
+    await click(zh ? "试用示例" : "Try an example")
+    const sample = settings.getByRole("textbox", { name: zh ? "原文" : "Original text", exact: true })
+    await expect(sample).toHaveValue(/\/Users\/demo/)
+    await sample.fill("青熊示例 LOCAL_1067")
+    await expect(settings.getByText(zh ? /需由 Bamboo 判断/ : /Only Bamboo can evaluate/)).toBeVisible()
+    await expect(settings.getByText(zh ? /截图中的文字/ : /Screenshot text/)).toBeVisible()
+    await expect(settings.locator("mark")).toHaveCount(0)
+    await expect(sample).toBeFocused()
+    const fits = await settings.locator(".settings-panel").evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+    expect(fits).toBe(true)
+    expect(sent).toEqual([])
+    expect(observation.pageErrors).toEqual([])
+  })
+}
 
 test("Solid prompt settings save a custom preset and preserve built-in presets", async ({ page, baseURL, isMobile }) => {
   const { entryUrl, observation } = await installSettingsFixture(page, baseURL)

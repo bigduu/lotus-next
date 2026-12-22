@@ -247,10 +247,10 @@ export const shellShared = {
     "बैकएंड और टूल के लिए एनवायरनमेंट वेरिएबल सेट करें। गोपनीय मान छिपे रहते हैं।",
   ],
   settings_hint_masking: [
-    "在內容傳給模型或寫入記錄前取代敏感文字。",
-    "モデルへの送信やログへの記録前に機密情報を置き換えます。",
-    "Remplacez le texte sensible avant envoi au modèle ou écriture dans les journaux.",
-    "मॉडल को भेजने या लॉग में लिखने से पहले संवेदनशील पाठ बदलें।",
+    "在支援的請求傳給模型前取代敏感文字。",
+    "対応するリクエストでモデルへの送信前に機密情報を置き換えます。",
+    "Masquez le texte sensible des requêtes compatibles avant leur envoi au modèle.",
+    "समर्थित अनुरोधों में मॉडल को भेजने से पहले संवेदनशील पाठ बदलें।",
   ],
   settings_hint_metrics: [
     "檢視工作階段、工具呼叫和模型用量統計。",
