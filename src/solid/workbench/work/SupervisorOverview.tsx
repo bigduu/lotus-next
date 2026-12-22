@@ -5,27 +5,9 @@ import { createUiLocale, createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "../../ui/popover"
 import type { TicketWorkController } from "./createTicketWork"
-
-type SnapshotSource = Pick<TicketWorkController, "state" | "connected" | "error">
+import { recentWork } from "./conversationTicket"
 
 const rowStyle = "flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-
-function recentWork(controller: SnapshotSource) {
-  return Object.values(controller.state?.works ?? {})
-    .filter(view => view.ticket.kind === "work" && !view.ticket.archived)
-    .sort((a, b) => b.ticket.updated_seq - a.ticket.updated_seq)
-}
-
-/** One direct destination, only while the bound snapshot is authoritative. */
-export function conversationTicket(controller: SnapshotSource) {
-  if (!controller.connected || controller.error || !controller.state?.current.complete) return
-  const works = recentWork(controller)
-  return works.find(({ ticket }) => ticket.state === "submitted" || ticket.state === "blocked")
-    ?? works.find(({ ticket }) => ticket.state === "active")
-    ?? works.find(({ ticket, submissions }) => ticket.state === "accepted" && submissions.some(
-      result => !result.stale && result.id === ticket.accepted_submission && result.artifacts.length > 0,
-    ))
-}
 
 export function SupervisorOverview(props: {
   controller: TicketWorkController

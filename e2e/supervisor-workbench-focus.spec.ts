@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 import { ticketSnapshot } from "../src/services/tickets/testFixtures.js"
-import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+import { artifactFilesForModule, installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
 const id = "bamboo-default-supervisor"
 const ordinaryId = "ordinary-root"
@@ -120,3 +120,24 @@ for (const [name, session] of [
     await expect(page.getByTestId("ticket-work-status")).toHaveCount(0)
   })
 }
+
+test("Work stays reachable if the floating Supervisor overview fails to load", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "desktop Workbench navigation")
+  const observation = await install(page, supervisor)
+  const files = await artifactFilesForModule("src/solid/workbench/work/SupervisorOverview.tsx")
+  let failed = false
+  for (const file of files) {
+    await page.route(`**/${file}`, (route) => {
+      failed = true
+      return route.abort()
+    })
+  }
+  await page.goto(standaloneScenario.entryUrl)
+  await expect.poll(() => failed).toBe(true)
+  const button = page.getByTestId("ticket-work-status")
+  await expect(button).toBeVisible()
+  await info.attach("supervisor-work-fallback", { body: await button.screenshot(), contentType: "image/png" })
+  await button.click()
+  await expect(page.getByTestId("ticket-work-overview")).toBeVisible()
+  expect(observation.pageErrors).toEqual([])
+})
