@@ -20,6 +20,8 @@ Lotus Next 是 [Bamboo](https://github.com/bigduu/Bamboo-agent/blob/dev/README.z
 
 [动手试试](https://bigduu.github.io/Pavilion/tour/?lang=zh) · 分派两个子代理，补上缺失的封面，再决定是否允许执行 `npm test`。交互示例在浏览器本地运行。
 
+**比较团队用量与贡献**。在工作面板打开「子代理」，通过实时树查看委派关系。展开「团队用量与贡献」可对比每位成员的 token 消耗占比和当前有效的看板条目。用量只统计最近 256 条会话指标中匹配的团队成员，缺失记录不计入覆盖人数。点击子代理名称可查看对话。
+
 *录屏来自 Lotus Next 网页界面，使用模拟的 Bamboo 事件。示例结果和动画时长仅用于演示。*
 
 <details>
