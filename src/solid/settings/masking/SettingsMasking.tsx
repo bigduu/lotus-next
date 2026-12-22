@@ -12,7 +12,9 @@ import { Select } from "../../ui/select"
 import { Switch } from "../../ui/switch"
 import { Textarea } from "../../ui/textarea"
 import { TaskLink } from "../SettingsTasks"
-import { createPreviewRequest, readPreview, type Preview } from "./preview"
+import { createPreviewRequest, readPresetPreview, readPreview, receipt, type Preview } from "./preview"
+import { PresetFields } from "./PresetFields"
+import { blank, enabledCount, parsePresets, policyPayload, readPolicy, samePresets, type Policy, type Presets } from "./presets"
 import { illustrateLiterals, readRules, sameRules, type MaskRule } from "./rules"
 
 const groups = [
@@ -27,6 +29,15 @@ const read = async () => readRules(await serviceFactory.getKeywordMaskingConfig(
 export function SettingsMasking() {
   const text = createUiText()
   const advanced = createStoreSelector(experienceModeStore, (state) => state.isAdvanced)
+  const scope = getBackendStorageScope()
+  const current = () => mounted && getBackendStorageScope() === scope
+  const [policy, setPolicy] = createSignal<Policy>()
+  const [runtime, setRuntime] = createSignal(receipt(null))
+  const [presets, setPresets] = createSignal(blank())
+  const [media, setMedia] = createSignal(false)
+  const valid = createMemo(() => {
+    try { parsePresets(presets()); return true } catch { return false }
+  })
   const [saved, setSaved] = createSignal<MaskRule[] | null>(null)
   const [draft, setDraft] = createSignal<MaskRule[]>([])
   const [loading, setLoading] = createSignal(true)
@@ -52,27 +63,53 @@ export function SettingsMasking() {
     invalidate()
     writeSample(value)
   }
-  const changed = createMemo(() => !sameRules(draft(), saved() ?? []))
+  const editPresets = (next: Presets) => {
+    invalidate()
+    setPresets(next)
+    if (!needsReload()) setMessage(undefined)
+  }
+  const changed = createMemo(() => !sameRules(draft(), saved() ?? []) || !samePresets(presets(), policy()?.presets ?? blank()))
   const dirty = () => changed() || !!pattern()
   const needsReload = () => message() === "mask_conflict" || message() === "mask_failed"
   const disabled = () => !saved() || loading() || saving()
-  const canSave = () => !disabled() && changed() && !pattern() && message() !== "mask_conflict"
+  const canSave = () => current() && valid() && !disabled() && changed() && !pattern() && message() !== "mask_conflict"
   const enabled = () => saved()?.filter((rule) => rule.enabled).length ?? 0
-  const applied = () => !changed() && !!enabled() && checked()?.matches && checked()?.runtime.state === "applied"
+  const active = () => draft().some((rule) => rule.enabled) || !!enabledCount(presets())
+  const evidence = () => !changed() && checked()?.matches ? checked()!.runtime : runtime()
+  const applied = () => !needsReload() && (policy()
+    ? evidence().state === "applied" && evidence().published_revision === policy()!.revision
+    : !changed() && !!enabled() && checked()?.matches && checked()?.runtime.state === "applied")
+  const statusTitle = () => {
+    if (loading()) return text("loading_4927a53b")
+    if (!saved()) return text("mask_unavailable")
+    if (saving()) return text("saving_ff509c9b")
+    const stored = policy()
+    if (!stored) return text(applied() ? "mask_applied" : "mask_unknown")
+    if (needsReload()) return text("mask_unknown")
+    if (evidence().state === "pending") return text("mask_pending")
+    if (evidence().state === "failed") return text("mask_apply_failed")
+    if (!applied()) return text("mask_unknown")
+    return text(enabled() || enabledCount(stored.presets) || stored.presets.strict ? "mask_presets_loaded" : "mask_policy_off")
+  }
   const illustration = createMemo(() => saved() && sample() ? illustrateLiterals(draft(), sample()) : null)
   useContext(SettingsLeaveContext)?.watch(dirty)
   let mounted = true
 
   const check = () => {
-    if (disabled() || !sample() || pattern() || tooLong() || result() === "checking" || needsReload()) return
+    if (!current() || !valid() || disabled() || !sample() || pattern() || tooLong() || result() === "checking" || needsReload()) return
     const original = sample()
     const entries = draft()
+    const selected = presets()
+    const hasMedia = media()
     setResult("checking")
     void request.run(
-      (signal) => serviceFactory.previewKeywordMasking(original, entries, signal),
+      (signal) => policy()
+        ? serviceFactory.previewPresetPolicy({ text: original, entries, presets_v2: selected, has_media: hasMedia }, signal)
+        : serviceFactory.previewKeywordMasking(original, entries, signal),
       (value) => {
-        const preview = readPreview(value, entries, original)
-        if (preview && !changed() && !preview.matches) {
+        const preview = policy() ? readPresetPreview(value, entries, original, selected, hasMedia) : readPreview(value, entries, original)
+        if (preview && !changed() && (!preview.matches || (policy() && preview.runtime.published_revision !== null
+          && preview.runtime.published_revision !== policy()!.revision))) {
           setMessage("mask_conflict")
           invalidate()
         } else {
@@ -86,11 +123,22 @@ export function SettingsMasking() {
     invalidate()
     setLoading(true)
     setSaved(null)
+    setPolicy(undefined)
+    setPresets(blank())
+    setRuntime(receipt(null))
     setDraft([])
     setMessage(undefined)
     try {
-      const entries = await read()
-      if (mounted) {
+      const response = await serviceFactory.getKeywordMaskingConfig()
+      if (!current()) return
+      if (response.policy_version !== undefined && ![1, 2].includes(response.policy_version)) throw new Error("Unsupported policy")
+      const loaded = response.policy_version === 2 ? readPolicy(await serviceFactory.readMaskingPolicy()) : undefined
+      const entries = loaded?.rules ?? readRules(response)
+      if (current()) {
+        setPolicy(loaded)
+        setPresets(loaded?.presets ?? blank())
+        const evidence = receipt(response.provider_runtime)
+        if (loaded && evidence.published_revision === loaded.revision && sameRules(entries, readRules(response))) setRuntime(evidence)
         setSaved(entries)
         setDraft(entries)
       }
@@ -130,6 +178,7 @@ export function SettingsMasking() {
     if (needsReload()) void load()
     else {
       setDraft(saved() ?? [])
+      setPresets(policy()?.presets ?? blank())
       setMessage(undefined)
     }
   }
@@ -149,9 +198,33 @@ export function SettingsMasking() {
         setMessage("mask_invalid")
         return
       }
+      if (!current()) return
+      const existing = policy()
+      if (existing) {
+        const selected = presets()
+        const result = readPolicy(await serviceFactory.saveMaskingPolicy(policyPayload(existing, next, selected)))
+        if (!current()) return
+        if (result.revision <= existing.revision || !sameRules(result.rules, next) || !samePresets(result.presets, selected)) {
+          setMessage("mask_conflict")
+          return
+        }
+        setPolicy(result)
+        setRuntime(receipt(null))
+        setSaved(result.rules)
+        setMessage("mask_saved")
+        try {
+          const status = await serviceFactory.getKeywordMaskingConfig()
+          if (!current()) return
+          const confirmed = receipt(status.provider_runtime)
+          if (status.policy_version === 2 && confirmed.published_revision === result.revision && sameRules(readRules(status), next)) setRuntime(confirmed)
+        } catch {
+          // The write was acknowledged. A missing runtime receipt leaves coverage unknown.
+        }
+        return
+      }
       // Legacy Hosts do not offer CAS. Check for an intervening edit immediately before replacing the list.
       const latest = await read()
-      if (!mounted) return
+      if (!current()) return
       if (!sameRules(latest, next)) {
         if (!sameRules(latest, before)) {
           setMessage("mask_conflict")
@@ -177,8 +250,7 @@ export function SettingsMasking() {
     <div class="settings-groups space-y-5">
       <section class="space-y-2">
         <div class="flex flex-wrap items-center justify-between gap-2" role="status">
-          <h3 class="settings-subheading">{text(loading() ? "loading_4927a53b" : !saved() ? "mask_unavailable" :
-            applied() ? "mask_applied" : "mask_unknown")}</h3>
+          <h3 class="settings-subheading">{statusTitle()}</h3>
           <span class="settings-help">{getBackendHost()}</span>
         </div>
         <Show when={!loading()}>
@@ -191,10 +263,15 @@ export function SettingsMasking() {
             <p class="settings-help">{text("mask_scope", { saved: rules().length, enabled: enabled() })}</p>
           }</Show>
         </Show>
+        <Show when={policy()}>{(stored) => <p class="settings-help">
+          {text("mask_enabled_status", { n: enabledCount(stored().presets) })}
+          <Show when={applied()}> · {text("mask_revision", { n: stored().revision })}</Show>
+        </p>}</Show>
         <p class="settings-help">{text("mask_local")}</p>
       </section>
       <section class="space-y-2">
         <h3 class="settings-subheading">{text("mask_presets")}</h3>
+        <Show when={policy()} fallback={<>
         <p class="settings-help">{text("mask_presets_unavailable")}</p>
         <For each={groups}>{([label, description, example]) =>
           <details class="py-1">
@@ -204,6 +281,11 @@ export function SettingsMasking() {
             <p class="settings-help mt-1">{text(description)}</p>
           </details>
         }</For>
+        </>}>
+          <Show when={changed()}><p role="status" class="settings-help">{text("mask_privacy_draft")}</p></Show>
+          <PresetFields draft={presets()} editable={advanced()} disabled={disabled()} edit={editPresets} />
+          <Show when={!valid()}><p role="alert" class="settings-help">{text("mask_context_invalid")}</p></Show>
+        </Show>
       </section>
       <Show when={advanced()} fallback={
         <Button variant="secondary" onClick={() => experienceModeStore.getState().setMode("advanced")}>
@@ -213,11 +295,11 @@ export function SettingsMasking() {
         <section class="space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h3 class="settings-subheading">{text(changed() ? "mask_draft_preview" : "mask_example_preview")}</h3>
-            <Button size="sm" variant="secondary" disabled={!saved()} onClick={() => setSample(text("mask_sample"))}>
+            <Button size="sm" variant="secondary" disabled={!saved()} onClick={() => setSample(text(policy() ? "mask_preset_sample" : "mask_sample"))}>
               {text("mask_try")}
             </Button>
           </div>
-          <p class="settings-help">{text("mask_sample_scope", { host: getBackendHost() })}</p>
+          <p class="settings-help">{text(policy() ? "mask_check_scope" : "mask_sample_scope", { host: getBackendHost() })}</p>
           <div class="grid min-w-0 gap-3 md:grid-cols-2">
             <label class="min-w-0 space-y-1">
               <span class="settings-field-label">{text("mask_original")}</span>
@@ -226,9 +308,9 @@ export function SettingsMasking() {
                 onInput={(event) => setSample(event.currentTarget.value)} />
             </label>
             <div class="min-w-0 space-y-1">
-              <p class="settings-field-label">{text(result() ? "mask_host_result" : "mask_local_example")}</p>
+              <p class="settings-field-label">{text(policy() ? "mask_output" : result() ? "mask_host_result" : "mask_local_example")}</p>
               <div role="status" aria-atomic="true" class="settings-help whitespace-pre-wrap [overflow-wrap:anywhere]">
-                <Show when={result()} keyed fallback={
+                <Show when={result()} keyed fallback={policy() ? text("mask_check_prompt") :
                   <Show when={illustration()} keyed fallback={text(saved() ? "mask_enter_sample" : "mask_unavailable")}>{(value) => {
                   return typeof value === "string" ? text(value) : <For each={value} keyed={false}>{(part, i) =>
                     <><Show when={i > 0}><mark class="bg-primary/15 text-foreground">[MASKED]</mark></Show>{part()}</>
@@ -239,9 +321,25 @@ export function SettingsMasking() {
                   if (value === "failed") return text("mask_check_failed")
                   const runtime = value.runtime
                   return <>
-                    <p>{!draft().some((rule) => rule.enabled) ? text("mask_no_rules") : value.replacements
-                      ? text("mask_checked", { n: value.replacements }) : text("mask_checked_none")}</p>
-                    <p class="my-1 text-foreground">{value.text}</p>
+                    <Show when={value.checks && active()}><p>{text("mask_text_checked")}</p></Show>
+                    <Show when={value.roles}>{(roles) => <>
+                      <p>{text("mask_chat_default", { model: roles().chat ?? text("mask_target_unknown") })}</p>
+                      <p>{text("mask_vision_default", { model: roles().vision ?? text("mask_target_unknown") })}</p>
+                      <p>{text("mask_role_hint")}</p>
+                    </>}</Show>
+                    <For each={value.checks}>{(hit) =>
+                      <p>{text("mask_category_hits", { name: text(`mask_cat_${hit.category}`), n: hit.count, action: text(`mask_rule_${hit.action}`) })}</p>
+                    }</For>
+                    <Show when={!value.hold} fallback={<p class="text-destructive">{text("mask_held")} {value.hold === "unchecked_media" && text("mask_held_media")}</p>}>
+                      <p>{!active() ? text("mask_no_rules") : value.replacements
+                        ? text("mask_checked", { n: value.replacements }) : text(value.checks?.some((hit) => hit.count) ? "mask_no_replacements" : "mask_checked_none")}</p>
+                      <p class="my-1 text-foreground"><Show when={value.checks && value.replacements} fallback={value.text}>
+                        <For each={value.text.split(/(\[(?:(?:CREDENTIAL|CN_ID|EMAIL|PHONE|ADDRESS|PERSON|USER|PATH)_[a-f0-9]{24}|MASKED)\])/g)} keyed={false}>
+                          {(part, index) => index % 2 ? <mark class="bg-primary/15 text-foreground">{part()}</mark> : part()}
+                        </For>
+                      </Show></p>
+                      <Show when={value.checks && value.replacements > 0}><p>{text("mask_placeholder_preview")}</p></Show>
+                    </Show>
                     <p>{changed() ? text("mask_only_draft") : runtime.state === "applied"
                       ? text("mask_revision", { n: runtime.applied_revision! }) : runtime.state === "pending"
                         ? text("mask_pending") : runtime.state === "failed" ? text("mask_apply_failed") : text("mask_unknown")}</p>
@@ -250,10 +348,18 @@ export function SettingsMasking() {
               </div>
             </div>
           </div>
-          <Button size="sm" variant="secondary" disabled={disabled() || !sample() || !!pattern() || tooLong() || needsReload()}
+          <Show when={policy()}>
+            <div class="flex items-center gap-2">
+              <Switch checked={media()} aria-label={text("mask_media_test")} disabled={disabled()}
+                onCheckedChange={(checked) => { invalidate(); setMedia(checked) }} />
+              <span class="settings-field-label">{text("mask_media_test")}</span>
+            </div>
+            <Show when={media()}><p class="settings-help">{text("mask_unchecked_pixels")}</p></Show>
+          </Show>
+          <Button size="sm" variant="secondary" disabled={!valid() || disabled() || !sample() || !!pattern() || tooLong() || needsReload()}
             aria-disabled={result() === "checking" ? "true" : "false"} onClick={check}>{text("mask_check")}</Button>
           <Show when={tooLong()}><p role="alert" class="settings-help">{text("mask_too_large")}</p></Show>
-          <p class="settings-help">{text("mask_media")}</p>
+          <p class="settings-help">{text(policy() ? "mask_preset_scope" : "mask_media")}</p>
           <TaskLink task="images" />
         </section>
         <section class="space-y-3">

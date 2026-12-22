@@ -177,6 +177,121 @@ test("Solid masking settings preserve existing rules after a failed read", async
 })
 
 for (const locale of ["zh-CN", "en-US"]) {
+  test("Masking presets preview, cancel, save and reopen in " + locale, async ({ page, baseURL, isMobile }) => {
+    if (isMobile) await page.setViewportSize({ width: 390, height: 844 })
+    const zh = locale === "zh-CN"
+    const { entryUrl, observation } = await installSettingsFixture(page, baseURL)
+    await page.addInitScript((language) => {
+      localStorage.setItem("lotus_ui_locale_v1", language)
+      localStorage.setItem("lotus_experience_mode_v1", "simple")
+    }, locale)
+    const entries = [{ pattern: "retained-demo", enabled: true, match_type: "exact" }]
+    let data = { keyword_masking: { entries }, patrol_model: "retained-model" }
+    let revision = 7
+    const runtime = () => ({ state: "applied", published_revision: revision, applied_revision: revision })
+    await page.route("**/api/v1/bamboo/keyword-masking", (route) =>
+      route.fulfill({ json: { policy_version: 2, provider_runtime: runtime(), entries } }))
+    await page.route("**/api/v1/bamboo/keyword-masking/validate", (route) => route.fulfill({ json: { valid: true } }))
+    const selected = { actions: { china_resident_id: "mask", path: "mask" }, accounts: [], private_folders: [], strict: false }
+    await page.route("**/api/v1/bamboo/config/sections/model-policy", (route) => {
+      if (route.request().method() === "PUT") {
+        const payload = route.request().postDataJSON()
+        expect(payload).toEqual({ expected_revision: 7, data: {
+          ...data, keyword_masking: { entries, presets_v2: selected },
+        } })
+        data = payload.data
+        revision += 1
+      }
+      return route.fulfill({ json: { revision, status: "healthy", data } })
+    })
+    const path = "[PATH_0123456789abcdef01234567]"
+    const id = "[CN_ID_9876543210abcdef98765432]"
+    const converted = "/Users/" + path + "/notes.txt " + id
+    const pending = Promise.withResolvers<void>()
+    let checks = 0
+    await page.route("**/api/v1/bamboo/keyword-masking/preview", async (route) => {
+      const payload = route.request().postDataJSON()
+      const n = ++checks
+      if (n === 1) await pending.promise
+      const held = payload.has_media && payload.presets_v2.strict
+      expect(payload).toMatchObject({ version: 2, entries, presets_v2: { ...selected, strict: held } })
+      expect(payload.text).toContain("119999200002290015")
+      return route.fulfill({ json: {
+        version: 2, source: "draft", matches_published: false, enabled_rules: 1, provider_runtime: runtime(),
+        strict: held, placeholder_scope: "preview", replacements: 2,
+        configured_roles: { chat: { provider: "fixture-a", model: "text-model" },
+          vision: held ? null : { provider: "fixture-b", model: "image-model" } },
+        ...(held ? { hold: "unchecked_media" } : { hold: null, text: n === 1 ? "stale-result" : converted }),
+        categories: { path: { action: "mask", count: 1 }, china_resident_id: { action: "mask", count: 1 } },
+        coverage: { scope: "outbound_text", text: "checked", image_pixels: "not_checked", file_bytes: "not_checked",
+          external_tools: "not_checked", protocol_fields: "not_checked" },
+      } })
+    })
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click()
+    const settings = page.locator('[data-slot="settings-page"]')
+    const open = async () => {
+      await page.goto(entryUrl)
+      if (isMobile) await click(zh ? "菜单" : "Menu")
+      await click(zh ? "系统设置" : "System Settings")
+      if (isMobile) await settings.locator("#settings-category").selectOption("masking")
+      else await click(zh ? "发送前脱敏" : "Outbound masking")
+    }
+    await open()
+    const summary = (name: string) => settings.locator("summary").filter({ hasText: name })
+    const ids = summary(zh ? "证件与金融信息" : "IDs & finance")
+    const paths = summary(zh ? "路径、设备与网络" : "Paths, devices & networks")
+    const trigger = (label: string) => settings.locator('[data-slot="select-trigger"][aria-label="' + label + '"]')
+    const idField = trigger(zh ? "中国居民身份证号" : "Mainland China resident ID")
+    const pathField = trigger(zh ? "个人路径" : "Personal paths")
+    await expect(settings.getByText(zh ? "策略已加载" : "Policy loaded", { exact: true })).toBeVisible()
+    await expect(idField).toHaveCount(0)
+    await click(zh ? "切换到高级模式编辑规则" : "Switch to Advanced to edit rules")
+    await ids.click()
+    await paths.click()
+    const selectBoth = async () => {
+      for (const field of [idField, pathField]) {
+        await field.click()
+        await page.getByRole("option", { name: zh ? "脱敏" : "Mask", exact: true }).click()
+      }
+    }
+    await selectBoth()
+    await click(zh ? "取消" : "Cancel")
+    await expect(pathField).toHaveText(zh ? "关闭" : "Off")
+    await selectBoth()
+    await expect(settings.getByText("retained-demo", { exact: true })).toBeHidden()
+    await click(zh ? "试用示例" : "Try an example")
+    const check = settings.getByRole("button", { name: zh ? "在 Host 检查" : "Check on Host", exact: true })
+    const strict = settings.getByRole("switch", { name: zh ? "严格模式" : "Strict mode", exact: true })
+    await check.click()
+    await expect.poll(() => checks).toBe(1)
+    await strict.click()
+    pending.resolve()
+    await settings.getByRole("switch", { name: zh ? "模拟附带截图" : "Simulate a screenshot" }).click()
+    await check.click()
+    await expect(settings.getByText(zh ? /不会发送/ : /Nothing would be sent/)).toBeVisible()
+    await expect(settings.getByText(zh ? /消息文本已检查/ : /Message text checked/)).toBeVisible()
+    await expect(settings.getByText(zh ? /视觉模型 · 未知/ : /Vision · Unknown/)).toBeVisible()
+    await expect(settings.getByText("fixture-a / text-model", { exact: false })).toHaveCount(1)
+    await expect(settings.getByText(zh ? /截图文字和文件字节未检查/ : /Screenshot text and file bytes/i)).toBeVisible()
+    await expect(settings.locator("mark")).toHaveCount(0)
+    await expect(settings).not.toContainText("stale-result")
+    await strict.click()
+    await check.click()
+    await expect(settings.locator("mark")).toHaveText([path, id])
+    await expect(settings.getByText("fixture-b / image-model", { exact: false })).toBeVisible()
+    await expect(check).toBeFocused()
+    expect(revision).toBe(7)
+    expect(await settings.locator(".settings-panel").evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    await click(zh ? "保存" : "Save")
+    const loaded = settings.getByText(zh ? /加载策略版本 8/ : /loaded policy revision 8/)
+    await expect(loaded).toBeVisible()
+    await open()
+    await expect(loaded).toBeVisible()
+    await paths.click()
+    await expect(settings.getByText(zh ? "脱敏" : "Mask", { exact: true }).filter({ visible: true })).toHaveCount(1)
+    expect(observation.pageErrors).toEqual([])
+  })
+
   test("Masking summary distinguishes unsupported presets and Unicode rules in " + locale, async ({ page, baseURL, isMobile }) => {
     if (isMobile) await page.setViewportSize({ width: 390, height: 844 })
     const zh = locale === "zh-CN"
