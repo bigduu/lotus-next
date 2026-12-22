@@ -332,7 +332,7 @@ body[data-vdi-safe="true"] :is(.button-interaction, .sidebar-drawer, .feedback-m
   container: sidebar-tools / inline-size;
 }
 .sidebar-tools [data-slot="sidebar-title"] { margin-left: .5rem; }
-.sidebar-tools button { color: var(--muted-foreground); width: 2rem; height: 2rem; }
+.sidebar-tools button, .sidebar-read-all { color: var(--muted-foreground); width: 2rem; height: 2rem; }
 .sidebar-tools button:is(:hover, :focus-visible) { color: var(--sidebar-foreground); }
 .sidebar-tools > button { margin-left: .375rem; }
 .sidebar-quick { flex: none; margin: -.25rem .75rem .5rem; }
@@ -344,7 +344,7 @@ body[data-vdi-safe="true"] :is(.button-interaction, .sidebar-drawer, .feedback-m
   .sidebar-tools [data-slot="sidebar-title"] { display: none; }
 }
 @media (pointer: coarse) {
-  .sidebar-tools button { width: 2.75rem; height: 2.75rem; }
+  .sidebar-tools button, .sidebar-read-all { width: 2.75rem; height: 2.75rem; }
   :is(.sidebar-quick, .sidebar-activity) > summary { min-height: 2.75rem; }
   @container sidebar-tools (width < 17rem) {
     .sidebar-tools [data-slot="sidebar-title"] { display: none; }

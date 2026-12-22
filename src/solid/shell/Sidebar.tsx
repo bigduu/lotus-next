@@ -1418,16 +1418,16 @@ export function Sidebar(props: Props) {
               onSelect={(match) => { void select(match.session_id, match.message_id) }} />
           </Show>
           <Show when={priorityChats().length > 0}>
-            <section aria-label={text(props.mobile ? "sidebar_priority" : "sidebar_now")} class="relative mb-1">
+            <section aria-label={text(props.mobile ? "sidebar_priority" : "sidebar_now")} class="mb-1">
               <Show when={pendingCount() > 0}>
-                <Button type="button" variant="ghost" size="icon" class="absolute right-0 top-0 size-8 text-muted-foreground pointer-coarse:size-11"
+                <Button type="button" variant="ghost" size="icon" class="sidebar-read-all" style={{ float: "right" }}
                   aria-label={text("sidebar_mark_all_read")} title={text("sidebar_mark_all_read")} onClick={markAllRead}>
                   <CheckCheck class="size-4" aria-hidden="true" />
                 </Button>
               </Show>
               <details class="sidebar-activity" open={approvalCount() > 0 || undefined}>
                 <summary class={cn("flex cursor-pointer list-none items-center rounded-md px-2 py-2 text-xs tabular-nums text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-                  pendingCount() > 0 && "mr-8 pointer-coarse:mr-11", mixedCounts() || approvalCount() || props.compactHeaders ? "gap-1.5" : "gap-3")}>
+                  mixedCounts() || approvalCount() || props.compactHeaders ? "gap-1.5" : "gap-3")}>
                   <Show when={!props.mobile && !(props.compactHeaders && mixedCounts())}><span class="shrink-0 font-medium text-sidebar-foreground">{text("sidebar_now")}</span></Show>
                   <Show when={approvalCount() > 0}>
                     <span class="flex shrink-0 items-center gap-1 text-sidebar-foreground" title={text("sidebar_approval")}>
