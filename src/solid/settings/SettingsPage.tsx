@@ -111,7 +111,8 @@ export function SettingsPage(props: {
   const headingId = createUniqueId()
   const advanced = createStoreSelector(experienceModeStore, (state) => state.isAdvanced)
   const label = (tab: Tab) => tab.label === "MCP" ? tab.label : text(tab.label)
-  const gated = (tab: Tab) => !advanced() && ADVANCED_ONLY_SETTINGS_TABS.has(tab.id)
+  // The web masking page has an owner-only summary in Simple mode. Its editor stays advanced.
+  const gated = (tab: Tab) => tab.id !== "masking" && !advanced() && ADVANCED_ONLY_SETTINGS_TABS.has(tab.id)
   const authorized = createMemo(() => groups.map((group) => ({
     label: group.label,
     tabs: Array.from<Tab>(group.tabs).filter((tab) => canOpenSettingsTab(tab.id, props.ownerAccess)),
@@ -221,8 +222,8 @@ export function SettingsPage(props: {
       destination = undefined
     }}>
       <Show when={leave?.pending()}>
-        <ConfirmActionDialog open showCloseButton={false} title={text("provider_discard_title")}
-          description={text("provider_discard_hint")} cancelLabel={text("continue_editing_fd4b9e3b")}
+        <ConfirmActionDialog open showCloseButton={false} title={text(current().id === "masking" ? "mask_discard" : "provider_discard_title")}
+          description={text(current().id === "masking" ? "mask_discard_hint" : "provider_discard_hint")} cancelLabel={text("continue_editing_fd4b9e3b")}
           confirmLabel={text("provider_discard_confirm")} onCloseAutoFocus={(event) => event.preventDefault()}
           onClose={() => leave?.stay()} onConfirm={() => leave?.discard()} />
       </Show>
