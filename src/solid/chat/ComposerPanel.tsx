@@ -25,7 +25,6 @@ import { GuidanceQueueControls, GuidanceTimingControl } from "./guidance/Guidanc
 import type { createRootModeAuthority } from "./model/createRootModeAuthority"
 import type { createTicketIngress } from "./createTicketIngress"
 import { createComposerModelControls } from "./model/createComposerModelControls"
-import { ImagePrivacy, ImageRouteStatus } from "./ImagePrivacy"
 import { RunInteractions } from "./RunInteractions"
 import { ComposerModelControls } from "./model/ComposerModelControls"
 import { createUiLocale, createUiText } from "../shell/uiText"
@@ -62,6 +61,8 @@ const composerLabels = {
 type Chat = ReturnType<typeof createChat>
 type DraftIdentity = { key: string }
 type RecalledDraft = { text: string; revision: number }
+const ImagePrivacy = lazy(() => import("./ImagePrivacy"), { export: "ImagePrivacy" })
+const ImageRouteStatus = lazy(() => import("./ImagePrivacy"), { export: "ImageRouteStatus" })
 const ComposerEditor = lazy(() => import("../composer/ComposerEditor"), { export: "ComposerEditor" })
 
 export function ComposerPanel(props: {
@@ -654,7 +655,7 @@ export function ComposerPanel(props: {
         </p>}
       </Show>
       <Show when={!localText() && Boolean(draftKey()) && !attachments().length && props.chat.imageRequestStatus}>
-        {(status) => <ImageRouteStatus status={status()} />}
+        {(status) => <Loading fallback={null}><ImageRouteStatus status={status()} /></Loading>}
       </Show>
       <ContextCompressionNotice feedback={props.pageVisible === false ? null : props.chat.contextCompression}
         sessionId={props.pageVisible !== false && !localText() && props.chat.currentChat?.kind === "root" ? props.chat.currentSessionId : null}
@@ -785,8 +786,10 @@ export function ComposerPanel(props: {
             )}</For>
           </div>
           <Show when={!localText() && props.pageVisible !== false}>
-            <ImagePrivacy message={value()} session={draftKey()} revision={inputs()[draftKey()]?.contentRevision}
-              attachments={attachments()} />
+            <Loading fallback={<span class="px-2 text-xs text-muted-foreground">{text("image_pixels_unchecked")}</span>}>
+              <ImagePrivacy message={value()} session={draftKey()} revision={inputs()[draftKey()]?.contentRevision}
+                attachments={attachments()} />
+            </Loading>
           </Show>
         </Show>
         <ComposerCommandMenus commands={commands} />
