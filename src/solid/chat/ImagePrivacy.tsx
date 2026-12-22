@@ -49,8 +49,8 @@ export function ImagePrivacy(props: { message: string; session: string; revision
     )
   }
 
-  return <details class="mx-2 mb-1 max-h-[24dvh] overflow-y-auto break-words text-xs text-muted-foreground" data-image-privacy="">
-    <summary class="cursor-pointer py-1">{text("image_pixels_unchecked")} · {text(result()?.checked ? "mask_text_checked" : "image_message_unchecked")}</summary>
+  return <details class="mb-1 break-words text-xs text-muted-foreground" data-image-privacy="">
+    <summary class="cursor-pointer">{text("image_pixels_unchecked")} · {text(result()?.checked ? "mask_text_checked" : "image_message_unchecked")}</summary>
     <p>{text("image_check_scope", { host: getBackendHost() })}</p>
     <button type="button" class="min-h-9 font-medium text-primary disabled:opacity-50" disabled={tooLong()} aria-disabled={tooLong() || state() === "checking" ? "true" : "false"}
       onClick={check}>{text(state() === "checking" ? "mask_checking" : "mask_check")}</button>

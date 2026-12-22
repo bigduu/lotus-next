@@ -61,6 +61,8 @@ const composerLabels = {
 type Chat = ReturnType<typeof createChat>
 type DraftIdentity = { key: string }
 type RecalledDraft = { text: string; revision: number }
+// Share the attachment height with the privacy summary in short windows.
+const thumbnailLimit = "clamp(2.25rem, 25dvh - 2.75rem, 4rem)"
 const ImagePrivacy = lazy(() => import("./ImagePrivacy"), { export: "ImagePrivacy" })
 const ImageRouteStatus = lazy(() => import("./ImagePrivacy"), { export: "ImageRouteStatus" })
 const ComposerEditor = lazy(() => import("../composer/ComposerEditor"), { export: "ComposerEditor" })
@@ -768,29 +770,32 @@ export function ComposerPanel(props: {
         class="min-w-0 rounded-2xl border border-input bg-card p-1.5">
         <Show when={attachments().length}>
           <div data-composer-attachments=""
-            class="flex max-h-[clamp(5.25rem,calc(35dvh-2rem),16rem)] flex-wrap content-start gap-2 overflow-y-auto overscroll-contain scroll-py-1 px-2 py-1.5">
-            <For each={attachments()}>{(attachment) => (
-              <div class="relative">
-                <button type="button" onClick={() => props.onPreviewImage(attachment.url)}
-                  class="overflow-hidden rounded-lg border">
-                  <img ref={element => revealPreview(element, attachment)}
-                    class="size-16 object-cover" src={attachment.url} alt={attachment.name} />
-                </button>
-                <button type="button" aria-label={text("remove_image_86d72aab")}
-                  class="absolute right-0 top-0 rounded-full bg-background p-1"
-                  onClick={() => appStore.getState().setAttachments(draftKey(),
-                    (imageDraft() ?? []).filter(item => previews.get(item) !== attachment))}>
-                  <X class="size-3.5" />
-                </button>
-              </div>
-            )}</For>
+            class="max-h-[clamp(5.25rem,calc(35dvh-2rem),16rem)] overflow-y-auto overscroll-contain scroll-py-1 px-2 py-1">
+            <Show when={!localText() && props.pageVisible !== false}>
+              <Loading fallback={<span class="px-2 text-xs text-muted-foreground">{text("image_pixels_unchecked")}</span>}>
+                <ImagePrivacy message={value()} session={draftKey()} revision={inputs()[draftKey()]?.contentRevision}
+                  attachments={attachments()} />
+              </Loading>
+            </Show>
+            <div class="flex flex-wrap gap-2">
+              <For each={attachments()}>{(attachment) => (
+                <div class="relative">
+                  <button type="button" onClick={() => props.onPreviewImage(attachment.url)}
+                    class="block overflow-hidden rounded-lg border">
+                    <img ref={element => revealPreview(element, attachment)}
+                      class="size-16 object-cover" style={{ "max-width": thumbnailLimit, "max-height": thumbnailLimit }}
+                      src={attachment.url} alt={attachment.name} />
+                  </button>
+                  <button type="button" aria-label={text("remove_image_86d72aab")}
+                    class="absolute -right-1 -top-1 rounded-full bg-background p-1"
+                    onClick={() => appStore.getState().setAttachments(draftKey(),
+                      (imageDraft() ?? []).filter(item => previews.get(item) !== attachment))}>
+                    <X class="size-3.5" />
+                  </button>
+                </div>
+              )}</For>
+            </div>
           </div>
-          <Show when={!localText() && props.pageVisible !== false}>
-            <Loading fallback={<span class="px-2 text-xs text-muted-foreground">{text("image_pixels_unchecked")}</span>}>
-              <ImagePrivacy message={value()} session={draftKey()} revision={inputs()[draftKey()]?.contentRevision}
-                attachments={attachments()} />
-            </Loading>
-          </Show>
         </Show>
         <ComposerCommandMenus commands={commands} />
         <Loading fallback={<div data-composer-editor="" aria-hidden="true" class="min-h-11 w-full px-2 py-2 text-base" />}>
