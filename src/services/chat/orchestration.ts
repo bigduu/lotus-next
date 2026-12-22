@@ -13,7 +13,12 @@ interface Requirement {
 export interface Until { delivery_v3?: Requirement, checkout?: string, conditions: Observation[], head?: string, repository?: string, base?: string, delivery?: boolean, delivery_task?: string }
 export interface Receipt {
   observed_at?: string
-  evidence?: Record<string, { detail?: string, deployment?: { jobId?: number, finishedAt?: string } }>
+  evidence?: Record<string, {
+    detail?: string
+    mergedAt?: string
+    closedAt?: string
+    deployment?: { jobId?: number, finishedAt?: string }
+  }>
   request: Until, observations: string[], timed_out: boolean, satisfied: boolean }
 export interface WaitRoute extends Observation { session_id?: string, ticket_id?: string }
 export interface ProcessStep {

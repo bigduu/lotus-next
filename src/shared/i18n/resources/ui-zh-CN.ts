@@ -273,6 +273,8 @@ export const uiZhCn = {
   "org_merge_unproven": "缺少合入提交或时间",
   "org_environment_mismatch": "部署环境不匹配",
   "org_awaiting_binding": "等待绑定变更编号",
+  "org_merged_at": "合并于 {{time}}",
+  "org_closed_at": "Issue 关闭于 {{time}}",
   "org_observed": "最近观察 · {{time}}",
   "org_recheck": "重新核验此项",
   "org_checking": "核验中…",

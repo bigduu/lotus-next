@@ -155,9 +155,9 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
     const activeReceipt = active?.delivery_task ? targets?.find(row => sameDelivery(active, row.request)) : undefined
     if (active) groups.push({ source: "active", request: active, observations: [], receipt: activeReceipt })
     if (!active && last && (!delivery || last.request.delivery === false))
-      groups.push({ source: "last", request: last.request, observations: last.observations })
+      groups.push({ source: "last", request: last.request, observations: last.observations, receipt: last })
     if (delivery && !delivery.request.delivery_task && (!active || active.delivery_task))
-      groups.push({ source: "delivery", request: delivery.request, observations: delivery.observations })
+      groups.push({ source: "delivery", request: delivery.request, observations: delivery.observations, receipt: delivery })
     for (const [index, target] of (targets ?? []).entries()) {
       if (target === activeReceipt) continue
       groups.push({ source: "target-" + index, request: target.request, observations: target.observations, receipt: target })
@@ -261,7 +261,17 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
         <ul class="space-y-1"><For each={request().conditions} keyed={(item) => item.kind + "/" + item.target}>{(item, index) => {
           const kind = () => item().kind
           const observed = () => group().source === "active" ? "pending" : group().observations[index()] ?? "unavailable"
-          const detail = () => group().receipt?.evidence?.[index()]?.detail ?? ""
+          const proof = () => group().receipt?.evidence?.[index()]
+          const detail = () => proof()?.detail ?? ""
+          const eventTime = createMemo(() => {
+            if (observed() !== "satisfied" || group().receipt?.timed_out) return
+            const closed = kind() === "issue_closed"
+            if (!closed && kind() !== "pr_merged" && kind() !== "change_merged") return
+            const at = closed ? proof()?.closedAt : proof()?.mergedAt
+            if (typeof at !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(at)) return
+            const time = dateText(at)
+            if (time) return { at, label: text(closed ? "org_closed_at" : "org_merged_at", { time }) }
+          })
           return <li class="flex flex-wrap justify-between gap-x-2 gap-y-0.5">
             <span>{conditionLabel(kind())}{request().delivery_v3 ? "" : " · " + label(data(), props.projectId, item())}</span>
             <Show when={!data().scoped_actions_v2 && route(data(), props.projectId, item())}>{(link) =>
@@ -274,6 +284,9 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
             }</Show>
             <span class="text-muted-foreground">{text(observed() === "satisfied" ? "org_met" :
               Object.hasOwn(reasons, observed()) ? reasons[observed() as keyof typeof reasons] : "org_unavailable")}</span>
+            <Show when={eventTime()}>{event =>
+              <time datetime={event().at} class="w-full text-muted-foreground">{event().label}</time>
+            }</Show>
             <Show when={Object.hasOwn(details, detail())}><span class="w-full text-muted-foreground">{text(details[detail() as keyof typeof details])}</span></Show>
           </li>
         }}</For></ul>

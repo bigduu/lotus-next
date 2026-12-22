@@ -15,6 +15,8 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     "concurrent_tools_running": "正在執行 {{v0}} 個工具…",
     "processing_tool_results": "正在處理工具結果…",
     "running_29ee24a4": "正在執行 {{v0}}…",
+    "org_merged_at": "合併於 {{time}}",
+    "org_closed_at": "Issue 關閉於 {{time}}",
     "patrol_status_current_hint": "巡檢依據目前的執行記錄（第 {{checked}} 版）。",
     "patrol_status_historical_hint": "巡檢時的執行記錄為第 {{checked}} 版，目前為第 {{current}} 版。以下欄位顯示歷史記錄。",
     "patrol_status_heading": "巡檢記錄",
