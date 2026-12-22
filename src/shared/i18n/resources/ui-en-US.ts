@@ -273,6 +273,7 @@ export const uiEnUs = {
   "org_merge_unproven": "Missing merge commit or time",
   "org_environment_mismatch": "Deployment environment differs",
   "org_awaiting_binding": "Awaiting a change number",
+  "org_handoff": "Delivery handoff checklist",
   "org_merged_at": "Merged {{time}}",
   "org_closed_at": "Issue closed {{time}}",
   "org_observed": "Last observation · {{time}}",

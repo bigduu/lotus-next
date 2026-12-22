@@ -122,6 +122,8 @@ const delivery = (id: string): Snapshot => ({
   ] }, observations: ["satisfied", "revision_changed"], timed_out: false, satisfied: false },
 })
 
+const handoff = () => document.querySelector<HTMLTextAreaElement>("[data-delivery-handoff] textarea")
+
 it("shows outstanding delivery evidence in both languages and refreshes to verified", async () => {
   const item = delivery("reader")
   vi.mocked(orchestrationClient.read).mockResolvedValueOnce(item).mockResolvedValueOnce({ ...item, delivery_status: "verified",
@@ -130,13 +132,55 @@ it("shows outstanding delivery evidence in both languages and refreshes to verif
   await settle()
   expect(document.body.textContent).toContain("Run ended with requirements still open")
   expect(document.body.textContent).toContain("Revision changed")
+  expect(handoff()?.readOnly).toBe(true)
+  expect(handoff()?.value).toContain("Run ended with requirements still open")
+  expect(handoff()?.value).toContain("[x] CI checks · 17")
+  expect(handoff()?.value).toContain("[ ] PR merge · 17 · Revision changed")
   await changeLocale("zh-CN")
   await settle()
   expect(document.body.textContent).toContain("版本已变化")
+  expect(handoff()?.value).toContain("[ ] 合并 PR · 17 · 版本已变化")
   document.querySelector<HTMLButtonElement>("[data-orchestration] button")!.click()
   await settle()
   expect(document.body.textContent).toContain("交付已验证")
   expect(document.body.textContent).not.toContain("版本已变化")
+  expect(handoff()?.value).toContain("[x] 合并 PR · 17 · 已确认")
+  expect(handoff()?.value).not.toContain("版本已变化")
+})
+
+it.each([
+  ["zh-TW", "交接清單", "合併 PR", "版本已變更"],
+  ["ja-JP", "納品の引き継ぎチェックリスト", "PR のマージ", "リビジョン変更"],
+  ["fr-FR", "Liste de passation de la livraison", "Fusion de la PR", "Révision modifiée"],
+  ["hi-IN", "डिलीवरी हैंडओवर की सूची", "PR मर्ज करना", "संशोधन बदल गया"],
+] as const)("localizes the delivery handoff during an unrelated wait in %s", async (locale, title, merge, reason) => {
+  const read = vi.mocked(orchestrationClient.read).mockResolvedValueOnce({ ...delivery("reader"),
+    wait: { reason: "conditions", waited_on: ["another"], elapsed_seconds: 4,
+      until: { delivery: false, conditions: [{ kind: "task_ready", target: "another" }] } },
+  })
+  dispose = render(() => <Organization session={session("reader")} />, mount())
+  await settle()
+  await changeLocale(locale)
+  await settle()
+  expect(handoff()?.getAttribute("aria-label")).toBe(title)
+  expect(handoff()?.value).toContain(`[ ] ${merge} · 17 · ${reason}`)
+  expect(handoff()?.value).not.toContain("another")
+  expect(read).toHaveBeenCalledTimes(1)
+})
+
+it("keeps a timed-out delivery visible and leaves ordinary waits out of the handoff", async () => {
+  const item = delivery("reader")
+  vi.mocked(orchestrationClient.read).mockResolvedValueOnce({ ...item,
+    delivery: { ...item.delivery!, timed_out: true },
+    last_wait: { ...item.delivery!, request: { delivery: false, conditions: [{ kind: "task_ready", target: "other-step" }] } },
+  }).mockResolvedValueOnce({ ...item, delivery_status: "untracked", delivery: null, last_wait: item.delivery })
+  dispose = render(() => <Organization session={session("reader")} />, mount())
+  await settle()
+  expect(handoff()?.value).toContain("The wait timed out")
+  expect(handoff()?.value).not.toContain("other-step")
+  document.querySelector<HTMLButtonElement>("[data-orchestration] button")!.click()
+  await settle()
+  expect(handoff()).toBeNull()
 })
 
 it("shows only the event time for each satisfied condition and removes it on refresh", async () => {
@@ -338,6 +382,9 @@ it("keeps the other PR on a shared task visible while one plan is active", async
   expect(area.textContent).toContain("Revision changed")
   expect(area.textContent).toContain("18")
   expect(area.querySelectorAll("li")).toHaveLength(3)
+  expect(handoff()?.value).toContain("[ ] CI checks · 17 · Pending")
+  expect(handoff()?.value).toContain("[ ] CI checks · 18 · Revision changed")
+  expect(handoff()?.value).not.toContain("[x]")
 })
 
 
