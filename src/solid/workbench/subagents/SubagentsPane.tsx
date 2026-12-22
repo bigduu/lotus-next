@@ -13,6 +13,7 @@ import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from ".
 import { Popover, PopoverContent, PopoverTrigger } from "../../ui/popover"
 
 import { ActorSnapshotNotice } from "./ActorSnapshotNotice"
+import { TeamOverview } from "./TeamOverview"
 import { ActorTree, type UpdateExpansion } from "./ActorTree"
 import { actorLifecycleLabel, actorTitle } from "./actorLabels"
 import { createActorSnapshot } from "./createActorSnapshot"
@@ -217,6 +218,12 @@ export function SubagentsPane(props: SubagentsPaneProps) {
                 </Show>
               </div>
             </div>
+          </Show>
+          <Show when={props.active && !reading() && statusReady() && (snapshot()?.nodes.length ?? 0) > 1 && props.rootId} keyed>
+            {(_rootId) => <TeamOverview topology={topology()} onSelect={(id) => {
+              nextFocus = "messages"
+              selectChild(id)
+            }} />}
           </Show>
           <ActorTree topology={topology()} selectedActorId={child()?.actorId ?? props.rootId}
             unconfirmed={!motionReady()}
