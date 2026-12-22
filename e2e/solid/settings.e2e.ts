@@ -225,6 +225,8 @@ for (const locale of ["zh-CN", "en-US"]) {
     const requests: unknown[] = []
     const first = Promise.withResolvers<void>()
     const third = Promise.withResolvers<void>()
+    const prefix = "a".repeat(2000)
+    const full = prefix + "青熊 DEMO"
     await page.route("**/api/v1/bamboo/keyword-masking/preview", async (route) => {
       const payload = route.request().postDataJSON()
       requests.push(payload)
@@ -235,26 +237,28 @@ for (const locale of ["zh-CN", "en-US"]) {
       const draft = payload.entries.length === 0
       return route.fulfill({ json: {
         version: 1, source: "draft", matches_published: !draft, enabled_rules: draft ? 0 : 1,
-        replacements: draft ? 0 : 1, text: draft ? payload.text : n === 2 ? "[MASKED] DEMO" : "stale-result",
+        replacements: draft ? 0 : 1, text: draft ? payload.text : n === 2 ? prefix + "[MASKED] DEMO" : "stale-result",
         provider_runtime: { state: "applied", applied_revision: 14, published_revision: 14 },
         coverage: { scope: "manual_text", image_pixels: "not_checked", file_bytes: "not_checked",
           external_tools: "not_checked", protocol_fields: "not_checked" },
       } })
     })
-    await sample.fill("青熊 DEMO")
+    await sample.fill(full)
     await check.click()
     await expect.poll(() => requests.length).toBe(1)
     await sample.fill("青熊 DEMO changed")
     first.resolve()
     await expect(sample).toBeFocused()
     await expect(settings.getByText(zh ? /需由 Bamboo 判断/ : /Only Bamboo can evaluate/)).toBeVisible()
-    await sample.fill("青熊 DEMO")
+    await sample.fill("")
+    await page.keyboard.insertText(full)
+    await expect(sample).toHaveValue(full)
     await check.click()
-    await expect(settings.getByText("[MASKED] DEMO", { exact: true })).toBeVisible()
+    await expect(settings.getByText(prefix + "[MASKED] DEMO", { exact: true })).toBeVisible()
     await expect(settings.getByText(zh ? /已加载策略版本 14/ : /loaded policy revision 14/)).toBeVisible()
     await expect(check).toBeFocused()
     await expect(published).toBeVisible()
-    expect(requests[1]).toEqual({ text: "青熊 DEMO", entries: [{ pattern, match_type: "regex", enabled: true }] })
+    expect(requests[1]).toEqual({ text: full, entries: [{ pattern, match_type: "regex", enabled: true }] })
     await check.click()
     await expect.poll(() => requests.length).toBe(3)
     await settings.getByText(zh ? "高级 · 自定义规则" : "Advanced · Custom rules", { exact: true }).click()
@@ -263,13 +267,19 @@ for (const locale of ["zh-CN", "en-US"]) {
     await expect(published).toHaveCount(0)
     await check.click()
     await expect(settings.getByText(zh ? /本次检查仅使用草稿/ : /This check used the draft/)).toBeVisible()
-    expect(requests[3]).toEqual({ text: "青熊 DEMO", entries: [] })
+    expect(requests[3]).toEqual({ text: full, entries: [] })
     await expect(settings).not.toContainText("stale-result")
     await check.click()
     await expect(settings.getByText(zh ? /Host 未返回/ : /Host could not provide/)).toBeVisible()
     await expect(settings).not.toContainText("private-preview-error")
     await expect(published).toHaveCount(0)
     await sample.fill("例".repeat(1400))
+    await expect(check).toBeDisabled()
+    await expect(settings.getByRole("alert")).toContainText("4096")
+    await sample.fill("x".repeat(4096))
+    await expect(check).toBeEnabled()
+    await page.keyboard.insertText("x")
+    await expect(sample).toHaveValue("x".repeat(4097))
     await expect(check).toBeDisabled()
     await expect(settings.getByRole("alert")).toContainText("4096")
     expect(requests).toHaveLength(5)

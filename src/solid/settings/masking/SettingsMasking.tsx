@@ -13,7 +13,7 @@ import { Switch } from "../../ui/switch"
 import { Textarea } from "../../ui/textarea"
 import { TaskLink } from "../SettingsTasks"
 import { createPreviewRequest, readPreview, type Preview } from "./preview"
-import { illustrateLiterals, readRules, sameRules, sampleLimit, type MaskRule } from "./rules"
+import { illustrateLiterals, readRules, sameRules, type MaskRule } from "./rules"
 
 const groups = [
   ["mask_credentials", "mask_credentials_detail", "DEMO_TOKEN"],
@@ -41,8 +41,9 @@ export function SettingsMasking() {
     const value = result()
     return typeof value === "object" ? value : null
   })
-  const applied = () => !changed() && !!enabled() && checked()?.matches && checked()?.runtime.state === "applied"
-  const tooLong = () => new TextEncoder().encode(sample()).length > 4096
+  // Keep the entire pasted sample. A character cap would silently discard a
+  // matching suffix before we could enforce the Host's UTF-8 byte limit.
+  const tooLong = createMemo(() => sample().length > 4096 || new TextEncoder().encode(sample()).length > 4096)
   const invalidate = () => {
     request.reset()
     setResult(undefined)
@@ -57,6 +58,7 @@ export function SettingsMasking() {
   const disabled = () => !saved() || loading() || saving()
   const canSave = () => !disabled() && changed() && !pattern() && message() !== "mask_conflict"
   const enabled = () => saved()?.filter((rule) => rule.enabled).length ?? 0
+  const applied = () => !changed() && !!enabled() && checked()?.matches && checked()?.runtime.state === "applied"
   const illustration = createMemo(() => saved() && sample() ? illustrateLiterals(draft(), sample()) : null)
   useContext(SettingsLeaveContext)?.watch(dirty)
   let mounted = true
@@ -219,7 +221,7 @@ export function SettingsMasking() {
           <div class="grid min-w-0 gap-3 md:grid-cols-2">
             <label class="min-w-0 space-y-1">
               <span class="settings-field-label">{text("mask_original")}</span>
-              <Textarea class="min-h-24 resize-y border px-2.5 py-2 text-sm" maxlength={sampleLimit}
+              <Textarea class="min-h-24 resize-y border px-2.5 py-2 text-sm"
                 spellcheck={false} autocomplete="off" disabled={!saved()} value={sample()}
                 onInput={(event) => setSample(event.currentTarget.value)} />
             </label>
