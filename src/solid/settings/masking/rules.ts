@@ -1,4 +1,4 @@
-/** The current Host accepts a full ordered list and returns no coverage or revision. */
+/** The manual rules endpoint reads and writes a full ordered list. */
 export type MaskRule = { pattern: string; match_type: "exact" | "regex"; enabled: boolean }
 
 export function readRules(config: unknown): MaskRule[] {

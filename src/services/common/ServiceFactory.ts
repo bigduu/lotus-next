@@ -208,6 +208,11 @@ export interface UtilityService {
   ): Promise<{
     entries: Array<{ pattern: string; match_type: string; enabled: boolean }>;
   }>;
+  previewKeywordMasking(
+    text: string,
+    entries: Array<{ pattern: string; match_type: string; enabled: boolean }>,
+    signal: AbortSignal,
+  ): Promise<unknown>;
   validateKeywordEntries(
     entries: Array<{ pattern: string; match_type: string; enabled: boolean }>,
   ): Promise<{
@@ -321,6 +326,16 @@ class HttpUtilityService implements UtilityService {
     return apiClient.post<{
       entries: Array<{ pattern: string; match_type: string; enabled: boolean }>;
     }>("bamboo/keyword-masking", entries);
+  }
+
+  async previewKeywordMasking(
+    text: string,
+    entries: Array<{ pattern: string; match_type: string; enabled: boolean }>,
+    signal: AbortSignal,
+  ): Promise<unknown> {
+    return apiClient.postOnce("bamboo/keyword-masking/preview", { text, entries }, {
+      signal, redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
+    });
   }
 
   async validateKeywordEntries(

@@ -4,6 +4,15 @@ import { serviceFactory } from "./ServiceFactory"
 
 afterEach(() => vi.restoreAllMocks())
 
+it("checks a sample once with the selected Host and refuses redirects", async () => {
+  const post = vi.spyOn(apiClient, "postOnce").mockResolvedValue({})
+  const signal = new AbortController().signal
+  await serviceFactory.previewKeywordMasking("example", [], signal)
+  expect(post).toHaveBeenCalledExactlyOnceWith("bamboo/keyword-masking/preview", { text: "example", entries: [] }, {
+    signal, redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
+  })
+})
+
 it("does not turn a failed rule read into an empty policy or log the Host error", async () => {
   const error = new Error("synthetic private detail")
   vi.spyOn(apiClient, "get").mockRejectedValue(error)
