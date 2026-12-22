@@ -125,6 +125,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     })
     const at = Date.parse("2026-11-04T04:30:00Z")
     const scope = { project_id: project.id, work_id: "work-1", assignment_id: "assignment", generation: 1, authority_epoch: 1 }
+    // Exercise both delivery outcomes across refreshes at every viewport.
+    const queued = colorScheme === "light"
     let statusReads = 0
     await page.route("**/api/v1/tickets/patrol/status", (route) => {
       expect(route.request().method()).toBe("POST")
@@ -146,7 +148,7 @@ for (const colorScheme of ["light", "dark"] as const) {
             accounting_pending: !resolved,
             ...(stale ? { pending_diagnostic_usage: "awaiting_provider" } : {}),
             blocked_reason: stale ? { budget: "daily" } : null,
-            escalation: { operation: { kind: "escalation", incident: id }, reason: stale ? "budget_blocked" : "uncertain", deliveries: 1, queued: true, next_delivery_ms: at },
+            escalation: { operation: { kind: "escalation", incident: id }, reason: stale ? "budget_blocked" : "uncertain", deliveries: 1, queued, next_delivery_ms: at + 30_000 },
           },
         },
       } })
@@ -277,7 +279,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     const revision = patrol.getByTestId("patrol-execution-revision")
     await expect(checkpointState).toHaveText("已保存检查点")
     await expect(revision).toHaveText("巡检依据当前执行记录（第 9 版）。")
-    await expect(patrol.getByText("已排入 Supervisor 收件箱", { exact: true })).toBeVisible()
+    const delivery = queued ? "已排入 Supervisor 收件箱" : "排队投递未确认"
+    await expect(patrol.getByText(delivery, { exact: true })).toBeVisible()
     await expect(patrol.getByText("诊断结论不确定", { exact: true })).toBeVisible()
     await expect(patrol.locator("time").first()).toHaveAttribute("datetime", new Date(at - 2000).toISOString())
     const patrolField = (label: string) => patrol.locator("dl > div")
@@ -306,13 +309,15 @@ for (const colorScheme of ["light", "dark"] as const) {
     const firstPatrolValue = (await patrol.locator("dd").first().boundingBox())!
     expect(Math.abs(firstRuntimeValue.x - firstPatrolValue.x)).toBeLessThanOrEqual(1)
     const patrolTime = (label: string) => patrolField(label).locator("time")
+    if (queued) await expect(patrolField("记录的下次投递")).toHaveCount(0)
+    else await expect(patrolTime("记录的下次投递")).toHaveAttribute("datetime", new Date(at + 30_000).toISOString())
     await expect(patrolTime("记录的下次检查")).toHaveAttribute("datetime", new Date(at + 28_000).toISOString())
     await expect(patrolTime("诊断冷却结束时间")).toHaveAttribute("datetime", new Date(at + 118_000).toISOString())
     await expect(patrol).not.toContainText("恢复成功")
     await expect(patrolField("巡检记录的解决时间")).toHaveCount(0)
     await expect(patrol.getByText("巡检用量待对账", { exact: true })).toBeVisible()
     await expect(patrol).not.toContainText("等待服务提供方返回用量")
-    await info.attach(`project-work-patrol-queued-${colorScheme}`, { body: await patrol.screenshot(), contentType: "image/png" })
+    await info.attach(`project-work-patrol-${queued ? "queued" : "unconfirmed"}-${colorScheme}`, { body: await patrol.screenshot(), contentType: "image/png" })
     await info.attach(`project-work-runtime-heartbeat-only-${colorScheme}`, { body: await runtime.screenshot(), contentType: "image/png" })
     if (info.project.name === "desktop-chromium" && colorScheme === "light") {
       // Replay the same saved checkpoint on a fresh page before advancing the fixture.
@@ -349,6 +354,11 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(patrolTime("巡检记录的解决时间")).toHaveAttribute("datetime", new Date(at - 250).toISOString())
     await expect(patrolField("巡检记录的解决时间")).toContainText("事件 9")
     await expect(patrol).toContainText("巡检记录为已解决")
+    await expect(patrolField("记录的下次投递")).toHaveCount(0)
+    await expect(patrol.getByText(delivery, { exact: true })).toBeVisible()
+    await expect(patrolField("投递次数")).toHaveText("1")
+    await expect(patrolField("升级原因")).toHaveText("诊断结论不确定")
+    await info.attach(`project-work-patrol-resolved-${colorScheme}`, { body: await patrol.screenshot(), contentType: "image/png" })
     await expect(patrol).not.toContainText("巡检用量待对账")
     await expect(patrol).not.toContainText("等待服务提供方返回用量")
     await expect(fact("异常记录后的进展")).toHaveCount(0)
@@ -367,7 +377,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(patrolField("工单 ID")).toHaveCount(0)
     await expect(patrolField("诊断建议")).toHaveCount(0)
     await expect(patrol).not.toContainText("每日 Token 预算不足")
-    await expect(patrol).not.toContainText("已排入 Supervisor 收件箱")
+    await expect(patrol).not.toContainText(delivery)
     await expect(patrol).not.toContainText("预算限制导致无法诊断")
     questionSnapshot = true
     await pane.getByRole("button", { name: "刷新", exact: true }).click()

@@ -103,7 +103,7 @@ export function PatrolStatusSummary(props: { read: PatrolStatusRead; locale?: st
         ["patrol_status_escalation_reason", escalationLabel ? uiText(escalationLabel) : <code>{escalation.reason}</code>],
         ["patrol_status_escalation_attempts", escalation.deliveries],
       ] as const : []),
-      ...(escalation && !escalation.queued ? [["patrol_status_escalation_next", time(escalation.nextDelivery)]] as const : []),
+      ...(escalation && !escalation.queued && incident.phase !== "resolved" ? [["patrol_status_escalation_next", time(escalation.nextDelivery)]] as const : []),
       ...(incident?.phase === "resolved" ? [
         ["patrol_resolution_time", <>{time(incident.resolution?.at ?? null)}{incident.resolution && source(incident.resolution)}</>],
       ] as const : []),
