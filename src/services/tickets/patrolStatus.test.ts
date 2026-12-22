@@ -45,6 +45,30 @@ describe("readPatrolStatus", () => {
       { project_id: "project", work_id: "work", assignment_id: "attempt" }, { signal, cache: "no-store" })
   })
 
+  it.each(["diagnosing", "awaiting_provider", "known", "over_cap", "unknown"])(
+    "keeps %s usage separate from the saved pending flag", async (usage) => {
+      const phase = usage === "diagnosing" ? "diagnosing" : "open"
+      post.mockResolvedValue({ ...wire, checkpoint: { ...checkpoint, incident: {
+        ...incident, phase, blocked_reason: null, pending_diagnostic_usage: usage,
+      } } })
+      expect(await read()).toMatchObject({ status: "available", checkpoint: { incident: {
+        accountingPending: true, pendingDiagnosticUsage: usage,
+      } } })
+    },
+  )
+
+  it.each([
+    { pending_diagnostic_usage: "future" }, { pending_diagnostic_usage: "diagnosing" },
+    { pending_diagnostic_usage: "known", accounting_pending: false },
+    { pending_diagnostic_usage: "known", phase: "diagnosing", blocked_reason: null },
+  ])("keeps the pending flag without an inconsistent or unfamiliar usage detail %#", async (changes) => {
+    const saved = { ...incident, ...changes }
+    post.mockResolvedValue({ ...wire, checkpoint: { ...checkpoint, incident: saved } })
+    const result = await read()
+    expect(result).toMatchObject({ status: "available", checkpoint: { incident: { accountingPending: saved.accounting_pending } } })
+    if ("checkpoint" in result) expect(result.checkpoint.incident).not.toHaveProperty("pendingDiagnosticUsage")
+  })
+
   it("reads the saved assessment separately from the delivery and later checks", async () => {
     post.mockResolvedValue({ ...wire, state: "stale", execution_facts_revision: 21,
       checkpoint: { ...checkpoint, execution_facts_match: false, incident: { ...resolved,

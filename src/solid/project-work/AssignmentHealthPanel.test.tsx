@@ -388,6 +388,27 @@ it("translates a historical escalation reason when the language changes", async 
   }
 })
 
+it.each([
+  ["diagnosing", "Diagnosis in progress"],
+  ["awaiting_provider", "Waiting for the provider to report usage"],
+  ["known", "Usage recorded"],
+  ["over_cap", "Usage exceeded the reserved limit"],
+  ["unknown", "Usage unknown"],
+] as const)("shows pending %s usage and clears the detail on an older snapshot", (pendingDiagnosticUsage, label) => {
+  const pending = "Patrol usage settlement pending"
+  update({ patrolStatus: { status: "stale", checkpoint: staleCheckpoint({
+    phase: pendingDiagnosticUsage === "diagnosing" ? "diagnosing" : "open",
+    attempts: 1, accountingPending: true, pendingDiagnosticUsage,
+  }) } })
+  expect(content("assignment-patrol")).toContain(pending)
+  expect(content("assignment-patrol")).toContain(label)
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint({ attempts: 1, accountingPending: true }) } })
+  expect(content("assignment-patrol")).toContain(pending)
+  expect(content("assignment-patrol")).not.toContain(label)
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint({ attempts: 1 }) } })
+  expect(content("assignment-patrol")).not.toContain(pending)
+})
+
 it("compares live progress with the incident opening independently of queue delivery and resolution", () => {
   const label = "Progress since the incident opened"
   const localized = makeAssignmentHealthCopy(uiText)
