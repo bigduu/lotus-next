@@ -8,12 +8,12 @@ import { TaskSource } from "./taskSource"
 import type { MarkdownText } from "./text"
 import "./taskAnswer.css"
 
-const labels = {
+export const labels = {
   pending: "session_task_dag_pending", completed: "completed_f28461bb", in_progress: "ticket_in_progress_5026a63b",
   blocked: "session_task_dag_blocked", total: "task_view_total",
 } as const
 
-function project(items: readonly TaskItem[]) {
+export function project(items: readonly TaskItem[]) {
   const counts = { total: items.length, completed: 0, pending: 0, in_progress: 0, blocked: 0 }
   const names = new Map<string, string>()
   for (const item of items) {
@@ -28,18 +28,18 @@ function project(items: readonly TaskItem[]) {
 type Snapshot = NonNullable<ReturnType<typeof project>>
 type View = { data: Accessor<Snapshot>; text: MarkdownText }
 
-function TaskRows(props: View) {
+export function TaskRows(props: View & { lane?: TaskItemStatus }) {
   const requests = useContext(TaskSource)?.requests
   const [intent, setIntent] = createSignal<RequestIntent>()
   function open(item: TaskItem, kind: RequestIntent["kind"]) {
     const target = requests?.capture(item)
     if (target && (kind === "edit" || canRetryTask(item, target.items))) setIntent({ target, kind })
   }
-  const [filter, setFilter] = createSignal<TaskItemStatus | "all">("all")
+  const [filter, setFilter] = createSignal<TaskItemStatus | "all">(props.lane ?? "all")
   const [limit, setLimit] = createSignal(20)
   const rows = createMemo(() => props.data().items.filter(item => filter() === "all" || item.status === filter()))
   return <div class="task-view-list">
-    <div class="task-view-line">
+    <Show when={!props.lane}><div class="task-view-line">
       <label>{props.text("task_view_status")}
         <select value={filter()} onChange={event => {
           setFilter(event.currentTarget.value as TaskItemStatus | "all")
@@ -50,7 +50,7 @@ function TaskRows(props: View) {
         </select>
       </label>
       <span role="status">{rows().length} / {props.data().counts.total}</span>
-    </div>
+    </div></Show>
     <For each={rows().slice(0, limit())} keyed={item => item.id}
       fallback={<div class="task-view-note">{props.text("task_view_no_match")}</div>}>{item => {
       const dependencies = () => (Array.isArray(item().depends_on) ? item().depends_on : [])
@@ -112,7 +112,7 @@ function TaskRows(props: View) {
   </div>
 }
 
-function TaskComponent(props: View & { block: TaskBlock }): JSX.Element {
+export function TaskComponent(props: View & { block: TaskBlock }): JSX.Element {
   const block = props.block
   const counts = () => props.data().counts
   switch (block.type) {

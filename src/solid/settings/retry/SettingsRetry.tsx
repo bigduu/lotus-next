@@ -158,18 +158,15 @@ export function SettingsRetry() {
       </section>
     }>{(current) =>
       <section class="space-y-4 py-3" data-settings-retry="">
-        <div class="space-y-1">
-          <h3 class="text-sm font-medium">{text("retry_title")}</h3>
-          <p class="text-xs text-muted-foreground">{text("retry_description")}</p>
-        </div>
+        <p class="settings-help">{text("retry_description")}</p>
         <p class="text-sm">
           {text(savedOverride() ? "retry_effective_custom" : "retry_effective_default", {
             v0: effective()?.max_attempts ?? 0,
             v1: (effective()?.total_budget_ms ?? 0) / 1000,
           })}
         </p>
-        <details class="space-y-3" open={savedOverride()}>
-          <summary class="cursor-pointer text-sm font-medium">{text("advanced_settings_44455611")}</summary>
+        <details class="settings-disclosure space-y-3" open={savedOverride()}>
+          <summary>{text("advanced_settings_44455611")}</summary>
         <div class="space-y-3">
           <For each={FIELDS}>{({ key, label, hint, min, max }) => {
             const id = "llm-retry-" + key
@@ -188,7 +185,7 @@ export function SettingsRetry() {
                   setEditedCount(edited.size)
                   setDraft((previous) => ({ ...previous, [key]: Number.isFinite(next) ? next : undefined }))
                 }} />
-              <p id={id + "-hint"} class="text-xs text-muted-foreground">{text(hint)}</p>
+              <p id={id + "-hint"} class="settings-help">{text(hint)}</p>
             </div>
           }}</For>
         </div>

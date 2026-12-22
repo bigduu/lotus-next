@@ -135,7 +135,7 @@ function FabricSection(props: { kind: "node" | "cluster"; fabric: ClusterFabric 
 
   return <section class="space-y-2 py-3" aria-label={title()}>
     <div class="flex flex-wrap items-center gap-2">
-      <h3 class="flex-1 text-sm font-semibold">{title()}</h3>
+      <h3 class="flex-1 settings-subheading">{title()}</h3>
       <Show when={isNode}>
         <Button type="button" size="sm" variant="ghost" class="h-7 px-2" aria-label={text("refresh_aee88743")}
           disabled={!!c.operation()} onClick={() => void c.refresh()}>
@@ -148,7 +148,7 @@ function FabricSection(props: { kind: "node" | "cluster"; fabric: ClusterFabric 
             <Server aria-hidden="true" class="size-5 text-muted-foreground" />
           </Show>
           <p class="text-sm font-medium">{text(isNode ? "no_nodes_yet_281309d3" : "no_clusters_yet_25b2d086")}</p>
-          <p class="text-xs text-muted-foreground">{text(isNode ? "cluster_empty_nodes_hint" : "cluster_empty_clusters_hint")}</p>
+          <p class="settings-help">{text(isNode ? "cluster_empty_nodes_hint" : "cluster_empty_clusters_hint")}</p>
         </div>
       </Show>
       <Button type="button" size="sm" variant="secondary" class={cn("h-7 px-2 text-xs", empty() && "mx-auto mb-1")}
@@ -156,7 +156,7 @@ function FabricSection(props: { kind: "node" | "cluster"; fabric: ClusterFabric 
         <Plus aria-hidden="true" class="size-3.5" />{text(isNode ? "add_node_09da9abd" : "add_cluster_0a87eec0")}
       </Button>
     </div>
-    <Show when={!count() && c.loading()}><p class="text-xs text-muted-foreground">{text("loading_4927a53b")}</p></Show>
+    <Show when={!count() && c.loading()}><p class="settings-help">{text("loading_4927a53b")}</p></Show>
     <Show when={count()}>
       <ul class="space-y-2">
         <Show when={isNode} fallback={
@@ -172,8 +172,8 @@ function FabricSection(props: { kind: "node" | "cluster"; fabric: ClusterFabric 
 export function SettingsClusters() {
   const c = createClusterFabric()
   const { text, notice, loadError } = c
-  return <div class="space-y-3">
-    <p class="text-xs text-muted-foreground">{text("cluster_ssh_secrets_hint")}</p>
+  return <div class="settings-groups space-y-3">
+    <p class="settings-help">{text("cluster_ssh_secrets_hint")}</p>
     <Show when={notice()}>{(entry) =>
       <div role={entry().kind === "err" ? "alert" : "status"} class={cn("flex items-start gap-2 rounded-md border px-3 py-2 text-xs",
         entry().kind === "err" ? "border-destructive/30 bg-destructive/10 text-destructive" : "border-primary/30 bg-primary/10 text-primary")}>

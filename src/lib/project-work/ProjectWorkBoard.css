@@ -63,3 +63,22 @@
 .project-work-stages [data-stage="done"] .project-work-stage-icon,
 .project-work-status[data-state="accepted"] { --work-tone: var(--work-done); }
 .project-work-status[data-state="blocked"] { --work-tone: var(--work-problem); }
+
+/* Keep expanded content on the same edge as the disclosure's label. */
+.project-work-board summary {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  list-style: none;
+}
+.project-work-board summary::-webkit-details-marker { display: none; }
+.project-work-board summary::after {
+  content: "";
+  flex: none;
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border-inline-end: 1.5px solid currentColor;
+  border-block-end: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+}
+.project-work-board details[open] > summary::after { transform: rotate(45deg); }

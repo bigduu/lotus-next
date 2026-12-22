@@ -1,4 +1,4 @@
-import { Bell, Blocks, BookOpen, ChevronsDownUp, ChevronsUpDown, CalendarClock, ChartNoAxesCombined, Cpu, Database, FileText, Gauge, Globe, Monitor, Network, Plug, RotateCw, Search, Settings2, Share2, ShieldCheck, X } from "@lucide/solid"
+import { Bell, Blocks, BookOpen, ChevronRight, ChevronsDownUp, ChevronsUpDown, CalendarClock, ChartNoAxesCombined, Cpu, Database, FileText, Gauge, Globe, Monitor, Network, Plug, RotateCw, Search, Settings2, Share2, ShieldCheck, X } from "@lucide/solid"
 import { revealPanel } from "../ui/panelMotion"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, Show, useContext } from "solid-js"
 import { Dynamic, type JSX } from "@solidjs/web"
@@ -278,7 +278,7 @@ export function SettingsPage(props: {
               saveFolded(next)
             }}>
               <h3 class="settings-nav-heading">
-                <Dynamic component={group.tabs[0]!.icon} class="size-4 shrink-0" aria-hidden="true" />{text(group.label)}
+                <ChevronRight class="size-4 shrink-0" aria-hidden="true" />{text(group.label)}
               </h3>
             </summary>
             <div class="settings-nav-links">

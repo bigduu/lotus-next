@@ -141,7 +141,7 @@ export function SettingsSchedules() {
 
   return <div class="space-y-3" data-settings-schedules="">
     <div class="flex items-center justify-between gap-2">
-      <p class="text-xs text-muted-foreground">{text("tasks_triggered_automatically_on_a_schedule_3d3799a3")}</p>
+      <p class="settings-help">{text("tasks_triggered_automatically_on_a_schedule_3d3799a3")}</p>
       <Show when={!formTarget()}>
         <Button type="button" size="sm" variant="secondary" disabled={busy() || loading()} onClick={() => openForm()}>
           <Plus class="size-4" aria-hidden="true" />{text("add_0006d696")}
@@ -161,7 +161,7 @@ export function SettingsSchedules() {
       <Show when={items().length > 0} fallback={
         <Show when={!formTarget() && !loadError()}><p class="text-xs text-muted-foreground">{text("no_scheduled_tasks_yet_d55f6399")}</p></Show>
       }>
-        <ul class="space-y-2">
+        <ul class="divide-y">
           <For each={items()} keyed={(item) => item.id}>{(item) => {
             const status = () => statusBadge(item(), text)
             const state = () => item().state

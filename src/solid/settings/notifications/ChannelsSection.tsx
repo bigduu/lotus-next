@@ -243,9 +243,9 @@ export function ChannelsSection(props: {
     { value: "on", label: text("on_8da97ddd") }, { value: "off", label: text("notifications_off") },
   ]
   return <section class="py-3" aria-label={text("notification_channels_b2354ceb")}>
-    <div class="mb-2 text-sm font-semibold">{text("notification_channels_b2354ceb")}</div>
+    <div class="mb-2 settings-subheading">{text("notification_channels_b2354ceb")}</div>
     <Show when={draft()}>{(values) => <>
-      <p class="mb-3 text-xs leading-relaxed text-muted-foreground">{text("configure_backend_notification_delivery_desktop_ntfy_ba_d7494474")}</p>
+      <p class="mb-3 settings-help">{text("configure_backend_notification_delivery_desktop_ntfy_ba_d7494474")}</p>
       <fieldset disabled={working()} class="min-w-0 space-y-4">
         <div class="space-y-1.5">
           <div class="text-sm font-medium">{text("desktop_notifications_717084d9")}</div>
@@ -283,7 +283,7 @@ export function ChannelsSection(props: {
             {text(busy() === "test" ? "sending_364970d8" : "notification_test_saved_channels")}
           </Button>
           <Show when={needsSaveBeforeTest()}>
-            <p id={testSaveHintId} class="text-xs text-muted-foreground">{text("notification_test_save_first")}</p>
+            <p id={testSaveHintId} class="settings-help">{text("notification_test_save_first")}</p>
           </Show>
           <Show when={attempted()}>{(names) =>
             <p role="status" class="text-xs text-muted-foreground">{names().length
@@ -315,7 +315,7 @@ export function ChannelsSection(props: {
       </div>
     </Show>
     <Show when={conflicted() && !loadError() && !loading()}>
-      <p class="mt-2 text-xs text-muted-foreground">{text("notification_conflict_choices")}</p>
+      <p class="mt-2 settings-help">{text("notification_conflict_choices")}</p>
       <div class="mt-2 flex flex-wrap gap-2">
         <Button type="button" size="sm" variant="secondary" ref={(button) => { recoveryButton = button }}
           disabled={!canAct()} onClick={loadLatest}>{text("notification_load_latest")}</Button>

@@ -1,6 +1,6 @@
 import type { CredentialChange } from "@/lib/maskedSettingsValue"
 import { createEffect, createMemo, createSignal, createUniqueId, For, onSettled, Show } from "solid-js"
-import { Plug, Pencil, Plus, RefreshCw, Trash2 } from "@lucide/solid"
+import { Pencil, Plus, RefreshCw, Trash2 } from "@lucide/solid"
 import { observeSettings } from "@services/config/settingsChanges"
 import { serviceFactory } from "@services/common/ServiceFactory"
 import { getBackendStorageScope, getErrorMessage } from "@services/api"
@@ -457,9 +457,7 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
   return (
     <div class="provider-page space-y-3">
       <div class="flex items-center justify-between gap-2">
-        <h3 class="flex items-center gap-2 text-sm font-semibold">
-          <Plug aria-hidden="true" class="size-4 text-muted-foreground" />{text("provider_connections")}
-        </h3>
+        <h3 class="settings-subheading">{text("provider_connections")}</h3>
         <Show when={!adding() && showProviderList() && !createNotice() && !pendingCreate()}>
           <Button ref={(element) => { addProviderButton = element }} size="sm" variant="secondary"
             disabled={providerActionsLocked()} onClick={() => setAdding(true)}>
@@ -541,7 +539,7 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
       </Show>
 
       <Show when={showProviderList()}>
-        <ul ref={(element) => { providerList = element }} class="space-y-2">
+        <ul ref={(element) => { providerList = element }} class="divide-y">
           <For each={instances()} keyed={(instance) => instance.id}>{(instance) => {
             const id = () => instance().id
             const name = () => providerName(instance())

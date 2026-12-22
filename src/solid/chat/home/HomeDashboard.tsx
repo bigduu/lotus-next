@@ -7,7 +7,8 @@ import { Dynamic } from "@solidjs/web"
 import { uiText } from "@shared/i18n/text"
 import type { ChatItem } from "@shared/types/chatMessages"
 import { surfaceMotion } from "@shared/theme/motion"
-import { CATEGORY_LABELS, CATEGORY_ORDER, setPendingTemplatePrompt, TASK_TEMPLATES, type TaskTemplate } from "@/lib/taskTemplates"
+import { setPendingTemplatePrompt } from "@/lib/pendingTemplatePrompt"
+import { CATEGORY_LABELS, CATEGORY_ORDER, TASK_TEMPLATES, type TaskTemplate } from "@/lib/taskTemplates"
 import { cn } from "@/lib/utils"
 import { createUiLocale } from "../../shell/uiText"
 import { isCommandComposing } from "@/lib/commandComposition"
@@ -204,17 +205,17 @@ export function HomeDashboard(props: {
 
               <For each={groups()} keyed={(group) => group.category}>{(group) =>
                 <section class="mb-4">
-                  <h2 class="mb-2 text-sm font-semibold">{group().label}</h2>
+                  <h2 class="mb-1">{group().label}</h2>
                   <div class="home-grid gap-2">
                     <For each={group().items} keyed={(item) => item.template.id}>{(item) =>
                       <button type="button" onClick={() => pick(item().template)}
                         class={cn(cardInteraction, "home-template flex cursor-pointer items-start gap-3 rounded-lg px-2 py-3 text-left")}>
-                        <span aria-hidden="true" class="flex size-6 shrink-0 items-center justify-center text-primary">
+                        <span aria-hidden="true" class="flex size-5 shrink-0 items-center justify-center text-muted-foreground">
                           <Dynamic component={icons[item().template.icon] ?? Plus} class="size-4" />
                         </span>
                         <span class="min-w-0">
-                          <span class="block text-sm font-medium">{item().title}</span>
-                          <span class="mt-0.5 line-clamp-2 text-xs leading-relaxed text-muted-foreground">{item().description}</span>
+                          <span class="block text-[.9375rem] font-medium leading-5">{item().title}</span>
+                          <span class="mt-0.5 line-clamp-2 text-balance text-sm leading-relaxed text-muted-foreground">{item().description}</span>
                         </span>
                       </button>
                     }</For>
@@ -238,7 +239,7 @@ export function HomeDashboard(props: {
               <div class="home-history">
                 <For each={sections()} keyed={(section) => section.key}>{(section) =>
                   <section>
-                    <h2 class="text-xs font-medium text-muted-foreground">{section().label}</h2>
+                    <h2>{section().label}</h2>
                     <div class="home-grid">
                       <For each={section().items} keyed={(chat) => chat.id}>{(chat) =>
                         <SessionShortcut chat={chat()} locale={locale()} text={text} onOpen={() => props.onOpenSession(chat().id)} />

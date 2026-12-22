@@ -147,8 +147,14 @@ export interface SessionTaskDagProps {
 }
 
 export function SessionTaskDag(props: SessionTaskDagProps) {
-  const text = createUiText()
   const items = selectSessionTasks(() => props.sessionId)
+  return <TaskGraph {...props} items={items()} />
+}
+
+/** A graph can also be bound to an already scoped, validated task projection. */
+export function TaskGraph(props: SessionTaskDagProps & { items: readonly TaskItem[] }) {
+  const text = createUiText()
+  const items = () => props.items
   const [selectedId, setSelectedId] = createSignal<string | null>(null)
   const [focusMode, setFocusMode] = createSignal(false)
   const [availableWidth, setAvailableWidth] = createSignal(Infinity)

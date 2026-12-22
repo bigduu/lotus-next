@@ -1,0 +1,107 @@
+.lotus-composed {
+  --lu-accent: #146b55;
+  --lu-ink: white;
+  --lu-soft: #a5dec9;
+  --lu-soft-ink: #153e32;
+  --lu-warm: #734820;
+  --lu-honey: #fbf3e6;
+  --lu-gap: 1.1rem;
+  container-type: inline-size;
+  line-height: 1.55;
+}
+.dark .lotus-composed {
+  --lu-accent: #71dbb9;
+  --lu-ink: #0d3128;
+  --lu-soft: #236c5c;
+  --lu-soft-ink: #f2fff9;
+  --lu-warm: #ffdaac;
+  --lu-honey: #382d21;
+}
+.lotus-composed :is(.library-panel, .task-view) { padding: 0; background: transparent; border: 0; }
+.lotus-composed .library-panel[data-ui-source="session.approval"] {
+  padding: .75rem 1rem;
+  background: var(--sidebar);
+  border-inline-start: 3px solid var(--lu-accent);
+  border-radius: .25rem .7rem .7rem .25rem;
+}
+.lotus-composed .library-heading { margin-bottom: .5rem; }
+.lotus-composed .library-heading strong { font-size: .92rem; }
+.lotus-composed .library-lane { background: color-mix(in srgb, var(--muted-foreground) 7%, transparent); }
+.lotus-composed :is(.lu-stack,.lu-box,.lu-grid) { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--lu-gap); }
+.lu-grid-slot { container-type: inline-size; min-width: 0; }
+.lotus-composed :is(.lu-grid,.lu-box,.lu-row,.lu-stack) > * { min-width: 0; }
+.lu-row { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem 1rem; }
+.lu-row > :not(.lu-badge, .lu-icon) { flex: 1 1 min(12rem, 100%); }
+.lu-row > .lu-value { flex-basis: 6rem; }
+.lu-grid { align-items: start; }
+@container (min-width: 18rem) {
+  .lu-grid:not([data-columns="1"]) { grid-template-columns: repeat(2, minmax(0,1fr)); }
+}
+@container (min-width: 27rem) {
+  .lu-grid[data-columns="3"] { grid-template-columns: repeat(3, minmax(0,1fr)); }
+}
+@container (min-width: 36rem) {
+  .lu-grid[data-columns="4"] { grid-template-columns: repeat(4, minmax(0,1fr)); }
+}
+.lotus-composed .lu-box {
+  padding: 1rem; border-radius: 1rem; gap: .55rem; background: var(--muted);
+}
+.lotus-composed .lu-badge {
+  display: inline-block; width: fit-content; max-width: 100%; padding: .15rem .6rem;
+  border-radius: 1rem; background: var(--muted); font-size: .78rem; font-weight: 550;
+}
+.lotus-composed [data-tone="warm"] { color: var(--lu-warm); background: var(--lu-honey); }
+.lotus-composed [data-tone="accent"] { color: var(--lu-accent); background: color-mix(in srgb, var(--lu-accent) 9%, var(--background)); }
+.lu-heading { color: inherit; font-size: clamp(1.18rem, 3.6cqi, 1.45rem); line-height: 1.35; font-weight: 650; letter-spacing: -.02em; }
+.lu-text { color: inherit; line-height: 1.7; font-size: .94rem; }
+.lotus-composed :is(.lu-text,.lu-heading,.lu-divider) { margin: 0; }
+.lu-divider { border: 0; border-top: 1px solid var(--border); width: 100%; }
+.lu-icon { width: 1.5rem; height: 1.5rem; flex: none; stroke-width: 1.65; }
+.lu-stack > .lu-heading + .lu-text { margin-top: -.65rem; color: var(--muted-foreground); }
+.lu-footer { color: var(--muted-foreground); font-size: .75rem; margin-top: .9rem; display: flex; gap: .3rem .8rem; flex-wrap: wrap; }
+.lu-footer .library-spec { margin: 0; min-width: 0; }
+.lu-footer details[open] { width: 100%; }
+.lu-footer summary:hover { color: var(--foreground); }
+.lu-value { display: grid; gap: .18rem; }
+.lu-value > span, .lu-range small { font-size: .8rem; color: var(--muted-foreground); }
+.lu-value output { font-size: clamp(1.38rem, 4.6cqi, 1.85rem); font-weight: 630; line-height: 1.25; letter-spacing: -.035em; }
+.lu-value output small { margin-inline-start: .28rem; font-size: .58em; font-weight: 500; letter-spacing: 0; }
+.lu-label,.lu-range > span,.lu-keys { display: flex; align-items: baseline; justify-content: space-between; gap: .45rem; flex-wrap: wrap; }
+.lu-label, .lu-range > span:first-child { font-size: .87rem; font-weight: 550; }
+.lu-range { display: block; }
+.lu-range input { display: block; width: 100%; height: 1.75rem; cursor: pointer; accent-color: var(--lu-accent); }
+.lu-range strong { color: var(--lu-accent); }
+.lu-keys { color: var(--muted-foreground); font-size: .75rem; font-weight: 400; }
+.lu-keys bdi:before {
+  content: ""; display: inline-block; height: .62rem; width: .62rem; border-radius: .15rem;
+  background: var(--lu-accent); margin-inline-end: .3rem;
+}
+.lu-keys bdi + bdi:before { background: var(--lu-soft); }
+.lu-bars,.lu-segments { margin-top: .6rem; }
+.lu-segments { display: flex; flex-wrap: wrap; gap: .2rem; padding: .2rem; background: var(--muted); border-radius: .8rem; }
+.lu-segments button { border-radius: .64rem; flex: 1 1 auto; padding: .38rem .65rem; font-size: .84rem; }
+.lu-segments button[aria-pressed=true] { background: var(--background); color: var(--lu-accent); font-weight: 650; box-shadow: 0 1px 4px #16232019; }
+.lu-bars { display: grid; grid-template-columns: fit-content(27%) minmax(0,1fr) fit-content(25%); column-gap: .75rem; }
+.lu-bars button {
+  display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center;
+  padding-block: .35rem; text-align: start; font-size: .86rem;
+}
+.lu-bars strong { text-align: end; font-weight: 500; }
+.lu-bars button[aria-pressed=true], .lu-bars button[aria-pressed=true] strong { color: var(--lu-accent); font-weight: 650; }
+.lu-track { display: flex; height: 2rem; border-radius: .4rem; overflow: hidden; font-weight: 500; }
+.lu-track span {
+  display: block; overflow: hidden; white-space: nowrap; text-align: center; font-size: .8rem; line-height: 2rem;
+  color: var(--foreground); background: color-mix(in srgb, var(--lu-accent) 19%, var(--background));
+}
+.lu-track span:last-child { border-start-end-radius: .4rem; border-end-end-radius: .4rem; }
+.lu-track span + span { background: color-mix(in srgb, var(--lu-accent) 10%, var(--background)); box-shadow: inset 2px 0 var(--background); }
+[aria-pressed=true] > .lu-track span { color: var(--lu-ink); background: var(--lu-accent); }
+[aria-pressed=true] > .lu-track span + span { color: var(--lu-soft-ink); background: var(--lu-soft); }
+.lotus-composed :is(button, summary, input, select):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+@media (hover: hover) {
+  .lu-bars button:hover .lu-track { filter: saturate(1.4) brightness(.96); }
+  .lu-segments button:hover { color: var(--lu-accent); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lu-track span, .lu-segments button { transition: background-color .15s, color .15s; }
+}

@@ -3,7 +3,7 @@ import { actorSnapshotFixture } from "../src/test/fixtures/actorSnapshot.js"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
 for (const scoped of [false, true]) {
-test(`manager Inspector opens the live Ticket with ${scoped ? "scoped actions in Chinese" : "legacy routes in English"}`, async ({ page }) => {
+test(`manager Inspector opens the live Ticket with ${scoped ? "scoped actions in Chinese" : "legacy routes in English"}`, async ({ page }, info) => {
   const manager = "all-surface-session"
   await page.addInitScript(({ id, scoped }) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
@@ -12,6 +12,7 @@ test(`manager Inspector opens the live Ticket with ${scoped ? "scoped actions in
     localStorage.setItem("lotus.sidebar.grouping-mode.v1", "project")
   }, { id: manager, scoped })
   const at = "2026-11-23T12:00:00Z"
+  const mergedAt = "2026-11-23T11:34:00Z"
   const project = { id: "project-inspector", name: "Orchard", status: "active", revision: 1, resource_revision: 1,
     workspace_bindings: [], project_path: "/fixture/orchard", project_path_status: "configured", workspace_count: 0,
     schema_version: 3, project_manager_session_id: manager, sidebar: { sections: [], session_sections: {}, hidden_legacy: false },
@@ -75,10 +76,10 @@ test(`manager Inspector opens the live Ticket with ${scoped ? "scoped actions in
     delivery_status: "awaiting_evidence", next_action: scoped ? "await_event" : "advance_ready",
     delivery_targets: scoped ? ["gitlab.com", "git.example:8443/git"].map((instance, index) => ({
       request: { delivery_task: "ship", delivery: true, repository: "org/long-subgroup/mobile/orchard", base: "dev",
-        head: "a".repeat(40), conditions: [{ kind: "review_passed", target: "42" }],
+        head: "a".repeat(40), conditions: [{ kind: "review_passed", target: "42" }, { kind: "change_merged", target: "42" }],
         delivery_v3: { id: "change-" + index, revision: 1, source: { provider: "gitlab", project_id: 26, instance } } },
-      observations: ["unavailable"], satisfied: false, timed_out: false, observed_at: at,
-      evidence: { "0": { detail: "approval_revision_unproven" } },
+      observations: ["unavailable", index === 0 ? "satisfied" : "pending"], satisfied: false, timed_out: false, observed_at: at,
+      evidence: { "0": { detail: "approval_revision_unproven" }, "1": { mergedAt } },
     })) : undefined,
     wait_routes: { project_id: project.id, items: [{ ...worker, session_id: "worker-index" }, { ...progress, ticket_id: ticket.id }] },
     wait: { reason: "conditions", waited_on: ["42", worker.target, progress.target], elapsed_seconds: 90,
@@ -105,6 +106,12 @@ test(`manager Inspector opens the live Ticket with ${scoped ? "scoped actions in
     await plan.locator("summary").click()
     await expect(orchestration.locator("[data-delivery-target]")).toHaveCount(2)
     await expect(orchestration).toContainText("MR !42")
+    const merged = orchestration.locator("li time")
+    await expect(merged).toHaveCount(1)
+    await expect(merged).toHaveAttribute("datetime", mergedAt)
+    await expect(merged).toContainText("合并于")
+    expect(await merged.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1)
+    await info.attach("inspector-merge-time", { body: await merged.locator("..").screenshot(), contentType: "image/png" })
     await expect(orchestration).toContainText("git.example:8443/git")
     await expect(orchestration).toContainText("无法确认审批对应当前提交")
     await expect(orchestration.getByText(/等待项目经理复核/)).toHaveCount(2)

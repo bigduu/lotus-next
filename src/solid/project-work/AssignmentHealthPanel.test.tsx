@@ -9,6 +9,7 @@ import { readRuntimeObservation, type RuntimeObservationRead } from "@services/t
 import {
   assignmentHealthCopyKeys, type AssignmentAttempt, type AssignmentHealthCopy, type HealthRead,
 } from "@/lib/project-work/assignmentHealth"
+import { makeAssignmentHealthCopy } from "./assignmentHealthCopy"
 import { AssignmentHealthPanel, type AssignmentHealthPanelProps } from "./AssignmentHealthPanel"
 
 const copy = Object.fromEntries(assignmentHealthCopyKeys.map((key) => [key, `copy:${key}`])) as AssignmentHealthCopy
@@ -37,7 +38,9 @@ type Checkpoint = Extract<PatrolStatusRead, { checkpoint: unknown }>["checkpoint
 const checkpoint = (incident: Partial<NonNullable<Checkpoint["incident"]>> = {}): Checkpoint => ({
   checkedRevision: 19, currentRevision: 19, lastCheck: now - 1000, nextCheck: now + 60_000,
   incident: {
-    assignmentId: target.assignmentId, progressSequence: 8, reason: "repeated_errors", phase: "open",
+    projectId: target.projectId, workId: target.workId, assignmentId: target.assignmentId, generation: target.generation,
+    assignmentAuthorityEpoch: target.assignmentAuthorityEpoch, opened: null, diagnosis: null, resolution: null,
+    progressSequence: 8, reason: "repeated_errors", phase: "open",
     attempts: 0, lastDiagnosis: null, cooldownUntil: null, blockedReason: null, accountingPending: false, escalation: null,
     ...incident,
   },
@@ -164,6 +167,33 @@ it("renders heartbeat, progress, waiting and block reasons as independent facts"
   expect(metric(copy.heartbeat)?.querySelector("time")?.dateTime).toBe("2026-10-17T17:29:58.000Z")
 })
 
+it.each([
+  ["zh-TW", "上次心跳", "上次有效進展", "正在等待執行中的工具", "重複發生錯誤", "診斷中", "檢查點忙碌中"],
+  ["ja-JP", "前回のハートビート", "前回の有効な進捗", "実行中のツールを待機中", "エラーの繰り返し", "診断中", "チェックポイントは使用中です"],
+  ["fr-FR", "Dernier signe de vie", "Dernière progression effective", "En attente de la fin d’un outil", "Erreurs répétées", "Diagnostic en cours", "Point de contrôle occupé"],
+  ["hi-IN", "आखिरी हार्टबीट", "आखिरी वास्तविक प्रगति", "चल रहे टूल की प्रतीक्षा है", "बार-बार त्रुटियाँ", "निदान जारी है", "चेकपॉइंट व्यस्त है"],
+] as const)("localizes live observations and historical diagnoses together in %s", async (locale, heartbeat, progress, waiting, reason, phase, busy) => {
+  const patrolStatus = { status: "stale", checkpoint: staleCheckpoint({ phase: "diagnosing", attempts: 1 }) } as const
+  update({ patrolStatus })
+  await changeLocale(locale, { persist: false })
+  flush()
+  expect(content("assignment-patrol")).toContain(reason)
+  expect(content("assignment-patrol")).toContain(phase)
+
+  const localized = makeAssignmentHealthCopy(uiText)
+  update({ locale, copy: localized, patrolStatus, runtimeObservation: sample({
+    heartbeatAt: now - 2000, wait: { kind: "running_tool", issuedAt: now - 4000, allowanceUntil: now + 60_000 },
+  }) })
+  expect(metric(heartbeat)?.querySelector("time")?.dateTime).toBe(new Date(now - 2000).toISOString())
+  expect(metric(progress)?.textContent).toBe(localized.unknown)
+  expect(metric(localized.waitReason)?.textContent).toBe(waiting)
+  expect(new Set([localized.user, localized.dependency, localized.running_tool]).size).toBe(3)
+
+  update({ locale, copy: localized, patrolStatus: { status: "busy" } })
+  expect(content("patrol-checkpoint-state")).toBe(busy)
+  expect(content("assignment-patrol")).not.toContain(reason)
+})
+
 it("keeps explicit outcome uncertainty separate from runtime progress or acceptance", () => {
   update({ attempts: read([attempt({ state: "outcome_unknown" })]), runtimeObservation: sample({ outcomeUnknown: true }) })
   expect(content("assignment-observation")).toContain(copy.outcomeUnknown)
@@ -214,6 +244,59 @@ it.each([
   expect(content("assignment-patrol")).toContain(label)
   update({ patrolStatus: { status: "busy" } })
   expect(content("assignment-patrol")).not.toContain(label)
+})
+
+it("distinguishes saved incidents with the same assignment and sequence across work and generation changes", () => {
+  const identity = () => [...host.querySelectorAll("[data-testid='assignment-patrol'] dt")]
+    .filter((term) => ["Project ID", "Work ID", "Assignment", "Generation", "Incident progress boundary"].includes(term.textContent ?? ""))
+    .map((term) => term.nextElementSibling?.textContent)
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint() } })
+  expect(identity()).toEqual(["project", "work", "assignment-current", "2", "8"])
+
+  const next = { projectId: "other-project", workId: "other-work", generation: 3 }
+  update({ workId: next.workId, generation: next.generation,
+    patrolStatus: { status: "stale", checkpoint: staleCheckpoint(next) } })
+  expect(identity()).toEqual(["other-project", "other-work", "assignment-current", "3", "8"])
+
+  update({ patrolStatus: { status: "available", checkpoint: { ...checkpoint(), incident: null } } })
+  expect(identity()).toEqual([])
+  update({ patrolStatus: { status: "busy" } })
+  expect(identity()).toEqual([])
+})
+
+it("distinguishes advice, delivery and patrol resolution across updates and language changes", async () => {
+  const record = {
+    assignmentAuthorityEpoch: 7, opened: { at: now - 6000, cursor: 9, revision: 8 },
+    attempts: 1, lastDiagnosis: now - 4000,
+    diagnosis: { cursor: 11, revision: 10, advice: "observe" as const, uncertain: true },
+    escalation: { reason: "persistent_anomaly", deliveries: 1, queued: true, nextDelivery: now },
+  }
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint(record) } })
+  const patrol = () => content("assignment-patrol")
+  for (const value of ["Authority epoch7", "Event 9 · record v8", "Event 11 · record v10",
+    "Continue observing", "Marked uncertain", "Queued in Supervisor Inbox"]) expect(patrol()).toContain(value)
+  expect(patrol()).not.toContain("Patrol resolution time")
+  update({ patrolStatus: { status: "stale", checkpoint: staleCheckpoint({ ...record, phase: "resolved",
+    diagnosis: { ...record.diagnosis, advice: { escalate: "authority_change" }, uncertain: false },
+    resolution: { at: now - 2000, cursor: 17 },
+  }) } })
+  expect(patrol()).toContain("Patrol resolution time")
+  expect(patrol()).toContain("Event 17")
+  expect(patrol()).toContain("Authority changed")
+  expect(patrol()).not.toContain("Marked uncertain")
+  expect(patrol()).not.toContain("Continue observing")
+  for (const [locale, label, epoch] of [
+    ["zh-CN", "巡检记录的解决时间", "权限纪元"], ["zh-TW", "巡檢記錄的解決時間", "權限紀元"],
+    ["ja-JP", "巡回で解決を記録した日時", "権限の世代"], ["fr-FR", "Résolution enregistrée par la surveillance", "Version des autorisations"],
+    ["hi-IN", "निगरानी में दर्ज समाधान का समय", "अनुमति संस्करण"],
+  ] as const) {
+    await changeLocale(locale, { persist: false })
+    flush()
+    expect(patrol()).toContain(label)
+    expect(patrol()).toContain(epoch)
+  }
+  update({ patrolStatus: { status: "busy" } })
+  expect(host.querySelectorAll("[data-testid='assignment-patrol'] time")).toHaveLength(0)
 })
 
 it("shows a separate saved cooldown end and clears it on phase or checkpoint changes", async () => {

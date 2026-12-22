@@ -93,6 +93,7 @@ export type RenderItem = {
   m: Message
   streaming?: boolean
   totalTokens?: number
+  durationMs?: number
   /** Only the recorded answer owns shortcuts to its folded activity. */
   resultSources?: Message[][]
 } | ProcessItem
@@ -171,7 +172,7 @@ export function buildLiveItems(
     } else if (segment.kind === "text") appendText(segment.text, segment.reasoning)
     else if (segment.calls.length) appendProcessPart(out, `live-${bodyIndex}`, {
       kind: "tools", items: liveToolMessages(segment, text),
-      runningCallIds: new Set(segment.calls.filter((call) => call.status === "running").map((call) => call.toolCallId)),
+      runningCallIds: new Set(segment.calls.filter((call) => call.status === "running" && !call.executionFinished).map((call) => call.toolCallId)),
     })
   }
   appendText(answer ?? "", reasoning, active)
@@ -265,10 +266,14 @@ export function buildDisplayItems(
     if (!next && !collapseLastTurn && !recorded) continue
     const message = conclusion.m
     const stats = recorded ? conclusion.m.turnStats : undefined
+    const finishedAt = stats?.completedAt ? Date.parse(stats.completedAt)
+      : isCompletedAnswerHandoff(message) ? null : itemTimestamp(conclusion)
+    const durationMs = elapsedBetween(startedAt, finishedAt)
+    if (durationMs !== undefined) replacements.set(summary, { ...conclusion, durationMs })
     const middle = items.slice(first, summary)
     if (!middle.some((item) => item.kind === "process")) {
       if (stats?.totalTokens !== undefined) {
-        replacements.set(summary, { ...conclusion, totalTokens: stats.totalTokens })
+        replacements.set(summary, { ...conclusion, totalTokens: stats.totalTokens, durationMs })
       }
       continue
     }
@@ -280,16 +285,14 @@ export function buildDisplayItems(
     const folded = middle.filter((item) => !commands.includes(item))
     const resultSources = folded.flatMap(item => item.kind !== "process" ? [] :
       item.parts.flatMap(part => part.kind === "tools" ? [part.items] : []))
-    if (resultSources.length) replacements.set(summary, { ...conclusion, resultSources })
-    const finishedAt = stats?.completedAt ? Date.parse(stats.completedAt)
-      : isCompletedAnswerHandoff(message) ? null : itemTimestamp(conclusion)
+    if (resultSources.length) replacements.set(summary, { ...conclusion, resultSources, durationMs })
     replacements.set(first, {
       kind: "collapsedTurn",
       key: `collapsed-turn-${messageOccurrenceKey(conclusion.m)}`,
       items: folded,
       lastIndex: summary - 1,
       toolCalls: toolCallCount(folded),
-      durationMs: elapsedBetween(startedAt, finishedAt),
+      durationMs,
       totalTokens: stats?.totalTokens,
     })
   }
