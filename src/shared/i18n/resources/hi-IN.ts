@@ -6,6 +6,7 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    "sidebar_mark_all_read": "सभी को पढ़ा हुआ चिह्नित करें",
     "provider_protocol": "OpenAI API",
     "provider_protocol_legacy": "पुराना मोड (स्वचालित)",
     "provider_protocol_unknown": "प्रोटोकॉल की पुष्टि नहीं हुई",

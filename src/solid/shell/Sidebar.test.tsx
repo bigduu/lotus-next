@@ -29,7 +29,7 @@ vi.mock("./project-drag/SidebarProjectDrag", () => {
 vi.mock("@lucide/solid", () => {
   const Icon = () => <svg aria-hidden="true" />
   const glyphs = [
-    "AlertCircle", "Archive", "ArchiveRestore", "CalendarDays", "ChevronDown", "ChevronRight", "Circle", "CircleHelp", "ShieldQuestionMark", "CircleDot", "Cog",
+    "AlertCircle", "Archive", "ArchiveRestore", "CalendarDays", "CheckCheck", "ChevronDown", "ChevronRight", "Circle", "CircleHelp", "ShieldQuestionMark", "CircleDot", "Cog",
     "FolderClosed", "FolderOpen", "GitBranch", "Hash", "Kanban", "List", "LoaderCircle", "MessageSquare", "MessageSquarePlus", "MoreHorizontal", "PanelLeftClose", "Pencil", "Pin",
     "PinOff", "Plus", "RotateCcw", "Search", "SquarePen", "Trash2", "X",
   ]
@@ -242,6 +242,32 @@ afterEach(() => {
 })
 
 describe("Sidebar session priority", () => {
+  it("marks only counted completions read, including those beyond the project preview", () => {
+    localStorage.setItem("lotus.sidebar.grouping-mode.v1", "project")
+    const birth = "2026-12-14T00:00:00.000000001Z"
+    const finished = Array.from({ length: 82 }, (_, i) => chat(`done-${i}`, 5, { messageCount: 2 }))
+    const live = chat("live", 5, { isRunning: true, messageCount: 1 })
+    const approval = chat("approval", 5, { createdAtExact: birth, messageCount: 1 })
+    const chats = [live, approval, ...finished, chat("other", 5, { messageCount: 1 })]
+    render({ chats: chats.map(item => ({ ...item, isRunning: item.id !== "other" })) })
+    const action = () => container.querySelector<HTMLButtonElement>('button[aria-label="全部标为已读"]')
+    expect(action()).toBeNull()
+    render({ chats, approvalBirths: new Map([[approval.id, birth]]) })
+    const summary = container.querySelector("details.sidebar-activity summary")!
+    expect(summary.textContent).toContain("未读消息82")
+    const writes = vi.spyOn(localStorage, "setItem")
+    run(() => action()!.click())
+    expect(action()).toBeNull()
+    expect(summary.closest("details")!.open).toBe(true)
+    expect(Array.from(container.querySelectorAll("[data-sidebar-session-shortcut]"), node => node.textContent))
+      .toEqual(["approval", "live"])
+    expect(props.onSelect).not.toHaveBeenCalled()
+    expect(writes.mock.calls.filter(([key]) => key === "lotus-next.session-read.v1")).toHaveLength(1)
+    const markers = JSON.parse(localStorage.getItem("lotus-next.session-read.v1")!)
+    expect(Object.keys(markers).sort()).toEqual(finished.map(chat => chat.id).sort())
+    expect(Object.keys(localStorage).filter(key => key.startsWith("lotus.sidebar.priority.v1."))).toHaveLength(2)
+  })
+
   it("shows only current owner approvals for the exact birth and keeps the same home", () => {
     const birth = "2026-12-14T00:00:00.000000001Z"
     const chats = [chat("recent", 5, { isRunning: true }), chat("earlier", 4, { createdAtExact: birth })]

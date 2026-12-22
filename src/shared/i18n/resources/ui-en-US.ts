@@ -1842,6 +1842,7 @@ export const uiEnUs = {
   "sidebar_now": "Now",
   "sidebar_approval_short": "Approval",
   "sidebar_unread_short": "Unread",
+  "sidebar_mark_all_read": "Mark all as read",
   "sidebar_approval": "Waiting for approval",
   "sidebar_drop_move": "Move to {{v0}}",
   "sidebar_drop_before": "Before {{v0}}",

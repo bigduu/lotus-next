@@ -1840,6 +1840,7 @@ export const uiZhCn = {
   "sidebar_now": "当前",
   "sidebar_approval_short": "等待审批",
   "sidebar_unread_short": "未读消息",
+  "sidebar_mark_all_read": "全部标为已读",
   "sidebar_approval": "等待审批",
   "sidebar_drop_move": "移动到「{{v0}}」",
   "sidebar_drop_before": "插入「{{v0}}」之前",

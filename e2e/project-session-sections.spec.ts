@@ -1238,6 +1238,41 @@ test("search by title or session ID reveals folded project sections", async ({ p
   expect(observation.consoleErrors).toEqual([])
 })
 
+test("mark all as read clears collapsed completions across reloads and keeps running work", async ({ page }, info) => {
+  const { fixtureSessions: [current, first, second, live] } = await installSectionFixture(page)
+  const phone = info.project.name === "phone-chromium"
+  const sidebar = page.locator('[data-slot="sidebar"]')
+  const priority = sidebar.getByRole("region", { name: phone ? "优先" : "当前", exact: true })
+  const shortcuts = priority.locator("[data-sidebar-session-shortcut]")
+  const markAll = priority.getByRole("button", { name: "全部标为已读", exact: true })
+  const dots = project(page, alphaId).locator("[data-sidebar-unread-dot]")
+  for (const session of [first, second, live]) Object.assign(session, { is_running: true, last_run_status: "running" })
+  await page.goto(standaloneScenario.entryUrl)
+  await openSidebar(page, phone)
+  await expect(shortcuts).toHaveCount(3)
+  await expect(markAll).toHaveCount(0)
+
+  // Two runs finish while the app is closed.
+  for (const session of [first, second]) Object.assign(session, { is_running: false, last_run_status: "completed", message_count: 1 })
+  await page.reload()
+  await openSidebar(page, phone)
+  await expect(dots).toHaveCount(2)
+  await expect(priority.locator("details")).not.toHaveAttribute("open")
+  await markAll.click()
+  await expect(priority.locator("details")).not.toHaveAttribute("open")
+  const expectRead = async () => {
+    await expect(shortcuts).toHaveCount(1)
+    await expect(shortcuts).toHaveAttribute("data-sidebar-session-shortcut", live.id)
+    await expect(markAll).toHaveCount(0)
+    await expect(dots).toHaveCount(0)
+    await expect(row(sidebar, current.id).locator("[data-sidebar-session-open]")).toHaveAttribute("aria-current", "page")
+  }
+  await expectRead()
+  await page.reload()
+  await openSidebar(page, phone)
+  await expectRead()
+})
+
 test("running and unread completion shortcuts keep their original section rows", async ({ page }, testInfo) => {
   const { observation, fixtureSessions, projectWrites } = await installSectionFixture(page)
   const target = fixtureSessions.find(({ id }) => id === "alpha-search")!
