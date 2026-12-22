@@ -16,7 +16,15 @@ it("upgrades an explicit draft without changing other model policy settings or t
   } })
   expect(samePresets(readPolicy({ ...section, data: payload.data }).presets, presets)).toBe(true)
   expect(samePresets(policy.presets, presets)).toBe(false)
-  expect(samePresets({ ...presets, private_folders: ["demo"] }, presets)).toBe(false)
+  expect(samePresets({ ...presets, folder_names: ["demo"] }, presets)).toBe(false)
+})
+
+it("uses policy metadata for credential actions and configured folder names", () => {
+  const policy = readPolicy(section)
+  const draft = { ...blank(), actions: { credential_mode: "block", path: "mask" } as const, folder_names: ["demo"] }
+  const payload = policyPayload(policy, policy.rules, draft)
+  expect(payload.data.keyword_masking.presets_v2).toEqual(draft)
+  expect(readPolicy({ ...section, data: payload.data }).presets).toEqual(draft)
 })
 
 it("allows the initial default section only when the Host has never saved or recovered it", () => {
@@ -34,7 +42,7 @@ it("rejects an unavailable, unsafe or newer policy instead of losing unsupported
     expect(() => readPolicy({ ...section, ...change })).toThrow()
   }
   for (const change of [{ actions: { email: "upload" } }, { actions: { username: "mask" } },
-    { actions: { future: "mask" } }, { future: true }, { private_folders: ["../user"] },
+    { actions: { future: "mask" } }, { future: true }, { folder_names: ["../user"] },
     { accounts: ["界".repeat(43)] }, { accounts: Array(33).fill("demo") }, { strict: null }]) {
     expect(() => parsePresets({ ...presets, ...change })).toThrow()
   }

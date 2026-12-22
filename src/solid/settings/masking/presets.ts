@@ -1,12 +1,12 @@
 import { readRules, type MaskRule } from "./rules"
 
-export const categories = ["credential", "person", "username", "address", "email", "phone", "china_resident_id", "path"] as const
+export const categories = ["credential_mode", "person", "username", "address", "email", "phone", "china_resident_id", "path"] as const
 export type Category = typeof categories[number]
 export type Action = "mask" | "warn" | "block"
 export type Presets = {
   actions: Partial<Record<Category, Action>>
   accounts: string[]
-  private_folders: string[]
+  folder_names: string[]
   strict: boolean
 }
 
@@ -18,15 +18,15 @@ export type Policy = {
   legacy: boolean
 }
 
-export const blank = (): Presets => ({ actions: {}, accounts: [], private_folders: [], strict: false })
+export const blank = (): Presets => ({ actions: {}, accounts: [], folder_names: [], strict: false })
 export const object = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x)
 const names = (x: unknown): x is string[] => Array.isArray(x) && x.length <= 32 && x.every((v) =>
   typeof v === "string" && v.trim() && v.trim() === v && v !== "." && v !== ".." &&
   !/[\\/\p{Cc}]/u.test(v) && new TextEncoder().encode(v).length <= 128)
 
 export function parsePresets(input: unknown): Presets {
-  if (!object(input) || Object.keys(input).some((k) => !["accounts", "private_folders", "actions", "strict"].includes(k))
-    || !object(input.actions) || !names(input.accounts) || !names(input.private_folders) || typeof input.strict !== "boolean") {
+  if (!object(input) || Object.keys(input).some((k) => !["accounts", "folder_names", "actions", "strict"].includes(k))
+    || !object(input.actions) || !names(input.accounts) || !names(input.folder_names) || typeof input.strict !== "boolean") {
     throw new Error("Unsupported masking settings")
   }
   const actions: Presets["actions"] = {}
@@ -38,7 +38,7 @@ export function parsePresets(input: unknown): Presets {
     actions[category] = action
   }
   if (actions.username && !input.accounts.length) throw new Error("Missing account name")
-  return { actions, accounts: input.accounts, private_folders: input.private_folders, strict: input.strict }
+  return { actions, accounts: input.accounts, folder_names: input.folder_names, strict: input.strict }
 }
 
 export function readPolicy(value: unknown): Policy {
@@ -59,7 +59,7 @@ export function readPolicy(value: unknown): Policy {
 export const samePresets = (left: Presets, right: Presets) => left.strict === right.strict &&
   categories.every((key) => left.actions[key] === right.actions[key]) &&
   JSON.stringify(left.accounts) === JSON.stringify(right.accounts) &&
-  JSON.stringify(left.private_folders) === JSON.stringify(right.private_folders)
+  JSON.stringify(left.folder_names) === JSON.stringify(right.folder_names)
 
 export const enabledCount = (draft: Presets) => Object.keys(draft.actions).length
 export const policyPayload = (policy: Policy, rules: MaskRule[], presets: Presets) => ({

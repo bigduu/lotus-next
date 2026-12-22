@@ -3049,7 +3049,7 @@ export const uiZhCn = {
   "mask_media": "截图中的文字、文件内容、协议字段和外部工具请求均未检查。单独的视觉模型请求和聊天请求去向未知。",
   "mask_local": "这些规则不会改写本地历史，也不保证日志、导出文件或界面上的内容已脱敏。",
   "mask_presets": "隐私预设",
-  "mask_cat_credential": "密钥与密码",
+  "mask_cat_credential_mode": "密钥与密码",
   "mask_cat_person": "姓名",
   "mask_cat_username": "指定用户名",
   "mask_cat_phone": "电话",

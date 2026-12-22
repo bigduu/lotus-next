@@ -192,7 +192,7 @@ for (const locale of ["zh-CN", "en-US"]) {
     await page.route("**/api/v1/bamboo/keyword-masking", (route) =>
       route.fulfill({ json: { policy_version: 2, provider_runtime: runtime(), entries } }))
     await page.route("**/api/v1/bamboo/keyword-masking/validate", (route) => route.fulfill({ json: { valid: true } }))
-    const selected = { actions: { china_resident_id: "mask", path: "mask" }, accounts: [], private_folders: [], strict: false }
+    const selected = { actions: { china_resident_id: "mask", path: "mask", credential_mode: "block" }, accounts: [], folder_names: ["demo-folder"], strict: false }
     await page.route("**/api/v1/bamboo/config/sections/model-policy", (route) => {
       if (route.request().method() === "PUT") {
         if (revision === 8) return route.fulfill({ status: 409, json: { message: "conflict" } })
@@ -227,7 +227,7 @@ for (const locale of ["zh-CN", "en-US"]) {
         configured_roles: { chat: { provider: "fixture-a", model: "text-model" },
           vision: held ? null : { provider: "fixture-b", model: "image-model" } },
         ...(held ? { hold: "unchecked_media" } : blockPath ? { hold: "sensitive_value" } : { hold: null, text: n === 1 ? "stale-result" : converted }),
-        categories: { path: { action, count: 1 }, china_resident_id: { action: "mask", count: 1 } },
+        categories: { credential_mode: { action: "block", count: 0 }, path: { action, count: 1 }, china_resident_id: { action: "mask", count: 1 } },
         coverage: { scope: "outbound_text", text: "checked", image_pixels: "not_checked", file_bytes: "not_checked",
           external_tools: "not_checked", protocol_fields: "not_checked" },
       } })
@@ -265,16 +265,21 @@ for (const locale of ["zh-CN", "en-US"]) {
     await contact.click()
     await ids.click()
     await paths.click()
-    const selectBoth = async () => {
+    const credentials = summary(zh ? "凭据" : "Credentials")
+    await credentials.click()
+    const selectPresets = async () => {
+      await trigger(zh ? "密钥与密码" : "Keys and passwords").click()
+      await page.getByRole("option", { name: zh ? "阻止发送" : "Block", exact: true }).click()
+      await settings.getByRole("textbox", { name: zh ? "私密目录名，每行一个" : "Private folder names, one per line" }).fill("demo-folder")
       for (const field of [idField, pathField]) {
         await field.click()
         await page.getByRole("option", { name: zh ? "脱敏" : "Mask", exact: true }).click()
       }
     }
-    await selectBoth()
+    await selectPresets()
     await click(zh ? "取消" : "Cancel")
     await expect(pathField).toHaveText(zh ? "关闭" : "Off")
-    await selectBoth()
+    await selectPresets()
     await expect(settings.getByText("retained-demo", { exact: true })).toBeHidden()
     await click(zh ? "试用示例" : "Try an example")
     const check = settings.getByRole("button", { name: zh ? "在 Host 检查" : "Check on Host", exact: true })

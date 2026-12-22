@@ -3051,7 +3051,7 @@ export const uiEnUs = {
   "mask_media": "Screenshot text, file bytes, protocol fields and external tool requests are unchecked. Chat and separate Vision destinations are unknown.",
   "mask_local": "These rules do not rewrite existing conversations or guarantee redaction in logs, exports or the interface.",
   "mask_presets": "Privacy presets",
-  "mask_cat_credential": "Keys and passwords",
+  "mask_cat_credential_mode": "Keys and passwords",
   "mask_cat_person": "Personal names",
   "mask_cat_username": "Account names",
   "mask_cat_phone": "Phone",

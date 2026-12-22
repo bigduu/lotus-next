@@ -6,14 +6,14 @@ import { Textarea } from "../../ui/textarea"
 import type { Action, Category, Presets } from "./presets"
 
 const groups = [
-  ["mask_credentials", "mask_coverage_credential", ["credential"]],
+  ["mask_credentials", "mask_coverage_credential", ["credential_mode"]],
   ["mask_contact", "mask_coverage_contact", ["email", "phone", "username", "person", "address"]],
   ["mask_identity", "mask_coverage_identity", ["china_resident_id"]],
   ["mask_paths", "mask_coverage_paths", ["path"]],
 ] as const
 
 const examples: Record<Category, string> = {
-  credential: "token=demo-value", email: "demo@example.invalid", phone: "+1 (202) 555-0102",
+  credential_mode: "token=demo-value", email: "demo@example.invalid", phone: "+1 (202) 555-0102",
   person: "Name: Test Person", username: "demo_user", address: "Address: 123 Example Street",
   china_resident_id: "119999200002290015", path: "/Users/demo_user/notes.txt",
 }
@@ -32,7 +32,7 @@ export function PresetFields(props: {
     props.edit({ ...props.draft, actions })
   }
   const actions: (Action | "off")[] = ["off", "mask", "warn", "block"]
-  const names = (field: "accounts" | "private_folders", value: string) =>
+  const names = (field: "accounts" | "folder_names", value: string) =>
     props.edit({ ...props.draft, [field]: value ? value.split("\n") : [] })
 
   return <>
@@ -66,8 +66,8 @@ export function PresetFields(props: {
           <label class="block space-y-1 py-2">
             <span class="settings-field-label">{text(title === "mask_paths" ? "mask_folders" : "mask_accounts")}</span>
             <Textarea class="min-h-16 border p-2 text-sm" autocomplete="off" spellcheck={false} disabled={props.disabled}
-              value={props.draft[title === "mask_paths" ? "private_folders" : "accounts"].join("\n")}
-              onInput={(e) => names(title === "mask_paths" ? "private_folders" : "accounts", e.currentTarget.value)} />
+              value={props.draft[title === "mask_paths" ? "folder_names" : "accounts"].join("\n")}
+              onInput={(e) => names(title === "mask_paths" ? "folder_names" : "accounts", e.currentTarget.value)} />
           </label>
           <p class="settings-help">{text("mask_names_hint")}</p>
         </Show>
