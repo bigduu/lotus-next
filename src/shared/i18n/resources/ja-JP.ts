@@ -65,6 +65,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     "patrol_status_stale": "古いチェックポイント",
     "patrol_status_hint": "巡回記録には確認結果と Supervisor の受信トレイへの配信状況が表示されます。実行時の情報と所有者の承認は別に記録されます。",
     "patrol_status_last_check": "前回の自動チェック",
+    "patrol_status_diagnostic_deadline": "診断の期限",
     "patrol_status_cooldown_end": "診断のクールダウン終了時刻",
     "patrol_status_next_check": "記録された次回のチェック",
     "patrol_status_project_id": "プロジェクト ID",

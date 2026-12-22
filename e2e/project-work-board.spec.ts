@@ -127,6 +127,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const scope = { project_id: project.id, work_id: "work-1", assignment_id: "assignment", generation: 1, authority_epoch: 1 }
     // Exercise both delivery outcomes across refreshes at every viewport.
     const queued = colorScheme === "light"
+    const diagnosing = colorScheme === "dark"
     let statusReads = 0
     await page.route("**/api/v1/tickets/patrol/status", (route) => {
       expect(route.request().method()).toBe("POST")
@@ -136,15 +137,18 @@ for (const colorScheme of ["light", "dark"] as const) {
       if (statusReads >= 4) return route.fulfill({ json: { ...base, state: statusReads === 4 ? "busy" : "not_checked", checkpoint: null } })
       const resolved = statusReads === 3
       const stale = statusReads === 2
+      const phase = resolved ? "resolved" : stale ? "blocked" : diagnosing ? "diagnosing" : "cooldown"
       const id = { scope, progress_sequence: 8 }
       return route.fulfill({ json: { ...base, state: stale ? "stale" : "available",
         checkpoint: { version: 1, cursor: 9, source_revision: stale ? 8 : 9, execution_facts_match: !stale,
           last_check_ms: resolved ? at : at - 2000, next_check_ms: at + 28_000, incident: {
-            id, reason: "evidence_unknown", phase: resolved ? "resolved" : stale ? "blocked" : "cooldown", attempts: 1,
+            id, reason: "evidence_unknown", phase, attempts: 1,
             opened: { at_ms: at - 8000, cursor: 8, source_revision: 7 },
             last_diagnosis_at_ms: at - 3000,
             last_diagnosis: { through_cursor: 8, source_revision: 8, advice: "observe", uncertain: true },
-            ...(resolved ? { resolution: { at_ms: at - 250, cursor: 9 } } : !stale ? { cooldown_until_ms: at + 118_000 } : {}),
+            ...(resolved ? { resolution: { at_ms: at - 250, cursor: 9 } } : {}),
+            ...(phase === "cooldown" ? { cooldown_until_ms: at + 118_000 } : {}),
+            ...(phase === "diagnosing" ? { diagnostic_deadline_ms: at + 15_000, pending_diagnostic_usage: "diagnosing" } : {}),
             accounting_pending: !resolved,
             ...(stale ? { pending_diagnostic_usage: "awaiting_provider" } : {}),
             blocked_reason: stale ? { budget: "daily" } : null,
@@ -312,10 +316,18 @@ for (const colorScheme of ["light", "dark"] as const) {
     if (queued) await expect(patrolField("记录的下次投递")).toHaveCount(0)
     else await expect(patrolTime("记录的下次投递")).toHaveAttribute("datetime", new Date(at + 30_000).toISOString())
     await expect(patrolTime("记录的下次检查")).toHaveAttribute("datetime", new Date(at + 28_000).toISOString())
-    await expect(patrolTime("诊断冷却结束时间")).toHaveAttribute("datetime", new Date(at + 118_000).toISOString())
+    if (diagnosing) {
+      await expect(patrolTime("诊断截止时间")).toHaveAttribute("datetime", new Date(at + 15_000).toISOString())
+      await expect(patrolField("诊断冷却结束时间")).toHaveCount(0)
+    } else {
+      await expect(patrolTime("诊断冷却结束时间")).toHaveAttribute("datetime", new Date(at + 118_000).toISOString())
+      await expect(patrolField("诊断截止时间")).toHaveCount(0)
+    }
     await expect(patrol).not.toContainText("恢复成功")
     await expect(patrolField("巡检记录的解决时间")).toHaveCount(0)
-    await expect(patrol.getByText("巡检用量待对账", { exact: true })).toBeVisible()
+    const usage = patrol.locator("p").filter({ hasText: "巡检用量待对账" })
+    await expect(usage).toBeVisible()
+    await expect(usage).toHaveText(diagnosing ? /^巡检用量待对账\s*正在诊断$/ : "巡检用量待对账")
     await expect(patrol).not.toContainText("等待服务提供方返回用量")
     await info.attach(`project-work-patrol-${queued ? "queued" : "unconfirmed"}-${colorScheme}`, { body: await patrol.screenshot(), contentType: "image/png" })
     await info.attach(`project-work-runtime-heartbeat-only-${colorScheme}`, { body: await runtime.screenshot(), contentType: "image/png" })
@@ -346,6 +358,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(patrol.getByText("预算限制导致无法诊断", { exact: true })).toBeVisible()
     await expect(patrol).not.toContainText("诊断结论不确定")
     await expect(patrol).not.toContainText("诊断冷却结束时间")
+    await expect(patrolField("诊断截止时间")).toHaveCount(0)
     await expect(patrolField("巡检记录的解决时间")).toHaveCount(0)
     await expect(patrol).toContainText("等待服务提供方返回用量")
     await info.attach(`project-work-patrol-stale-${colorScheme}`, { body: await patrol.screenshot(), contentType: "image/png" })
