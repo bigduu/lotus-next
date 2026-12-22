@@ -3077,6 +3077,7 @@ export const uiEnUs = {
   "mask_media_test": "Simulate a screenshot",
   "mask_unchecked_pixels": "Screenshot text and file bytes are unchecked. This simulation uploads no files.",
   "mask_held": "Nothing would be sent",
+  "mask_text_hold_with_image": "Message text would be held. The screenshot may still go to Vision first.",
   "mask_held_media": "Strict mode would hold this request because the attachment was not inspected.",
   "mask_presets_loaded": "Policy loaded",
   "mask_policy_off": "Protection off",

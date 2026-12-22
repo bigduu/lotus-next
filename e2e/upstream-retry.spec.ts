@@ -145,9 +145,11 @@ for (const locale of ["zh-CN", "en-US"]) {
     const checks: unknown[] = []
     await page.route("**/api/v1/bamboo/keyword-masking/preview", async (route) => {
       checks.push(route.request().postDataJSON())
+      const strict = checks.length === 1
       return route.fulfill({ json: {
-        version: 2, source: "published", matches_published: true, strict: true, enabled_rules: 0,
-        hold: "unchecked_media", replacements: 1, placeholder_scope: "preview", categories: { path: { action: "mask", count: 1 } },
+        version: 2, source: "published", matches_published: true, strict, enabled_rules: 0,
+        hold: strict ? "unchecked_media" : "sensitive_value", replacements: strict ? 1 : 0, placeholder_scope: "preview",
+        categories: { path: { action: strict ? "mask" : "block", count: 1 } },
         provider_runtime: { state: "applied", published_revision: 6, applied_revision: 6 },
         configured_roles: { chat: { provider: "demo", model: "demo-chat" }, vision: null },
         coverage: { scope: "outbound_text", text: "checked", image_pixels: "not_checked", file_bytes: "not_checked",
@@ -164,6 +166,9 @@ for (const locale of ["zh-CN", "en-US"]) {
     await expect(panel).toContainText(zh ? "已配置的视觉模型 · 未知" : "Configured Vision · Unknown")
     await expect(check).toBeFocused()
     expect(checks).toEqual([{ text: sample, has_media: true, version: 2 }])
+    await check.click()
+    await expect(panel).toContainText(zh ? "截图仍可能先发给视觉模型" : "screenshot may still go to Vision first")
+    await expect(panel).not.toContainText(zh ? "不会发送" : "Nothing would be sent")
     await expect(page.locator("html")).toHaveJSProperty("scrollWidth", page.viewportSize()!.width)
     await input.fill("changed")
     await expect(summary).toContainText(zh ? "消息文本未检查" : "Message text not checked")

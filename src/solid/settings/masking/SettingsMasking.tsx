@@ -336,7 +336,7 @@ export function SettingsMasking() {
                     <For each={value.checks}>{(hit) =>
                       <p>{text("mask_category_hits", { name: text(`mask_cat_${hit.category}`), n: hit.count, action: text(`mask_rule_${hit.action}`) })}</p>
                     }</For>
-                    <Show when={!value.hold} fallback={<p class="text-destructive">{text("mask_held")} {value.hold === "unchecked_media" && text("mask_held_media")}</p>}>
+                    <Show when={!value.hold} fallback={<p class="text-destructive">{text(media() && !presets().strict ? "mask_text_hold_with_image" : "mask_held")} {value.hold === "unchecked_media" && text("mask_held_media")}</p>}>
                       <p>{!active() ? text("mask_no_rules") : value.replacements
                         ? text("mask_checked", { n: value.replacements }) : text(value.checks?.some((hit) => hit.count) ? "mask_no_replacements" : "mask_checked_none")}</p>
                       <p class="my-1 text-foreground"><Show when={value.checks && value.replacements} fallback={value.text}>

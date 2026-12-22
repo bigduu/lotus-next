@@ -64,7 +64,7 @@ export function ImagePrivacy(props: { message: string; session: string; revision
             <Show when={preview().warned}><p>{text("image_check_warning")}</p></Show>
           </Show>
         }>
-          <p class="font-medium text-foreground">{text("mask_held")}</p>
+          <p class="font-medium text-foreground">{text(preview().strict ? "mask_held" : "mask_text_hold_with_image")}</p>
           <Show when={preview().hold === "unchecked_media"}><p>{text("mask_held_media")}</p></Show>
         </Show>
         <p>{text("mask_revision", { n: preview().revision })}</p>

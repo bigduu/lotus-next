@@ -3075,6 +3075,7 @@ export const uiZhCn = {
   "mask_media_test": "模拟附带截图",
   "mask_unchecked_pixels": "截图文字和文件字节未检查。这里仅模拟附件，无需上传文件。",
   "mask_held": "不会发送",
+  "mask_text_hold_with_image": "消息文本会被拦截。截图仍可能先发给视觉模型。",
   "mask_held_media": "附件未经检查，严格模式会阻止发送。",
   "mask_presets_loaded": "策略已加载",
   "mask_policy_off": "保护已关闭",

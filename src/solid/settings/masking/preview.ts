@@ -108,7 +108,7 @@ export function readImagePreview(data: unknown, sample: string) {
   const result = readV2(data, sample, "published", data.enabled_rules, { actions, strict: data.strict }, true)
   if (!result || result.runtime.state !== "applied" || result.runtime.applied_revision === null) return null
   return {
-    revision: result.runtime.applied_revision, roles: result.roles, hold: result.hold,
+    revision: result.runtime.applied_revision, roles: result.roles, hold: result.hold, strict: data.strict,
     checked: sample.length > 0 && (data.enabled_rules > 0 || Object.keys(actions).length > 0),
     replacements: result.replacements, warned: result.checks?.some((hit) => hit.action === "warn" && hit.count > 0),
   }
