@@ -22,7 +22,7 @@ export interface TicketScope {
   available: boolean; reason?: string; health?: string; binding?: ScopeBinding
   availability?: TicketScopeAvailability; readable?: boolean; can_initialize?: boolean; initialization?: TicketInitialization | null
   mutation_enabled: boolean; dispatch_enabled: boolean; overview?: ReadEnvelope<Overview>
-  capabilities?: { scope_initialize_v1?: boolean; ticket_scope_v1?: boolean; multi_pending_v1?: boolean; precise_request_response_v1?: boolean; message_references_v1?: boolean; semantic_messages_v1?: boolean }
+  capabilities?: { objective_world_v1?: boolean; scope_initialize_v1?: boolean; ticket_scope_v1?: boolean; multi_pending_v1?: boolean; precise_request_response_v1?: boolean; message_references_v1?: boolean; semantic_messages_v1?: boolean }
 }
 export const workPriorities = ["low", "medium", "high", "critical"] as const
 export type WorkPriority = typeof workPriorities[number]

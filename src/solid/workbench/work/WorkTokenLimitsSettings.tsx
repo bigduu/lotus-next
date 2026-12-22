@@ -172,7 +172,7 @@ function LimitsForm(props: SettingsProps) {
     }
   }
 
-  const input = "w-full rounded-md border bg-background px-2 py-1.5 text-sm disabled:opacity-60"
+  const input = "w-full rounded-md border bg-background px-2 py-1.5 text-sm disabled:opacity-50"
   return <form class="min-h-0 overflow-y-auto p-4 sm:p-5" aria-busy={busy() ? "true" : "false"} onSubmit={(event) => {
     event.preventDefault()
     void save()
@@ -224,9 +224,9 @@ function LimitsForm(props: SettingsProps) {
       </Show>
     </>}</Show>
     <div class="mt-4 flex justify-end gap-3">
-      <button type="button" class="rounded-md border px-3 py-1.5 text-sm disabled:opacity-60" disabled={busy()} onClick={() => void refresh()}>{text("refresh_aee88743")}</button>
+      <button type="button" class="rounded-md border px-3 py-1.5 text-sm disabled:opacity-50" disabled={busy()} onClick={() => void refresh()}>{text("refresh_aee88743")}</button>
       <Show when={budget()}>
-        <button type="submit" class="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-60" disabled={!canSave()}>{text("work_token_limits_save")}</button>
+        <button type="submit" class="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50" disabled={!canSave()}>{text("work_token_limits_save")}</button>
       </Show>
     </div>
   </form>
