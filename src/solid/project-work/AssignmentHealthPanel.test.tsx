@@ -173,7 +173,9 @@ it.each([
   ["fr-FR", "Dernier signe de vie", "Dernière progression effective", "En attente de la fin d’un outil", "Erreurs répétées", "Diagnostic en cours", "Point de contrôle occupé"],
   ["hi-IN", "आखिरी हार्टबीट", "आखिरी वास्तविक प्रगति", "चल रहे टूल की प्रतीक्षा है", "बार-बार त्रुटियाँ", "निदान जारी है", "चेकपॉइंट व्यस्त है"],
 ] as const)("localizes live observations and historical diagnoses together in %s", async (locale, heartbeat, progress, waiting, reason, phase, busy) => {
-  const patrolStatus = { status: "stale", checkpoint: staleCheckpoint({ phase: "diagnosing", attempts: 1 }) } as const
+  const patrolStatus = { status: "stale", checkpoint: staleCheckpoint({
+    phase: "diagnosing", attempts: 1, opened: { at: now - 6000, cursor: 8, revision: 18 },
+  }) } as const
   update({ patrolStatus })
   await changeLocale(locale, { persist: false })
   flush()
@@ -182,10 +184,15 @@ it.each([
 
   const localized = makeAssignmentHealthCopy(uiText)
   update({ locale, copy: localized, patrolStatus, runtimeObservation: sample({
-    heartbeatAt: now - 2000, wait: { kind: "running_tool", issuedAt: now - 4000, allowanceUntil: now + 60_000 },
+    startedAt: now - 8000, heartbeatAt: now - 2000,
+    wait: { kind: "running_tool", issuedAt: now - 4000, allowanceUntil: now + 60_000 },
   }) })
   expect(metric(heartbeat)?.querySelector("time")?.dateTime).toBe(new Date(now - 2000).toISOString())
   expect(metric(progress)?.textContent).toBe(localized.unknown)
+  expect(metric(localized.incidentProgress)?.textContent).toBe(localized.noNewProgress)
+  expect(localized.incidentProgress).not.toBe("Progress since the incident opened")
+  expect(localized.noNewProgress).not.toBe("No new progress confirmed")
+  expect(localized.progress_observed).not.toBe("Effective progress observed")
   expect(metric(localized.waitReason)?.textContent).toBe(waiting)
   expect(new Set([localized.user, localized.dependency, localized.running_tool]).size).toBe(3)
 
@@ -381,18 +388,44 @@ it("translates a historical escalation reason when the language changes", async 
   }
 })
 
-it("keeps saved Patrol phase independent of heartbeat and observed effective progress", () => {
-  update({ patrolStatus: { status: "available", checkpoint: checkpoint({ escalation: {
-    reason: "uncertain", deliveries: 1, queued: true, nextDelivery: now,
-  } }) }, runtimeObservation: sample({ startedAt: now - 2000, heartbeatAt: now }) })
+it("compares live progress with the incident opening independently of queue delivery and resolution", () => {
+  const label = "Progress since the incident opened"
+  const localized = makeAssignmentHealthCopy(uiText)
+  const incident = {
+    opened: { at: now - 2000, cursor: 8, revision: 18 },
+    escalation: { reason: "uncertain", deliveries: 1, queued: true, nextDelivery: now },
+  }
+  const saved = checkpoint(incident)
+  const available = { status: "available", checkpoint: saved } as const
+  const runtime = (sequence: number, at: number) => sample({
+    startedAt: now - 4000, heartbeatAt: now, progress: { sequence, at },
+  })
+  update({ copy: localized, patrolStatus: available, runtimeObservation: sample({ startedAt: now - 4000, heartbeatAt: now }) })
   expect(content("assignment-patrol")).toContain(uiText("assignment_health_open"))
   expect(content("assignment-patrol")).toContain(uiText("patrol_status_escalation_queued"))
-  expect(metric(copy.progress)?.textContent).toBe(copy.unknown)
-  update({ patrolStatus: { status: "available", checkpoint: checkpoint() },
-    runtimeObservation: sample({ startedAt: now - 2000, heartbeatAt: now, progress: { sequence: 9, at: now - 1000 } }) })
-  expect(metric(copy.progressSequence)?.textContent).toBe("9")
+  expect(metric(localized.progress)?.textContent).toBe(localized.unknown)
+  expect(metric(label)?.textContent).toBe("No new progress confirmed")
+  for (const observation of [runtime(8, now), runtime(9, now - 2001)]) {
+    update({ copy: localized, patrolStatus: available, runtimeObservation: observation })
+    expect(metric(label)?.textContent).toBe("No new progress confirmed")
+  }
+  update({ copy: localized, patrolStatus: { status: "stale", checkpoint: staleCheckpoint(incident) },
+    runtimeObservation: runtime(9, now - 2000) })
+  expect(metric(localized.progressSequence)?.textContent).toBe("9")
+  expect(metric(label)?.textContent).toBe(localized.progress_observed)
   expect(content("assignment-patrol")).toContain(uiText("assignment_health_open"))
   expect(content("assignment-patrol")).not.toContain(uiText("patrol_status_resolved"))
+  for (const observation of [sample(), sample({ outcomeUnknown: true }), runtime(9, now + 1), { status: "unavailable" } as const]) {
+    update({ copy: localized, patrolStatus: available, runtimeObservation: observation })
+    expect(metric(label)?.textContent).toBe(localized.unknown)
+  }
+  update({ copy: localized, patrolStatus: { status: "available", checkpoint: checkpoint() }, runtimeObservation: runtime(9, now) })
+  expect(metric(label)?.textContent).toBe(localized.unknown)
+  for (const change of [{ generation: 1 }, { assignmentId: "earlier" }, { workId: "another" }, { phase: "resolved" }] as const) {
+    update({ copy: localized, patrolStatus: { status: "available", checkpoint: checkpoint({ ...incident, ...change }) },
+      runtimeObservation: runtime(9, now) })
+    expect(metric(label)).toBeUndefined()
+  }
 })
 
 it("shows the two execution revisions on stale checks without incidents and clears them on refresh", async () => {
