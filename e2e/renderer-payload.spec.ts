@@ -33,6 +33,7 @@ for (const scenario of scenarios) {
       artifactFileForSource("src/solid/markdown/renderMermaid.ts"),
       artifactFilesForModule("src/solid/workbench/ReviewPane.tsx"),
       artifactFilesForModule("src/solid/shell/ProjectManagerModal.tsx"),
+      artifactFilesForModule("src/solid/shell/WorkspacePicker.tsx"),
       artifactFilesForModule("src/solid/shell/ImagePreviewDialog.tsx"),
       artifactFilesForModule("src/solid/chat/status/BackgroundCommandDetails.tsx"),
       artifactFilesForModule("src/lib/taskTemplates.ts"),
