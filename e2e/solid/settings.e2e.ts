@@ -96,7 +96,10 @@ test("Solid masking settings preserve existing rules after a failed read", async
   await page.route("**/api/v1/bamboo/keyword-masking", async (route) => {
     if (route.request().method() === "GET") {
       return allowRead
-        ? route.fulfill({ json: { entries } })
+        ? route.fulfill({ json: { policy_version: 1, entries, activity: {
+          requests: entries.length, replacements: entries.length, restored_text: 0,
+          restored_tool_arguments: 0, by_category: { MANUAL: entries.length },
+        } } })
         : route.fulfill({ status: 403, json: { message: "fixture-read-unavailable" } })
     }
     const next = route.request().postDataJSON()
@@ -127,6 +130,9 @@ test("Solid masking settings preserve existing rules after a failed read", async
   allowRead = true
   await settings.getByRole("button", { name: "重试", exact: true }).click()
   await expect(settings.getByText("fixture-existing", { exact: true })).toBeVisible()
+  const stats = settings.getByRole("region", { name: "脱敏统计" })
+  const counts = stats.getByRole("status").locator("dd")
+  await expect(counts).toHaveText(["1", "1", "0", "0"])
   await pattern.fill("fixture-new")
   await add.click()
   await expect(settings.getByText("fixture-new", { exact: true })).toBeVisible()
@@ -145,6 +151,8 @@ test("Solid masking settings preserve existing rules after a failed read", async
   failSave = false
   await save.click()
   await expect(settings.getByText("规则已保存，尚未确认生效。")).toBeVisible()
+  await expect(counts).toHaveText(["2", "2", "0", "0"])
+  await expect(stats.locator("summary")).toBeVisible()
   const next = [existing, { pattern: "fixture-new", match_type: "exact", enabled: true }]
   expect(writes).toEqual([next, next])
   expect(validations).toEqual([next, next])
@@ -191,10 +199,12 @@ for (const locale of ["zh-CN", "en-US"]) {
     let revision = 5
     let denied = false
     let requests = 3
+    let runtimeState = "applied"
+    let reportedEntries = entries
     await page.route("**/api/v1/bamboo/keyword-masking", (route) => {
       if (denied) return route.fulfill({ status: 403, json: { message: "private-error" } })
       return route.fulfill({ json: {
-        policy_version: 2, entries, provider_runtime: { state: "applied", published_revision: revision, applied_revision: revision },
+        policy_version: 2, entries: reportedEntries, provider_runtime: { state: runtimeState, published_revision: revision, applied_revision: revision },
         activity: { requests, replacements: 7, restored_text: 2, restored_tool_arguments: 1,
           by_category: { PATH: 4, MANUAL: 3 }, samples: ["private-data"] },
       } })
@@ -239,15 +249,41 @@ for (const locale of ["zh-CN", "en-US"]) {
     await expect(replies).toHaveAttribute("aria-checked", "false")
     await expect(paths).toHaveAttribute("aria-checked", "false")
     await replies.click()
+    const sample = settings.getByRole("textbox", { name: zh ? "原文" : "Original text", exact: true })
+    await sample.fill("synthetic draft")
+    const loaded = settings.getByText(zh ? /加载策略版本 5/ : /loaded policy revision 5/)
+    const unknown = settings.getByRole("heading", { name: zh ? "生效范围未知" : "Coverage unknown" })
+    await expect(loaded).toBeVisible()
     denied = true
     await refresh()
     await expect(values).toHaveCount(0)
     await expect(stats).not.toContainText("private-error")
+    await expect(unknown).toBeVisible()
+    await expect(loaded).toHaveCount(0)
     await expect(replies).toHaveAttribute("aria-checked", "true")
     denied = false
     requests++
     await refresh()
     await expect(values).toHaveText(["4", "7", "2", "1"])
+    await expect(loaded).toBeVisible()
+    runtimeState = "failed"
+    await refresh()
+    await expect(settings.getByRole("heading", { name: zh ? /加载规则失败/ : /Loading failed/ })).toBeVisible()
+    runtimeState = "applied"
+    reportedEntries = []
+    await refresh()
+    await expect(unknown).toBeVisible()
+    reportedEntries = entries
+    await refresh()
+    await expect(loaded).toBeVisible()
+    revision++
+    await refresh()
+    await expect(unknown).toBeVisible()
+    revision--
+    await refresh()
+    await expect(loaded).toBeVisible()
+    await expect(sample).toHaveValue("synthetic draft")
+    await expect(replies).toHaveAttribute("aria-checked", "true")
     await click(zh ? "保存" : "Save")
     await expect(settings.getByText(zh ? /加载策略版本 6/ : /loaded policy revision 6/)).toBeVisible()
     await replies.click()

@@ -16,7 +16,7 @@ import { createPreviewRequest, readPresetPreview, readPreview, receipt, type Pre
 import { readActivity, type Activity } from "./activity"
 import { MaskingActivity } from "./MaskingActivity"
 import { PresetFields } from "./PresetFields"
-import { blank, enabledCount, parsePresets, policyPayload, readPolicy, samePresets, type Policy, type Presets } from "./presets"
+import { blank, enabledCount, object, parsePresets, policyPayload, readPolicy, samePresets, type Policy, type Presets } from "./presets"
 import { illustrateLiterals, readRules, sameRules, type MaskRule } from "./rules"
 
 const groups = [
@@ -64,18 +64,6 @@ export function SettingsMasking() {
     setRefreshing(false)
     setActivity(null)
   }
-  // Refresh only the counters. Never replace edits or an in-progress sample.
-  const refreshActivity = () => {
-    if (!current() || disabled() || refreshing()) return
-    setRefreshing(true)
-    void activityRequest.run(
-      async (signal) => (await serviceFactory.getKeywordMaskingConfig(signal)).activity,
-      (value) => {
-        updateActivity(value)
-        setRefreshing(false)
-      },
-    )
-  }
   const [result, setResult] = createSignal<Preview | "checking" | "failed">()
   const checked = createMemo(() => {
     const value = result()
@@ -87,6 +75,31 @@ export function SettingsMasking() {
   const invalidate = () => {
     request.reset()
     setResult(undefined)
+  }
+  // A Host read supersedes earlier publication evidence, including any revision
+  // shown beside a previous preview. Keep the editable sample and draft intact.
+  const readStatus = async (stored: Policy | undefined) => {
+    invalidate()
+    setRefreshing(true)
+    await activityRequest.run(
+      (signal) => serviceFactory.getKeywordMaskingConfig(signal),
+      (value) => {
+        setRefreshing(false)
+        setRuntime(receipt(null))
+        updateActivity(object(value) ? value.activity : null)
+        if (!stored || !object(value) || value.policy_version !== 2) return
+        const evidence = receipt(value.provider_runtime)
+        if (evidence.published_revision !== stored.revision) return
+        try {
+          if (sameRules(readRules(value), stored.rules)) setRuntime(evidence)
+        } catch {
+          // Malformed rules cannot confirm the policy or invalidate an acknowledged write.
+        }
+      },
+    )
+  }
+  const refreshActivity = () => {
+    if (current() && !disabled() && !refreshing()) void readStatus(policy())
   }
   const setSample = (value: string) => {
     invalidate()
@@ -124,7 +137,7 @@ export function SettingsMasking() {
   let mounted = true
 
   const check = () => {
-    if (!current() || !valid() || disabled() || !sample() || pattern() || tooLong() || result() === "checking" || needsReload()) return
+    if (!current() || !valid() || disabled() || refreshing() || !sample() || pattern() || tooLong() || result() === "checking" || needsReload()) return
     const original = sample()
     const entries = draft()
     const selected = presets()
@@ -221,6 +234,8 @@ export function SettingsMasking() {
 
   const save = async () => {
     if (!canSave()) return
+    activityRequest.reset()
+    setRefreshing(false)
     invalidate()
     const next = draft()
     const before = saved()!
@@ -249,15 +264,7 @@ export function SettingsMasking() {
         setRuntime(receipt(null))
         setSaved(result.rules)
         setMessage("mask_saved")
-        try {
-          const status = await serviceFactory.getKeywordMaskingConfig()
-          if (!current()) return
-          updateActivity(status.activity)
-          const confirmed = receipt(status.provider_runtime)
-          if (status.policy_version === 2 && confirmed.published_revision === result.revision && sameRules(readRules(status), next)) setRuntime(confirmed)
-        } catch {
-          // The write was acknowledged. A missing runtime receipt leaves coverage unknown.
-        }
+        await readStatus(result)
         return
       }
       // Legacy Hosts do not offer CAS. Check for an intervening edit immediately before replacing the list.
@@ -275,9 +282,9 @@ export function SettingsMasking() {
           return
         }
       }
-      resetActivity()
       setSaved(next)
       setMessage("mask_saved")
+      if (current() && restorationSupported()) await readStatus(undefined)
     } catch (error) {
       if (current()) {
         setRuntime(receipt(null))
@@ -402,7 +409,7 @@ export function SettingsMasking() {
             </div>
             <Show when={media()}><p class="settings-help">{text("mask_unchecked_pixels")}</p></Show>
           </Show>
-          <Button size="sm" variant="secondary" disabled={!valid() || disabled() || !sample() || !!pattern() || tooLong() || needsReload()}
+          <Button size="sm" variant="secondary" disabled={!valid() || disabled() || refreshing() || !sample() || !!pattern() || tooLong() || needsReload()}
             aria-disabled={result() === "checking" ? "true" : "false"} onClick={check}>{text("mask_check")}</Button>
           <Show when={tooLong()}><p role="alert" class="settings-help">{text("mask_too_large")}</p></Show>
           <p class="settings-help">{text(policy() ? "mask_preset_scope" : "mask_media")}</p>
