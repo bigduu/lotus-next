@@ -18,8 +18,8 @@ test("a lesson changes only after explicit review of the selected source", async
     if (route.request().method() === "GET") {
       reads++
       await route.fulfill({ json: { items: [
-        { target: "token", scope: "project", id: "parser-1", title: "拒绝带有首尾空格的答案", can_withdraw: true, pending: false },
-        { target: "other", scope: "section", id: "parser-2", title: "保留原始输入", can_withdraw: false, pending: false },
+        { target: "token", scope: "project", id: "parser-1", title: "拒绝带有首尾空格的答案", can_skip: true, can_withdraw: true, pending: false },
+        { target: "other", scope: "section", id: "parser-2", title: "保留原始输入", can_skip: true, can_withdraw: false, pending: false },
       ] } })
     } else {
       posts.push(route.request().postDataJSON())

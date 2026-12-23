@@ -12,7 +12,9 @@ export function createLessonCorrections(
   project: () => string | null | undefined,
   allowed: (target: MessageTarget) => boolean,
 ) {
-  const origin = createMemo(() => ({ session: current(), project: project() }))
+  const origin = createMemo(() => ({ session: current(), project: project() }), {
+    equals: (before, after) => before?.session === after.session && before?.project === after.project,
+  })
   type Panel = {
     origin: ReturnType<typeof origin>
     backend: string
@@ -54,7 +56,7 @@ export function createLessonCorrections(
   function choose(source: Row, decision: Decision) {
     const p = visible()
     if (!p || p.busy || p.error || !p.rows?.includes(source) || source.result === "withdrawn") return
-    if (decision === "withdraw" ? !source.item.can_withdraw : source.item.pending || source.result) return
+    if (decision === "withdraw" ? !source.item.can_withdraw : !source.item.can_skip || source.item.pending || source.result) return
     setPanel({ ...p, selection: { source, decision } })
   }
 

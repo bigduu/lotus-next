@@ -407,7 +407,7 @@ export function createMessageActions(options: {
     setRetryDraft({ ...draft, submittedPrompt: prompt })
     void run("retryAnswer", draft.target, prompt)
   }
-  const corrections = createLessonCorrections(session, () => chat.currentChat?.projectId, target =>
+  const corrections = createLessonCorrections(session, () => chat.currentChat?.config?.projectId, target =>
     owns(session()) && permits("correction", target))
   return {
     corrections,

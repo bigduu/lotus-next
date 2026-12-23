@@ -2424,6 +2424,8 @@ export const uiZhCn = {
   "checkpoint_done": "已还原到检查点。",
   "message_delete_failed": "未能删除这条消息。请重试或取消。",
   "message_delete_unavailable": "这条消息当前无法删除。",
+  "lesson_pending_source": "待同步的经验",
+  "lesson_historical": "此回复已过期，无法临时跳过。",
   "lesson_review": "查看本条回复的经验",
   "lesson_explain": "以下经验随这条回复的请求发给了模型。可逐条选择如何处理。",
   "lesson_loading": "正在读取经验…",

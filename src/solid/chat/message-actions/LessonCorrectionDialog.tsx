@@ -32,15 +32,16 @@ export function LessonCorrectionDialog(props: { controller: ReturnType<typeof cr
                               <span class="shrink-0 rounded bg-muted px-1.5 py-0.5">{text(labels[row.item.scope])}</span>
                               <code class="truncate" title={row.item.id}>{row.item.id}</code>
                             </div>
-                            <h3 class="break-words font-medium" dir="auto">{row.item.title}</h3>
+                            <h3 class="break-words font-medium" dir="auto">{row.item.title || text("lesson_pending_source")}</h3>
                             <Show when={p().selection} fallback={
                               <Show when={!row.result || pending()} fallback={
                                 <p role="status">{text(row.result === "once" ? "lesson_skipped" : "lesson_withdrawn")}</p>
                               }>
                                 <Show when={pending()}><p role="status">{text("lesson_pending")}</p></Show>
-                                <Show when={!row.item.can_withdraw}><p class="text-muted-foreground">{text("lesson_temporary")}</p></Show>
+                                <Show when={!row.item.can_withdraw && !row.item.can_skip}><p class="text-muted-foreground">{text("lesson_historical")}</p></Show>
+                                <Show when={!row.item.can_withdraw && row.item.can_skip}><p class="text-muted-foreground">{text("lesson_temporary")}</p></Show>
                                 <div class="flex flex-wrap gap-2">
-                                  <Show when={!pending()}>
+                                  <Show when={row.item.can_skip && !pending()}>
                                     <Button size="sm" variant="outline" onClick={() => props.controller.choose(row, "once")}>{text("lesson_once")}</Button>
                                   </Show>
                                   <Show when={row.item.can_withdraw}>

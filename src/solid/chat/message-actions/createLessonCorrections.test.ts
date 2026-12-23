@@ -11,7 +11,7 @@ const target: MessageTarget = {
   key: "r", text: "answer",
   message: { id: "r", role: "assistant", type: "text", content: "answer", createdAt: "2026-10-22T00:00:00Z" },
 }
-const item: LessonSource = { target: "token", id: "id", scope: "project", title: "Original", pending: false, can_withdraw: true }
+const item: LessonSource = { target: "token", id: "id", scope: "project", title: "Original", pending: false, can_skip: true, can_withdraw: true }
 
 function setup() {
   vi.clearAllMocks()

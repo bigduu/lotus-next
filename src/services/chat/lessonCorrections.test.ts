@@ -3,7 +3,7 @@ import { apiClient } from "@services/api"
 import { listLessons, applyCorrection } from "./lessonCorrections"
 
 vi.mock("@services/api", () => ({ apiClient: { get: vi.fn(), postOnce: vi.fn() } }))
-const item = { target: "ticket", id: "A", scope: "project", title: "Strict answers", can_withdraw: true, pending: false } as const
+const item = { target: "ticket", id: "A", scope: "project", title: "Strict answers", can_skip: true, can_withdraw: true, pending: false } as const
 
 it("loads only on demand and never guesses a source or permission", async () => {
   expect(apiClient.get).not.toHaveBeenCalled()
@@ -21,4 +21,10 @@ it("requires an explicit matching receipt, including a distinct pending state", 
   expect(await applyCorrection("s", "r", "ticket", "withdraw")).toBe("pending")
   expect(apiClient.postOnce).toHaveBeenCalledWith("sessions/s/messages/r/corrections", { target: "ticket", action: "withdraw" }, { redirect: "error" })
   await expect(applyCorrection("s", "r", "ticket", "once")).rejects.toThrow()
+})
+
+it("can retry a pending withdrawal after restart without keeping a title", async () => {
+  const pending = { ...item, title: "", pending: true, can_skip: false }
+  vi.mocked(apiClient.get).mockResolvedValueOnce({ items: [pending] })
+  expect(await listLessons("s", "r")).toEqual([pending])
 })

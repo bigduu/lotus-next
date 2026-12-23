@@ -2426,6 +2426,8 @@ export const uiEnUs = {
   "checkpoint_done": "Checkpoint restored.",
   "message_delete_failed": "Could not delete this message. Try again or cancel.",
   "message_delete_unavailable": "This message is no longer available for deletion.",
+  "lesson_pending_source": "Lesson awaiting sync",
+  "lesson_historical": "This older reply is no longer eligible for a one-time skip.",
   "lesson_review": "Review lessons",
   "lesson_explain": "These lessons were shown to the model for this answer. Choose one to change how it’s used.",
   "lesson_loading": "Loading lessons…",
