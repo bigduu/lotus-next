@@ -1,6 +1,7 @@
 import { createMemo, createSignal, onSettled } from "solid-js"
 import { settingsService, type FabricCluster, type FabricNode } from "@services/config/SettingsService"
 import { createUiText } from "../../shell/uiText"
+import { readScheduling, snapshotLifetime } from "./schedulingSnapshot"
 import { buildNodeRequest, nodeForm, validateNodeForm, type NodeForm } from "./nodeForm"
 
 export const ACTION_LABEL = {
@@ -45,6 +46,31 @@ export function createClusterFabric() {
   let fetchSequence = 0
   let logSequence = 0
   let noticeTimer: number | undefined
+  const [scheduling, setScheduling] = createSignal<ReturnType<typeof readScheduling>>()
+  let diagnostic: AbortController | undefined
+  let decisionExpiry: number | undefined
+  let bindingsExpiry: number | undefined
+
+  // Inventory and diagnostics have different permissions and failure modes.
+  async function refreshScheduling() {
+    diagnostic?.abort()
+    const request = new AbortController()
+    diagnostic = request
+    const start = performance.now()
+    const raw = await settingsService.placementDecision(request.signal).catch(() => undefined)
+    if (request.signal.aborted) return
+    const elapsed = performance.now() - start
+    const snapshot = readScheduling(raw, elapsed)
+    window.clearTimeout(decisionExpiry)
+    window.clearTimeout(bindingsExpiry)
+    setScheduling(snapshot)
+    if (!snapshot) return
+    if (snapshot.decision) {
+      decisionExpiry = window.setTimeout(() => setScheduling({ bindings: snapshot.bindings, decision: undefined }),
+        snapshot.decision.remaining)
+    }
+    bindingsExpiry = window.setTimeout(() => setScheduling(undefined), snapshotLifetime - elapsed)
+  }
 
   const nodeClusters = createMemo(() => {
     const names = new Map<string, string>()
@@ -70,6 +96,7 @@ export function createClusterFabric() {
 
   async function refresh(silent = false) {
     if (!mounted) return
+    void refreshScheduling()
     const sequence = ++fetchSequence
     if (!silent) setLoading(true)
     try {
@@ -99,6 +126,9 @@ export function createClusterFabric() {
     document.addEventListener("visibilitychange", tick)
     return () => {
       mounted = false
+      diagnostic?.abort()
+      window.clearTimeout(decisionExpiry)
+      window.clearTimeout(bindingsExpiry)
       window.clearInterval(timer)
       window.clearTimeout(noticeTimer)
       document.removeEventListener("visibilitychange", tick)
@@ -288,7 +318,7 @@ export function createClusterFabric() {
   }
 
   return {
-    text, nodes, clusters, loading, loadError, notice, nodeClusters, operation, nodeEditor, clusterEditor, logs, deleteTarget,
+    text, nodes, clusters, scheduling, loading, loadError, notice, nodeClusters, operation, nodeEditor, clusterEditor, logs, deleteTarget,
     refresh, dismissNotice, openNode, closeNode, setNodeField, saveNode, toggleNode, runAction, readLogs, closeLogs,
     openCluster, closeCluster, setClusterField, toggleMember, saveCluster, requestDelete, cancelDelete, confirmDelete,
   }
