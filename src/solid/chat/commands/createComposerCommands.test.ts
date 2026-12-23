@@ -10,6 +10,7 @@ import { currentUserManagedSessionsFixture } from "@services/supervisorScope/tes
 import { appStore } from "@shared/store/appStore/state"
 import type { ChatItem } from "@shared/types/chatMessages"
 import type { SkillDefinition } from "@shared/types/skill"
+import { getSystemPromptEnhancementText } from "@shared/utils/systemPromptEnhancement"
 import { uiText } from "@shared/i18n/text"
 import { beginRootModeOperation } from "@/lib/rootModeTransitionState"
 import { DEFAULT_SUPERVISOR_SESSION_ID } from "@/lib/supervisor"
@@ -659,6 +660,13 @@ describe("visual answer draft", () => {
     expect(await view.submit()).toBe("pass")
     expect(agentClient.sendMessage).not.toHaveBeenCalled()
   })
+})
+
+it("does not layer the default UI guide over explicit layout instructions", () => {
+  expect(getSystemPromptEnhancementText("Use lotus-ui")).toContain("```lotus-ui")
+  for (const message of [uiText("visual_answer_prompt"), uiText("task_view_prompt"), uiText("library_prompt")]) {
+    expect(getSystemPromptEnhancementText(message)).not.toContain("lotus-ui")
+  }
 })
 
 it("expands /taskview into an editable read-only layout request without sending", async () => {

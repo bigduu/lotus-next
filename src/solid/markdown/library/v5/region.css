@@ -1,0 +1,14 @@
+.lotus-jsx { overflow: hidden; isolation: isolate; font-variant-numeric: tabular-nums; }
+.lj-origin { display: flex; align-items: center; gap: .6rem; margin-bottom: 1rem; font-size: .76rem; color: var(--muted-foreground); }
+.lj-origin::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: var(--lu-accent); }
+.lj-origin::after { content: ""; height: 1px; flex: 1; background: var(--border); }
+.lotus-jsx .lj-button { padding: .55rem 1rem; border-radius: .72rem; font-weight: 550; background: var(--muted); font-size: .9rem; }
+.lotus-jsx .lj-button:first-of-type { background: var(--lu-accent); color: var(--lu-ink); }
+.lotus-jsx .lj-button:disabled { opacity: .55; }
+.lotus-jsx button:not(:disabled):hover { filter: brightness(.94); cursor: pointer; }
+.lotus-jsx .lu-row > .lj-button { flex: 1 1 6rem; }
+.lotus-jsx .lu-row > .lu-range { flex: 1 1 15rem; }
+.lj-check { display: flex; align-items: center; gap: .6rem; accent-color: var(--lu-accent); }
+.lj-graphic { overflow: hidden; max-height: 24rem; }
+.lj-graphic svg { width: 100%; max-height: 24rem; }
+.lotus-jsx .library-spec pre { max-height: 16rem; overflow: auto; }

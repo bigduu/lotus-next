@@ -1,3 +1,4 @@
+import { interactiveAnswerGuide } from "@shared/utils/interactiveAnswers"
 import { expect, it } from "vitest"
 import { parseAnswerLayout } from "../../answerLayout"
 import { composition, examples, primitives } from "../prompt"
@@ -7,6 +8,18 @@ function parse(...blocks: unknown[]) {
   return parseAnswerLayout(JSON.stringify({ version: 4, blocks }))
 }
 const value = (id: string, expr: unknown) => ({ type: "value", label: "Total", id, expr })
+
+it("keeps the default chat guide compact and every advertised example renderable", () => {
+  const guide = interactiveAnswerGuide()
+  expect(guide.length).toBeLessThan(2000)
+  const samples = guide.split("\n").filter(line => line.startsWith("{"))
+  expect(samples.length).toBeGreaterThan(1)
+  for (const line of samples) {
+    const sample = JSON.parse(line)
+    const layout = sample.version ? parseAnswerLayout(line) : parse(sample)
+    expect(layout, line).toMatchObject({ version: 4 })
+  }
+})
 
 it("decodes the composer calculator, every primitive and existing catalog item", () => {
   expect(parse(...composition, ...primitives)?.version).toBe(4)

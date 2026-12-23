@@ -16,7 +16,7 @@ function pair(key: string, name: string, content: string, cmd?: string) {
   ]
 }
 
-async function open(page: Page, blocks: unknown[], tools: unknown[] = [], version = 3) {
+async function open(page: Page, blocks: unknown[], tools: unknown[] = [], version = 3, content = fence(blocks, version)) {
   const narrow = (page.viewportSize()?.width ?? 1024) < 600
   await page.addInitScript(({ session, narrow }) => {
     if (window !== window.top) return
@@ -27,7 +27,7 @@ async function open(page: Page, blocks: unknown[], tools: unknown[] = [], versio
   const observation = await installArtifactRuntime(page, standaloneScenario, [
     { id: "request", role: "user", content: "Release checks", created_at: at },
     ...tools,
-    { id: "answer", role: "assistant", content: fence(blocks, version), created_at: "2026-10-07T00:00:12.000Z" },
+    { id: "answer", role: "assistant", content, created_at: "2026-10-07T00:00:12.000Z" },
   ])
   await page.route("**/api/v1/task/" + id, route => route.fulfill({ json: {
     session_id: id, title: "Review", version: 2, created_at: at, updated_at: at,
@@ -41,7 +41,7 @@ async function open(page: Page, blocks: unknown[], tools: unknown[] = [], versio
     if (request.method() === "POST" && /\/(chat|task-requests|decision)$/.test(request.url())) writes.push(request.url())
   })
   await page.goto(standaloneScenario.entryUrl)
-  const root = page.locator(".lotus-library")
+  const root = page.locator(".lotus-library").first()
   await expect(root).toBeVisible()
   if (narrow) await expect(page.locator("html")).toHaveClass(/dark/)
   // Detach the reader from the live bottom before inspecting tall cards.
@@ -204,5 +204,68 @@ test("v4 links existing data controls and preserves access to the full recorded 
   await expect(answer).toHaveText("600")
   await f.block("form").getByRole("spinbutton").fill("0")
   await expect(answer).toHaveText("—")
+  await f.check()
+})
+
+const jsx = (source: string) => "```lotus-jsx\n" + source + "\n```"
+
+test("JSX shares state across regions alongside a native task panel without writing to Bamboo", async ({ page }) => {
+  // Match Bamboo's worker policy, including the prohibition on WebAssembly compilation.
+  await page.route("**/assets/sandbox.worker-*.js", async route => {
+    const response = await route.fetch()
+    await route.fulfill({ response, headers: { ...response.headers(), "content-security-policy": "default-src 'self'; script-src 'self'" } })
+  })
+  const f = await open(page, [], [], 4, [
+    jsx('const [n,set]=useValue("n",2);return <Stack><Slider label="Cups" min={1} max={6} value={n} onChange={set}/><Button onClick={()=>set(x=>x+1)}>Add</Button></Stack>'),
+    "Shared result",
+    jsx('const [n]=useValue("n",2);return <Row><Metric label="Cost" value={25*n}/><svg viewBox="0 0 160 32"><rect width={n*20} height="24" fill="#247451"/></svg></Row>'),
+    fence([{type:"progress",source:"session.tasks"}], 4),
+  ].join("\n\n"))
+  const result = page.locator(".lotus-jsx output")
+  await expect(result).toHaveText("50", { timeout: 9000 })
+  await f.root.getByRole("button", {name:"Add"}).click()
+  await expect(result).toHaveText("75")
+  const slider = f.root.getByRole("slider")
+  await slider.press("End")
+  await expect(result).toHaveText("150")
+  await expect(slider).toBeFocused()
+  await expect(page.locator(".lotus-jsx rect")).toHaveAttribute("width","120")
+  await expect(page.locator('[data-ui-block="progress"]')).toBeVisible()
+  await f.check()
+})
+
+test("JSX rejects host actions and leaves the native answer intact", async ({ page }) => {
+  const f = await open(page, [], [], 4, jsx('return <Button source="session.approval" onClick={()=>fetch("/decision")}>Accept</Button>') +
+    "\n\n" + fence([{type:"progress",source:"session.tasks"}],4))
+  await expect(f.root).toHaveAttribute("data-ready","failed",{ timeout: 9000 })
+  await expect(f.root.getByRole("button")).toHaveCount(0)
+  await expect(page.locator('[data-ui-block="progress"]')).toBeVisible()
+  await f.check()
+})
+
+test("JSX keeps examples inert and recovers from a looping callback", async ({ page }) => {
+  const example = 'return <Button onClick={()=>0}>Example</Button>'
+  const f = await open(page, [], [], 4, [
+    jsx(example).replace("lotus-jsx", "jsx"),
+    jsx(example).split("\n").map(line => "> " + line).join("\n"),
+    jsx('return <Button onClick={()=>{while(true){}}}>Run locally</Button>'),
+    jsx(example).slice(0,-1),
+  ].join("\n\n"))
+  await expect(page.locator(".lotus-jsx")).toHaveCount(1)
+  await expect(page.getByRole("button",{name:"Example",exact:true})).toHaveCount(0)
+  await f.root.getByRole("button",{name:"Run locally"}).click()
+  await expect(f.root).toHaveAttribute("data-ready","failed")
+  await f.check()
+})
+
+test("JSX keeps the search on an unchanged native table while a local value changes", async ({ page }) => {
+  const f = await open(page, [], [], 4, jsx(
+    'const [n,set]=useState(1);return <Stack><Table title="Items" columns={["Name","Cost"]} rows={[["Apple",2],["Pear",3]]}/><Button onClick={()=>set(n+1)}>Add</Button><Metric label="Count" value={n}/></Stack>'
+  ))
+  const search = f.root.getByRole("searchbox")
+  await search.fill("Apple")
+  await f.root.getByRole("button", { name: "Add", exact: true }).click()
+  await expect(f.root.locator("output")).toHaveText("2")
+  await expect(search).toHaveValue("Apple")
   await f.check()
 })
