@@ -104,6 +104,8 @@ export interface BoardAssignment {
 }
 export interface BoardWorkView extends Omit<WorkView, "assignments"> {
   assignments: BoardAssignment[]
+  // Only reconciled assignments whose writer epoch changed have an override.
+  dispatch_authority_epochs?: Record<string, number>
 }
 
 export interface WorkAcceptanceRead {

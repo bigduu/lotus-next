@@ -666,6 +666,7 @@ export const uiEnUs = {
   "patrol_status_execution_unknown": "Execution outcome unconfirmed",
   "patrol_status_evidence_unknown": "Insufficient runtime evidence",
   "assignment_health_title": "Execution and session history",
+  "assignment_health_terminal_outcome": "Confirmed outcome",
   "assignment_health_runtime_title": "Runtime observation",
   "assignment_health_runtime_snapshot": "Runtime snapshot. Refresh the project’s tickets to read it again.",
   "assignment_health_task_entry": "Task entered at",

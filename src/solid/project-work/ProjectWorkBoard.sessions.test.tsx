@@ -229,7 +229,7 @@ it.each(["answered", "wrong generation", "ambiguous"] as const)(
   },
 )
 
-it.each(["submitted", "cancelled"] as const)("reads saved patrol only for the exact %s attempt", async (state) => {
+it.each(["submitted", "cancelled"] as const)("retains saved patrol for the exact %s attempt on an older Host", async (state) => {
   const work = { ...activeView.ticket, state, active_assignment: null, current_submission: state === "submitted" ? "submission" : null }
   const attempt = { ...activeView.assignments[0], state, process_stopped: true }
   vi.mocked(projectBoardClient.page).mockResolvedValue({
@@ -244,9 +244,44 @@ it.each(["submitted", "cancelled"] as const)("reads saved patrol only for the ex
   })
   vi.mocked(apiClient.postOnce).mockResolvedValue(savedStatus())
   await render()
-  expect(apiClient.postOnce).toHaveBeenCalledExactlyOnceWith("tickets/patrol/status", {
+  expect(apiClient.postOnce).toHaveBeenCalledTimes(state === "submitted" ? 1 : 2)
+  if (state === "cancelled") expect(observation()?.textContent).toContain("Confirmed outcomeUnknown")
+  expect(apiClient.postOnce).toHaveBeenCalledWith("tickets/patrol/status", {
     project_id: project.id, work_id: work.id, assignment_id: attempt.id,
   }, { signal: expect.any(AbortSignal), cache: "no-store" })
   expect(patrolState()).toBe("Saved checkpoint")
   expect(observation()?.textContent).toContain("Last effective progressUnknown")
+})
+
+it.each(["accepted", "cancelled"] as const)("confirms the exact stopped %s outcome independently of checkpoint state", async (state) => {
+  const submission = state === "accepted" ? "submission" : null
+  const work = { ...activeView.ticket, state, active_assignment: null, current_submission: submission, accepted_submission: submission }
+  // ReconcileCompleted advances the writer and Assignment epochs only.
+  const epoch = active.snapshot.authority_epoch + (submission ? 1 : 0)
+  const attempt = { ...activeView.assignments[0], authority_epoch: epoch, state: submission ? "submitted" : "cancelled", process_stopped: true }
+  vi.mocked(projectBoardClient.page).mockResolvedValue({
+    ...active, snapshot: { ...active.snapshot, authority_epoch: epoch },
+    data: { ...active.data, rows: active.data.rows.map((row) => ({ ...row, ticket: { ...row.ticket, ...work } })) },
+  })
+  vi.mocked(projectBoardClient.inspect).mockResolvedValue({
+    ...activeView, ticket: work, assignments: [attempt],
+    ...(submission ? { dispatch_authority_epochs: { [attempt.id]: active.snapshot.authority_epoch } } : {}),
+    submissions: submission ? [{
+      id: submission, work_id: work.id, assignment_id: attempt.id, generation: work.generation,
+      contract_revision: work.contract_revision, stale: false, artifacts: [], evidence: [], updated_seq: active.snapshot.seq,
+    }] : [],
+  })
+  vi.mocked(apiClient.postOnce).mockImplementation(async path => path === "tickets/patrol/status"
+    ? { ...savedStatus(), state: "busy", checkpoint: null }
+    : { ...sample(), started_at_ms: null, heartbeat_at_ms: null, terminal_outcome: state })
+  await render()
+  expect(apiClient.postOnce).toHaveBeenCalledTimes(2)
+  expect(observation()?.textContent).toContain(state === "accepted" ? "Confirmed outcomeAccepted" : "Confirmed outcomeCancelled")
+  expect(observation()?.querySelector("time")).toBeNull()
+  expect(patrolState()).toBe("Checkpoint busy")
+  expect(apiClient.post).not.toHaveBeenCalled()
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false)
+  await settle(async () => window.dispatchEvent(new Event("offline")))
+  expect(observation()?.textContent).toContain("Confirmed outcomeUnknown")
+  expect(apiClient.postOnce).toHaveBeenCalledTimes(2)
 })
