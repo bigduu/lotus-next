@@ -1,21 +1,8 @@
 import { createEffect, createMemo, createSignal, onSettled, Show } from "solid-js"
 import { getBackendHost, getBackendStorageScope } from "@services/api"
-import type { ImageRequestStatus } from "@services/chat/AgentService"
 import { serviceFactory } from "@services/common/ServiceFactory"
 import { createPreviewRequest, readImagePreview } from "../settings/masking/preview"
 import { createUiText } from "../shell/uiText"
-
-const legLabels = {
-  held: "image_leg_held", not_attempted: "image_leg_none", failed: "image_leg_failed",
-  attempted: "image_leg_attempted", unknown: "image_leg_unknown",
-} as const
-
-export function ImageRouteStatus(props: { status: ImageRequestStatus }) {
-  const text = createUiText()
-  return <p role="status" class="mx-2 mb-1 text-xs text-muted-foreground" data-image-route="">
-    {text("image_recent_route", { chat: text(legLabels[props.status.chat]), vision: text(legLabels[props.status.vision]) })}
-  </p>
-}
 
 type Checked = NonNullable<ReturnType<typeof readImagePreview>>
 

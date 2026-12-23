@@ -124,6 +124,35 @@ async function fixture(page: Page, options: Options = {}) {
     },
   }
 }
+test("image privacy load failure keeps the unsent screenshot and editor", async ({ page }) => {
+  const f = await fixture(page, { transport: true })
+  await expect.poll(() => f.observations).toBeGreaterThan(0)
+  f.recoverModel()
+  const input = page.getByRole("textbox", { name: "Messages", exact: true }).first()
+  const draft = "Keep this screenshot with the unsent message"
+  await input.fill(draft)
+  const screenshot = await input.screenshot({ animations: "disabled" })
+  const navigations: string[] = []
+  page.on("framenavigated", frame => { if (frame === page.mainFrame()) navigations.push(frame.url()) })
+  await page.route("**/assets/ImagePrivacy-*.js", route => route.abort("failed"))
+  await page.locator('input[type="file"][accept="image/*"]').first().setInputFiles({
+    name: "unsent.png", mimeType: "image/png", buffer: screenshot,
+  })
+  const panel = page.locator("[data-composer-attachments]")
+  await expect.poll(async () => navigations.length ? "reloaded" : await panel.getByRole("alert").count()).toBe(1)
+  await expect(panel.getByRole("alert")).toContainText("Text inside screenshot not checked")
+  await expect(panel.getByRole("alert")).toContainText("Message text not checked")
+  await expect(panel.getByAltText("unsent.png")).toBeVisible()
+  await expect(input).toHaveText(draft)
+  await panel.getByRole("button", { name: "Remove image" }).click()
+  f.emit({ type: "image_request_status", session_id: sid, run_id: originalRun, chat: "held", vision: "failed" })
+  await expect(page.locator("[data-image-route]")).toContainText("Chat held locally")
+  await expect(input).toHaveText(draft)
+  expect(navigations).toEqual([])
+  expect(f.runtime.pageErrors).toEqual([])
+  expect(executeWrites(f.writes)).toHaveLength(0)
+})
+
 for (const locale of ["zh-CN", "en-US"]) {
   test("image privacy distinguishes checked text, unchecked pixels and actual requests in " + locale, async ({ page }, info) => {
     if (info.project.name.startsWith("phone")) await page.setViewportSize({ width: 390, height: 844 })

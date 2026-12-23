@@ -128,6 +128,7 @@ const optionalFeatureEntries = Object.freeze([
   { label: "ReviewPane", source: "src/solid/workbench/ReviewPane.tsx" },
   { label: "ProjectManagerModal", source: "src/solid/shell/ProjectManagerModal.tsx" },
   { label: "BackgroundCommandDetails", source: "src/solid/chat/status/BackgroundCommandDetails.tsx" },
+  { label: "ImagePrivacy", source: "src/solid/chat/ImagePrivacy.tsx" },
   { label: "ImagePreviewDialog", source: "src/solid/shell/ImagePreviewDialog.tsx" },
   { label: "WorkspacePicker", source: "src/solid/shell/WorkspacePicker.tsx" },
   { label: "SupervisorOverview", source: "src/solid/workbench/work/SupervisorOverview.tsx" },

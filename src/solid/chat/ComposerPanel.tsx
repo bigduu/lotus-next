@@ -1,5 +1,7 @@
 import { ArrowUp, BookText, ChevronDown, Ellipsis, FolderOpen, History, LayoutGrid, Lightbulb, LoaderCircle, Paperclip, Play, Plus, Repeat2, Square, Target, X } from "@lucide/solid"
-import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, onSettled, Show, untrack } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, Errored, For, lazy, Loading, onSettled, Show, untrack } from "solid-js"
+import type { ImageRequestStatus } from "@services/chat/AgentService"
+import { importWithLocalPreloadRecovery } from "@/runtime/preloadErrorPolicy"
 import { canAnimateFeedback, motionTiming } from "@shared/theme/motion"
 import type { Attachment } from "@shared/store/appStore/slices/inputStateSlice"
 import { appStore } from "@shared/store/appStore/state"
@@ -63,9 +65,20 @@ type DraftIdentity = { key: string }
 type RecalledDraft = { text: string; revision: number }
 // Share the attachment height with the privacy summary in short windows.
 const thumbnailLimit = "clamp(2.25rem, 25dvh - 2.75rem, 4rem)"
-const ImagePrivacy = lazy(() => import("./ImagePrivacy"), { export: "ImagePrivacy" })
-const ImageRouteStatus = lazy(() => import("./ImagePrivacy"), { export: "ImageRouteStatus" })
+const ImagePrivacy = lazy(() => importWithLocalPreloadRecovery(() => import("./ImagePrivacy")), { export: "ImagePrivacy" })
 const ComposerEditor = lazy(() => import("../composer/ComposerEditor"), { export: "ComposerEditor" })
+
+const legLabels = {
+  held: "image_leg_held", not_attempted: "image_leg_none", failed: "image_leg_failed",
+  attempted: "image_leg_attempted", unknown: "image_leg_unknown",
+} as const
+
+function ImageRouteStatus(props: { status: ImageRequestStatus }) {
+  const text = createUiText()
+  return <p role="status" class="mx-2 mb-1 text-xs text-muted-foreground" data-image-route="">
+    {text("image_recent_route", { chat: text(legLabels[props.status.chat]), vision: text(legLabels[props.status.vision]) })}
+  </p>
+}
 
 export function ComposerPanel(props: {
   chat: Chat
@@ -657,7 +670,7 @@ export function ComposerPanel(props: {
         </p>}
       </Show>
       <Show when={!localText() && Boolean(draftKey()) && !attachments().length && props.chat.imageRequestStatus}>
-        {(status) => <Loading fallback={null}><ImageRouteStatus status={status()} /></Loading>}
+        {(status) => <ImageRouteStatus status={status()} />}
       </Show>
       <ContextCompressionNotice feedback={props.pageVisible === false ? null : props.chat.contextCompression}
         sessionId={props.pageVisible !== false && !localText() && props.chat.currentChat?.kind === "root" ? props.chat.currentSessionId : null}
@@ -772,10 +785,14 @@ export function ComposerPanel(props: {
           <div data-composer-attachments=""
             class="max-h-[clamp(5.25rem,calc(35dvh-2rem),16rem)] overflow-y-auto overscroll-contain scroll-py-1 px-2 py-1">
             <Show when={!localText() && props.pageVisible !== false}>
-              <Loading fallback={<span class="px-2 text-xs text-muted-foreground">{text("image_pixels_unchecked")}</span>}>
-                <ImagePrivacy message={value()} session={draftKey()} revision={inputs()[draftKey()]?.contentRevision}
-                  attachments={attachments()} />
-              </Loading>
+              <Errored fallback={() => <p role="alert" class="mb-1 text-xs text-muted-foreground">
+                {text("image_pixels_unchecked")} · {text("image_message_unchecked")}
+              </p>}>
+                <Loading fallback={<span class="text-xs text-muted-foreground">{text("image_pixels_unchecked")}</span>}>
+                  <ImagePrivacy message={value()} session={draftKey()} revision={inputs()[draftKey()]?.contentRevision}
+                    attachments={attachments()} />
+                </Loading>
+              </Errored>
             </Show>
             <div class="flex flex-wrap gap-2">
               <For each={attachments()}>{(attachment) => (
