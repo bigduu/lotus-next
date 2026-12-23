@@ -1,4 +1,5 @@
 import { createMemo, createSignal, onSettled, type Accessor } from "solid-js"
+import { createLessonCorrections } from "./createLessonCorrections"
 import { getBackendStorageScope } from "@services/api"
 import { previewCheckpoint, type CheckpointPreview } from "@services/chat/checkpointRestore"
 import { historyMessageId } from "@shared/store/appStore/slices/chatSessionSlice/historyWindow"
@@ -16,7 +17,7 @@ import type { createRootModeAuthority } from "../model/createRootModeAuthority"
 
 export type MessageTarget = { key: string; message: Message; text: string }
 type EditDraft = { target: MessageTarget; text: string }
-type Action = "restore" | "edit" | "fork" | "delete" | "regenerate" | "retryAnswer"
+type Action = "correction" | "restore" | "edit" | "fork" | "delete" | "regenerate" | "retryAnswer"
 type Activity = Action | "openFork"
 export type AnswerRating = "helpful" | "needsImprovement"
 type AnswerRetryDraft = {
@@ -110,6 +111,9 @@ export function createMessageActions(options: {
     if (action === "retryAnswer") return chat.currentChat?.id === id && supportsAnswerRetry(target)
       && !chat.modelSelectionPending && readyToGenerate()
     if (chat.currentChat?.localTextChat) return false
+    if (action === "correction") return chat.currentChat?.id === id && readyToGenerate()
+      && message.role === "assistant" && message.type === "text" && Boolean(target.text.trim())
+      && !options.rootAuthority()?.child
     if (action === "restore") return readyToGenerate() && !chat.modelSelectionPending &&
       (message.role === "user" || (message.role === "assistant" && message.type === "text"))
     if (action === "fork" && message.role === "assistant" && message.type === "text" &&
@@ -403,7 +407,10 @@ export function createMessageActions(options: {
     setRetryDraft({ ...draft, submittedPrompt: prompt })
     void run("retryAnswer", draft.target, prompt)
   }
+  const corrections = createLessonCorrections(session, () => chat.currentChat?.projectId, target =>
+    owns(session()) && permits("correction", target))
   return {
+    corrections,
     target: (key: string) => targets().get(key),
     isRegenerable: (key: string) => latestRegenerable() === key,
     allows(action: Action, target: MessageTarget) {

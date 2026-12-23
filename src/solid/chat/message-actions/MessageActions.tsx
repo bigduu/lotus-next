@@ -1,4 +1,4 @@
-import { History, Copy, Ellipsis, GitFork, MessageSquarePlus, MessageSquareText, Pencil, RotateCcw, Trash2 } from "@lucide/solid"
+import { BookOpen, History, Copy, Ellipsis, GitFork, MessageSquarePlus, MessageSquareText, Pencil, RotateCcw, Trash2 } from "@lucide/solid"
 import { createMemo, For, onSettled, Show } from "solid-js"
 import i18n from "@shared/i18n/runtime"
 import { isDeliveredMessage } from "@shared/types/chatMessages"
@@ -108,6 +108,12 @@ export function MessageActions(props: {
                 <DropdownMenuItem disabled={!props.controller.allows("retryAnswer", props.target)}
                   onSelect={() => props.controller.beginAnswerRetry(selected())}>
                   <MessageSquareText aria-hidden="true" />{text("answer_retry_action")}
+                </DropdownMenuItem>
+              </Show>
+              <Show when={props.target.message.role === "assistant" && props.target.message.type === "text"}>
+                <DropdownMenuItem disabled={!props.controller.allows("correction", props.target)}
+                  onSelect={() => { void props.controller.corrections.open(selected()) }}>
+                  <BookOpen aria-hidden="true" />{text("lesson_review")}
                 </DropdownMenuItem>
               </Show>
               <Show when={props.controller.isRegenerable(props.target.key)}>
