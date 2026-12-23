@@ -8,6 +8,8 @@ export type Presets = {
   accounts: string[]
   folder_names: string[]
   strict: boolean
+  restore_replies?: boolean
+  restore_file_paths?: boolean
 }
 
 export type Policy = {
@@ -25,7 +27,10 @@ const names = (x: unknown): x is string[] => Array.isArray(x) && x.length <= 32 
   !/[\\/\p{Cc}]/u.test(v) && new TextEncoder().encode(v).length <= 128)
 
 export function parsePresets(input: unknown): Presets {
-  if (!object(input) || Object.keys(input).some((k) => !["accounts", "folder_names", "actions", "strict"].includes(k))
+  const fields = ["accounts", "folder_names", "actions", "strict", "restore_replies", "restore_file_paths"]
+  if (!object(input) || Object.keys(input).some((k) => !fields.includes(k))
+    || ("restore_replies" in input && typeof input.restore_replies !== "boolean")
+    || ("restore_file_paths" in input && typeof input.restore_file_paths !== "boolean")
     || !object(input.actions) || !names(input.accounts) || !names(input.folder_names) || typeof input.strict !== "boolean") {
     throw new Error("Unsupported masking settings")
   }
@@ -38,7 +43,11 @@ export function parsePresets(input: unknown): Presets {
     actions[category] = action
   }
   if (actions.username && !input.accounts.length) throw new Error("Missing account name")
-  return { actions, accounts: input.accounts, folder_names: input.folder_names, strict: input.strict }
+  return {
+    actions, accounts: input.accounts, folder_names: input.folder_names, strict: input.strict,
+    ...(input.restore_replies ? { restore_replies: true } : {}),
+    ...(input.restore_file_paths ? { restore_file_paths: true } : {}),
+  }
 }
 
 export function readPolicy(value: unknown): Policy {
@@ -57,6 +66,7 @@ export function readPolicy(value: unknown): Policy {
 }
 
 export const samePresets = (left: Presets, right: Presets) => left.strict === right.strict &&
+  !!left.restore_replies === !!right.restore_replies && !!left.restore_file_paths === !!right.restore_file_paths &&
   categories.every((key) => left.actions[key] === right.actions[key]) &&
   JSON.stringify(left.accounts) === JSON.stringify(right.accounts) &&
   JSON.stringify(left.folder_names) === JSON.stringify(right.folder_names)

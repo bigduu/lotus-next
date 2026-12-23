@@ -1,4 +1,5 @@
-import { For, Show } from "solid-js"
+import { ChevronRight, Contact, Folder, IdCard, Info, KeyRound } from "@lucide/solid"
+import { createUniqueId, For, Show } from "solid-js"
 import { createUiText } from "../../shell/uiText"
 import { Select } from "../../ui/select"
 import { Switch } from "../../ui/switch"
@@ -6,10 +7,15 @@ import { Textarea } from "../../ui/textarea"
 import type { Action, Category, Presets } from "./presets"
 
 const groups = [
-  ["mask_credentials", "mask_coverage_credential", ["credential_mode"]],
-  ["mask_contact", "mask_coverage_contact", ["email", "phone", "username", "person", "address"]],
-  ["mask_identity", "mask_coverage_identity", ["china_resident_id"]],
-  ["mask_paths", "mask_coverage_paths", ["path"]],
+  [KeyRound, "mask_credentials", "mask_coverage_credential", ["credential_mode"]],
+  [Contact, "mask_contact", "mask_coverage_contact", ["email", "phone", "username", "person", "address"]],
+  [IdCard, "mask_identity", "mask_coverage_identity", ["china_resident_id"]],
+  [Folder, "mask_paths", "mask_coverage_paths", ["path"]],
+] as const
+
+const restoration = [
+  ["restore_replies", "mask_restore_replies", "mask_restore_replies_hint"],
+  ["restore_file_paths", "mask_restore_file_paths", "mask_restore_file_paths_hint"],
 ] as const
 
 const examples: Record<Category, string> = {
@@ -21,10 +27,12 @@ const examples: Record<Category, string> = {
 export function PresetFields(props: {
   draft: Presets
   editable: boolean
+  restorationSupported: boolean
   disabled: boolean
   edit: (draft: Presets) => void
 }) {
   const text = createUiText()
+  const hintId = createUniqueId()
   const choose = (category: Category, value: string) => {
     const actions = { ...props.draft.actions }
     if (value === "off") delete actions[category]
@@ -36,15 +44,42 @@ export function PresetFields(props: {
     props.edit({ ...props.draft, [field]: value ? value.split("\n") : [] })
 
   return <>
-    <p class="settings-help">{text("mask_detectable")}</p>
-    <p class="settings-help">{text("mask_action_help")}</p>
-    <For each={groups}>{([title, hint, fields]) =>
-      <details class="py-1">
-        <summary class="settings-field-label cursor-pointer">
-          {text(title)}
-          <span class="ml-2 text-xs font-normal text-muted-foreground">
-            {text("mask_preset_count", { n: fields.filter((key) => props.draft.actions[key]).length })}
+    <Show when={props.restorationSupported}>
+      <details class="mt-6">
+        <summary class="settings-subheading flex cursor-pointer items-center gap-2">
+          {text("mask_restoration")}<Info class="size-3.5 text-muted-foreground" aria-hidden="true" />
+        </summary>
+        <p class="settings-help mt-2" id={hintId}>{text("mask_restore_scope")}</p>
+        <For each={restoration}>{([field, title, hint]) =>
+          <p class="settings-help mt-2" id={hintId + field}><strong>{text(title)}</strong> · {text(hint)}</p>
+        }</For>
+      </details>
+      <For each={restoration}>{([field, title]) =>
+        <div class="flex items-center justify-between gap-3 py-1">
+          <div>
+            <p class="settings-field-label">{text(title)}</p>
+            <Show when={field === "restore_replies"}><p class="settings-help">{text("mask_restore_warn")}</p></Show>
+          </div>
+          <Switch checked={!!props.draft[field]} disabled={!props.editable || props.disabled} aria-label={text(title)}
+            aria-describedby={hintId + " " + hintId + field}
+            onCheckedChange={(checked) => props.edit({ ...props.draft, [field]: checked })} />
+        </div>
+      }</For>
+    </Show>
+    <details class="mt-6">
+      <summary class="settings-subheading flex cursor-pointer items-center gap-2">
+        {text("mask_presets")}<Info class="size-3.5 text-muted-foreground" aria-hidden="true" />
+      </summary>
+      <p class="settings-help mt-2">{text("mask_detectable")} {text("mask_action_help")}</p>
+    </details>
+    <For each={groups}>{([Icon, title, hint, fields]) =>
+      <details>
+        <summary class="settings-field-label flex cursor-pointer items-center gap-2.5 py-2">
+          <Icon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />{text(title)}
+          <span class="ml-auto shrink-0 text-xs font-normal text-muted-foreground">
+            <Show when={fields.filter((key) => props.draft.actions[key]).length}>{(n) => text("mask_preset_count", { n: n() })}</Show>
           </span>
+          <ChevronRight class="mask-chevron size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         </summary>
         <p class="settings-help my-2">{text(hint)}</p>
         <For each={fields as readonly Category[]}>{(category) =>

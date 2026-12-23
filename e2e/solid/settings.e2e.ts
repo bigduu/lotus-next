@@ -96,7 +96,10 @@ test("Solid masking settings preserve existing rules after a failed read", async
   await page.route("**/api/v1/bamboo/keyword-masking", async (route) => {
     if (route.request().method() === "GET") {
       return allowRead
-        ? route.fulfill({ json: { entries } })
+        ? route.fulfill({ json: { policy_version: 1, entries, activity: {
+          requests: entries.length, replacements: entries.length, restored_text: 0,
+          restored_tool_arguments: 0, by_category: { MANUAL: entries.length },
+        } } })
         : route.fulfill({ status: 403, json: { message: "fixture-read-unavailable" } })
     }
     const next = route.request().postDataJSON()
@@ -127,6 +130,10 @@ test("Solid masking settings preserve existing rules after a failed read", async
   allowRead = true
   await settings.getByRole("button", { name: "重试", exact: true }).click()
   await expect(settings.getByText("fixture-existing", { exact: true })).toBeVisible()
+  const stats = settings.getByRole("region", { name: "脱敏统计" })
+  const counts = stats.getByRole("status").locator("dd")
+  await expect(counts).toHaveText(["1", "0"])
+  await expect(stats).toContainText("1 次脱敏请求")
   await pattern.fill("fixture-new")
   await add.click()
   await expect(settings.getByText("fixture-new", { exact: true })).toBeVisible()
@@ -145,6 +152,9 @@ test("Solid masking settings preserve existing rules after a failed read", async
   failSave = false
   await save.click()
   await expect(settings.getByText("规则已保存，尚未确认生效。")).toBeVisible()
+  await expect(counts).toHaveText(["2", "0"])
+  await expect(stats).toContainText("2 次脱敏请求")
+  await expect(stats.getByRole("button", { name: "重播演示" })).toBeVisible()
   const next = [existing, { pattern: "fixture-new", match_type: "exact", enabled: true }]
   expect(writes).toEqual([next, next])
   expect(validations).toEqual([next, next])
@@ -177,6 +187,134 @@ test("Solid masking settings preserve existing rules after a failed read", async
 })
 
 for (const locale of ["zh-CN", "en-US"]) {
+  test("Masking restoration and Host counters in " + locale, async ({ page, baseURL, isMobile }) => {
+    if (isMobile) await page.setViewportSize({ width: 390, height: 844 })
+    const zh = locale === "zh-CN"
+    const { entryUrl, observation } = await installSettingsFixture(page, baseURL)
+    await page.addInitScript((language) => {
+      localStorage.setItem("lotus_ui_locale_v1", language)
+      localStorage.setItem("lotus_experience_mode_v1", "simple")
+    }, locale)
+    const entries = [{ pattern: "manual-demo", enabled: true, match_type: "exact" }]
+    const presets = { actions: {}, accounts: [], folder_names: [], strict: false }
+    let data = { keyword_masking: { entries, presets_v2: presets } }
+    let revision = 5
+    let denied = false
+    let requests = 3
+    let runtimeState = "applied"
+    let reportedEntries = entries
+    await page.route("**/api/v1/bamboo/keyword-masking", (route) => {
+      if (denied) return route.fulfill({ status: 403, json: { message: "private-error" } })
+      return route.fulfill({ json: {
+        policy_version: 2, entries: reportedEntries, provider_runtime: { state: runtimeState, published_revision: revision, applied_revision: revision },
+        activity: { requests, replacements: 7, restored_text: 2, restored_tool_arguments: 1,
+          by_category: { PATH: 4, MANUAL: 3 }, samples: ["private-data"] },
+      } })
+    })
+    await page.route("**/api/v1/bamboo/keyword-masking/validate", (route) => route.fulfill({ json: { valid: true } }))
+    await page.route("**/api/v1/bamboo/config/sections/model-policy", (route) => {
+      if (route.request().method() === "PUT") {
+        const payload = route.request().postDataJSON()
+        expect(payload).toEqual({ expected_revision: revision, data: { keyword_masking: {
+          entries, presets_v2: { ...presets, ...(revision === 5 ? { restore_replies: true } : { restore_file_paths: true }) },
+        } } })
+        data = payload.data
+        revision++
+      }
+      return route.fulfill({ json: { revision, status: "healthy", data } })
+    })
+    const settings = page.locator('[data-slot="settings-page"]')
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click()
+    await page.goto(entryUrl)
+    if (isMobile) await click(zh ? "菜单" : "Menu")
+    await click(zh ? "系统设置" : "System Settings")
+    if (isMobile) await settings.locator("#settings-category").selectOption("masking")
+    else await click(zh ? "发送前脱敏" : "Outbound masking")
+    const stats = settings.getByRole("region", { name: zh ? "脱敏统计" : "Masking activity" })
+    const values = stats.getByRole("status").locator("dd")
+    const refresh = () => click(zh ? "刷新统计" : "Refresh counts")
+    const replies = settings.getByRole("switch", { name: zh ? "还原智能体回复" : "Restore agent replies" })
+    const paths = settings.getByRole("switch", { name: zh ? "还原文件路径" : "Restore file paths" })
+    await expect(values).toHaveText(["7", "3"])
+    await expect(stats).toContainText(zh ? "3 次脱敏请求" : "Masked requests · 3")
+    await expect(stats.getByRole("status").locator("li")).toHaveText(zh
+      ? ["个人路径 4", "自定义规则 3", "回复 2", "工具参数 1"]
+      : ["Personal paths 4", "Custom rules 3", "Replies 2", "Tool inputs 1"])
+    await expect(stats).toContainText(zh ? "自定义规则 3" : "Custom rules 3")
+    await expect(stats).not.toContainText("private-data")
+    await expect(replies).toBeDisabled()
+    await expect(paths).toBeDisabled()
+    await expect(paths).toHaveAccessibleDescription(zh ? /Read、Write、Edit 和 Glob 的路径参数/ : /Read, Write, Edit and Glob\./)
+    await expect(replies).toHaveAccessibleDescription(/\[MASKED\].*\[MANUAL_…\]/)
+    const demo = stats.locator("ol")
+    await expect(demo.locator("code")).toHaveText(["alex@example.invalid", "[EMAIL_f3a1…]", "alex@example.invalid"])
+    const replay = stats.getByRole("button", { name: zh ? "重播演示" : "Replay demo" })
+    await replay.click()
+    await expect.poll(() => demo.evaluate((el) => el.getAnimations({ subtree: true }).length)).toBeGreaterThan(0)
+    await page.emulateMedia({ reducedMotion: "reduce" })
+    await expect(replay).toBeHidden()
+    await click(zh ? "路径" : "Path")
+    await expect(demo.locator("code")).toHaveText(["/Users/demo/notes.txt", "/Users/[PATH_9bc2…]/notes.txt", "/Users/demo/notes.txt"])
+    expect(await demo.evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0)
+    await expect(stats.getByText("/Users/[PATH_9bc2…]/notes.txt", { exact: true })).toBeVisible()
+    await expect(stats.getByText("/Users/demo/notes.txt", { exact: true })).toHaveCount(2)
+    expect(await settings.locator(".settings-panel").evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    await click(zh ? "切换到高级模式编辑规则" : "Switch to Advanced to edit rules")
+    await expect(replies).toHaveAttribute("aria-checked", "false")
+    await expect(paths).toHaveAttribute("aria-checked", "false")
+    await replies.click()
+    const sample = settings.getByRole("textbox", { name: zh ? "原文" : "Original text", exact: true })
+    await sample.fill("synthetic draft")
+    const loaded = settings.getByText(zh ? "版本 5" : "Rev. 5", { exact: true })
+    const unknown = settings.getByRole("heading", { name: zh ? "生效范围未知" : "Coverage unknown" })
+    await expect(loaded).toBeVisible()
+    denied = true
+    await refresh()
+    await expect(values).toHaveCount(0)
+    await expect(stats).not.toContainText("private-error")
+    await expect(unknown).toBeVisible()
+    await expect(loaded).toHaveCount(0)
+    await expect(replies).toHaveAttribute("aria-checked", "true")
+    denied = false
+    requests++
+    await refresh()
+    await expect(values).toHaveText(["7", "3"])
+    await expect(stats).toContainText(zh ? "4 次脱敏请求" : "Masked requests · 4")
+    await expect(stats.getByRole("status").locator("li")).toHaveText(zh
+      ? ["个人路径 4", "自定义规则 3", "回复 2", "工具参数 1"]
+      : ["Personal paths 4", "Custom rules 3", "Replies 2", "Tool inputs 1"])
+    await expect(loaded).toBeVisible()
+    runtimeState = "failed"
+    await refresh()
+    await expect(settings.getByRole("heading", { name: zh ? /加载规则失败/ : /Loading failed/ })).toBeVisible()
+    runtimeState = "applied"
+    reportedEntries = []
+    await refresh()
+    await expect(unknown).toBeVisible()
+    reportedEntries = entries
+    await refresh()
+    await expect(loaded).toBeVisible()
+    revision++
+    await refresh()
+    await expect(unknown).toBeVisible()
+    revision--
+    await refresh()
+    await expect(loaded).toBeVisible()
+    await expect(sample).toHaveValue("synthetic draft")
+    await expect(replies).toHaveAttribute("aria-checked", "true")
+    await click(zh ? "保存" : "Save")
+    await expect(settings.getByText(zh ? "版本 6" : "Rev. 6", { exact: true })).toBeVisible()
+    await replies.click()
+    await paths.click()
+    await click(zh ? "保存" : "Save")
+    await expect(settings.getByText(zh ? "版本 7" : "Rev. 7", { exact: true })).toBeVisible()
+    await replies.click()
+    await click(zh ? "取消" : "Cancel")
+    await expect(replies).toHaveAttribute("aria-checked", "false")
+    await expect(paths).toHaveAttribute("aria-checked", "true")
+    expect(observation.pageErrors).toEqual([])
+  })
+
   test("Masking presets preview, cancel, save and reopen in " + locale, async ({ page, baseURL, isMobile }) => {
     if (isMobile) await page.setViewportSize({ width: 390, height: 844 })
     const zh = locale === "zh-CN"
@@ -249,6 +387,8 @@ for (const locale of ["zh-CN", "en-US"]) {
     const idField = trigger(zh ? "中国居民身份证号" : "Mainland China resident ID")
     const pathField = trigger(zh ? "个人路径" : "Personal paths")
     await expect(settings.getByText(zh ? "策略已加载" : "Policy loaded", { exact: true })).toBeVisible()
+    await expect(settings.getByRole("switch", { name: zh ? "还原智能体回复" : "Restore agent replies" })).toHaveCount(0)
+    await expect(settings.getByText(zh ? /暂未提供脱敏统计/ : /did not return masking statistics/)).toBeVisible()
     await expect(idField).toHaveCount(0)
     await click(zh ? "切换到高级模式编辑规则" : "Switch to Advanced to edit rules")
     const contact = summary(zh ? "姓名与联系方式" : "Names & contact details")
@@ -319,7 +459,7 @@ for (const locale of ["zh-CN", "en-US"]) {
     await page.getByRole("option", { name: zh ? "脱敏" : "Mask", exact: true }).click()
     expect(await settings.locator(".settings-panel").evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
     await click(zh ? "保存" : "Save")
-    const loaded = settings.getByText(zh ? /加载策略版本 8/ : /loaded policy revision 8/)
+    const loaded = settings.getByText(zh ? "版本 8" : "Rev. 8", { exact: true })
     await expect(loaded).toBeVisible()
     await open()
     await expect(loaded).toBeVisible()

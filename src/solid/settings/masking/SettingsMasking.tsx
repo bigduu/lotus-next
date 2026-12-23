@@ -1,4 +1,4 @@
-import { Plus, Trash2 } from "@lucide/solid"
+import { ChevronRight, Plus, Trash2 } from "@lucide/solid"
 import { createMemo, createSignal, For, onSettled, Show, useContext } from "solid-js"
 import { getBackendHost, getBackendStorageScope, isApiError } from "@services/api"
 import { serviceFactory } from "@services/common/ServiceFactory"
@@ -13,8 +13,10 @@ import { Switch } from "../../ui/switch"
 import { Textarea } from "../../ui/textarea"
 import { TaskLink } from "../SettingsTasks"
 import { createPreviewRequest, readPresetPreview, readPreview, receipt, type Preview } from "./preview"
+import { readActivity, type Activity } from "./activity"
+import { MaskingActivity } from "./MaskingActivity"
 import { PresetFields } from "./PresetFields"
-import { blank, enabledCount, parsePresets, policyPayload, readPolicy, samePresets, type Policy, type Presets } from "./presets"
+import { blank, enabledCount, object, parsePresets, policyPayload, readPolicy, samePresets, type Policy, type Presets } from "./presets"
 import { illustrateLiterals, readRules, sameRules, type MaskRule } from "./rules"
 
 const groups = [
@@ -47,6 +49,21 @@ export function SettingsMasking() {
   const [matchType, setMatchType] = createSignal<MaskRule["match_type"]>("exact")
   const [sample, writeSample] = createSignal("")
   const request = createPreviewRequest(getBackendStorageScope)
+  const activityRequest = createPreviewRequest(getBackendStorageScope)
+  const [activity, setActivity] = createSignal<Activity>(null)
+  // A failed counter refresh must not hide an unsaved restoration choice.
+  const [restorationSupported, setRestorationSupported] = createSignal(false)
+  const updateActivity = (value: unknown) => {
+    const counts = readActivity(value)
+    setActivity(counts)
+    if (counts) setRestorationSupported(true)
+  }
+  const [refreshing, setRefreshing] = createSignal(false)
+  const resetActivity = () => {
+    activityRequest.reset()
+    setRefreshing(false)
+    setActivity(null)
+  }
   const [result, setResult] = createSignal<Preview | "checking" | "failed">()
   const checked = createMemo(() => {
     const value = result()
@@ -58,6 +75,31 @@ export function SettingsMasking() {
   const invalidate = () => {
     request.reset()
     setResult(undefined)
+  }
+  // A Host read supersedes earlier publication evidence, including any revision
+  // shown beside a previous preview. Keep the editable sample and draft intact.
+  const readStatus = async (stored: Policy | undefined) => {
+    invalidate()
+    setRefreshing(true)
+    await activityRequest.run(
+      (signal) => serviceFactory.getKeywordMaskingConfig(signal),
+      (value) => {
+        setRefreshing(false)
+        setRuntime(receipt(null))
+        updateActivity(object(value) ? value.activity : null)
+        if (!stored || !object(value) || value.policy_version !== 2) return
+        const evidence = receipt(value.provider_runtime)
+        if (evidence.published_revision !== stored.revision) return
+        try {
+          if (sameRules(readRules(value), stored.rules)) setRuntime(evidence)
+        } catch {
+          // Malformed rules cannot confirm the policy or invalidate an acknowledged write.
+        }
+      },
+    )
+  }
+  const refreshActivity = () => {
+    if (current() && !disabled() && !refreshing()) void readStatus(policy())
   }
   const setSample = (value: string) => {
     invalidate()
@@ -78,6 +120,10 @@ export function SettingsMasking() {
   const applied = () => !needsReload() && (policy()
     ? runtime().state === "applied" && runtime().published_revision === policy()!.revision
     : !changed() && !!enabled() && checked()?.matches && checked()?.runtime.state === "applied")
+  const savedActive = () => {
+    const savedPresets = policy()?.presets
+    return enabled() > 0 || !!(savedPresets && (enabledCount(savedPresets) || savedPresets.strict))
+  }
   const statusTitle = () => {
     if (loading()) return text("loading_4927a53b")
     if (!saved()) return text("mask_unavailable")
@@ -88,14 +134,14 @@ export function SettingsMasking() {
     if (runtime().state === "pending") return text("mask_pending")
     if (runtime().state === "failed") return text("mask_apply_failed")
     if (!applied()) return text("mask_unknown")
-    return text(enabled() || enabledCount(stored.presets) || stored.presets.strict ? "mask_presets_loaded" : "mask_policy_off")
+    return text(savedActive() ? "mask_presets_loaded" : "mask_policy_off")
   }
   const illustration = createMemo(() => saved() && sample() ? illustrateLiterals(draft(), sample()) : null)
   useContext(SettingsLeaveContext)?.watch(dirty)
   let mounted = true
 
   const check = () => {
-    if (!current() || !valid() || disabled() || !sample() || pattern() || tooLong() || result() === "checking" || needsReload()) return
+    if (!current() || !valid() || disabled() || refreshing() || !sample() || pattern() || tooLong() || result() === "checking" || needsReload()) return
     const original = sample()
     const entries = draft()
     const selected = presets()
@@ -124,6 +170,8 @@ export function SettingsMasking() {
 
   const load = async () => {
     invalidate()
+    resetActivity()
+    setRestorationSupported(false)
     setLoading(true)
     setSaved(null)
     setPolicy(undefined)
@@ -138,6 +186,7 @@ export function SettingsMasking() {
       const loaded = response.policy_version === 2 ? readPolicy(await serviceFactory.readMaskingPolicy()) : undefined
       const entries = loaded?.rules ?? readRules(response)
       if (current()) {
+        updateActivity(response.activity)
         setPolicy(loaded)
         setPresets(loaded?.presets ?? blank())
         const evidence = receipt(response.provider_runtime)
@@ -163,6 +212,7 @@ export function SettingsMasking() {
     window.addEventListener("beforeunload", guard)
     return () => {
       mounted = false
+      activityRequest.reset()
       request.reset()
       window.removeEventListener("beforeunload", guard)
     }
@@ -188,6 +238,8 @@ export function SettingsMasking() {
 
   const save = async () => {
     if (!canSave()) return
+    activityRequest.reset()
+    setRefreshing(false)
     invalidate()
     const next = draft()
     const before = saved()!
@@ -211,18 +263,12 @@ export function SettingsMasking() {
           setMessage("mask_conflict")
           return
         }
+        resetActivity()
         setPolicy(result)
         setRuntime(receipt(null))
         setSaved(result.rules)
         setMessage("mask_saved")
-        try {
-          const status = await serviceFactory.getKeywordMaskingConfig()
-          if (!current()) return
-          const confirmed = receipt(status.provider_runtime)
-          if (status.policy_version === 2 && confirmed.published_revision === result.revision && sameRules(readRules(status), next)) setRuntime(confirmed)
-        } catch {
-          // The write was acknowledged. A missing runtime receipt leaves coverage unknown.
-        }
+        await readStatus(result)
         return
       }
       // Legacy Hosts do not offer CAS. Check for an intervening edit immediately before replacing the list.
@@ -242,6 +288,7 @@ export function SettingsMasking() {
       }
       setSaved(next)
       setMessage("mask_saved")
+      if (current() && restorationSupported()) await readStatus(undefined)
     } catch (error) {
       if (current()) {
         setRuntime(receipt(null))
@@ -253,35 +300,42 @@ export function SettingsMasking() {
   }
 
   return (
-    <div class="settings-groups space-y-5">
-      <section class="space-y-2">
-        <div class="flex flex-wrap items-center justify-between gap-2" role="status">
-          <h3 class="settings-subheading">{statusTitle()}</h3>
-          <span class="settings-help">{getBackendHost()}</span>
+    <div class="mask-settings space-y-6">
+      <details>
+        <summary class="flex cursor-pointer items-center gap-2">
+          <span aria-hidden="true" class={`size-2 shrink-0 rounded-full ${applied() && savedActive()
+            ? "bg-[var(--mask-green)]" : runtime().state === "failed" ? "bg-destructive" : "bg-muted-foreground"}`} />
+          <h3 aria-live="polite" class="text-sm font-medium">{statusTitle()}</h3>
+          <Show when={policy() && applied()}>
+            <span class="text-xs text-muted-foreground" title={text("mask_revision", { n: policy()!.revision })}>
+              {text("mask_revision_short", { n: policy()!.revision })}
+            </span>
+          </Show>
+          <span class="ml-auto min-w-0 truncate text-xs text-muted-foreground">{getBackendHost()}</span>
+          <ChevronRight aria-hidden="true" class="mask-chevron size-4 shrink-0 text-muted-foreground" />
+        </summary>
+        <div class="settings-help mt-2">
+          <Show when={saved()}>{(rules) => <p>{text("mask_scope", { saved: rules().length, enabled: enabled() })}</p>}</Show>
+          <Show when={policy()}>{(stored) => <p>{text("mask_enabled_status", { n: enabledCount(stored().presets) })}</p>}</Show>
+          <p>{text("mask_local")}</p>
         </div>
-        <Show when={!loading()}>
-          <Show when={saved()} fallback={
-            <div class="flex flex-wrap items-center gap-2">
-              <p role="alert" class="text-sm text-destructive">{text("mask_load_failed")}</p>
-              <Button size="sm" variant="secondary" onClick={() => { void load() }}>{text("retry_b8784c8d")}</Button>
-            </div>
-          }>{(rules) =>
-            <p class="settings-help">{text("mask_scope", { saved: rules().length, enabled: enabled() })}</p>
-          }</Show>
-        </Show>
-        <Show when={policy()}>{(stored) => <p class="settings-help">
-          {text("mask_enabled_status", { n: enabledCount(stored().presets) })}
-          <Show when={applied()}> · {text("mask_revision", { n: stored().revision })}</Show>
-        </p>}</Show>
-        <p class="settings-help">{text("mask_local")}</p>
-      </section>
+      </details>
+      <Show when={!loading() && !saved()}>
+        <div class="flex flex-wrap items-center gap-2">
+          <p role="alert" class="text-sm text-destructive">{text("mask_load_failed")}</p>
+          <Button size="sm" variant="secondary" onClick={() => { void load() }}>{text("retry_b8784c8d")}</Button>
+        </div>
+      </Show>
+      <Show when={saved()}>
+        <MaskingActivity activity={activity()} disabled={disabled()} refreshing={refreshing()} refresh={refreshActivity} />
+      </Show>
       <section class="space-y-2">
-        <h3 class="settings-subheading">{text("mask_presets")}</h3>
         <Show when={policy()} fallback={<>
+        <h3 class="settings-subheading">{text("mask_presets")}</h3>
         <p class="settings-help">{text("mask_presets_unavailable")}</p>
         <For each={groups}>{([label, description, example]) =>
           <details class="py-1">
-            <summary class="settings-field-label cursor-pointer">{text(label)}
+            <summary class="settings-field-label cursor-pointer"><ChevronRight class="mask-chevron mr-2 inline size-4" aria-hidden="true" />{text(label)}
               <span class="ml-2 font-mono text-xs font-normal text-muted-foreground [overflow-wrap:anywhere]">{example}</span>
             </summary>
             <p class="settings-help mt-1">{text(description)}</p>
@@ -289,7 +343,8 @@ export function SettingsMasking() {
         }</For>
         </>}>
           <Show when={changed()}><p role="status" class="settings-help">{text("mask_privacy_draft")}</p></Show>
-          <PresetFields draft={presets()} editable={advanced()} disabled={disabled()} edit={editPresets} />
+          <PresetFields draft={presets()} editable={advanced()} disabled={disabled()} edit={editPresets}
+            restorationSupported={restorationSupported()} />
           <Show when={!valid()}><p role="alert" class="settings-help">{text("mask_context_invalid")}</p></Show>
         </Show>
       </section>
@@ -362,7 +417,7 @@ export function SettingsMasking() {
             </div>
             <Show when={media()}><p class="settings-help">{text("mask_unchecked_pixels")}</p></Show>
           </Show>
-          <Button size="sm" variant="secondary" disabled={!valid() || disabled() || !sample() || !!pattern() || tooLong() || needsReload()}
+          <Button size="sm" variant="secondary" disabled={!valid() || disabled() || refreshing() || !sample() || !!pattern() || tooLong() || needsReload()}
             aria-disabled={result() === "checking" ? "true" : "false"} onClick={check}>{text("mask_check")}</Button>
           <Show when={tooLong()}><p role="alert" class="settings-help">{text("mask_too_large")}</p></Show>
           <p class="settings-help">{text(policy() ? "mask_preset_scope" : "mask_media")}</p>
@@ -370,7 +425,7 @@ export function SettingsMasking() {
         </section>
         <section class="space-y-3">
           <details>
-            <summary class="settings-subheading cursor-pointer">{text("mask_custom")}</summary>
+            <summary class="settings-subheading flex items-center gap-2 cursor-pointer"><ChevronRight class="mask-chevron size-4" aria-hidden="true" />{text("mask_custom")}</summary>
             <p class="settings-help mt-2">{text("mask_custom_hint")}</p>
             <form class="my-3 flex flex-wrap gap-2" onSubmit={(event) => {
               event.preventDefault()
