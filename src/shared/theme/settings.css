@@ -480,7 +480,7 @@
   .settings-stat-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
-@media (min-width: 768px) {
+@media (min-width: 48rem) {
   .settings-layout { display: contents; }
   .settings-scroll { grid-area: 1 / 2 / -1; }
   .settings-title { font-size: 1.75rem; line-height: 2.125rem; }
