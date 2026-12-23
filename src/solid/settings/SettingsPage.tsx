@@ -279,7 +279,7 @@ export function SettingsPage(props: {
               saveFolded(next)
             }}>
               <h3 class="settings-nav-heading">
-                <ChevronRight class="size-4 shrink-0" aria-hidden="true" />{text(group.label)}
+                {text(group.label)}<ChevronRight class="size-4 shrink-0" aria-hidden="true" />
               </h3>
             </summary>
             <div class="settings-nav-links">
