@@ -15,28 +15,30 @@ export function hasLayoutGuide(message: string) {
 export const expressionGuide =
   'expr = number | id | [op,a,b] (+ - * / % min max < > <= >= ==) | [op,a] (ceil floor round abs) | ["if",condition,a,b].'
 
-// This client knows which layouts it can render. Keep the automatic reference small
-// and stable across turns. The editable /ui draft carries the complete catalog.
+export const jsxGuide = [
+  "For buttons, sliders and simulations answer directly, NO tool call. First fence line MUST be exactly ```lotus-jsx (lotus + hyphen + jsx). Bare jsx will NOT render. Write JS body returning JSX. No imports/HTML/styles.",
+  '```lotus-jsx',
+  'const [n,setN]=useState(2)',
+  'return <Stack><Slider label="Quantity" min={1} max={10} step={1} value={n} onChange={setN}/><Metric label="Cost" value={n*5}/><Button onClick={()=>setN(1)}>Minimum</Button></Stack>',
+  '```',
+  'Only Stack, Row, Grid(cols), Box, Heading, Badge, Text, Metric(label,value,unit), Slider, Button, Checkbox(label,checked,onChange), Tabs(options,value,onChange), svg shapes. Tabs use strings for options AND value. onChange gets the value. Share via useValue("key",initial). Keep user language and units. Verify values after each action.',
+].join("\n")
+
 export function interactiveAnswerGuide() {
   return [
     "## Lotus interactive answers",
-    "Prefer inline views for comparisons, trends, adjustable calculations, task status and reviewing edits.",
-    "For those views only, follow the conclusion with one strict JSON fence tagged exactly lotus-ui. This is reply text. Use real data and only relevant blocks. No extra keys or scripts.",
-    '```lotus-ui',
-    '{"version":4,"blocks":[{"type":"bars","id":"n","label":"Quantity","points":[["A",20],["B",30]],"selected":0},{"type":"slider","id":"p","label":"Price","min":1,"max":10,"step":1,"value":2},{"type":"value","label":"Cost","expr":["*","n","p"]}]}',
-    '```',
-    "selected is a zero-based index but bars id n gives the actual selected number (20 or 30), NEVER the index. Use unique ASCII ids and reference earlier values by id. " + expressionGuide,
-    "Other block examples (chart kind bar/line/pie, table or comparison):",
-    '{"type":"chart","source":"answer.data","title":"Sales","kind":"line","points":[["A",2],["B",4]]}',
-    '{"type":"comparison","source":"answer.data","title":"Plans","columns":["Plan","Price"],"rows":[["A",10],["B",20]]}',
-    "After a successful Edit, include this exact fence for the recorded change:",
+    "Use views for interactions, comparisons, trends, tasks or edits. Skip views for ordinary prose, simple questions and text-only requests. Respect explicit formats.",
+    jsxGuide,
+    "Native views use separate lotus-ui JSON. After a successful Edit include exactly:",
     '```lotus-ui',
     '{"version":4,"blocks":[{"type":"diff","source":"turn.fileChanges"}]}',
     '```',
-    "Other evidence blocks (only for existing records, never run tools to fill a view or grant permissions):",
+    "For other native views replace blocks with relevant objects below. Only use real data. Never run tools to fill views or grant permissions.",
+    '{"type":"chart","source":"answer.data","title":"Sales","kind":"line","points":[["A",2],["B",4]]}',
+    '{"type":"comparison","source":"answer.data","title":"Plans","columns":["Plan","Price"],"rows":[["A",10],["B",20]]}',
     '{"type":"testReport","source":"turn.testResults"}',
     '{"type":"kanban","source":"session.tasks"}',
-    "For existing tasks use progress, tasks, kanban or dag with session.tasks.",
-    "Omit the entire fence for ordinary prose, simple questions or text-only requests. Never output empty blocks. Follow explicit formats.",
+    '{"type":"approval","source":"session.approval"}',
+    "Use progress, tasks, kanban or dag for session.tasks.",
   ].join("\n")
 }

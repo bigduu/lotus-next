@@ -49,6 +49,8 @@ In a root chat with tasks, choose `/ui` and ask “Show progress and a Kanban bo
 
 In ordinary chat, Lotus tells the model it can include interactive views. Try asking “Which day sold best? We sold 12, 18 and 15 units Monday through Wednesday.” The model can choose a chart. Rendering depends on the layout it returns. Turn off **Interactive answers** under **Enhancement switches** in prompt settings to omit this guidance. You can still use `/ui` to specify a layout.
 
+Try “Give me a counter starting at 7, with buttons to add one and set it to zero.” [Lotus UI v5](docs/lotus-ui-v5.md) runs interactive JSX locally in QuickJS. Expand the layout to inspect the code. Reloading resets local choices. Task changes, retries and approvals continue to use native Bamboo controls.
+
 How many packs of cups should a café order for Saturday? Select `/ui`, add this request to the draft, review it and send.
 
 > We sold 36 espressos and 44 lattes on Friday, 52 and 68 on Saturday, and 40 and 60 on Sunday. Let me pick a day on a stacked bar chart and set a reserve from 0 to 50%. Round up the number of cups and show how many packs of 25 to buy.

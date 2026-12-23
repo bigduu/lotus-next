@@ -9,6 +9,7 @@ import { cn } from "../../lib/utils"
 import { ComparisonBlock } from "./ComparisonBlock"
 import { parseAnswerLayout, type AnswerLayout } from "./answerLayout"
 import { ComparisonHandoff, type ComposedValues } from "./comparisonState"
+import { collect, type Group } from "./library/v5/group"
 import { streamingLayout } from "./library/v4/stream"
 import { TaskAnswer } from "./TaskAnswer"
 import { CodeBlock } from "./CodeBlock"
@@ -22,11 +23,13 @@ import "@/lib/markdown/layout.css"
 import "./markdown.css"
 import "../ui/result-tile.css"
 
+const JsxRegion = lazy(() => import("./library/v5/Region"), { export: "Region" })
 const LibraryAnswer = lazy(() => import("./library"), { export: "LibraryAnswer" })
 const ComposedAnswer = lazy(() => import("./library/v4/Answer"), { export: "ComposedAnswer" })
 
 export interface AssistantMarkdownProps {
   children: string
+  allowJsx?: boolean
   messageId?: string
   class?: string
   isStreaming?: boolean
@@ -43,6 +46,7 @@ export interface AssistantMarkdownProps {
 }
 
 type MarkdownActions = {
+  group?: Group
   messageId?: string
   streaming?: boolean
   openLink?: (url: string) => void
@@ -327,6 +331,10 @@ function CodeElement(props: ElementProps) {
   const code = () => sourceText().replace(/\n$/, "")
   const incomplete = () => props.node().properties["data-incomplete"] === true
   const closed = createMemo(() => props.node().properties["data-closed-fence"] === true)
+  const region = createMemo(() => {
+    if (tag() !== "lotus-jsx") return -1
+    return props.actions.group?.lines.indexOf(props.node().position?.start.line ?? -1) ?? -1
+  })
   const candidate = createMemo(() => {
     if (tag() !== "lotus-ui") return null
     if (closed()) return code()
@@ -356,6 +364,11 @@ function CodeElement(props: ElementProps) {
     <Show when={tag().toLowerCase() === "mermaid"}
       fallback={
         <Switch fallback={<CodeBlock code={code()} language={tag()} incomplete={incomplete()} />}>
+          <Match when={region() >= 0 && props.actions.group?.identity} keyed>
+            {_identity => <Loading fallback={<div role="status">{props.actions.text("library_loading")}</div>}>
+              <JsxRegion group={props.actions.group!} index={region()} text={props.actions.text} />
+            </Loading>}
+          </Match>
           <Match when={candidate() === "" && incomplete()}>
             <div role="status">{props.actions.text("library_loading")}</div>
           </Match>
@@ -445,7 +458,13 @@ export function MarkdownProse(props: AssistantMarkdownProps) {
     if (untrack(() => props.isStreaming)) revealEnteringProse(revealHost, seen)
   })
 
+  const group = createMemo<Group | undefined>(previous => {
+    if (props.allowJsx && props.messageId && props.children.includes("lotus-jsx")) {
+      return collect(nodes(), props.children, props.messageId, handoff?.sessionId(), !!props.isStreaming, previous)
+    }
+  })
   const actions: MarkdownActions = {
+    get group() { return group() },
     get messageId() { return props.messageId },
     get streaming() { return props.isStreaming },
     get openLink() { return props.onOpenLink },

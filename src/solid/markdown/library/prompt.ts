@@ -1,4 +1,4 @@
-import { expressionGuide } from "@shared/utils/interactiveAnswers"
+import { expressionGuide, jsxGuide } from "@shared/utils/interactiveAnswers"
 import { uiText } from "@shared/i18n/text"
 
 // A compact, editable authoring reference. The decoder tests exercise each example.
@@ -48,7 +48,9 @@ export const primitives = [
 ] as const
 
 export function libraryPrompt() {
-  return [uiText("library_prompt"), uiText("ui_composition_prompt"),
+  return [uiText("library_prompt"), jsxGuide,
+    "Also supported in lotus-jsx: Chart(title,kind,points), Table(title,columns,rows).",
+    "Native lotus-ui JSON", uiText("ui_composition_prompt"),
     JSON.stringify({ version: 4, blocks: composition }), uiText("ui_expression_prompt"),
     expressionGuide,
     "row | stack | grid | box (children), max 32 blocks, depth 4, up to 4 per row. tone = neutral | accent | warm.",

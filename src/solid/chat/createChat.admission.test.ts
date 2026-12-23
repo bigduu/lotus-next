@@ -58,6 +58,7 @@ describe("Solid send admission and Root mode", () => {
         expect(request.message).toBe(message)
         expect(request.system_prompt).toBeUndefined()
         expect(request.enhance_prompt).toContain("Use plain language.")
+        expect(request.enhance_prompt).toContain("```lotus-jsx")
         expect(request.enhance_prompt).toContain("```lotus-ui")
       } finally {
         setSystemPromptEnhancement("")
