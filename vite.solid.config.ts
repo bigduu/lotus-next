@@ -35,6 +35,7 @@ export function configureSolidApplication(
     appType: application ? "spa" : "mpa",
     base: portableArtifactBase,
     cacheDir: application ? undefined : "node_modules/.vite-solid-preview",
+    worker: { format: "es" },
     optimizeDeps: { entries },
     plugins: [solid(), settingsCss(), tailwindcss(), assertSolidRuntime(), bundleOwnershipPlugin()],
     resolve: { alias: sourceAliases },

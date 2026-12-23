@@ -64,6 +64,39 @@ for (const outcome of ["slow", "failed"] as const) {
   });
 }
 
+test("automatic interactive answers can be turned off without losing the manual command", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1");
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN");
+  });
+  const observation = await installArtifactRuntime(page, standaloneScenario);
+  await page.goto(standaloneScenario.entryUrl);
+  const settings = settingsSurface(page);
+  const open = async () => {
+    if ((page.viewportSize()?.width ?? 0) < 768) {
+      await page.getByRole("button", { name: "菜单", exact: true }).click();
+    }
+    await page.getByRole("button", { name: "系统设置", exact: true }).click();
+    await selectSettingsCategory(settings, "prompts", "提示词");
+  };
+  await open();
+  const toggle = settings.getByRole("switch", { name: "自动使用交互式回答" });
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await closeSettings(settings);
+  await page.reload();
+  await open();
+  await expect(toggle).not.toBeChecked();
+  await closeSettings(settings);
+  const editor = page.locator('[data-composer-editor][contenteditable="true"]').first();
+  await editor.fill("/ui compare orders");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(editor).toContainText("lotus-ui");
+  await expect(editor).toContainText("compare orders");
+  expect(observation.pageErrors).toEqual([]);
+});
+
 test("real-lane Settings helpers navigate the built page and responsive categories", async ({ page }, testInfo) => {
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1");

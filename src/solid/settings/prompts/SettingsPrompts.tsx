@@ -3,6 +3,7 @@ import { createSignal, For, onSettled, Show } from "solid-js"
 import { getErrorMessage } from "@services/api"
 import { appStore } from "@shared/store/appStore/state"
 import type { UserSystemPrompt } from "@shared/types/chat"
+import { interactiveAnswersEnabled, setInteractiveAnswersEnabled } from "@shared/utils/interactiveAnswers"
 import { isMermaidEnhancementEnabled, setMermaidEnhancementEnabled } from "@shared/utils/mermaidUtils"
 import { getSystemPromptEnhancement, setSystemPromptEnhancement } from "@shared/utils/systemPromptEnhancement"
 import { isTaskEnhancementEnabled, setTaskEnhancementEnabled } from "@shared/utils/taskEnhancementUtils"
@@ -38,6 +39,7 @@ export function SettingsPrompts() {
   const [listError, setListError] = createSignal<string | null>(null)
   const [enhancement, setEnhancement] = createSignal(getSystemPromptEnhancement())
   const [saved, setSaved] = createSignal(false)
+  const [interactive, setInteractive] = createSignal(interactiveAnswersEnabled())
   const [mermaidEnabled, setMermaidEnabled] = createSignal(isMermaidEnhancementEnabled())
   const [taskEnabled, setTaskEnabled] = createSignal(isTaskEnhancementEnabled())
   let savedTimer: ReturnType<typeof setTimeout> | undefined
@@ -149,6 +151,9 @@ export function SettingsPrompts() {
       <section class="py-3">
         <div class="mb-2 settings-subheading">{text("enhancement_switches_e2a6a5a8")}</div>
         <div class="space-y-3">
+          <PromptToggle label={text("interactive_answers_auto")}
+            description={text("interactive_answers_auto_description")}
+            checked={interactive()} onChange={(checked) => { setInteractive(checked); setInteractiveAnswersEnabled(checked) }} />
           <PromptToggle label={text("mermaid_diagram_enhancement_267bc7a4")}
             description={text("encourage_mermaid_diagrams_when_explaining_workflows_an_d05fbd2a")}
             checked={mermaidEnabled()} onChange={(checked) => { setMermaidEnabled(checked); setMermaidEnhancementEnabled(checked) }} />
