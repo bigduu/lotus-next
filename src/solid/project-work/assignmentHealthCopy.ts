@@ -3,6 +3,9 @@ import type { AssignmentHealthCopy } from "@/lib/project-work/assignmentHealth"
 
 export const makeAssignmentHealthCopy = (uiText: ReturnType<typeof createUiText>): AssignmentHealthCopy => ({
   title: uiText("assignment_health_title"),
+  terminalOutcome: uiText("assignment_health_terminal_outcome"),
+  accepted: uiText("project_work_controls_states_accepted"),
+  cancelled: uiText("project_work_controls_states_cancelled"),
   runtimeTitle: uiText("assignment_health_runtime_title"),
   runtimeSnapshot: uiText("assignment_health_runtime_snapshot"),
   taskEntry: uiText("assignment_health_task_entry"),

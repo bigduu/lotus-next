@@ -93,7 +93,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const rows = (["ready", "blocked", "submitted", "accepted", "cancelled"] as const).map((state, index) => ({
       ticket: { id: `work-${index}`, scope_id: "scope", kind: "work", state, generation: 1, record_revision: 1, contract_revision: 1, updated_seq: 10, archived: false,
         contract: { title: ["Draft the shared contract", "Waiting on backend", "Review submission evidence", "Verified acceptance", "Cancelled experiment"][index], objective: "Preserve explicit project membership", constraints: [], acceptance: ["Evidence verified"] },
-        blocked: state === "blocked" ? { reason: "Dependency pending", resume_state: "active" } : null, paused: state === "blocked", active_assignment: state === "ready" ? null : "assignment", current_submission: state === "submitted" ? "submission" : null, accepted_submission: null, depends_on: [] },
+        blocked: state === "blocked" ? { reason: "Dependency pending", resume_state: "active" } : null, paused: state === "blocked", active_assignment: state === "ready" || state === "cancelled" ? null : "assignment", current_submission: state === "submitted" ? "submission" : null, accepted_submission: null, depends_on: [] },
       stage: ["todo", "doing", "testing", "done", null][index], context: null, adopted_context: null,
     }))
     let questionSnapshot = false
@@ -111,13 +111,14 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.route("**/api/v1/tickets/inspect", (route) => {
       const selected = currentRows().find((row) => row.ticket.id === route.request().postDataJSON().ids[0])!
       const current = selected.ticket.id === "work-1"
+      const cancelled = selected.ticket.state === "cancelled"
       const yielded = current && questionSnapshot
       expect(route.request().postDataJSON().fixed_commit).toBe(currentEnvelope().snapshot.commit)
       return route.fulfill({ json: { ...currentEnvelope(), data: [{ ticket: selected.ticket,
         requests: yielded ? [{ id: "question", work_id: "work-1", assignment_id: "assignment", generation: 1, contract_revision: 1,
           prompt_revision: 1, kind: { kind: "question" }, prompt: "Input needed", status: "open", worker_packet_hash: "a".repeat(64) }] : [],
-        assignments: [{ id: "assignment", state: yielded ? "blocked" : "running", runtime: { session_id: "owner-session", run_id: "run-1" },
-          workspace: null, ...(current ? { work_id: selected.ticket.id, generation: 1, authority_epoch: 1, contract_revision: 1 } : {}),
+        assignments: [{ id: cancelled ? "stopped" : "assignment", state: cancelled ? "cancelled" : yielded ? "blocked" : "running", runtime: { session_id: "owner-session", run_id: "run-1" },
+          workspace: null, ...(cancelled ? { process_stopped: true } : {}), ...(current || cancelled ? { work_id: selected.ticket.id, generation: 1, authority_epoch: 1, contract_revision: 1 } : {}),
           ...(yielded ? { process_stopped: true, awaiting_request: "question" } : {}) }],
         submissions: selected === rows[2] ? [{ id: "submission", work_id: "work-2", generation: 1, contract_revision: 1,
           stale: false, artifacts: [], evidence: ["All checks passed"], updated_seq: 10 }] : [],
@@ -128,8 +129,16 @@ for (const colorScheme of ["light", "dark"] as const) {
     // Exercise both delivery outcomes across refreshes at every viewport.
     const queued = colorScheme === "light"
     const diagnosing = colorScheme === "dark"
+    const stopped = { project_id: project.id, work_id: "work-4", assignment_id: "stopped" }
+    const terminal = { scope: { ...stopped, generation: 1, authority_epoch: 1 }, ticket_commit: snapshot.commit }
+    let terminalReads = 0
     let statusReads = 0
     await page.route("**/api/v1/tickets/patrol/status", (route) => {
+      if (route.request().postDataJSON().work_id === stopped.work_id) {
+        expect(route.request().postDataJSON()).toEqual(stopped)
+        return route.fulfill({ json: { ...terminal, state: "not_checked", checkpoint: null,
+          ticket_cursor: snapshot.seq, execution_facts_revision: 9 } })
+      }
       expect(route.request().method()).toBe("POST")
       expect(route.request().postDataJSON()).toEqual({ project_id: project.id, work_id: "work-1", assignment_id: "assignment" })
       const base = { scope, ticket_commit: currentEnvelope().snapshot.commit, ticket_cursor: snapshot.seq, execution_facts_revision: 9 }
@@ -159,6 +168,12 @@ for (const colorScheme of ["light", "dark"] as const) {
     })
     let runtimeReads = 0
     await page.route("**/api/v1/tickets/patrol/observation", (route) => {
+      if (route.request().postDataJSON().work_id === stopped.work_id) {
+        expect(route.request().postDataJSON()).toEqual(stopped)
+        terminalReads++
+        return route.fulfill({ json: { ...terminal, state: "observed", terminal_outcome: "cancelled",
+          started_at_ms: null, heartbeat_at_ms: null, progress: null, expected_wait: null, execution_outcome_unknown: false } })
+      }
       expect(route.request().method()).toBe("POST")
       expect(route.request().postDataJSON()).toEqual({ project_id: project.id, work_id: "work-1", assignment_id: "assignment" })
       runtimeReads++
@@ -263,6 +278,14 @@ for (const colorScheme of ["light", "dark"] as const) {
     await pane.getByRole("checkbox", { name: "显示已取消" }).check()
     await expect(pane.getByText("Cancelled experiment", { exact: true })).toBeVisible()
     await expect(pane.getByRole("region", { name: "已验收", exact: true })).not.toContainText("Cancelled experiment")
+    await pane.getByTestId("project-work-work-4").click()
+    const outcome = pane.getByTestId("assignment-observation")
+    await expect(outcome).toContainText("确认结果已取消")
+    await expect(outcome).toContainText("最后有效进展未知")
+    await expect(pane.getByTestId("patrol-checkpoint-state")).toHaveText("尚无检查记录")
+    await expect(pane.getByTestId("assignment-patrol")).not.toContainText("巡检记录为已解决")
+    expect(terminalReads).toBe(1)
+    await pane.getByRole("button", { name: "关闭详情" }).click()
     await pane.getByTestId("project-work-work-2").click()
     await expect(pane.getByTestId("project-work-details")).toContainText("All checks passed")
     await expect(pane.getByText("使用外部工具")).toHaveCount(0)

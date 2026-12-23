@@ -88,3 +88,20 @@ it("keeps network failures unknown", async () => {
   post.mockRejectedValue(new Error("transport unavailable"))
   await expect(read()).resolves.toEqual({ status: "unknown" })
 })
+
+it.each(["accepted", "cancelled"] as const)("requires independent %s confirmation for the pinned attempt", async (mode) => {
+  const confirmed = { ...unknown, state: "observed", terminal_outcome: mode }
+  const observe = () => readRuntimeObservation({ ...target, mode }, new AbortController().signal)
+  post.mockResolvedValue(confirmed)
+  await expect(observe()).resolves.toEqual({ status: "terminal", outcome: mode })
+  await expect(read()).resolves.toEqual({ status: "unknown" })
+  for (const change of [
+    { terminal_outcome: undefined }, { terminal_outcome: mode === "accepted" ? "cancelled" : "accepted" },
+    { state: "unknown" }, { execution_outcome_unknown: true }, { started_at_ms: at },
+    { expected_wait: { kind: "dependency", issued_at_ms: at, diagnostic_allowance_until_ms: at + 2000 } },
+    { scope: { ...scope, generation: 1 } }, { scope: { ...scope, authority_epoch: 2 } }, { ticket_commit: "old" },
+  ]) {
+    post.mockResolvedValue({ ...confirmed, ...change })
+    await expect(observe()).resolves.toEqual({ status: "unknown" })
+  }
+})

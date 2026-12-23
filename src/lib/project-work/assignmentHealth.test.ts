@@ -2,7 +2,7 @@ import type { BoardWorkView, OwnerTicket } from "@services/tickets/projectBoard"
 import { ticketSnapshot } from "@services/tickets/testFixtures"
 import { describe, expect, it } from "vitest"
 import {
-  controlStopStatus, currentAssignment, healthReadStatus, recoveryState, sessionAccess, timestampMs, verifiedObservation,
+  controlStopStatus, currentAssignment, healthReadStatus, patrolReadTargets, recoveryState, sessionAccess, timestampMs, verifiedObservation,
   type AssignmentAttempt, type AssignmentObservation, type HealthRead, type PatrolIncident,
 } from "./assignmentHealth"
 
@@ -99,6 +99,23 @@ describe("Owner controls and runtime stop", () => {
   const stopped = attempt({ contract_revision: 1, state: "cancelled", process_stopped: true })
   const pinned = (attempts: AssignmentAttempt[], ticket: OwnerTicket = work): BoardWorkView => ({
     ticket, assignments: attempts, sections: ["assignments"], requests: [], submissions: [],
+  })
+  it("only requests a terminal observation for the unique stopped attempt on the pinned Ticket", () => {
+    const select = (view: BoardWorkView) => patrolReadTargets(work, view, 4, now).observation
+    expect(select(pinned([stopped]))).toEqual({ assignmentId: stopped.id, assignmentAuthorityEpoch: 3, mode: "cancelled" })
+    for (const view of [pinned([]), pinned([stopped, stopped]), pinned([{ ...stopped, generation: 1 }]),
+      pinned([{ ...stopped, authority_epoch: 5 }]), pinned([{ ...stopped, process_stopped: false }]),
+      pinned([{ ...stopped, runtime: null }]), pinned([{ ...stopped, state: "outcome_unknown" }]),
+      pinned([stopped], { ...work, accepted_submission: "different" })]) {
+      expect(select(view)).toBeUndefined()
+    }
+    const accepted = { ...work, state: "accepted" as const, current_submission: "submission", accepted_submission: "submission" }
+    const submitted = pinned([{ ...stopped, state: "submitted" }], accepted)
+    const evidence = { id: "submission", work_id: work.id, assignment_id: stopped.id, generation: work.generation,
+      contract_revision: work.contract_revision, stale: false, artifacts: [], evidence: [], updated_seq: 10 }
+    for (const submissions of [[], [evidence, evidence], [{ ...evidence, stale: true }], [{ ...evidence, assignment_id: "foreign" }]]) {
+      expect(patrolReadTargets(accepted, { ...submitted, submissions }, 4, now).observation).toBeUndefined()
+    }
   })
   it("separates waiting, a stopped process retaining the slot and a confirmed stop after release", () => {
     const active = { ...work, active_assignment: stopped.id }

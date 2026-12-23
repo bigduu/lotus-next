@@ -666,6 +666,7 @@ export const uiZhCn = {
   "patrol_status_execution_unknown": "执行结果未确认",
   "patrol_status_evidence_unknown": "运行时证据不足",
   "assignment_health_title": "执行与会话历史",
+  "assignment_health_terminal_outcome": "确认结果",
   "assignment_health_runtime_title": "运行时观测",
   "assignment_health_runtime_snapshot": "运行时快照。刷新项目工单可重新读取。",
   "assignment_health_task_entry": "任务进入执行时间",
