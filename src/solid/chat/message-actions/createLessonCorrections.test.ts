@@ -85,3 +85,31 @@ it("never infers permanent success from a transport error or a legacy response",
     expect(controller.panel?.rows?.[0].result).toBeUndefined()
   } finally { dispose() }
 })
+
+it.each(["read", "write"])("drops a pending %s when the session becomes busy", async phase => {
+  const [allowed, setAllowed] = createSignal(true)
+  const session = { id: "current", lifetime: "first" }
+  const { controller, dispose } = createRoot(cleanup => ({
+    controller: createLessonCorrections(() => session, () => null, allowed), dispose: cleanup,
+  }))
+  try {
+    vi.mocked(listLessons).mockResolvedValue([item])
+    vi.mocked(applyCorrection).mockResolvedValue("pending")
+    let request = controller.open(target)
+    if (phase === "write") {
+      await request
+      flush()
+      controller.choose(controller.panel!.rows![0], "withdraw")
+      request = controller.confirm()
+    }
+    setAllowed(false)
+    flush()
+    await request
+    setAllowed(true)
+    flush()
+    expect(controller.panel).toBeNull()
+    await controller.open(target)
+    flush()
+    expect(controller.panel?.rows).toHaveLength(1)
+  } finally { dispose() }
+})

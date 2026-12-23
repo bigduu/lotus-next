@@ -2427,7 +2427,7 @@ export const uiZhCn = {
   "lesson_pending_source": "待同步的经验",
   "lesson_historical": "此回复已过期，无法临时跳过。",
   "lesson_review": "查看本条回复的经验",
-  "lesson_explain": "以下经验随这条回复的请求发给了模型。可逐条选择如何处理。",
+  "lesson_explain": "生成这条回复时，Bamboo 向模型提供了以下经验。你可以逐条处理。",
   "lesson_loading": "正在读取经验…",
   "lesson_empty": "没有找到与这条回复匹配的经验。",
   "lesson_read_error": "此回复或当前服务版本无法提供经验列表。",

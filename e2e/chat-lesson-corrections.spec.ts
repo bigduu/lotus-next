@@ -37,7 +37,7 @@ test("a lesson changes only after explicit review of the selected source", async
   await expect(dialog.getByText("拒绝带有首尾空格的答案")).toBeVisible()
   await expect(dialog.getByText("当前服务只支持临时跳过。")).toBeVisible()
   expect(reads).toBe(1)
-  await test.info().attach("sources", { body: await page.screenshot({ path: test.info().outputPath("sources.png") }), contentType: "image/png" })
+  await test.info().attach("sources", { body: await page.screenshot({ animations: "disabled", path: test.info().outputPath("sources.png") }), contentType: "image/png" })
   const withdraw = dialog.getByRole("button", { name: "撤回这条经验" })
   await withdraw.click()
   await expect(dialog.getByText(/其他会话/)).toBeVisible()

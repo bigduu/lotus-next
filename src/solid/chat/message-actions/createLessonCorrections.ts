@@ -39,6 +39,12 @@ export function createLessonCorrections(
     return p && valid(p) ? p : null
   }
 
+  function settle(request: Panel, result: Panel) {
+    // Another client can start a turn during the request. Clear this panel
+    // when it loses authority so it cannot reappear stuck in a busy state.
+    if (latest === request) setPanel(valid(request) ? result : null)
+  }
+
   async function open(target: MessageTarget) {
     const session = current().id
     const message = historyMessageId(target.message)
@@ -47,9 +53,9 @@ export function createLessonCorrections(
     setPanel(p)
     try {
       const rows = (await listLessons(session, message)).map(item => ({ item }))
-      if (visible() === p) setPanel({ ...p, rows })
+      settle(p, { ...p, rows })
     } catch {
-      if (visible() === p) setPanel({ ...p, error: "read" })
+      settle(p, { ...p, error: "read" })
     }
   }
 
@@ -69,11 +75,11 @@ export function createLessonCorrections(
     setPanel(sending)
     try {
       const result = await applyCorrection(id, p.message, source.item.target, decision)
-      if (visible() === sending) setPanel({ ...p, selection: undefined,
+      settle(sending, { ...p, selection: undefined,
         rows: p.rows?.map(row => row === source ? { ...row, result } : row) })
     } catch {
       // A lost response may follow a committed withdrawal. Re-read before another decision.
-      if (visible() === sending) setPanel({ ...p, selection: undefined, error: "write" })
+      settle(sending, { ...p, selection: undefined, error: "write" })
     }
   }
 
