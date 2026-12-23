@@ -80,3 +80,8 @@ it("routes queued input past an inserted reset button and ignores a removed cont
   const stale = await run(sources, removed.state, { id: reset })
   expect(stale.trees[0].children[0].value).toBe(0)
 })
+
+it("keeps hooks and component bindings local to the JSX function", async () => {
+  const result = await run(['return <Text>{[typeof globalThis.Stack,typeof globalThis.useState,typeof globalThis.h].join(",")}</Text>'])
+  expect(result.trees[0].children[0].content).toBe("undefined,undefined,undefined")
+})

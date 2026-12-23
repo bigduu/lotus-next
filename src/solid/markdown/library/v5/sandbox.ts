@@ -4,6 +4,12 @@ import { transform } from "sucrase"
 import runtime from "./guest.js?raw"
 import { maxLength, maxOutput, maxRegions, type Job } from "./types"
 
+// Bind intrinsic names lexically inside each guest function. Never install
+// components or hook functions on the global object.
+const components = ["Stack", "Row", "Grid", "Box", "Heading", "Text", "Badge", "Metric",
+  "Button", "Slider", "Tabs", "Checkbox", "Table", "Chart"]
+const bindings = components.map(name => name + "=" + JSON.stringify(name)).join(",")
+
 let modulePromise: ReturnType<typeof newQuickJSWASMModuleFromVariant> | undefined
 
 // Bamboo serves workers under script-src 'self'. Use QuickJS's precompiled JS
@@ -16,7 +22,7 @@ export async function evaluate({ sources, state, change }: Job): Promise<string>
     const { code } = transform(source, {
       transforms: ["jsx"], jsxPragma: "h", jsxFragmentPragma: "Fragment", production: true,
     })
-    return "function(){\n" + code + "\n}"
+    return 'function(h,useState,useValue){const Fragment="Stack",' + bindings + ";\n" + code + "\n}"
   })
   const input = JSON.stringify(JSON.stringify({ state, change }))
   const program = runtime.replace(/__INPUT__|__VIEWS__/g, token => token === "__INPUT__" ? input : views.join(","))

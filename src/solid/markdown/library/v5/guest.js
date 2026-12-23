@@ -4,10 +4,6 @@
   const { state: snapshot, change } = JSON.parse(__INPUT__)
   const views = [__VIEWS__]
   const state = new Map(JSON.parse(snapshot))
-  // Bind the JSX vocabulary only inside this ephemeral guest context.
-  Object.assign(globalThis, { h, useState, useValue, Fragment: "Stack" })
-  for (const name of ["Stack", "Row", "Grid", "Box", "Heading", "Text", "Badge", "Metric",
-    "Button", "Slider", "Tabs", "Checkbox", "Table", "Chart"]) globalThis[name] = name
   let slot, region, updating = false
   const handlers = new Map()
   const occurrences = new Map()
@@ -46,7 +42,7 @@
     return views.map((view,i) => {
       slot = 0
       region = i
-      return view()
+      return view(h, useState, useValue)
     })
   }
   let trees = render()
