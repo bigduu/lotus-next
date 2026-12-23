@@ -1,4 +1,4 @@
-import { Plus, Trash2 } from "@lucide/solid"
+import { ChevronRight, Plus, Trash2 } from "@lucide/solid"
 import { createMemo, createSignal, For, onSettled, Show, useContext } from "solid-js"
 import { getBackendHost, getBackendStorageScope, isApiError } from "@services/api"
 import { serviceFactory } from "@services/common/ServiceFactory"
@@ -120,6 +120,10 @@ export function SettingsMasking() {
   const applied = () => !needsReload() && (policy()
     ? runtime().state === "applied" && runtime().published_revision === policy()!.revision
     : !changed() && !!enabled() && checked()?.matches && checked()?.runtime.state === "applied")
+  const savedActive = () => {
+    const savedPresets = policy()?.presets
+    return enabled() > 0 || !!(savedPresets && (enabledCount(savedPresets) || savedPresets.strict))
+  }
   const statusTitle = () => {
     if (loading()) return text("loading_4927a53b")
     if (!saved()) return text("mask_unavailable")
@@ -130,7 +134,7 @@ export function SettingsMasking() {
     if (runtime().state === "pending") return text("mask_pending")
     if (runtime().state === "failed") return text("mask_apply_failed")
     if (!applied()) return text("mask_unknown")
-    return text(enabled() || enabledCount(stored.presets) || stored.presets.strict ? "mask_presets_loaded" : "mask_policy_off")
+    return text(savedActive() ? "mask_presets_loaded" : "mask_policy_off")
   }
   const illustration = createMemo(() => saved() && sample() ? illustrateLiterals(draft(), sample()) : null)
   useContext(SettingsLeaveContext)?.watch(dirty)
@@ -296,38 +300,42 @@ export function SettingsMasking() {
   }
 
   return (
-    <div class="settings-groups space-y-5">
-      <section class="space-y-2">
-        <div class="flex flex-wrap items-center justify-between gap-2" role="status">
-          <h3 class="settings-subheading">{statusTitle()}</h3>
-          <span class="settings-help">{getBackendHost()}</span>
+    <div class="mask-settings space-y-6">
+      <details>
+        <summary class="flex cursor-pointer items-center gap-2">
+          <span aria-hidden="true" class={`size-2 shrink-0 rounded-full ${applied() && savedActive()
+            ? "bg-[var(--mask-green)]" : runtime().state === "failed" ? "bg-destructive" : "bg-muted-foreground"}`} />
+          <h3 aria-live="polite" class="text-sm font-medium">{statusTitle()}</h3>
+          <Show when={policy() && applied()}>
+            <span class="text-xs text-muted-foreground" title={text("mask_revision", { n: policy()!.revision })}>
+              {text("mask_revision_short", { n: policy()!.revision })}
+            </span>
+          </Show>
+          <span class="ml-auto min-w-0 truncate text-xs text-muted-foreground">{getBackendHost()}</span>
+          <ChevronRight aria-hidden="true" class="mask-chevron size-4 shrink-0 text-muted-foreground" />
+        </summary>
+        <div class="settings-help mt-2">
+          <Show when={saved()}>{(rules) => <p>{text("mask_scope", { saved: rules().length, enabled: enabled() })}</p>}</Show>
+          <Show when={policy()}>{(stored) => <p>{text("mask_enabled_status", { n: enabledCount(stored().presets) })}</p>}</Show>
+          <p>{text("mask_local")}</p>
         </div>
-        <Show when={!loading()}>
-          <Show when={saved()} fallback={
-            <div class="flex flex-wrap items-center gap-2">
-              <p role="alert" class="text-sm text-destructive">{text("mask_load_failed")}</p>
-              <Button size="sm" variant="secondary" onClick={() => { void load() }}>{text("retry_b8784c8d")}</Button>
-            </div>
-          }>{(rules) =>
-            <p class="settings-help">{text("mask_scope", { saved: rules().length, enabled: enabled() })}</p>
-          }</Show>
-        </Show>
-        <Show when={policy()}>{(stored) => <p class="settings-help">
-          {text("mask_enabled_status", { n: enabledCount(stored().presets) })}
-          <Show when={applied()}> · {text("mask_revision", { n: stored().revision })}</Show>
-        </p>}</Show>
-        <p class="settings-help">{text("mask_local")}</p>
-      </section>
+      </details>
+      <Show when={!loading() && !saved()}>
+        <div class="flex flex-wrap items-center gap-2">
+          <p role="alert" class="text-sm text-destructive">{text("mask_load_failed")}</p>
+          <Button size="sm" variant="secondary" onClick={() => { void load() }}>{text("retry_b8784c8d")}</Button>
+        </div>
+      </Show>
       <Show when={saved()}>
         <MaskingActivity activity={activity()} disabled={disabled()} refreshing={refreshing()} refresh={refreshActivity} />
       </Show>
       <section class="space-y-2">
-        <h3 class="settings-subheading">{text("mask_presets")}</h3>
         <Show when={policy()} fallback={<>
+        <h3 class="settings-subheading">{text("mask_presets")}</h3>
         <p class="settings-help">{text("mask_presets_unavailable")}</p>
         <For each={groups}>{([label, description, example]) =>
           <details class="py-1">
-            <summary class="settings-field-label cursor-pointer">{text(label)}
+            <summary class="settings-field-label cursor-pointer"><ChevronRight class="mask-chevron mr-2 inline size-4" aria-hidden="true" />{text(label)}
               <span class="ml-2 font-mono text-xs font-normal text-muted-foreground [overflow-wrap:anywhere]">{example}</span>
             </summary>
             <p class="settings-help mt-1">{text(description)}</p>
@@ -417,7 +425,7 @@ export function SettingsMasking() {
         </section>
         <section class="space-y-3">
           <details>
-            <summary class="settings-subheading cursor-pointer">{text("mask_custom")}</summary>
+            <summary class="settings-subheading flex items-center gap-2 cursor-pointer"><ChevronRight class="mask-chevron size-4" aria-hidden="true" />{text("mask_custom")}</summary>
             <p class="settings-help mt-2">{text("mask_custom_hint")}</p>
             <form class="my-3 flex flex-wrap gap-2" onSubmit={(event) => {
               event.preventDefault()
