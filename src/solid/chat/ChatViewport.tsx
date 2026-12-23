@@ -28,6 +28,7 @@ import { buildDisplayItems, buildHistoryEntries, buildLiveItems, buildRenderItem
 import type { createChat } from "./createChat"
 import type { createGuidanceQueue } from "./guidance/createGuidanceQueue"
 import { createMessageActions, type MessageNotice } from "./message-actions/createMessageActions"
+import { LessonCorrectionDialog } from "./message-actions/LessonCorrectionDialog"
 import { AnswerRetryDialog } from "./message-actions/AnswerRetryDialog"
 import { CheckpointDialog } from "./message-actions/CheckpointDialog"
 import { MessageDeleteDialog } from "./message-actions/MessageDeleteDialog"
@@ -405,6 +406,7 @@ export function ChatViewport(props: {
       </LiveSource>
       <InlineActorNotice status={actorStatus} />
       <AnswerRetryDialog controller={messageActions} />
+      <LessonCorrectionDialog controller={messageActions.corrections} />
       <CheckpointDialog controller={messageActions} />
       <MessageDeleteDialog controller={messageActions} />
       <Show when={selectedCommand()} keyed>{(selection) => (
