@@ -23,6 +23,7 @@ import { mergeSessionsList } from "@shared/store/appStore/slices/chatSessionSlic
 import { recordUsedModel } from "@shared/utils/usedModels"
 import {
   agentClient,
+  type ImageRequestStatus,
   type ChatRequest,
   type ChatResponse,
   type PendingQuestionResponse,
@@ -626,6 +627,9 @@ export function createChat(
   const toolCallsByIdRef = cell<Map<string, LiveToolCall>>(new Map())
   // One-line "what is the agent doing" status (tool running / compacting…),
   // shown while no text is streaming.
+  const [imageStatus, setImageStatus] = createSignal<{
+    host: string; session: string; runId: string; status: ImageRequestStatus
+  }>()
   const [providerConnection, setProviderConnection] = createSignal<{
     runId: string; retryAt: string | null; unconfirmed: boolean
   }>()
@@ -1433,6 +1437,7 @@ export function createChat(
       liveSegRef.current = []
       toolCallsByIdRef.current.clear()
       setLiveSegmentsState(EMPTY_SEGMENTS)
+      setImageStatus(undefined)
       setStreamStatus(null)
       setProviderConnection(undefined)
       setUpstreamRetryNotice(null)
@@ -1915,6 +1920,7 @@ export function createChat(
         {
           onExecutionStarted: (runId) => {
             if (!ownsRunEvent() || !isRetryRunId(runId)) return
+            setImageStatus((current) => current?.runId === runId ? current : undefined)
             setProviderConnection((current) => current?.runId === runId ? current : undefined)
             if (localTextRun && !opts?.startedRunId) {
               if (startEventRunId && startEventRunId !== runId) {
@@ -1965,6 +1971,10 @@ export function createChat(
           },
           onAgentObservationGap: () => {
             if (ownsRunEvent()) setProviderConnection((current) => current && { ...current, unconfirmed: true })
+          },
+          onImageRequestStatus: (runId, status) => {
+            if (!ownsRunEvent() || !isRetryRunId(runId) || runId !== getObservedRunId() || getBackendStorageScope() !== backendScope) return
+            setImageStatus({ host: backendScope, session: runSid, runId, status })
           },
           onConnectionRetry: (runId, waiting, retryAt) => {
             if (!ownsRunEvent() || !isRetryRunId(runId) || runId !== getObservedRunId()) return
@@ -3519,6 +3529,10 @@ export function createChat(
     get liveSegments() { return liveSegments() },
     get transcriptLiveSegments() { return transcriptLiveSegments() },
     get streamStatus() { return streamStatus() },
+    get imageRequestStatus() {
+      const record = imageStatus()
+      return record && record.session === sid() && record.host === getBackendStorageScope() ? record.status : undefined
+    },
     get providerConnection() { return streamSid() === sid() ? providerConnection() : undefined },
     get upstreamRetryNotice() { return streamSid() === sid() ? upstreamRetryNotice() : null },
     get contextCompression() { return contextCompression() },
