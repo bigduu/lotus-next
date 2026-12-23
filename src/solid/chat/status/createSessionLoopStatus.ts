@@ -14,13 +14,16 @@ function loopView({ session_id, loop }: SessionLoopStatus, stale = false): Sessi
   } : null }
 }
 
-// Only the live session can show the task text. Keep the tab cache limited to its marker.
+// Keep task details and transient Inbox observations out of restored markers.
 function liveView(status: SessionLoopStatus): SessionLoopView {
   const view = loopView(status)
   const source = status.loop
   if (view.loop && source) {
     if (typeof source.prompt === "string") view.loop.prompt = source.prompt
     if (source.mode) view.loop.mode = source.mode
+    if (source.state === "stopped" && source.inbox_attention === "blocked_activation") {
+      view.loop.inbox_attention = source.inbox_attention
+    }
     const seconds = source.interval_seconds
     if (seconds && Number.isSafeInteger(seconds) && seconds > 0) view.loop.interval_seconds = seconds
     if (source.expires_at && Number.isFinite(Date.parse(source.expires_at))) view.loop.expires_at = source.expires_at

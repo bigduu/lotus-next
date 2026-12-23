@@ -1310,6 +1310,7 @@ export const uiEnUs = {
   "plans_loop": "Recurring task",
   "plans_goal_hint": "Work toward a result and check when it’s met.",
   "plans_loop_hint": "Repeat the same task at intervals.",
+  "plans_loop_inbox_blocked": "Messages are queued. This session can’t start a new turn.",
   "plans_independent": "Use either or both. Each has its own controls.",
   "plans_goal_question": "What does success look like?",
   "plans_goal_example": "Fix sign-in and verify that all tests pass.",

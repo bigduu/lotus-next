@@ -26,6 +26,7 @@ export interface SessionLoopStatus {
     state: SessionLoopState
     next_fire_at: string | null
     last_run_status: string | null
+    inbox_attention?: "blocked_activation"
   } | null
 }
 
