@@ -22,6 +22,7 @@ interface SavedIncident extends SavedTimeline, Pick<PatrolReadTarget,
   phase: typeof phases[number]
   attempts: number
   lastDiagnosis: number | null
+  diagnosticDeadline?: number
   cooldownUntil: number | null
   blockedReason: string | null
   accountingPending: boolean
@@ -103,6 +104,9 @@ function decodeIncident(value: unknown, target: PatrolReadTarget, bounds: CheckB
 
   const timeline = decodeTimeline(item, bounds)
   if (!timeline) return
+  const diagnosticDeadline = item.diagnostic_deadline_ms
+  if (diagnosticDeadline !== undefined && (item.phase !== "diagnosing" || !timestamp(diagnosticDeadline)
+    || (timeline.opened && diagnosticDeadline <= timeline.opened.at))) return
   const cooldownUntil = item.cooldown_until_ms ?? null
   if (cooldownUntil !== null && (item.phase !== "cooldown" || !timestamp(cooldownUntil))) return
 
@@ -128,6 +132,7 @@ function decodeIncident(value: unknown, target: PatrolReadTarget, bounds: CheckB
     progressSequence: sequence, reason: item.reason, phase: item.phase,
     attempts: item.attempts, lastDiagnosis: item.last_diagnosis_at_ms, cooldownUntil, blockedReason,
     accountingPending: item.accounting_pending, escalation,
+    ...(diagnosticDeadline !== undefined ? { diagnosticDeadline } : {}),
     ...(showUsage ? { pendingDiagnosticUsage: usage } : {}),
   }
 }

@@ -508,6 +508,7 @@ test("a tree gap leaves running transcript cards and the subagent tree stationar
     const noticeIndex = await frameCount()
     await expect.poll(frameCount).toBeGreaterThanOrEqual(noticeIndex + 6)
     await page.screenshot({ path: testInfo.outputPath("subagent-refresh-held.png"), animations: "disabled" })
+    await expect(pane.locator("[data-team-overview]")).toHaveAttribute("aria-busy", "true")
     const during = await frameProbe.evaluate(({ frames }, start) => frames.slice(start), startIndex)
     const firstChange = during.find((frame) => JSON.stringify(frame) !== JSON.stringify(before))
     expect(firstChange ?? before).toEqual(before)

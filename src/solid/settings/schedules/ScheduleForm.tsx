@@ -115,6 +115,7 @@ export function ScheduleForm(props: FormProps) {
   const locale = createUiLocale()
   const [advanced, setAdvanced] = createSignal(false)
   const autoExecuteHintId = createUniqueId()
+  const contextHintId = createUniqueId()
   const creationOutcomeId = createUniqueId()
   const values = () => props.values
   const submitLabel = () => {
@@ -207,6 +208,18 @@ export function ScheduleForm(props: FormProps) {
             onCheckedChange={(auto_execute) => props.onChange({ auto_execute })} />
         </label>
         <p id={autoExecuteHintId} class="text-xs text-muted-foreground">{text("schedule_auto_execute_hint")}</p>
+        <label class="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+          {text("schedule_isolated_context")}
+          <Switch checked={values().isolated_context} disabled={props.saving} aria-label={text("schedule_isolated_context")}
+            aria-describedby={contextHintId}
+            onCheckedChange={(isolated_context) => props.onChange({ isolated_context })} />
+        </label>
+        <p id={contextHintId} class="text-xs text-muted-foreground">
+          {text("schedule_context_hint")}
+          <Show when={!values().isolated_context && values().overlap_policy === "allow"}>
+            {" "}{text("schedule_parallel_hint")}
+          </Show>
+        </p>
         <div class="flex gap-2">
           <Field label={text("model_optional_5a32d134")} class="flex-1" value={values().model} onChange={change("model")}
             placeholder={text("default_model_1e2933c6")} />

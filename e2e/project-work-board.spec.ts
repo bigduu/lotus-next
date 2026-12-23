@@ -93,7 +93,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const rows = (["ready", "blocked", "submitted", "accepted", "cancelled"] as const).map((state, index) => ({
       ticket: { id: `work-${index}`, scope_id: "scope", kind: "work", state, generation: 1, record_revision: 1, contract_revision: 1, updated_seq: 10, archived: false,
         contract: { title: ["Draft the shared contract", "Waiting on backend", "Review submission evidence", "Verified acceptance", "Cancelled experiment"][index], objective: "Preserve explicit project membership", constraints: [], acceptance: ["Evidence verified"] },
-        blocked: state === "blocked" ? { reason: "Dependency pending", resume_state: "active" } : null, paused: state === "blocked", active_assignment: state === "ready" ? null : "assignment", current_submission: state === "submitted" ? "submission" : null, accepted_submission: null, depends_on: [] },
+        blocked: state === "blocked" ? { reason: "Dependency pending", resume_state: "active" } : null, paused: state === "blocked", active_assignment: state === "ready" || state === "cancelled" ? null : "assignment", current_submission: state === "submitted" ? "submission" : null, accepted_submission: null, depends_on: [] },
       stage: ["todo", "doing", "testing", "done", null][index], context: null, adopted_context: null,
     }))
     let questionSnapshot = false
@@ -111,13 +111,14 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.route("**/api/v1/tickets/inspect", (route) => {
       const selected = currentRows().find((row) => row.ticket.id === route.request().postDataJSON().ids[0])!
       const current = selected.ticket.id === "work-1"
+      const cancelled = selected.ticket.state === "cancelled"
       const yielded = current && questionSnapshot
       expect(route.request().postDataJSON().fixed_commit).toBe(currentEnvelope().snapshot.commit)
       return route.fulfill({ json: { ...currentEnvelope(), data: [{ ticket: selected.ticket,
         requests: yielded ? [{ id: "question", work_id: "work-1", assignment_id: "assignment", generation: 1, contract_revision: 1,
           prompt_revision: 1, kind: { kind: "question" }, prompt: "Input needed", status: "open", worker_packet_hash: "a".repeat(64) }] : [],
-        assignments: [{ id: "assignment", state: yielded ? "blocked" : "running", runtime: { session_id: "owner-session", run_id: "run-1" },
-          workspace: null, ...(current ? { work_id: selected.ticket.id, generation: 1, authority_epoch: 1, contract_revision: 1 } : {}),
+        assignments: [{ id: cancelled ? "stopped" : "assignment", state: cancelled ? "cancelled" : yielded ? "blocked" : "running", runtime: { session_id: "owner-session", run_id: "run-1" },
+          workspace: null, ...(cancelled ? { process_stopped: true } : {}), ...(current || cancelled ? { work_id: selected.ticket.id, generation: 1, authority_epoch: 1, contract_revision: 1 } : {}),
           ...(yielded ? { process_stopped: true, awaiting_request: "question" } : {}) }],
         submissions: selected === rows[2] ? [{ id: "submission", work_id: "work-2", generation: 1, contract_revision: 1,
           stale: false, artifacts: [], evidence: ["All checks passed"], updated_seq: 10 }] : [],
@@ -125,8 +126,19 @@ for (const colorScheme of ["light", "dark"] as const) {
     })
     const at = Date.parse("2026-11-04T04:30:00Z")
     const scope = { project_id: project.id, work_id: "work-1", assignment_id: "assignment", generation: 1, authority_epoch: 1 }
+    // Exercise both delivery outcomes across refreshes at every viewport.
+    const queued = colorScheme === "light"
+    const diagnosing = colorScheme === "dark"
+    const stopped = { project_id: project.id, work_id: "work-4", assignment_id: "stopped" }
+    const terminal = { scope: { ...stopped, generation: 1, authority_epoch: 1 }, ticket_commit: snapshot.commit }
+    let terminalReads = 0
     let statusReads = 0
     await page.route("**/api/v1/tickets/patrol/status", (route) => {
+      if (route.request().postDataJSON().work_id === stopped.work_id) {
+        expect(route.request().postDataJSON()).toEqual(stopped)
+        return route.fulfill({ json: { ...terminal, state: "not_checked", checkpoint: null,
+          ticket_cursor: snapshot.seq, execution_facts_revision: 9 } })
+      }
       expect(route.request().method()).toBe("POST")
       expect(route.request().postDataJSON()).toEqual({ project_id: project.id, work_id: "work-1", assignment_id: "assignment" })
       const base = { scope, ticket_commit: currentEnvelope().snapshot.commit, ticket_cursor: snapshot.seq, execution_facts_revision: 9 }
@@ -134,25 +146,34 @@ for (const colorScheme of ["light", "dark"] as const) {
       if (statusReads >= 4) return route.fulfill({ json: { ...base, state: statusReads === 4 ? "busy" : "not_checked", checkpoint: null } })
       const resolved = statusReads === 3
       const stale = statusReads === 2
+      const phase = resolved ? "resolved" : stale ? "blocked" : diagnosing ? "diagnosing" : "cooldown"
       const id = { scope, progress_sequence: 8 }
       return route.fulfill({ json: { ...base, state: stale ? "stale" : "available",
         checkpoint: { version: 1, cursor: 9, source_revision: stale ? 8 : 9, execution_facts_match: !stale,
           last_check_ms: resolved ? at : at - 2000, next_check_ms: at + 28_000, incident: {
-            id, reason: "evidence_unknown", phase: resolved ? "resolved" : stale ? "blocked" : "cooldown", attempts: 1,
+            id, reason: "evidence_unknown", phase, attempts: 1,
             opened: { at_ms: at - 8000, cursor: 8, source_revision: 7 },
             last_diagnosis_at_ms: at - 3000,
             last_diagnosis: { through_cursor: 8, source_revision: 8, advice: "observe", uncertain: true },
-            ...(resolved ? { resolution: { at_ms: at - 250, cursor: 9 } } : !stale ? { cooldown_until_ms: at + 118_000 } : {}),
+            ...(resolved ? { resolution: { at_ms: at - 250, cursor: 9 } } : {}),
+            ...(phase === "cooldown" ? { cooldown_until_ms: at + 118_000 } : {}),
+            ...(phase === "diagnosing" ? { diagnostic_deadline_ms: at + 15_000, pending_diagnostic_usage: "diagnosing" } : {}),
             accounting_pending: !resolved,
             ...(stale ? { pending_diagnostic_usage: "awaiting_provider" } : {}),
             blocked_reason: stale ? { budget: "daily" } : null,
-            escalation: { operation: { kind: "escalation", incident: id }, reason: stale ? "budget_blocked" : "uncertain", deliveries: 1, queued: true, next_delivery_ms: at },
+            escalation: { operation: { kind: "escalation", incident: id }, reason: stale ? "budget_blocked" : "uncertain", deliveries: 1, queued, next_delivery_ms: at + 30_000 },
           },
         },
       } })
     })
     let runtimeReads = 0
     await page.route("**/api/v1/tickets/patrol/observation", (route) => {
+      if (route.request().postDataJSON().work_id === stopped.work_id) {
+        expect(route.request().postDataJSON()).toEqual(stopped)
+        terminalReads++
+        return route.fulfill({ json: { ...terminal, state: "observed", terminal_outcome: "cancelled",
+          started_at_ms: null, heartbeat_at_ms: null, progress: null, expected_wait: null, execution_outcome_unknown: false } })
+      }
       expect(route.request().method()).toBe("POST")
       expect(route.request().postDataJSON()).toEqual({ project_id: project.id, work_id: "work-1", assignment_id: "assignment" })
       runtimeReads++
@@ -257,6 +278,14 @@ for (const colorScheme of ["light", "dark"] as const) {
     await pane.getByRole("checkbox", { name: "显示已取消" }).check()
     await expect(pane.getByText("Cancelled experiment", { exact: true })).toBeVisible()
     await expect(pane.getByRole("region", { name: "已验收", exact: true })).not.toContainText("Cancelled experiment")
+    await pane.getByTestId("project-work-work-4").click()
+    const outcome = pane.getByTestId("assignment-observation")
+    await expect(outcome).toContainText("确认结果已取消")
+    await expect(outcome).toContainText("最后有效进展未知")
+    await expect(pane.getByTestId("patrol-checkpoint-state")).toHaveText("尚无检查记录")
+    await expect(pane.getByTestId("assignment-patrol")).not.toContainText("巡检记录为已解决")
+    expect(terminalReads).toBe(1)
+    await pane.getByRole("button", { name: "关闭详情" }).click()
     await pane.getByTestId("project-work-work-2").click()
     await expect(pane.getByTestId("project-work-details")).toContainText("All checks passed")
     await expect(pane.getByText("使用外部工具")).toHaveCount(0)
@@ -277,7 +306,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     const revision = patrol.getByTestId("patrol-execution-revision")
     await expect(checkpointState).toHaveText("已保存检查点")
     await expect(revision).toHaveText("巡检依据当前执行记录（第 9 版）。")
-    await expect(patrol.getByText("已排入 Supervisor 收件箱", { exact: true })).toBeVisible()
+    const delivery = queued ? "已排入 Supervisor 收件箱" : "排队投递未确认"
+    await expect(patrol.getByText(delivery, { exact: true })).toBeVisible()
     await expect(patrol.getByText("诊断结论不确定", { exact: true })).toBeVisible()
     await expect(patrol.locator("time").first()).toHaveAttribute("datetime", new Date(at - 2000).toISOString())
     const patrolField = (label: string) => patrol.locator("dl > div")
@@ -306,13 +336,23 @@ for (const colorScheme of ["light", "dark"] as const) {
     const firstPatrolValue = (await patrol.locator("dd").first().boundingBox())!
     expect(Math.abs(firstRuntimeValue.x - firstPatrolValue.x)).toBeLessThanOrEqual(1)
     const patrolTime = (label: string) => patrolField(label).locator("time")
+    if (queued) await expect(patrolField("记录的下次投递")).toHaveCount(0)
+    else await expect(patrolTime("记录的下次投递")).toHaveAttribute("datetime", new Date(at + 30_000).toISOString())
     await expect(patrolTime("记录的下次检查")).toHaveAttribute("datetime", new Date(at + 28_000).toISOString())
-    await expect(patrolTime("诊断冷却结束时间")).toHaveAttribute("datetime", new Date(at + 118_000).toISOString())
+    if (diagnosing) {
+      await expect(patrolTime("诊断截止时间")).toHaveAttribute("datetime", new Date(at + 15_000).toISOString())
+      await expect(patrolField("诊断冷却结束时间")).toHaveCount(0)
+    } else {
+      await expect(patrolTime("诊断冷却结束时间")).toHaveAttribute("datetime", new Date(at + 118_000).toISOString())
+      await expect(patrolField("诊断截止时间")).toHaveCount(0)
+    }
     await expect(patrol).not.toContainText("恢复成功")
     await expect(patrolField("巡检记录的解决时间")).toHaveCount(0)
-    await expect(patrol.getByText("巡检用量待对账", { exact: true })).toBeVisible()
+    const usage = patrol.locator("p").filter({ hasText: "巡检用量待对账" })
+    await expect(usage).toBeVisible()
+    await expect(usage).toHaveText(diagnosing ? /^巡检用量待对账\s*正在诊断$/ : "巡检用量待对账")
     await expect(patrol).not.toContainText("等待服务提供方返回用量")
-    await info.attach(`project-work-patrol-queued-${colorScheme}`, { body: await patrol.screenshot(), contentType: "image/png" })
+    await info.attach(`project-work-patrol-${queued ? "queued" : "unconfirmed"}-${colorScheme}`, { body: await patrol.screenshot(), contentType: "image/png" })
     await info.attach(`project-work-runtime-heartbeat-only-${colorScheme}`, { body: await runtime.screenshot(), contentType: "image/png" })
     if (info.project.name === "desktop-chromium" && colorScheme === "light") {
       // Replay the same saved checkpoint on a fresh page before advancing the fixture.
@@ -341,6 +381,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(patrol.getByText("预算限制导致无法诊断", { exact: true })).toBeVisible()
     await expect(patrol).not.toContainText("诊断结论不确定")
     await expect(patrol).not.toContainText("诊断冷却结束时间")
+    await expect(patrolField("诊断截止时间")).toHaveCount(0)
     await expect(patrolField("巡检记录的解决时间")).toHaveCount(0)
     await expect(patrol).toContainText("等待服务提供方返回用量")
     await info.attach(`project-work-patrol-stale-${colorScheme}`, { body: await patrol.screenshot(), contentType: "image/png" })
@@ -349,6 +390,11 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(patrolTime("巡检记录的解决时间")).toHaveAttribute("datetime", new Date(at - 250).toISOString())
     await expect(patrolField("巡检记录的解决时间")).toContainText("事件 9")
     await expect(patrol).toContainText("巡检记录为已解决")
+    await expect(patrolField("记录的下次投递")).toHaveCount(0)
+    await expect(patrol.getByText(delivery, { exact: true })).toBeVisible()
+    await expect(patrolField("投递次数")).toHaveText("1")
+    await expect(patrolField("升级原因")).toHaveText("诊断结论不确定")
+    await info.attach(`project-work-patrol-resolved-${colorScheme}`, { body: await patrol.screenshot(), contentType: "image/png" })
     await expect(patrol).not.toContainText("巡检用量待对账")
     await expect(patrol).not.toContainText("等待服务提供方返回用量")
     await expect(fact("异常记录后的进展")).toHaveCount(0)
@@ -367,7 +413,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(patrolField("工单 ID")).toHaveCount(0)
     await expect(patrolField("诊断建议")).toHaveCount(0)
     await expect(patrol).not.toContainText("每日 Token 预算不足")
-    await expect(patrol).not.toContainText("已排入 Supervisor 收件箱")
+    await expect(patrol).not.toContainText(delivery)
     await expect(patrol).not.toContainText("预算限制导致无法诊断")
     questionSnapshot = true
     await pane.getByRole("button", { name: "刷新", exact: true }).click()

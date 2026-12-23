@@ -31,3 +31,17 @@ export function readyTicketScopeV1(): TicketSnapshot["scope"] {
     can_initialize: false, initialization: null, capabilities: { ...scope.capabilities, scope_initialize_v1: true },
     binding: { ...scope.binding, scope_id: "supervisor/" + confirmation.incarnation_id } }
 }
+
+export function objectivePage(): import("./objectives.js").ObjectivePage {
+  const { overview } = readyTicketScopeV1()
+  return { ...overview, data: {
+    view: "global", offset: 0, total: 1, occupied_slots: 1, rows: [{
+      id: "A", kind: "work", title: "Export compatibility", contract_revision: 1, generation: 1, priority: "high", state: "blocked", record_revision: 2,
+      paused: false, archived: false, blocked: "Waiting for sample data", preview_truncated: false,
+      complete: false, outcomes: 1, completed_outcomes: 0, depends_on: ["B"], omitted_dependencies: 0,
+      dependencies_ready: false, open_questions: 1, open_approvals: 0, user_acceptance_required: true,
+      attempt: { state: "blocked", session_id: "worker-A", run_id: "run-A", process_stopped: false, steps: 3, completed_steps: 1 },
+      evidence: null,
+    }],
+  } }
+}

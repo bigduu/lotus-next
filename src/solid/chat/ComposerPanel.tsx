@@ -1,5 +1,7 @@
 import { ArrowUp, BookText, ChevronDown, Ellipsis, FolderOpen, History, LayoutGrid, Lightbulb, LoaderCircle, Paperclip, Play, Plus, Repeat2, Square, Target, X } from "@lucide/solid"
-import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, onSettled, Show, untrack } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, Errored, For, lazy, Loading, onSettled, Show, untrack } from "solid-js"
+import type { ImageRequestStatus } from "@services/chat/AgentService"
+import { importWithLocalPreloadRecovery } from "@/runtime/preloadErrorPolicy"
 import { canAnimateFeedback, motionTiming } from "@shared/theme/motion"
 import type { Attachment } from "@shared/store/appStore/slices/inputStateSlice"
 import { appStore } from "@shared/store/appStore/state"
@@ -61,7 +63,22 @@ const composerLabels = {
 type Chat = ReturnType<typeof createChat>
 type DraftIdentity = { key: string }
 type RecalledDraft = { text: string; revision: number }
+// Share the attachment height with the privacy summary in short windows.
+const thumbnailLimit = "clamp(2.25rem, 25dvh - 2.75rem, 4rem)"
+const ImagePrivacy = lazy(() => importWithLocalPreloadRecovery(() => import("./ImagePrivacy")), { export: "ImagePrivacy" })
 const ComposerEditor = lazy(() => import("../composer/ComposerEditor"), { export: "ComposerEditor" })
+
+const legLabels = {
+  held: "image_leg_held", not_attempted: "image_leg_none", failed: "image_leg_failed",
+  attempted: "image_leg_attempted", unknown: "image_leg_unknown",
+} as const
+
+function ImageRouteStatus(props: { status: ImageRequestStatus }) {
+  const text = createUiText()
+  return <p role="status" class="mx-2 mb-1 text-xs text-muted-foreground" data-image-route="">
+    {text("image_recent_route", { chat: text(legLabels[props.status.chat]), vision: text(legLabels[props.status.vision]) })}
+  </p>
+}
 
 export function ComposerPanel(props: {
   chat: Chat
@@ -652,6 +669,9 @@ export function ComposerPanel(props: {
           </Show>
         </p>}
       </Show>
+      <Show when={!localText() && Boolean(draftKey()) && !attachments().length && props.chat.imageRequestStatus}>
+        {(status) => <ImageRouteStatus status={status()} />}
+      </Show>
       <ContextCompressionNotice feedback={props.pageVisible === false ? null : props.chat.contextCompression}
         sessionId={props.pageVisible !== false && !localText() && props.chat.currentChat?.kind === "root" ? props.chat.currentSessionId : null}
         onActivity={commands.observeCompaction} onRestart={commands.restartCompaction} restartReady={!commands.compactUnavailable}
@@ -763,22 +783,35 @@ export function ComposerPanel(props: {
         class="min-w-0 rounded-2xl border border-input bg-card p-1.5">
         <Show when={attachments().length}>
           <div data-composer-attachments=""
-            class="flex max-h-[clamp(5.25rem,calc(35dvh-2rem),16rem)] flex-wrap content-start gap-2 overflow-y-auto overscroll-contain scroll-py-1 px-2 py-1.5">
-            <For each={attachments()}>{(attachment) => (
-              <div class="relative">
-                <button type="button" onClick={() => props.onPreviewImage(attachment.url)}
-                  class="overflow-hidden rounded-lg border">
-                  <img ref={element => revealPreview(element, attachment)}
-                    class="size-16 object-cover" src={attachment.url} alt={attachment.name} />
-                </button>
-                <button type="button" aria-label={text("remove_image_86d72aab")}
-                  class="absolute right-0 top-0 rounded-full bg-background p-1"
-                  onClick={() => appStore.getState().setAttachments(draftKey(),
-                    (imageDraft() ?? []).filter(item => previews.get(item) !== attachment))}>
-                  <X class="size-3.5" />
-                </button>
-              </div>
-            )}</For>
+            class="max-h-[clamp(5.25rem,calc(35dvh-2rem),16rem)] overflow-y-auto overscroll-contain scroll-py-1 px-2 py-1">
+            <Show when={!localText() && props.pageVisible !== false}>
+              <Errored fallback={() => <p role="alert" class="mb-1 text-xs text-muted-foreground">
+                {text("image_pixels_unchecked")} · {text("image_message_unchecked")}
+              </p>}>
+                <Loading fallback={<span class="text-xs text-muted-foreground">{text("image_pixels_unchecked")}</span>}>
+                  <ImagePrivacy message={value()} session={draftKey()} revision={inputs()[draftKey()]?.contentRevision}
+                    attachments={attachments()} />
+                </Loading>
+              </Errored>
+            </Show>
+            <div class="flex flex-wrap gap-2">
+              <For each={attachments()}>{(attachment) => (
+                <div class="relative">
+                  <button type="button" onClick={() => props.onPreviewImage(attachment.url)}
+                    class="block overflow-hidden rounded-lg border">
+                    <img ref={element => revealPreview(element, attachment)}
+                      class="size-16 object-cover" style={{ "max-width": thumbnailLimit, "max-height": thumbnailLimit }}
+                      src={attachment.url} alt={attachment.name} />
+                  </button>
+                  <button type="button" aria-label={text("remove_image_86d72aab")}
+                    class="absolute -right-1 -top-1 rounded-full bg-background p-1"
+                    onClick={() => appStore.getState().setAttachments(draftKey(),
+                      (imageDraft() ?? []).filter(item => previews.get(item) !== attachment))}>
+                    <X class="size-3.5" />
+                  </button>
+                </div>
+              )}</For>
+            </div>
           </div>
         </Show>
         <ComposerCommandMenus commands={commands} />

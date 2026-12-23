@@ -147,6 +147,12 @@ test("short windows keep the editor and Send reachable with multiple image attac
   await editor.fill(draft)
   await expectReachable(editor)
   await expectReachable(send)
+  const privacy = composer.locator("[data-image-privacy] summary")
+  await expectReachable(privacy)
+  await privacy.click()
+  await expectReachable(editor)
+  await expectReachable(send)
+  await privacy.click()
 
   const screenshot = info.outputPath("short-composer-attachments.png")
   await page.screenshot({ path: screenshot, animations: "disabled" })

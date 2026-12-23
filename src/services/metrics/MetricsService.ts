@@ -61,14 +61,14 @@ export class MetricsService {
     return apiClient.get<ModelMetrics[]>(`metrics/by-model${query}`);
   }
 
-  async getSessions(query: MetricsSessionQuery = {}): Promise<SessionMetrics[]> {
+  async getSessions(query: MetricsSessionQuery = {}, signal?: AbortSignal): Promise<SessionMetrics[]> {
     const queryString = buildQueryString({
       start_date: query.startDate,
       end_date: query.endDate,
       model: query.model,
       limit: query.limit,
     });
-    return apiClient.get<SessionMetrics[]>(`metrics/sessions${queryString}`);
+    return apiClient.get<SessionMetrics[]>(`metrics/sessions${queryString}`, { signal });
   }
 
   async getSessionDetail(sessionId: string, signal?: AbortSignal): Promise<SessionDetail | null> {

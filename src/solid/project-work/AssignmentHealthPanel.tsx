@@ -7,6 +7,7 @@ import {
 } from "@/lib/project-work/assignmentHealth"
 import type { AssignmentSessionTarget } from "@services/tickets/assignmentSessions"
 import type { PatrolStatusRead } from "@services/tickets/patrolStatus"
+import type { WorkState } from "@services/tickets/types"
 import type { RuntimeObservationRead } from "@services/tickets/runtimeObservation"
 
 import { Button } from "../ui/button"
@@ -14,6 +15,7 @@ import { PatrolStatusSummary } from "./PatrolStatusSummary"
 
 export interface AssignmentHealthPanelProps {
   workId: string
+  workState?: WorkState
   generation: number
   authorityEpoch: number
   currentAssignmentId: string | null
@@ -156,6 +158,11 @@ export function AssignmentHealthPanel(props: AssignmentHealthPanelProps) {
           <h6 class="mb-2 font-medium">{copy().runtimeTitle}</h6>
           <p class="mb-3 text-xs text-muted-foreground">{copy().runtimeSnapshot}</p>
           <dl class={grid}>
+            <Show when={props.workState === "accepted" || props.workState === "cancelled"}>
+              <Fact label={copy().terminalOutcome}>{props.runtimeObservation.status === "terminal"
+                && props.runtimeObservation.outcome === props.workState
+                ? copy()[props.runtimeObservation.outcome] : copy().unknown}</Fact>
+            </Show>
             <Fact label={copy().taskEntry}>{runtimeTime(runtime()?.startedAt)}</Fact>
             <Fact label={copy().heartbeat}>{runtimeTime(runtime()?.heartbeatAt)}</Fact>
             <Fact label={copy().progress}>{runtimeTime(runtime()?.progress?.at)}</Fact>

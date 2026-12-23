@@ -1,30 +1,86 @@
 # Lotus Next
 
-[English](README.md) · [简体中文](README.zh-CN.md)
+[Get the desktop app](https://github.com/bigduu/Bodhi-AI/releases/latest) · [Kanban](#kanban) · [Interactive answers](#interactive-answers) · [Task tracking](#track-a-blocked-task) · [Run from source](#try-it-from-source) · [简体中文](README.zh-CN.md)
 
-![Lotus Next brand illustration: a luminous lotus flower by the water, symbolizing clarity and beauty.](docs/assets/lotus-next-nature-hero.png)
+Lotus Next is the interface for [Bamboo](https://github.com/bigduu/Bamboo-agent) agents in your browser and the Bodhi desktop app. Ask a question, explore the answer with interactive charts, then follow the agent's work and review approvals in the same conversation.
 
-*Brand illustration, not a software screenshot. The lotus symbolizes clarity and beauty.*
+**Already using Bodhi?** Open a chat. If you're running Bamboo with its bundled frontend, open [localhost:9562](http://127.0.0.1:9562). Bamboo runs the agent and connects to your models and tools. Available features depend on your client and server versions.
 
-**Follow your agent's work from a browser or the Bodhi desktop app.** Lotus Next is the SolidJS 2 interface for [Bamboo](https://github.com/bigduu/Bamboo-agent), the core of the [Zenith](https://github.com/bigduu/Zenith) local AI agent harness suite. It puts conversations, tool activity, permission requests and runtime settings in one place.
+## Kanban
 
-Use the browser interface when you already run Bamboo, or install [Bodhi](https://github.com/bigduu/Bodhi-AI/releases/latest) for a desktop shell that manages the engine. Lotus Next supplies the UI; Bamboo runs the agent and connects to your configured model provider and tools.
+In a root chat with tasks, choose `/ui` and ask “Show progress and a Kanban board for this session.” Expand the blocked test card to see why it’s waiting for the build. As each step finishes, the board moves the cards and updates progress from 25% to 100%.
 
-## What you can do
+![Inspect a blocked test and watch all four tasks finish.](docs/demos/kanban-en.gif)
 
-- **Compose an interactive answer** with `/ui`. Ask for a chart and a table, a task board with dependencies, or a file diff and test report in the same reply as the work. Inspect [the component guide](#interactive-answers) for available sources and actions.
+### Follow two subagents
+
+**Is the website ready to launch?** Two subagents check the design and the build in parallel. All 24 tests pass. Open the design review and you’ll see what the tests missed — the mobile page has no cover image.
+
+![Two subagents finish their checks. Open the design review beside the main chat.](docs/demos/delegation-en.gif)
+
+[Interactive tour](https://bigduu.github.io/Pavilion/tour/?lang=en) · Dispatch two subagents, add the missing cover and decide whether to allow `npm test`. The interactive example runs locally in your browser.
+
+**Compare team usage and contributions.** Open **Subagents → Team usage & contributions** in the workbench. The live tree shows who delegated to whom. Expand the summary for each member’s share of recorded tokens and current board entries. Usage covers matching sessions among the latest 256 metrics records. The coverage count excludes missing records. Click a child’s name to inspect its conversation.
+
+*Recorded in the Lotus Next web interface with simulated Bamboo events. The sample results and animation speed are illustrative.*
+
+<details>
+<summary>Switch between board and list, then open the mobile layout ticket to check the evidence at 390 and 768 px</summary>
+
+![Switch between board and list, then open the mobile layout ticket to check the evidence at 390 and 768 px](docs/demos/project-en.gif)
+
+</details>
+
+<details>
+<summary>Review npm test and allow it once</summary>
+
+![Review npm test and allow it once](docs/demos/approval-en.gif)
+
+</details>
+
+<details>
+<summary>Compare the retry change from 1 to 3 side by side and expand the five passing tests</summary>
+
+![Compare the retry change from 1 to 3 side by side and expand the five passing tests](docs/demos/review-en.gif)
+
+</details>
+
+## Interactive answers
+
+How many packs of cups should a café order for Saturday? Select `/ui`, add this request to the draft, review it and send.
+
+> We sold 36 espressos and 44 lattes on Friday, 52 and 68 on Saturday, and 40 and 60 on Sunday. Let me pick a day on a stacked bar chart and set a reserve from 0 to 50%. Round up the number of cups and show how many packs of 25 to buy.
+
+![Select Saturday and increase the reserve. The order changes from six packs to seven.](docs/demos/coffee-en.gif)
+
+Saturday’s sales totaled 120 cups. Raising the reserve from 10% to 30% changes the order from **132 cups (6 packs)** to **156 cups (7 packs)**. Lotus recalculates locally. Open **Show layout** to check the inputs and formula.
+
+## Track a blocked task
+
+In a root chat with tasks, choose `/ui` and ask for a dependency graph. Select a step to see its status, prerequisites and notes.
+
+![Follow the website launch back to two prerequisites. The copy is ready, but the mobile cover image is missing.](docs/demos/dependencies-en.gif)
+
+Why is the website launch on hold? The copy is ready, but **Prepare images** shows the mobile cover is missing. A task graph reads live session state, so earlier answers can reflect later changes.
+
+*The chart and graph were recorded in the web client with sample responses and tasks. No model or live project was involved. [Related browser tests](e2e/library.spec.ts)*
+
+<details>
+<summary>Task approvals, retries, data tables and session controls</summary>
+
 - **Compare data in web chat.** Select `/visual`, add your request and data to the editable draft, then send it. A compatible `lotus-ui` reply offers local sorting and optional filters and bars. Check the source against your data. Reopening the chat resets the controls. Unsupported replies remain readable as Markdown.
 - **Follow Agent tasks in a root session.** Select `/taskview`, add a request such as “show the blocked count, then progress and the task list”, and send. The model describes a `lotus-ui` v2 layout. Lotus reads the current session’s tasks and keeps earlier replies up to date. Filter by status or expand a task to inspect prerequisites, blockers and evidence. When Bamboo requests permission, select **Review operation** to inspect the session’s operation and resource. You can allow or deny once if supported. Closing the dialog leaves the request pending. The button appears on earlier task views too. It always refers to the live session request, never an individual task or a past approval. The layout cannot create tasks or grant permissions. Child and local text sessions have no task source.
 - **Edit or retry a task.** In an idle ordinary root session, choose **Edit task** for the approach, priority or phase of a pending or blocked step. **Retry task** is available on blocked leaf steps with completed prerequisites. Choose **Review request** to inspect the one-time approval from Bamboo, then allow or deny. Allowing an edit updates the plan directly. Allowing a retry starts an Agent turn and can repeat earlier work. Tool calls still follow session permissions. Closing the preview sends no decision. Your draft stays intact. These actions require a Bamboo server with task approvals.
-- **Follow a task as it happens:** read streaming responses, reasoning and tool activity, and respond to approval or question dialogs.
-- **Keep project conversations organized:** switch sessions, preserve drafts and export a conversation as Markdown or PDF. A desktop split view supports a second interactive chat pane.
+- **Follow a task as it happens.** Read streaming responses, reasoning and tool activity, and respond to approval or question dialogs.
+- **Keep project conversations organized.** Switch sessions, preserve drafts and export a conversation as Markdown or PDF. A desktop split view supports a second interactive chat pane.
 - **Resize the ticket board** by dragging the divider between chat and the board. Lotus remembers the width on this device. Double-click the divider to restore automatic sizing.
-- **Configure the tools behind the conversation:** open settings for providers, MCP servers, plugins, skills and permissions, plus runtime features such as workflows and schedules where supported by the connected Bamboo version.
-- **Work at different screen sizes:** use responsive desktop/mobile layouts, light/dark/system themes and a graphics-safe mode for constrained environments.
+- **Configure the tools behind the conversation.** Open settings for providers, MCP servers, plugins, skills and permissions, plus runtime features such as workflows and schedules where supported by the connected Bamboo version.
+- **Work at different screen sizes.** Use responsive desktop/mobile layouts, light/dark/system themes and a graphics-safe mode for constrained environments.
 
-These describe the source checkout, not a guarantee that every connected backend or older packaged app has the same capabilities. Settings screens do not themselves supply provider credentials, an MCP server or a running scheduler.
+</details>
 
-## Interactive answers
+<details>
+<summary>Interactive answer formats and linked controls</summary>
 
 For example, ask `/ui Show progress and the task board, then this reply’s changes and test report`. A model can return this layout as part of its answer.
 
@@ -43,31 +99,42 @@ For example, ask `/ui Show progress and the task board, then this reply’s chan
 
 ### Linked controls and results
 
-Enter `/ui` and ask for a daily sales chart with an adjustable reserve. Review the expanded prompt before sending. A compact example follows.
+Enter `/ui` and ask for a daily sales chart with an adjustable reserve. Review the expanded prompt before sending. This layout reproduces the cup and pack calculation above.
 
 ```lotus-ui
 {"version":4,"blocks":[
-  {"type":"heading","text":"Plan inventory"},
-  {"type":"bars","label":"Sales","id":"cups","points":[["Fri",72],["Sat",119]],"selected":1},
-  {"type":"slider","label":"Reserve","id":"extra","min":0,"max":50,"step":5,"value":10,"unit":"%"},
-  {"type":"value","label":"Target","expr":["ceil",["/",["*","cups",["+",100,"extra"]],100]],"unit":"cups"}
+  {"type":"heading","text":"Plan the weekend coffee order"},
+  {"type":"bars","id":"cups","label":"Daily sales","series":["Espresso","Latte"],"selected":0,"points":[["Friday",36,44],["Saturday",52,68],["Sunday",40,60]]},
+  {"type":"slider","id":"extra","label":"Reserve","min":0,"max":50,"step":5,"value":10,"unit":"%"},
+  {"type":"grid","columns":2,"children":[
+    {"type":"value","id":"order","label":"Order quantity","expr":["ceil",["/",["*","cups",["+",100,"extra"]],100]],"unit":" cups"},
+    {"type":"value","label":"Packs of 25","expr":["ceil",["/","order",25]],"unit":" packs"}
+  ]}
 ]}
 ```
 
 - Use headings and text for conclusions, a row or responsive grid for related values, a box for a callout and a badge, icon or divider for emphasis. Recorded single-line edits can show word changes with the full patch available.
-- Expressions can refer to earlier numeric controls and computed values by ID. Bars, segmented controls and charts expose the chosen number. Two-series bars expose the sum. Tables and comparisons can expose a numeric column, forms one numeric field. A dash means the value could not be computed. Check the model's data and formula under **View layout**.
+- Expressions can refer to earlier numeric controls and computed values by ID. Bars, segmented controls and charts expose the chosen number. Two-series bars expose the sum. Tables and comparisons can expose a numeric column, forms one numeric field. A dash means the value could not be computed. Check the model's data and formula under **Show layout**.
 - Use version before blocks for streaming. Completed top-level blocks appear as they arrive. Host views wait for a closed fence. Numeric choices carry through to the matching saved message, then reset on reload. Text fields remain local to the mounted view. No model scripts run. Earlier versions remain supported.
 - The v4 decoder accepts up to 32 nodes, four levels and 32,768 characters. Each expression allows 64 nodes and eight levels. Unsupported layouts fall back to code.
 
-For development see the [Solid entry point](src/solid/markdown/library/index.ts), [authoring examples](src/solid/markdown/library/prompt.ts) and [browser cases](e2e/library.spec.ts). Use a validated layout keyed by the parsed fence. Host contexts supply scoped session and reply data. The parser allows 16 nodes over three levels and up to four children per row. Invalid declarations remain readable as code.
+For development see the [Solid entry point](src/solid/markdown/library/index.ts), [authoring examples](src/solid/markdown/library/prompt.ts) and [browser cases](e2e/library.spec.ts). Use a validated layout keyed by the parsed fence. Host contexts supply scoped session and reply data. Invalid declarations remain readable as code.
 
-## Follow a local Magpie model
+</details>
 
-Select a model in Magpie’s Bamboo plugin on the computer running Bamboo. Open **Settings → Provider → Review Magpie selection**, check the gateway and protocol, and apply. Leaving the default checkbox clear saves a provider without changing your chat default.
+<details>
+<summary>Create a project and start a chat · browser demo</summary>
 
-When Bamboo offers **Set as the chat default and follow model changes in Magpie**, checking it also lets Bamboo switch the default for new chats when you select another compatible model. Existing chats keep their models. Change the default manually or choose **Stop following Magpie** in Provider settings to stop. Older hosts apply a single selection.
+Open **Manage projects**, enter a name and select a folder on the Bamboo host. Choose **Create**, then **Start chat in this Project**. Check the project directory above the message box before sending.
 
-## Browse with your agent
+![Create the Harbor project, choose its folder and begin an unsent draft in the new workspace.](docs/demos/project-workspace-en.gif)
+
+*Recorded in the web client with a [simulated project API](e2e/project-creation.spec.ts). The demo leaves the message in the composer.*
+
+</details>
+
+<details>
+<summary>Browse with your agent</summary>
 
 Open **Side panel → Browser** in a chat. On a CEF-enabled macOS Bodhi build connected to its local Bamboo sidecar, both shared and clean tabs display the same Chromium page the agent controls. The tab strip and address bar stay in Lotus. Standalone web clients and remote servers use Bamboo's frame stream when available.
 
@@ -76,15 +143,16 @@ Open **Side panel → Browser** in a chat. On a CEF-enabled macOS Bodhi build co
 
 These controls appear on native shared pages. Bodhi handles files and confirmation locally. Lotus sends only the requested action and identifiers through the desktop bridge.
 
-## See a project prepared for a task
+</details>
 
-![Lotus Next creates a demo project through Bamboo and selects its workspace for a new task.](docs/demos/project-workspace.gif)
+<details>
+<summary>Follow a local Magpie model</summary>
 
-[Static image](docs/demos/project-workspace.png) · [Recording and reproduction](docs/demos/README.md)
+Select a model in Magpie’s Bamboo plugin on the computer running Bamboo. Open **Settings → Provider → Review Magpie selection**, check the gateway and protocol, and apply. Leaving the default checkbox clear saves a provider without changing your chat default.
 
-Real browser recording against a real Bamboo backend at the audited source pins.
-It uses an empty temporary workspace; no model is called and no task completion
-is implied. This is source behavior, not acceptance of the published desktop app.
+When Bamboo offers **Set as the chat default and follow model changes in Magpie**, checking it also lets Bamboo switch the default for new chats when you select another compatible model. Existing chats keep their models. Change the default manually or choose **Stop following Magpie** in Provider settings to stop. Older hosts apply a single selection.
+
+</details>
 
 ## Try it from source
 
@@ -98,6 +166,35 @@ npm run dev -- --host 127.0.0.1
 Open **http://127.0.0.1:9563**. On a fresh backend, finish `bamboo init` first; the initial setup gate directs you to backend/desktop configuration. Open **Settings → Provider** to configure a provider if your Bamboo instance does not already have one. Start with a small task in a sample workspace, then follow the tool activity and any approval prompts.
 
 The explicit host option keeps this development server on loopback; the repository's unqualified `npm run dev` listens on the network. Vite proxies `/api` and `/v2` to Bamboo on port `9562`. An unavailable backend cannot execute tasks or provide server-backed settings.
+
+<details>
+<summary>Production build, package versions and localization</summary>
+
+### Production build
+
+```bash
+npm run build
+# In a separate shell with Bamboo installed:
+bamboo serve --static-dir /absolute/path/to/lotus-next/dist --port 9562
+```
+
+Open **http://127.0.0.1:9562** when Bamboo is ready. This uses the frontend you just built. The npm package supplies frontend assets for Bamboo to serve.
+
+## Source, npm package and desktop release
+
+Bamboo and Bodhi use Lotus Next by default and retain the previous Lotus frontend for rollback.
+
+The source manifest uses `0.0.0`. For published versions and packaged consumers, see the [npm package](https://www.npmjs.com/package/@bigduu/lotus-next) and [Bodhi releases](https://github.com/bigduu/Bodhi-AI/releases).
+
+## Runtime and localization
+
+For a separately hosted frontend, set `VITE_BACKEND_BASE_URL` to the Bamboo endpoint.
+[Runtime endpoint rules](src/runtime/runtimeConfig.ts) · [Available languages](src/shared/i18n/runtime.ts)
+
+</details>
+
+<details>
+<summary>macOS native preview and component galleries</summary>
 
 ### macOS native preview
 
@@ -131,26 +228,7 @@ Run `npm run dev:solid` and open `http://127.0.0.1:9573/solid-preview.html`.
 Use `npm run test:e2e:solid` for the Solid browser fixtures. Side Chat requires
 a Bamboo version that advertises the capability. [Side Chat screenshot](docs/demos/solid-preview-side-chat.png).
 
-### Production build
-
-```bash
-npm run build
-# In a separate shell with Bamboo installed:
-bamboo serve --static-dir /absolute/path/to/lotus-next/dist --port 9562
-```
-
-Open **http://127.0.0.1:9562** when Bamboo is ready. This uses the frontend you just built. The published npm package contains frontend assets, not a standalone agent or CLI.
-
-## Source, npm package and desktop release
-
-Lotus Next is the canonical UI used by current Bamboo/Bodhi source consumers. The old Lotus frontend is retained as an explicit rollback path in those consumers, rather than the default production frontend.
-
-The source manifest uses `0.0.0`. For published versions and packaged consumers, see the [npm package](https://www.npmjs.com/package/@bigduu/lotus-next) and [Bodhi releases](https://github.com/bigduu/Bodhi-AI/releases).
-
-## Runtime and localization
-
-For a separately hosted frontend, set `VITE_BACKEND_BASE_URL` to the Bamboo endpoint.
-[Runtime endpoint rules](src/runtime/runtimeConfig.ts) · [Available languages](src/shared/i18n/runtime.ts)
+</details>
 
 ## Develop and verify
 

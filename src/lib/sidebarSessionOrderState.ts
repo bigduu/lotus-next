@@ -32,7 +32,7 @@ export type SessionOrder = {
 }
 
 /** The minimum a caller must expose to be ordered. */
-type OrderableChat = { id: string; createdAt: number }
+type OrderableChat = { id: string; createdAt: number; createdByScheduleId?: string | null; lastActivityAt?: string }
 
 const emptyOrder: SessionOrder = { version: 1, ranks: {}, activity: {} }
 /** Neutral ordering: no manual position and no recorded submission. */
@@ -186,7 +186,9 @@ export function commitSessionOrder(order: SessionOrder): SessionOrder {
 /** Recency key: later wins. */
 export function sessionSortTime(chat: OrderableChat, order: SessionOrder = emptyOrder): number {
   const created = finite(chat.createdAt) ? chat.createdAt : 0
-  return Math.max(created, order.activity[chat.id] ?? 0)
+  // Recurring prompts arrive from Bamboo without a local composer submission.
+  const scheduled = chat.createdByScheduleId && chat.lastActivityAt ? Date.parse(chat.lastActivityAt) : 0
+  return Math.max(created, order.activity[chat.id] ?? 0, scheduled || 0)
 }
 
 /** Explicit drag position first, newest user input next. */

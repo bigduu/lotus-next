@@ -11,10 +11,11 @@ interface RuntimeFacts {
 }
 
 export type RuntimeObservationRead =
+  | { status: "terminal"; outcome: "accepted" | "cancelled" }
   | { status: "sample"; facts: RuntimeFacts }
   | { status: "unknown" | "denied" | "unavailable" }
 
-export type RuntimeObservationMode = "active" | "yielded_question" | "outcome_unknown"
+export type RuntimeObservationMode = "active" | "yielded_question" | "outcome_unknown" | "accepted" | "cancelled"
 
 interface ObservationTarget extends PatrolReadTarget {
   mode: RuntimeObservationMode
@@ -46,7 +47,13 @@ function decode(value: unknown, target: ObservationTarget): RuntimeObservationRe
   }
 
   const observed = startedAt !== null || heartbeatAt !== null || progress !== null || wait !== null
-  if (data.state !== (observed ? "observed" : "unknown") || (outcomeUnknown && observed)
+  // Only an explicit Host proof can confirm a terminal outcome for this exact
+  // selector. A receipt, a stopped process or an old Host's empty sample cannot.
+  if (target.mode === "accepted" || target.mode === "cancelled") {
+    return data.state === "observed" && data.terminal_outcome === target.mode && !observed && !outcomeUnknown
+      ? { status: "terminal", outcome: target.mode } : { status: "unknown" }
+  }
+  if (data.terminal_outcome !== undefined || data.state !== (observed ? "observed" : "unknown") || (outcomeUnknown && observed)
     || startedAt === 0
     || (heartbeatAt !== null && (startedAt === null || heartbeatAt < startedAt))
     || (progress && (startedAt === null || progress.at < startedAt))

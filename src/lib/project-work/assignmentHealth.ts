@@ -151,7 +151,7 @@ export function controlStopStatus(work: OwnerTicket, view: BoardWorkView | null,
   return attempt.state === "cancelling" ? "waiting" : "unconfirmed"
 }
 
-export function runtimeObservationTarget(
+function runtimeObservationTarget(
   work: Work, view: BoardWorkView, authorityEpoch: number, nowMs: number,
 ): { assignmentId: string; assignmentAuthorityEpoch: number; mode: RuntimeObservationMode } | undefined {
   if (!matchesPinnedWork(work, view)) return
@@ -190,14 +190,14 @@ export function runtimeObservationTarget(
 
 // The saved checkpoint can survive a submission or cancellation. The live
 // observation selector still requires independently verified runtime evidence.
-export function savedPatrolTarget(work: Work, view: BoardWorkView, authorityEpoch: number, nowMs: number) {
+function savedPatrolTarget(work: Work, view: BoardWorkView, authorityEpoch: number) {
   if (!matchesPinnedWork(work, view)) return
   const exact = scopedAttempts(work, view, authorityEpoch)
   let id = work.active_assignment
   if (!id && work.current_submission) {
     const matches = view.submissions.filter((item) => item.id === work.current_submission)
     const submission = matches.length === 1 ? matches[0] : undefined
-    if (!submission?.assignment_id || submission.stale || submission.work_id !== work.id
+    if (!submission?.assignment_id || submission.stale !== false || submission.work_id !== work.id
       || submission.generation !== work.generation || submission.contract_revision !== work.contract_revision) return
     id = submission.assignment_id
   }
@@ -207,12 +207,42 @@ export function savedPatrolTarget(work: Work, view: BoardWorkView, authorityEpoc
     if (candidates.length !== 1) return
     id = candidates[0].id
   }
-  if (!id) return runtimeObservationTarget(work, view, authorityEpoch, nowMs)
+  if (!id) return
 
   const attempt = exact.find((item) => item.id === id)
   if (attempt && view.assignments.filter((item) => item.id === id).length === 1) {
     return { assignmentId: id, assignmentAuthorityEpoch: attempt.authority_epoch }
   }
+}
+
+// A terminal read shares the exact selector of the saved checkpoint. A decision
+// on the Ticket alone cannot confirm the stopped process or its external effects.
+export function patrolReadTargets(work: Work, view: BoardWorkView, authorityEpoch: number, nowMs: number) {
+  const observation = runtimeObservationTarget(work, view, authorityEpoch, nowMs)
+  const selected = observation ?? savedPatrolTarget(work, view, authorityEpoch)
+  const unavailable = { patrol: undefined, observation: undefined }
+  if (!selected) return unavailable
+
+  // Reconciliation can advance the Assignment epoch. Both patrol endpoints
+  // keep the immutable dispatch epoch from the same pinned inspector.
+  const epochs = view.dispatch_authority_epochs
+  if (epochs !== undefined && (!epochs || typeof epochs !== "object" || Array.isArray(epochs))) return unavailable
+  const { assignmentId, assignmentAuthorityEpoch } = selected
+  const epoch = epochs && Object.hasOwn(epochs, assignmentId) ? epochs[assignmentId] : assignmentAuthorityEpoch
+  if (!Number.isSafeInteger(epoch) || epoch < 1 || epoch > assignmentAuthorityEpoch) return unavailable
+  const patrol = { assignmentId, assignmentAuthorityEpoch: epoch }
+  if (observation) return { patrol, observation: { ...patrol, mode: observation.mode } }
+  if (work.active_assignment !== null
+    || (work.state !== "accepted" && work.state !== "cancelled")) return { patrol, observation }
+
+  const attempt = view.assignments.find(item => item.id === patrol.assignmentId)
+  if (attempt?.process_stopped !== true || !attempt.runtime?.session_id || !attempt.runtime.run_id
+    || !["submitted", "cancelled", "blocked", "failed"].includes(attempt.state)
+    || work.accepted_submission !== view.ticket.accepted_submission
+    || (work.state === "accepted" && (attempt.state !== "submitted" || !work.current_submission || work.accepted_submission !== work.current_submission))
+    || (work.state === "cancelled" && work.accepted_submission !== null)) return { patrol, observation }
+
+  return { patrol, observation: { ...patrol, mode: work.state } } as const
 }
 
 export function verifiedObservation(attempt: AssignmentAttempt, read: HealthRead<readonly AssignmentObservation[]> | undefined, nowMs: number): AssignmentObservation | undefined {
@@ -260,7 +290,7 @@ export function recoveryState(incident: PatrolIncident, observation: AssignmentO
 }
 
 export const assignmentHealthCopyKeys = [
-  "runtimeTitle", "runtimeSnapshot", "taskEntry", "progressSequence", "incidentProgress", "noNewProgress", "waitIssued", "diagnosticAllowance", "user", "dependency", "running_tool", "outcomeUnknown", "runtimeDenied", "runtimeUnavailable",
+  "terminalOutcome", "accepted", "cancelled", "runtimeTitle", "runtimeSnapshot", "taskEntry", "progressSequence", "incidentProgress", "noNewProgress", "waitIssued", "diagnosticAllowance", "user", "dependency", "running_tool", "outcomeUnknown", "runtimeDenied", "runtimeUnavailable",
   "title", "updatedAt", "available", "unsupported", "unknown", "notRecorded", "staleHint", "currentExecutor", "confirmed", "noCurrentExecutor", "noCurrentHint", "ownerUnknown", "assignment", "work", "generation", "authorityEpoch", "step", "attempt", "session", "run", "role", "executor", "collaborator", "reviewer", "claimedAt", "processStopped", "stoppedConfirmed", "stopUnconfirmed", "heartbeat", "progress", "heartbeatHint", "waitReason", "blockReason", "awaitingRequest", "nextCheck", "endReason", "history", "emptyHistory", "openSession", "sessionDenied", "sessionMissing", "sessionUnknown", "navigationUnavailable", "patrol", "patrolUnsupported", "noIncidents", "incident", "historicalIncident", "sourceRevision", "evidence", "fingerprint", "diagnosisAttempts", "findings", "uncertainty", "escalation", "recovery", "requestedAt", "acknowledgedAt", "recoveryHint", "running", "waiting", "blocked", "open", "diagnosing", "cooldown", "resolved", "requested", "acknowledged", "progress_observed", "terminal_observed", "unconfirmed", "not_recorded",
 ] as const
 export type AssignmentHealthCopy = Record<typeof assignmentHealthCopyKeys[number], string>

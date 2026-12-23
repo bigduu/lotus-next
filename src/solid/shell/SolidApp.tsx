@@ -36,6 +36,7 @@ import { Badge } from "../ui/badge"
 import { Button } from "../ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu"
 import type { HistoryReadingAnchor } from "../history/VirtualHistory"
+import { ScheduleHistory } from "./ScheduleHistory"
 import { createChat } from "../chat/createChat"
 import { createExternalSnapshot } from "../chat/snapshots"
 import { useBambooCapabilities } from "../bootstrap/Root"
@@ -120,7 +121,6 @@ import { createWorkbenchBrowserSelection } from "../workbench/createWorkbenchBro
 import { createTaskRequests } from "../chat/taskRequests"
 import { TaskSource } from "../markdown/taskSource"
 import { createSessionTaskDag } from "../workbench/tasks/createSessionTaskDag"
-import { WorkspacePicker } from "./WorkspacePicker"
 import { finishOnboarding, initialOnboardingStep, Onboarding, type OnboardingStep } from "./Onboarding"
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog"
 import { ProjectWorkPane } from "../project-work/ProjectWorkPane"
@@ -129,6 +129,7 @@ import { createHistoryPrefix } from "../workbench/review/createHistoryPrefix"
 import type { DiscussionActions, DiscussionRequest } from "./DiscussionActions"
 import { forgetDiscussionDraft, type DiscussionDrafts } from "./discussionDraft"
 
+const WorkspacePicker = lazy(() => importWithLocalPreloadRecovery(() => import("./WorkspacePicker")), { export: "WorkspacePicker" })
 const ProjectManagerModal = lazy(() => importWithLocalPreloadRecovery(() => import("./ProjectManagerModal")), { export: "ProjectManagerModal" })
 const ImagePreviewDialog = lazy(() => importWithLocalPreloadRecovery(() => import("./ImagePreviewDialog")), { export: "ImagePreviewDialog" })
 const WorkflowRunsDialog = lazy(() => import("../workbench/workflows/WorkflowRunsDialog"), { export: "WorkflowRunsDialog" })
@@ -687,7 +688,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       restoreCommandFocus(opener?.isConnected ? opener : document.getElementById("lotus-message-input"))
     })
   }
-  const dialogPlaceholder = (failed: boolean, title: "manage_projects_302f96cf" | "image_preview_viewport", dismiss: () => void) => (
+  const dialogPlaceholder = (failed: boolean, title: "manage_projects_302f96cf" | "image_preview_viewport" | "select_working_directory_18240aa3", dismiss: () => void) => (
     <Dialog open onOpenChange={(open) => { if (!open) dismiss() }}>
       <DialogContent closeLabel={text("close_3fd47edc")} onCloseAutoFocus={(event: Event) => event.preventDefault()}>
         <DialogTitle>{text(title)}</DialogTitle>
@@ -697,6 +698,13 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       </DialogContent>
     </Dialog>
   )
+  const workspacePlaceholder = (failed: boolean) => dialogPlaceholder(failed, "select_working_directory_18240aa3", () => {
+    const version = workspacePickerNavigation()
+    setWorkspacePickerNavigation(null)
+    requestAnimationFrame(() => {
+      if (!workspaceOpen() && navigationVersion === version) restoreCommandFocus(document.getElementById("lotus-message-input"))
+    })
+  })
   const projectManagerPlaceholder = (failed: boolean) => dialogPlaceholder(failed, "manage_projects_302f96cf", () => {
     setProjectManager("unopened")
     restoreProjectManagerFocus(false)
@@ -1420,7 +1428,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     if (booted) void appStore.getState().loadProjects().catch(openError)
   })
 
-  const select = async (id: string, messageId?: string, categoryProjectId?: string | null) => {
+  const select = async (id: string, messageId?: string, categoryProjectId?: string | null, scheduleId?: string) => {
     const version = ++navigationVersion
     const revealToken = ++historyRevealToken
     setHistoryReveal(undefined)
@@ -1438,11 +1446,14 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       await appStore.getState().refreshChatsNow()
       if (version !== navigationVersion || previousSession !== appStore.getState().currentSessionId) return
     }
-    if ((messageId || scoped) && !cached) {
+    if ((messageId || scoped || scheduleId) && !cached) {
       const restored = await appStore.getState().restoreSession(id)
       if (version !== navigationVersion || revealToken !== historyRevealToken
         || previousSession !== appStore.getState().currentSessionId) return
       if (!restored) throw new Error(text(scoped ? "project_category_session_gone" : "session_content_search_message_unavailable"))
+    }
+    if (scheduleId && selectSessionById(id)(appStore.getState())?.createdByScheduleId !== scheduleId) {
+      throw new Error(text("session_content_search_message_unavailable"))
     }
     if (scoped) {
       const session = selectSessionById(id)(appStore.getState())
@@ -1909,7 +1920,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                   onManageProjects={props.ownerAccess && !Object.values(projects()).some((project) => project.project_path)
                     ? openProjects : undefined} />
               }>
-                <LazyTicketWorkPanel controller={tickets} selectedWorkId={currentWorkSelection()?.id}
+                <LazyTicketWorkPanel controller={tickets} onSelectWork={openTicketWork} selectedWorkId={currentWorkSelection()?.id}
                   onShowAll={() => openTicketWork(null)} onReady={() => { requestAnimationFrame(focusWorkPanel) }}
                   onReference={tickets.canSendIngress && ticketScope()?.capabilities?.message_references_v1 === true && !ingress.pending
                     ? (request) => {
@@ -2101,6 +2112,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 </Badge>
               )}</Show>
             </div>
+            <Show when={props.ownerAccess && !settingsOpen() && chat.currentChat?.id === currentSession()
+              && chat.currentChat?.createdByScheduleId} keyed>{(scheduleId) =>
+              <ScheduleHistory scheduleId={scheduleId}
+                onOpenRun={(id, messageId) => { void select(id, messageId, undefined, scheduleId).catch(openError) }} />
+            }</Show>
             <Show when={!compactHeader() && currentSession()}>
               <Button size={headerWorkspace() ? "sm" : "icon"} variant="ghost" title={displayWorkspace() ?? undefined}
                 class="max-w-36 gap-1.5" aria-label={text("select_working_directory_18240aa3")} onClick={openWorkspacePicker}>
@@ -2508,16 +2524,20 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         </Loading>}
       </Show>
       <Show when={workspaceOpen()}>
-        <WorkspacePicker current={displayWorkspace()} locked={Boolean(chat.currentChat?.config?.workspacePath)}
-          onClose={() => setWorkspacePickerNavigation(null)}
-          onSelect={(path) => {
-            if (workspacePickerNavigation() !== navigationVersion) return false
-            navigationVersion += 1
-            setPickedWorktree(null)
-            setPickedWorkspace(path)
-            if (path && !newSession()?.quick) setNewSession(null)
-            return true
-          }} />
+        <Errored fallback={() => workspacePlaceholder(true)}>
+          <Loading fallback={workspacePlaceholder(false)}>
+            <WorkspacePicker current={displayWorkspace()} locked={Boolean(chat.currentChat?.config?.workspacePath)}
+              onClose={() => setWorkspacePickerNavigation(null)}
+              onSelect={(path) => {
+                if (workspacePickerNavigation() !== navigationVersion) return false
+                navigationVersion += 1
+                setPickedWorktree(null)
+                setPickedWorkspace(path)
+                if (path && !newSession()?.quick) setNewSession(null)
+                return true
+              }} />
+          </Loading>
+        </Errored>
       </Show>
       <Show when={worktreeManager() !== "unopened"}>
         <Loading fallback={null}>

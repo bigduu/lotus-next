@@ -151,6 +151,13 @@ export interface UpdateAccessPasswordResponse {
   password_enabled: boolean;
 }
 
+interface KeywordMaskingConfig {
+  policy_version?: number;
+  provider_runtime?: unknown;
+  activity?: unknown;
+  entries: Array<{ pattern: string; match_type: string; enabled: boolean }>;
+}
+
 export interface UtilityService {
   /**
    * Copy text to clipboard
@@ -200,14 +207,17 @@ export interface UtilityService {
   /**
    * Keyword masking
    */
-  getKeywordMaskingConfig(): Promise<{
-    entries: Array<{ pattern: string; match_type: string; enabled: boolean }>;
-  }>;
+  getKeywordMaskingConfig(signal?: AbortSignal): Promise<KeywordMaskingConfig>;
   updateKeywordMaskingConfig(
     entries: Array<{ pattern: string; match_type: string; enabled: boolean }>,
   ): Promise<{
     entries: Array<{ pattern: string; match_type: string; enabled: boolean }>;
   }>;
+  previewKeywordMasking(
+    text: string,
+    entries: Array<{ pattern: string; match_type: string; enabled: boolean }>,
+    signal: AbortSignal,
+  ): Promise<unknown>;
   validateKeywordEntries(
     entries: Array<{ pattern: string; match_type: string; enabled: boolean }>,
   ): Promise<{
@@ -304,21 +314,9 @@ class HttpUtilityService implements UtilityService {
     return apiClient.post<ApiSuccessResponse>("bamboo/config/reset", {});
   }
 
-  async getKeywordMaskingConfig(): Promise<{
-    entries: Array<{ pattern: string; match_type: string; enabled: boolean }>;
-  }> {
-    try {
-      return await apiClient.get<{
-        entries: Array<{
-          pattern: string;
-          match_type: string;
-          enabled: boolean;
-        }>;
-      }>("bamboo/keyword-masking");
-    } catch (error) {
-      console.error("Failed to fetch keyword masking config:", error);
-      return { entries: [] };
-    }
+  async getKeywordMaskingConfig(signal?: AbortSignal): Promise<KeywordMaskingConfig> {
+    // A failed read cannot authorize a whole-list replacement.
+    return apiClient.get<KeywordMaskingConfig>("bamboo/keyword-masking", { signal, cache: "no-store" });
   }
 
   async updateKeywordMaskingConfig(
@@ -329,6 +327,38 @@ class HttpUtilityService implements UtilityService {
     return apiClient.post<{
       entries: Array<{ pattern: string; match_type: string; enabled: boolean }>;
     }>("bamboo/keyword-masking", entries);
+  }
+
+  async readMaskingPolicy(): Promise<unknown> {
+    return apiClient.getOnce("bamboo/config/sections/model-policy", {
+      redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
+    });
+  }
+
+  async saveMaskingPolicy(input: { expected_revision: number; data: object }): Promise<unknown> {
+    return apiClient.putOnce("bamboo/config/sections/model-policy", input, {
+      redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
+    });
+  }
+
+  async previewPresetPolicy(input: {
+    text: string; entries: object[]; presets_v2: object; has_media: boolean;
+  } | {
+    text: string; has_media: true; entries?: never; presets_v2?: never;
+  }, signal: AbortSignal): Promise<unknown> {
+    return apiClient.postOnce("bamboo/keyword-masking/preview", { ...input, version: 2 }, {
+      signal, redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
+    });
+  }
+
+  async previewKeywordMasking(
+    text: string,
+    entries: Array<{ pattern: string; match_type: string; enabled: boolean }>,
+    signal: AbortSignal,
+  ): Promise<unknown> {
+    return apiClient.postOnce("bamboo/keyword-masking/preview", { text, entries }, {
+      signal, redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
+    });
   }
 
   async validateKeywordEntries(

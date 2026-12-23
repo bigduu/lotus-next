@@ -191,7 +191,7 @@ export function ruleAction(ctx: Context, row: Entry, remove: boolean): Action {
         "第 " +
         (index + 1) +
         " 条" +
-        (mask ? "关键词掩码规则，可能改变后续日志和消息的脱敏范围。" : "强制审批规则，可能改变后续工具调用的确认要求。")
+        (mask ? "脱敏规则，可能影响发给模型的文本，无法保证日志脱敏。" : "强制审批规则，可能改变后续工具调用的确认要求。")
       )
     },
     async apply(v, active) {

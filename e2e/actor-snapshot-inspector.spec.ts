@@ -557,6 +557,48 @@ test("child side chat follows automatic corrections and pauses only for upward r
   await expect(jump).toBeVisible()
 })
 
+test("team usage joins live members only and opens their conversation", async ({ page }, info) => {
+  test.skip(info.project.name === "tablet-chromium", "desktop and phone acceptance")
+  const { observation } = await prepare(page, sessions, "actor-0")
+  const source = actorSnapshotFixture(rootId, 2)
+  source.nodes[1].title = "Review pagination"
+  source.nodes[2].title = "Test retries"
+  let reads = 0
+  await page.route(`**/api/v1/actors/${rootId}/snapshot?*`, route => route.fulfill({ json: source }))
+  await page.route(`**/api/v1/subagents/team/${rootId}`, route => {
+    reads++
+    return route.fulfill({ json: { contributions: [
+      { session_id: "actor-0", counts: { finding: 1, evidence: 2 } },
+      { session_id: "actor-1", counts: { claim: 1 }, state: "waiting" },
+      { session_id: "foreign", counts: { claim: 99 } },
+    ] } })
+  })
+  await page.route("**/api/v1/metrics/sessions?limit=256", route => route.fulfill({ json: [
+    { session_id: rootId, total_token_usage: { total_tokens: 4500 } },
+    { session_id: "actor-0", total_token_usage: { total_tokens: 1500 } },
+    { session_id: "foreign", total_token_usage: { total_tokens: 700000 } },
+  ] }))
+  await page.goto(standaloneScenario.entryUrl)
+  await openInspector(page)
+  const panel = page.locator("#right-workbench")
+  await panel.getByRole("button", { name: "打开工作面板标签页" }).click()
+  await page.getByRole("menuitem", { name: "子代理", exact: true }).click()
+  const overview = panel.locator("[data-team-overview]")
+  await expect(overview).toContainText("3 名成员 · 1 名运行中")
+  expect(reads).toBe(0)
+  await overview.getByRole("button", { name: /团队用量与贡献/ }).click()
+  await expect(overview).toContainText("6,000 tokens")
+  await expect(overview).toContainText("已统计 2/3")
+  await expect(overview).toContainText("发现 1 · 验证证据 2")
+  await expect(overview).toContainText("等待团队唤醒")
+  await expect(overview).not.toContainText("99")
+  expect(await overview.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
+  await info.attach("Team overview", { body: await panel.screenshot(), contentType: "image/png" })
+  await overview.getByRole("button", { name: "Review pagination" }).click()
+  await expect(panel.locator("[data-subagent-transcript-pane]")).toContainText("isolated selected child answer")
+  expect(observation.pageErrors).toEqual([])
+})
+
 for (const status of [413, 503] as const) {
   test(`Inspector and Subagents agree on recovery for a ${status} structure read`, async ({ page }, info) => {
     test.skip(info.project.name === "tablet-chromium", "desktop and phone acceptance")

@@ -31,6 +31,17 @@ describe("AgentClient session event routing", () => {
     }
   })
 
+  it("routes bounded image statuses only for this session and a valid run", async () => {
+    const onImageRequestStatus = vi.fn()
+    const event = { type: "image_request_status", session_id: "session-1", run_id: "run-1",
+      chat: "held", vision: "failed", extra: "discard" }
+    for (const override of [{ session_id: "other" }, { run_id: "" }, { chat: "failed" }, { vision: "raw" }, {}]) {
+      stream.event = { ...event, ...override }
+      await new AgentClient().subscribeToEvents("session-1", { onImageRequestStatus })
+    }
+    expect(onImageRequestStatus).toHaveBeenCalledExactlyOnceWith("run-1", { chat: "held", vision: "failed" })
+  })
+
   it.each([true, false])("uses the pre-attachment run ID only for a fresh subscription (%s)", async (fresh) => {
     stream.fresh = fresh
     const acceptRunId = vi.fn()

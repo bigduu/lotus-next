@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 
-import { controlStopStatus, runtimeObservationTarget, savedPatrolTarget, type HealthRead } from "@/lib/project-work/assignmentHealth"
+import { controlStopStatus, patrolReadTargets, type HealthRead } from "@/lib/project-work/assignmentHealth"
 import { getErrorMessage } from "@services/api"
 import type { AssignmentSessionTarget } from "@services/tickets/assignmentSessions"
 import { readPatrolStatus, type PatrolStatusRead } from "@services/tickets/patrolStatus"
@@ -104,11 +104,7 @@ export function WorkDetails(props: {
     const confirmed = view()
     if (!confirmed || !sessions.online()) return null
     const { authority_epoch } = scope().snapshot
-    const now = Date.now()
-    return {
-      observation: runtimeObservationTarget(ticket(), confirmed, authority_epoch, now),
-      patrol: savedPatrolTarget(ticket(), confirmed, authority_epoch, now),
-    }
+    return patrolReadTargets(ticket(), confirmed, authority_epoch, Date.now())
   })
   createEffect(readTargets, (targets) => {
     const request = new AbortController()
@@ -169,7 +165,7 @@ export function WorkDetails(props: {
       </dl>
       <div class="mt-4 border-t pt-4">
         <AssignmentHealthPanel workId={ticket().id} generation={ticket().generation} authorityEpoch={scope().snapshot.authority_epoch}
-          currentAssignmentId={ticket().active_assignment} attempts={attempts()}
+          currentAssignmentId={ticket().active_assignment} workState={ticket().state} attempts={attempts()}
           patrolStatus={readTargets()?.patrol ? patrolStatus() : { status: "unknown" }}
           runtimeObservation={readTargets()?.observation ? observation() : { status: "unknown" }} sessions={sessions.sessions()}
           blockReason={ticket().blocked?.reason} nowMs={Date.now()} locale={locale()} copy={healthCopy()}
