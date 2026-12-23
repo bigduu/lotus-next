@@ -1,4 +1,4 @@
-import { createEffect, For, Show } from "solid-js"
+import { createEffect, createMemo, For, Show } from "solid-js"
 import type { MarkdownText } from "../../text"
 import { DataView } from "../data"
 import type { View } from "./model"
@@ -52,7 +52,13 @@ export function ViewNode(props: { view: View; send(change: Change): void; text: 
             onClick={() => send(option)}>{option}</button>
         }</For></div>
       </div>
-      case "Chart": case "Table": return <DataView block={v().data!} text={props.text} />
+      case "Chart": case "Table": {
+        // DataView keys its local sorting and selection state by block identity.
+        const block = createMemo(() => v().data!, {
+          equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+        })
+        return <DataView block={block()} text={props.text} />
+      }
       default: return <div class={"lu-" + type.toLowerCase()} data-columns={v().cols} data-tone={v().tone}
         style={{ gap: v().gap ? v().gap! / 4 + "rem" : undefined }}>{children()}</div>
     }

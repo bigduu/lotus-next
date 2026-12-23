@@ -257,3 +257,15 @@ test("JSX keeps examples inert and recovers from a looping callback", async ({ p
   await expect(f.root).toHaveAttribute("data-ready","failed")
   await f.check()
 })
+
+test("JSX keeps the search on an unchanged native table while a local value changes", async ({ page }) => {
+  const f = await open(page, [], [], 4, jsx(
+    'const [n,set]=useState(1);return <Stack><Table title="Items" columns={["Name","Cost"]} rows={[["Apple",2],["Pear",3]]}/><Button onClick={()=>set(n+1)}>Add</Button><Metric label="Count" value={n}/></Stack>'
+  ))
+  const search = f.root.getByRole("searchbox")
+  await search.fill("Apple")
+  await f.root.getByRole("button", { name: "Add", exact: true }).click()
+  await expect(f.root.locator("output")).toHaveText("2")
+  await expect(search).toHaveValue("Apple")
+  await f.check()
+})

@@ -16,7 +16,7 @@ export const expressionGuide =
   'expr = number | id | [op,a,b] (+ - * / % min max < > <= >= ==) | [op,a] (ceil floor round abs) | ["if",condition,a,b].'
 
 export const jsxGuide = [
-  "For buttons, sliders and simulations answer directly, NO tool call. First fence line MUST be exactly ```lotus-jsx (lotus + hyphen + jsx). Bare jsx will NOT render. Write JS body returning JSX. No imports/HTML/styles.",
+  "Render local in-reply buttons, sliders and simulations without tools. First fence line MUST be exactly ```lotus-jsx (lotus + hyphen + jsx). Bare jsx will NOT render. Write JS body returning JSX. No imports/HTML/styles.",
   '```lotus-jsx',
   'const [n,setN]=useState(2)',
   'return <Stack><Slider label="Quantity" min={1} max={10} step={1} value={n} onChange={setN}/><Metric label="Cost" value={n*5}/><Button onClick={()=>setN(1)}>Minimum</Button></Stack>',

@@ -14,9 +14,9 @@ it("executes the actual guide and replays only local events in new heaps", async
   const sources = [jsxGuide.split("```lotus-jsx\n")[1].split("\n```")[0]]
   const a = await run(sources)
   expect(a.trees[0].children[1].value).toBe(10)
-  const b = await run(sources, a.state, {id: 0, value: 6})
+  const b = await run(sources, a.state, { id: a.trees[0].children[0].id!, value: 6 })
   expect(b.trees[0].children[1].value).toBe(30)
-  const minimum = await run(sources, b.state, {id: 1})
+  const minimum = await run(sources, b.state, { id: b.trees[0].children[2].id! })
   expect(minimum.trees[0].children[1].value).toBe(5)
 })
 
@@ -26,7 +26,7 @@ it("supports functions, fragments, shared state and separate hook slots", async 
     'function Cost({n}){return <Metric value={n*3}/>}; const [n]=useValue("n",0);const [x]=useState(5);return <Cost n={n+x}/>',
   ]
   const a = await run(sources)
-  const b = await run(sources,a.state,{id:0})
+  const b = await run(sources, a.state, { id: a.trees[0].children[0].id! })
   expect([a.trees[1].value,b.trees[1].value]).toEqual([27,33])
 })
 
@@ -66,4 +66,17 @@ it("only admits original complete top-level fences and resets when their source 
   expect(group(first+"\n\n"+first,a)?.identity).toBe(a?.identity)
   expect(group(first.replace("1","2"),a)?.identity).not.toBe(a?.identity)
   expect(group(first,a,"b")?.identity).not.toBe(a?.identity)
+})
+
+it("routes queued input past an inserted reset button and ignores a removed control", async () => {
+  const sources = ['const [n,set]=useState(0); return <Stack>{n>0 && <Button onClick={()=>set(0)}>Reset</Button>}<Slider label="Amount" value={n} onChange={set}/></Stack>']
+  const first = await run(sources)
+  const id = first.trees[0].children[0].id!
+  const inserted = await run(sources, first.state, { id, value: 1 })
+  const queued = await run(sources, inserted.state, { id, value: 2 })
+  expect(queued.trees[0].children[1].value).toBe(2)
+  const reset = queued.trees[0].children[0].id!
+  const removed = await run(sources, queued.state, { id: reset })
+  const stale = await run(sources, removed.state, { id: reset })
+  expect(stale.trees[0].children[0].value).toBe(0)
 })

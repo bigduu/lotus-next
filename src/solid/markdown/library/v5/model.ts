@@ -11,7 +11,7 @@ export type View = {
   unit?: string
   cols?: number
   gap?: number
-  id?: number
+  id?: string
   disabled?: boolean
   min?: number
   max?: number
@@ -70,7 +70,7 @@ export function decode(output: string, count: number): { trees: View[]; state: s
       ensure(Object.keys(p as object).every(key => key === "key" || allowed.includes(key)))
     }
     function handler(id: unknown) {
-      ensure(typeof id === "number" && Number.isSafeInteger(id) && id >= 0)
+      ensure(typeof id === "string" && id.length > 0 && id.length <= 2048)
       view.id = id
     }
     if (typeof p.label === "string") view.label = p.label

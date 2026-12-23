@@ -1,7 +1,7 @@
 import variant from "@jitl/quickjs-asmjs-mjs-release-sync"
 import { newQuickJSWASMModuleFromVariant } from "quickjs-emscripten-core"
 import { transform } from "sucrase"
-import runtime from "./guest.js.txt?raw"
+import runtime from "./guest.js?raw"
 import { maxLength, maxOutput, maxRegions, type Job } from "./types"
 
 let modulePromise: ReturnType<typeof newQuickJSWASMModuleFromVariant> | undefined
@@ -25,8 +25,11 @@ export async function evaluate({ sources, state, change }: Job): Promise<string>
   try {
     vm.runtime.setMemoryLimit(12 * 1024 * 1024)
     vm.runtime.setMaxStackSize(384 * 1024)
+    // Include a small instruction allowance so a descheduled worker can still
+    // finish a simple view. The outer watchdog covers the entire job.
     const deadline = performance.now() + 80
-    vm.runtime.setInterruptHandler(() => performance.now() >= deadline)
+    let polls = 0
+    vm.runtime.setInterruptHandler(() => ++polls > 4 && (polls > 128 || performance.now() >= deadline))
     const result = vm.evalCode(program, "lotus.js", { type: "global" })
     if (result.error) {
       result.error.dispose()

@@ -49,7 +49,7 @@ In a root chat with tasks, choose `/ui` and ask “Show progress and a Kanban bo
 
 In ordinary chat, Lotus tells the model it can include interactive views. Try asking “Which day sold best? We sold 12, 18 and 15 units Monday through Wednesday.” The model can choose a chart. Rendering depends on the layout it returns. Turn off **Interactive answers** under **Enhancement switches** in prompt settings to omit this guidance. You can still use `/ui` to specify a layout.
 
-Try “Give me a counter starting at 7, with buttons to add one and set it to zero.” [Lotus UI v5](docs/lotus-ui-v5.md) runs interactive JSX locally in QuickJS. Expand the layout to inspect the code. Reloading resets local choices. Task changes, retries and approvals continue to use native Bamboo controls.
+Try “Give me a counter starting at 7, with buttons to add one and set it to zero.” [Lotus UI v5](#lotus-ui-v5) runs interactive JSX locally in QuickJS. Expand the layout to inspect the code. Reloading resets local choices. Task changes, retries and approvals continue to use native Bamboo controls.
 
 How many packs of cups should a café order for Saturday? Select `/ui`, add this request to the draft, review it and send.
 
@@ -58,6 +58,61 @@ How many packs of cups should a café order for Saturday? Select `/ui`, add this
 ![Select Saturday and increase the reserve. The order changes from six packs to seven.](docs/demos/coffee-en.gif)
 
 Saturday’s sales totaled 120 cups. Raising the reserve from 10% to 30% changes the order from **132 cups (6 packs)** to **156 cups (7 packs)**. Lotus recalculates locally. Open **Show layout** to check the inputs and formula.
+
+### Lotus UI v5
+
+<details>
+<summary>Authoring and runtime limits</summary>
+
+Ask for an interactive calculation in ordinary chat, or use `/ui` to include the editable component reference. Turning off automatic interactive answers omits the guidance. The renderer can still display explicit requests and history.
+
+### Writing an answer
+
+Only a closed, unindented, top-level `lotus-jsx` fence in assistant chat text opts in. Write the body of a synchronous function. Plain `jsx` samples, quotes, tool output and unfinished code stay inert.
+
+```lotus-jsx
+const [n, setN] = useValue("cups", 2)
+return <Stack>
+  <Slider label="Cups" min={1} max={10} value={n} onChange={setN} />
+  <Row>
+    <Button onClick={() => setN(v => Math.min(10, v + 1))}>Add one</Button>
+    <Button onClick={() => setN(1)}>Minimum</Button>
+  </Row>
+</Stack>
+```
+
+Use another region in the same prose segment to show the result.
+
+```lotus-jsx
+const [n] = useValue("cups", 2)
+return <Metric label="Total" value={25*n} unit="CNY" />
+```
+
+- Use `useState(initial)` for local state and `useValue(key, initial)` for shared state. Give controls a stable key when their labels change or repeat. Keep hook order stable and values JSON serializable. Rendering must be deterministic. A fresh QuickJS context rebuilds callbacks for each interaction. Setters accept a value or updater function.
+- Layout supports fragments, function components, Stack, Row, Grid (cols 2–4), Box, Heading, Text and Badge. Use accent or warm tones. Metric takes label, value and an optional unit.
+- Slider, Tabs and Checkbox send a number, selected option or boolean to `onChange`. Tabs takes options and value. Checkbox takes checked. Button uses `onClick`. Callbacks receive no browser event.
+- Chart takes title, kind and points. Table takes title, columns and rows. Both reuse native data validation. Simple SVG geometry supports g, rect, circle, ellipse, line, polygon, polyline, path and text. URLs, arbitrary HTML, styles and imports are unsupported.
+- Closed regions can be used as the rest of the reply streams. State transfers to matching history in the same viewport. Reopening the session starts from the model's initial values.
+
+### Native evidence and approvals
+
+Keep existing `lotus-ui` JSON v1–v4. It can appear alongside JSX. For example, use this separate fence for recorded file changes.
+
+```lotus-ui
+{"version":4,"blocks":[{"type":"diff","source":"turn.fileChanges"}]}
+```
+
+Session tasks, changes, retries and approvals use the existing native components and Bamboo policy. Generated controls have no connection to task APIs, the user's filesystem, the DOM or network. Inspect generated calculations before relying on them.
+
+### Runtime limits
+
+The worker loads Sucrase and the QuickJS asm.js build on demand under Bamboo's existing script policy. The guest receives only its sources, serialized local state and local events. The client validates the returned tree before mapping nodes to components. No model script runs in the browser's JavaScript realm.
+
+Each prose segment admits four regions of up to 12,000 UTF-16 code units each. The group shares a 12 MiB guest heap limit, 384 KiB stack limit, 80 ms deadline after four initial interpreter polls (128 polls maximum), 65,536 code unit result limit, 320 nodes and 14 levels. An outer worker watchdog covers compilation and unresponsive jobs. If a region fails, the group shows source. Native panels remain separate.
+
+Run `npm run test:run -- src/solid/markdown/library/v5` and `npm run test:e2e -- e2e/library.spec.ts -g JSX` to check the interpreter and browser integration.
+
+</details>
 
 ## Track a blocked task
 
