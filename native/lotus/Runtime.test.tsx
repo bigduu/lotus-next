@@ -352,6 +352,19 @@ test("empty legacy settings show retrieval without advertising state-first or wr
   expect(app.requests().some((r) => r.url === effectivePath || r.method !== "GET")).toBe(false)
 })
 
+test("the first strategy is retrieval even when summaries are selected", async () => {
+  const app = await openTab("system", { [configPath]: { body: { context_management: { strategy: "summary" } } } })
+  await app.waitFor("text:完整摘要")
+  await app.press("id:runtime-strategy")
+  await app.waitFor("role:option[检索窗口]")
+  await app.keyboard.press("home")
+  await app.keyboard.press("enter")
+  await app.waitFor("text:改为「检索窗口」，下次运行生效。")
+  await app.press("id:cancel")
+  await app.waitFor("text:完整摘要")
+  expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
+})
+
 test("an omitted raw strategy uses the observed core base and the effective value for display", async () => {
   let saved = false
   const app = await openTab(
