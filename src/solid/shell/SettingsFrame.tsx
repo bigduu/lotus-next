@@ -12,7 +12,7 @@ export function SettingsFrame(props: { onClose: () => void; children: JSX.Elemen
   onSettled(() => { title?.focus({ preventScroll: true }) })
 
   return (
-    <main class="flex h-full min-h-0 w-full flex-1 flex-col bg-background md:grid md:grid-rows-[auto_minmax(0,1fr)] md:grid-cols-[clamp(14rem,20vw,16.375rem)_minmax(0,1fr)]"
+    <main class="flex h-full min-h-0 w-full flex-1 flex-col bg-background"
       data-slot="settings-page" aria-labelledby={titleId}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.defaultPrevented || isCommandComposing(event)) return
@@ -23,7 +23,7 @@ export function SettingsFrame(props: { onClose: () => void; children: JSX.Elemen
       <header class="flex min-h-16 shrink-0 items-center gap-2.5 bg-sidebar px-4">
         <Button type="button" size="icon" variant="ghost" onClick={props.onClose}
           title={text("back_to_chat_5b8ac6b1")} aria-label={text("back_to_chat_5b8ac6b1")}>
-          <ArrowLeft aria-hidden="true" class="size-5 rtl:rotate-180" />
+          <ArrowLeft aria-hidden="true" class="size-5" />
         </Button>
         <h1 id={titleId} ref={(element) => { title = element }} tabindex={-1}
           class="min-w-0 text-base font-semibold tracking-tight outline-none sm:text-lg">
