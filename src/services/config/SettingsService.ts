@@ -402,6 +402,10 @@ export class SettingsService {
 
   // ── Cluster Fabric ────────────────────────────────────────────
 
+  placementDecision(signal: AbortSignal) {
+    return apiClient.getOnce<unknown>("/bamboo/settings/placement-decision", { signal, cache: "no-store" });
+  }
+
   async listNodes() {
     const { data, revision } = await this.getTypedSection<FabricListResponse>("cluster-fabric");
     const nodes = data.nodes.map((node): FabricNode => {

@@ -28,13 +28,13 @@ const nodeSection = (page: Page) => settingsRoot(page).getByRole("region", { nam
 const clusterSection = (page: Page) => settingsRoot(page).getByRole("region", { name: "Clusters", exact: true }).last()
 const nodeRow = (page: Page, label: string) => nodeSection(page).getByRole("listitem").filter({ hasText: label })
 
-async function installFixture(page: Page, baseURL: string | undefined) {
+async function installFixture(page: Page, baseURL: string | undefined, locale = "en-US") {
   const entryUrl = new URL("/", baseURL).href
-  await page.addInitScript(() => {
+  await page.addInitScript((language) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
-    localStorage.setItem("lotus_ui_locale_v1", "en-US")
+    localStorage.setItem("lotus_ui_locale_v1", language)
     localStorage.setItem("lotus_experience_mode_v1", "advanced")
-  })
+  }, locale)
   const observed = await installArtifactRuntime(page, {
     ...standaloneScenario, origin: new URL(entryUrl).origin, entryUrl,
   }, [], { serveStaticFromLocalServer: true })
@@ -354,3 +354,65 @@ test("pending and failed inventory reads do not claim the lists are empty", asyn
   await expect(empty).toHaveCount(1)
   await expect(error).toHaveCount(0)
 })
+
+// Keep the same online node throughout. Only the owner diagnostic changes.
+for (const [locale, clusters, unknown, unbound, missing, busy, assigned] of [
+  ["en-US", "Clusters", "Unknown", "No roles mapped", "Missing tools", "At capacity", "Dispatched"],
+  ["zh-CN", "集群", "未知", "未绑定角色", "缺少工具", "容量已满", "已派发"],
+  ["zh-TW", "叢集", "未知", "未綁定角色", "缺少工具", "容量已滿", "已派送"],
+  ["fr-FR", "Clusters", "Inconnu", "Aucun rôle associé", "Outils manquants", "Capacité atteinte", "Envoyé"],
+  ["ja-JP", "クラスター", "不明", "ロール未設定", "不足しているツール", "空きなし", "送信済み"],
+  ["hi-IN", "क्लस्टर", "अज्ञात", "कोई भूमिका नहीं जुड़ी", "आवश्यक टूल उपलब्ध नहीं", "क्षमता पूरी है", "भेजा गया"],
+]) {
+  test("pool scheduling in " + locale, async ({ page, baseURL, isMobile }) => {
+    const fixture = await installFixture(page, baseURL, locale)
+    const zh = locale.startsWith("zh")
+    const settings = zh ? "系统设置" : "System Settings"
+    const timestamp = "2026-05-02T12:00:00Z"
+    const binding = { reviewer: "build-pool" }
+    const attempt = { role: "reviewer", pool: "build-pool", observed_at: timestamp, eligible: 0, candidates: 1,
+      blockers: ["missing_tools"], missing_tools: ["session_message.send"], dispatched: false }
+    const success = { ...attempt, eligible: 1, blockers: [], missing_tools: [], dispatched: true, worker_label: "Runner B" }
+    let response: object | undefined
+    await page.route("**/api/v1/bamboo/settings/placement-decision", (route) => response
+      ? route.fulfill({ json: { observed_at: timestamp, ...response } })
+      : route.fulfill({ status: 403, json: { message: backendSecretMarker } }))
+    await page.goto(fixture.entryUrl)
+    if (isMobile) await button(page.locator("body"), zh ? "菜单" : "Menu").click()
+    await button(page.locator("body"), settings).click()
+    const root = settingsRoot(page)
+    if (isMobile) await root.getByRole("combobox", { name: settings, exact: true }).selectOption("clusters")
+    else await button(root, clusters).click()
+    await expect(root.getByText("Remote fixture", { exact: true })).toBeVisible()
+    const panel = root.locator('[data-slot="pool-scheduling"]')
+    const refresh = () => button(root, zh ? "刷新" : "Refresh").click()
+    await expect(panel).toContainText(unknown)
+    await expect(root).not.toContainText(backendSecretMarker)
+    response = { pool_bindings: {}, last_decision: null }
+    await refresh()
+    await expect(panel).toContainText(unbound)
+    response = { pool_bindings: binding, last_decision: attempt }
+    await refresh()
+    await expect(panel).toContainText(missing)
+    await expect(panel).toContainText("reviewer")
+    await expect(panel).toContainText("build-pool")
+    await expect(panel).toContainText("session_message.send")
+    await expect(panel).not.toContainText("Remote fixture")
+    const delivery = panel.getByRole("definition").last()
+    await expect(delivery).not.toContainText(assigned)
+    expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+    response = { pool_bindings: binding, last_decision: { ...attempt, blockers: ["at_capacity"], missing_tools: [] } }
+    await refresh()
+    await expect(panel).toContainText(busy)
+    await expect(panel).not.toContainText("session_message.send")
+    response = { pool_bindings: binding, last_decision: success }
+    await refresh()
+    await expect(delivery).toContainText(assigned)
+    await expect(delivery).toContainText("Runner B")
+    response = { pool_bindings: binding, last_decision: { ...success, observed_at: "2026-05-02T10:00:00Z" } }
+    await refresh()
+    await expect(panel).not.toContainText("Runner B")
+    await expect(panel).toContainText(unknown)
+    expect(fixture.observed.pageErrors).toEqual([])
+  })
+}

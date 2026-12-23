@@ -7,6 +7,7 @@ import { Badge } from "../../ui/badge"
 import { Button } from "../../ui/button"
 import { Switch } from "../../ui/switch"
 import { ClusterDialog, NodeDialog, NodeLogsDialog, placementLabel } from "./ClusterDialogs"
+import { PoolScheduling } from "./PoolScheduling"
 import { ACTION_LABEL, createClusterFabric, type ClusterFabric } from "./createClusterFabric"
 
 const STATUS: Record<NodeStatus, { label: Parameters<ClusterFabric["text"]>[0]; class: string }> = {
@@ -190,6 +191,7 @@ export function SettingsClusters() {
           onClick={() => void c.refresh()}>{text("retry_b8784c8d")}</Button>
       </div>
     </Show>
+    <PoolScheduling fabric={c} />
     <FabricSection kind="node" fabric={c} />
     <FabricSection kind="cluster" fabric={c} />
     <NodeDialog fabric={c} />
