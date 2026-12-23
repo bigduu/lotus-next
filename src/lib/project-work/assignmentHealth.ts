@@ -219,8 +219,20 @@ function savedPatrolTarget(work: Work, view: BoardWorkView, authorityEpoch: numb
 // on the Ticket alone cannot confirm the stopped process or its external effects.
 export function patrolReadTargets(work: Work, view: BoardWorkView, authorityEpoch: number, nowMs: number) {
   const observation = runtimeObservationTarget(work, view, authorityEpoch, nowMs)
-  const patrol = observation ?? savedPatrolTarget(work, view, authorityEpoch)
-  if (!patrol || observation || work.active_assignment !== null
+  const selected = observation ?? savedPatrolTarget(work, view, authorityEpoch)
+  const unavailable = { patrol: undefined, observation: undefined }
+  if (!selected) return unavailable
+
+  // Reconciliation can advance the Assignment epoch. Both patrol endpoints
+  // keep the immutable dispatch epoch from the same pinned inspector.
+  const epochs = view.dispatch_authority_epochs
+  if (epochs !== undefined && (!epochs || typeof epochs !== "object" || Array.isArray(epochs))) return unavailable
+  const { assignmentId, assignmentAuthorityEpoch } = selected
+  const epoch = epochs && Object.hasOwn(epochs, assignmentId) ? epochs[assignmentId] : assignmentAuthorityEpoch
+  if (!Number.isSafeInteger(epoch) || epoch < 1 || epoch > assignmentAuthorityEpoch) return unavailable
+  const patrol = { assignmentId, assignmentAuthorityEpoch: epoch }
+  if (observation) return { patrol, observation: { ...patrol, mode: observation.mode } }
+  if (work.active_assignment !== null
     || (work.state !== "accepted" && work.state !== "cancelled")) return { patrol, observation }
 
   const attempt = view.assignments.find(item => item.id === patrol.assignmentId)

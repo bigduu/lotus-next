@@ -256,12 +256,16 @@ it.each(["submitted", "cancelled"] as const)("retains saved patrol for the exact
 it.each(["accepted", "cancelled"] as const)("confirms the exact stopped %s outcome independently of checkpoint state", async (state) => {
   const submission = state === "accepted" ? "submission" : null
   const work = { ...activeView.ticket, state, active_assignment: null, current_submission: submission, accepted_submission: submission }
-  const attempt = { ...activeView.assignments[0], state: submission ? "submitted" : "cancelled", process_stopped: true }
+  // ReconcileCompleted advances the writer and Assignment epochs only.
+  const epoch = active.snapshot.authority_epoch + (submission ? 1 : 0)
+  const attempt = { ...activeView.assignments[0], authority_epoch: epoch, state: submission ? "submitted" : "cancelled", process_stopped: true }
   vi.mocked(projectBoardClient.page).mockResolvedValue({
-    ...active, data: { ...active.data, rows: active.data.rows.map((row) => ({ ...row, ticket: { ...row.ticket, ...work } })) },
+    ...active, snapshot: { ...active.snapshot, authority_epoch: epoch },
+    data: { ...active.data, rows: active.data.rows.map((row) => ({ ...row, ticket: { ...row.ticket, ...work } })) },
   })
   vi.mocked(projectBoardClient.inspect).mockResolvedValue({
     ...activeView, ticket: work, assignments: [attempt],
+    ...(submission ? { dispatch_authority_epochs: { [attempt.id]: active.snapshot.authority_epoch } } : {}),
     submissions: submission ? [{
       id: submission, work_id: work.id, assignment_id: attempt.id, generation: work.generation,
       contract_revision: work.contract_revision, stale: false, artifacts: [], evidence: [], updated_seq: active.snapshot.seq,

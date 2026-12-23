@@ -103,7 +103,12 @@ describe("Owner controls and runtime stop", () => {
   it("only requests a terminal observation for the unique stopped attempt on the pinned Ticket", () => {
     const select = (view: BoardWorkView) => patrolReadTargets(work, view, 4, now).observation
     expect(select(pinned([stopped]))).toEqual({ assignmentId: stopped.id, assignmentAuthorityEpoch: 3, mode: "cancelled" })
-    for (const view of [pinned([]), pinned([stopped, stopped]), pinned([{ ...stopped, generation: 1 }]),
+    const reconciled = (epoch: number) => ({ ...pinned([stopped]), dispatch_authority_epochs: { [stopped.id]: epoch } })
+    expect(patrolReadTargets(work, reconciled(2), 4, now)).toEqual({
+      patrol: { assignmentId: stopped.id, assignmentAuthorityEpoch: 2 },
+      observation: { assignmentId: stopped.id, assignmentAuthorityEpoch: 2, mode: "cancelled" },
+    })
+    for (const view of [reconciled(0), reconciled(4), reconciled(2.5), pinned([]), pinned([stopped, stopped]), pinned([{ ...stopped, generation: 1 }]),
       pinned([{ ...stopped, authority_epoch: 5 }]), pinned([{ ...stopped, process_stopped: false }]),
       pinned([{ ...stopped, runtime: null }]), pinned([{ ...stopped, state: "outcome_unknown" }]),
       pinned([stopped], { ...work, accepted_submission: "different" })]) {
