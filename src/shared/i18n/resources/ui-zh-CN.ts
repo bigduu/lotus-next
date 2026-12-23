@@ -1308,6 +1308,7 @@ export const uiZhCn = {
   "plans_loop": "循环任务",
   "plans_goal_hint": "设定结果，让助手检查是否达成",
   "plans_loop_hint": "隔一段时间，重复做同一件事",
+  "plans_loop_inbox_blocked": "消息仍在排队，会话暂时无法开始新一轮。",
   "plans_independent": "两项可以同时使用，分别设置和停止。",
   "plans_goal_question": "怎样才算完成？",
   "plans_goal_example": "例如，修复登录问题，并确认所有测试通过",
