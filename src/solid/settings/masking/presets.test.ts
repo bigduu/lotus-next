@@ -82,3 +82,20 @@ it("requires every selected check and never presents an outgoing sample for a ho
   expect(parse({ hold: "unchecked_media" }, true)).toMatchObject({ text: "", hold: "unchecked_media" })
   expect(parse({ hold: "unchecked_media" })).toBeNull()
 })
+
+it("keeps restoration opt-ins independent and omits both fields for legacy policies", () => {
+  const policy = readPolicy(section)
+  for (const options of [{ restore_replies: true }, { restore_file_paths: true }, { restore_replies: true, restore_file_paths: true }]) {
+    const draft = { ...blank(), ...options }
+    expect(samePresets(draft, blank())).toBe(false)
+    const payload = policyPayload(policy, policy.rules, draft)
+    expect(payload.data.keyword_masking.presets_v2).toEqual(draft)
+    expect(readPolicy({ ...section, data: payload.data }).presets).toEqual(draft)
+  }
+  const disabled = { ...blank(), restore_replies: false, restore_file_paths: false }
+  expect(samePresets(disabled, blank())).toBe(true)
+  expect(policyPayload(policy, policy.rules, disabled).data.keyword_masking.presets_v2).toEqual(blank())
+  for (const change of [{ restore_replies: "true" }, { restore_file_paths: 0 }, { restore_file_paths: null }]) {
+    expect(() => parsePresets({ ...blank(), ...change })).toThrow()
+  }
+})

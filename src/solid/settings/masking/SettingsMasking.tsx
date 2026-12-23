@@ -13,6 +13,8 @@ import { Switch } from "../../ui/switch"
 import { Textarea } from "../../ui/textarea"
 import { TaskLink } from "../SettingsTasks"
 import { createPreviewRequest, readPresetPreview, readPreview, receipt, type Preview } from "./preview"
+import { readActivity, type Activity } from "./activity"
+import { MaskingActivity } from "./MaskingActivity"
 import { PresetFields } from "./PresetFields"
 import { blank, enabledCount, parsePresets, policyPayload, readPolicy, samePresets, type Policy, type Presets } from "./presets"
 import { illustrateLiterals, readRules, sameRules, type MaskRule } from "./rules"
@@ -47,6 +49,33 @@ export function SettingsMasking() {
   const [matchType, setMatchType] = createSignal<MaskRule["match_type"]>("exact")
   const [sample, writeSample] = createSignal("")
   const request = createPreviewRequest(getBackendStorageScope)
+  const activityRequest = createPreviewRequest(getBackendStorageScope)
+  const [activity, setActivity] = createSignal<Activity>(null)
+  // A failed counter refresh must not hide an unsaved restoration choice.
+  const [restorationSupported, setRestorationSupported] = createSignal(false)
+  const updateActivity = (value: unknown) => {
+    const counts = readActivity(value)
+    setActivity(counts)
+    if (counts) setRestorationSupported(true)
+  }
+  const [refreshing, setRefreshing] = createSignal(false)
+  const resetActivity = () => {
+    activityRequest.reset()
+    setRefreshing(false)
+    setActivity(null)
+  }
+  // Refresh only the counters. Never replace edits or an in-progress sample.
+  const refreshActivity = () => {
+    if (!current() || disabled() || refreshing()) return
+    setRefreshing(true)
+    void activityRequest.run(
+      async (signal) => (await serviceFactory.getKeywordMaskingConfig(signal)).activity,
+      (value) => {
+        updateActivity(value)
+        setRefreshing(false)
+      },
+    )
+  }
   const [result, setResult] = createSignal<Preview | "checking" | "failed">()
   const checked = createMemo(() => {
     const value = result()
@@ -124,6 +153,8 @@ export function SettingsMasking() {
 
   const load = async () => {
     invalidate()
+    resetActivity()
+    setRestorationSupported(false)
     setLoading(true)
     setSaved(null)
     setPolicy(undefined)
@@ -138,6 +169,7 @@ export function SettingsMasking() {
       const loaded = response.policy_version === 2 ? readPolicy(await serviceFactory.readMaskingPolicy()) : undefined
       const entries = loaded?.rules ?? readRules(response)
       if (current()) {
+        updateActivity(response.activity)
         setPolicy(loaded)
         setPresets(loaded?.presets ?? blank())
         const evidence = receipt(response.provider_runtime)
@@ -163,6 +195,7 @@ export function SettingsMasking() {
     window.addEventListener("beforeunload", guard)
     return () => {
       mounted = false
+      activityRequest.reset()
       request.reset()
       window.removeEventListener("beforeunload", guard)
     }
@@ -211,6 +244,7 @@ export function SettingsMasking() {
           setMessage("mask_conflict")
           return
         }
+        resetActivity()
         setPolicy(result)
         setRuntime(receipt(null))
         setSaved(result.rules)
@@ -218,6 +252,7 @@ export function SettingsMasking() {
         try {
           const status = await serviceFactory.getKeywordMaskingConfig()
           if (!current()) return
+          updateActivity(status.activity)
           const confirmed = receipt(status.provider_runtime)
           if (status.policy_version === 2 && confirmed.published_revision === result.revision && sameRules(readRules(status), next)) setRuntime(confirmed)
         } catch {
@@ -240,6 +275,7 @@ export function SettingsMasking() {
           return
         }
       }
+      resetActivity()
       setSaved(next)
       setMessage("mask_saved")
     } catch (error) {
@@ -275,6 +311,9 @@ export function SettingsMasking() {
         </p>}</Show>
         <p class="settings-help">{text("mask_local")}</p>
       </section>
+      <Show when={saved()}>
+        <MaskingActivity activity={activity()} disabled={disabled()} refreshing={refreshing()} refresh={refreshActivity} />
+      </Show>
       <section class="space-y-2">
         <h3 class="settings-subheading">{text("mask_presets")}</h3>
         <Show when={policy()} fallback={<>
@@ -289,7 +328,8 @@ export function SettingsMasking() {
         }</For>
         </>}>
           <Show when={changed()}><p role="status" class="settings-help">{text("mask_privacy_draft")}</p></Show>
-          <PresetFields draft={presets()} editable={advanced()} disabled={disabled()} edit={editPresets} />
+          <PresetFields draft={presets()} editable={advanced()} disabled={disabled()} edit={editPresets}
+            restorationSupported={restorationSupported()} />
           <Show when={!valid()}><p role="alert" class="settings-help">{text("mask_context_invalid")}</p></Show>
         </Show>
       </section>

@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js"
+import { createUniqueId, For, Show } from "solid-js"
 import { createUiText } from "../../shell/uiText"
 import { Select } from "../../ui/select"
 import { Switch } from "../../ui/switch"
@@ -12,6 +12,11 @@ const groups = [
   ["mask_paths", "mask_coverage_paths", ["path"]],
 ] as const
 
+const restoration = [
+  ["restore_replies", "mask_restore_replies", "mask_restore_replies_hint"],
+  ["restore_file_paths", "mask_restore_file_paths", "mask_restore_file_paths_hint"],
+] as const
+
 const examples: Record<Category, string> = {
   credential_mode: "token=demo-value", email: "demo@example.invalid", phone: "+1 (202) 555-0102",
   person: "Name: Test Person", username: "demo_user", address: "Address: 123 Example Street",
@@ -21,10 +26,12 @@ const examples: Record<Category, string> = {
 export function PresetFields(props: {
   draft: Presets
   editable: boolean
+  restorationSupported: boolean
   disabled: boolean
   edit: (draft: Presets) => void
 }) {
   const text = createUiText()
+  const hintId = createUniqueId()
   const choose = (category: Category, value: string) => {
     const actions = { ...props.draft.actions }
     if (value === "off") delete actions[category]
@@ -78,5 +85,17 @@ export function PresetFields(props: {
       <Switch checked={props.draft.strict} aria-label={text("mask_strict")} disabled={!props.editable || props.disabled}
         onCheckedChange={(strict) => props.edit({ ...props.draft, strict })} />
     </div>
+    <Show when={props.restorationSupported}>
+      <h3 class="settings-subheading mt-5">{text("mask_restoration")}</h3>
+      <p class="settings-help" id={hintId}>{text("mask_restore_scope")}</p>
+      <For each={restoration}>{([field, title, hint]) =>
+        <div class="flex items-center justify-between gap-3">
+          <div><p class="settings-field-label">{text(title)}</p><p class="settings-help" id={hintId + field}>{text(hint)}</p></div>
+          <Switch checked={!!props.draft[field]} disabled={!props.editable || props.disabled} aria-label={text(title)}
+            aria-describedby={hintId + " " + hintId + field}
+            onCheckedChange={(checked) => props.edit({ ...props.draft, [field]: checked })} />
+        </div>
+      }</For>
+    </Show>
   </>
 }
