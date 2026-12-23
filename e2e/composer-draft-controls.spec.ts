@@ -246,3 +246,43 @@ test("switches Worktree inline at compact width and closes More before opening t
   expect(observed.pageErrors).toEqual([])
   expect(observed.errorResponses).toEqual([])
 })
+
+test("a delayed workspace picker can be dismissed and a failed load keeps the draft", async ({ page }, info) => {
+  await fixture(page)
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  await page.route("**/assets/WorkspacePicker-*.js", async route => {
+    await held
+    await route.abort("failed")
+  })
+  await enterBlankChat(page)
+  const editor = messages(page)
+  const draft = "Keep this draft through a failed picker download"
+  await editor.fill(draft)
+  const navigations: string[] = []
+  page.on("framenavigated", frame => { if (frame === page.mainFrame()) navigations.push(frame.url()) })
+  const launch = page.getByRole("button", { name: "选择工作目录", exact: true })
+  const dialog = page.getByRole("dialog", { name: "选择工作目录", exact: true })
+  const close = dialog.getByRole("button", { name: "关闭", exact: true })
+  await revealComposerSettings(page)
+  await launch.click()
+  try {
+    await expect(dialog.getByRole("status")).toBeVisible()
+    await info.attach("workspace-picker-loading", { body: await dialog.screenshot(), contentType: "image/png" })
+    await close.click()
+    await expect(dialog).toHaveCount(0)
+    await expectComposerText(editor, draft)
+    await revealComposerSettings(page)
+    await launch.click()
+    await expect(dialog.getByRole("status")).toBeVisible()
+  } finally {
+    release()
+  }
+  await expect(dialog.getByRole("alert")).toContainText("选择工作目录")
+  await info.attach("workspace-picker-unavailable", { body: await dialog.screenshot(), contentType: "image/png" })
+  await close.click()
+  await expect(dialog).toHaveCount(0)
+  await expectComposerText(editor, draft)
+  await expect(editor).toBeFocused()
+  expect(navigations).toEqual([])
+})

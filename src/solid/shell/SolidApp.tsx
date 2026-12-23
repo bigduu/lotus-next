@@ -121,7 +121,6 @@ import { createWorkbenchBrowserSelection } from "../workbench/createWorkbenchBro
 import { createTaskRequests } from "../chat/taskRequests"
 import { TaskSource } from "../markdown/taskSource"
 import { createSessionTaskDag } from "../workbench/tasks/createSessionTaskDag"
-import { WorkspacePicker } from "./WorkspacePicker"
 import { finishOnboarding, initialOnboardingStep, Onboarding, type OnboardingStep } from "./Onboarding"
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog"
 import { ProjectWorkPane } from "../project-work/ProjectWorkPane"
@@ -130,6 +129,7 @@ import { createHistoryPrefix } from "../workbench/review/createHistoryPrefix"
 import type { DiscussionActions, DiscussionRequest } from "./DiscussionActions"
 import { forgetDiscussionDraft, type DiscussionDrafts } from "./discussionDraft"
 
+const WorkspacePicker = lazy(() => importWithLocalPreloadRecovery(() => import("./WorkspacePicker")), { export: "WorkspacePicker" })
 const ProjectManagerModal = lazy(() => importWithLocalPreloadRecovery(() => import("./ProjectManagerModal")), { export: "ProjectManagerModal" })
 const ImagePreviewDialog = lazy(() => importWithLocalPreloadRecovery(() => import("./ImagePreviewDialog")), { export: "ImagePreviewDialog" })
 const WorkflowRunsDialog = lazy(() => import("../workbench/workflows/WorkflowRunsDialog"), { export: "WorkflowRunsDialog" })
@@ -688,7 +688,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       restoreCommandFocus(opener?.isConnected ? opener : document.getElementById("lotus-message-input"))
     })
   }
-  const dialogPlaceholder = (failed: boolean, title: "manage_projects_302f96cf" | "image_preview_viewport", dismiss: () => void) => (
+  const dialogPlaceholder = (failed: boolean, title: "manage_projects_302f96cf" | "image_preview_viewport" | "select_working_directory_18240aa3", dismiss: () => void) => (
     <Dialog open onOpenChange={(open) => { if (!open) dismiss() }}>
       <DialogContent closeLabel={text("close_3fd47edc")} onCloseAutoFocus={(event: Event) => event.preventDefault()}>
         <DialogTitle>{text(title)}</DialogTitle>
@@ -698,6 +698,13 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       </DialogContent>
     </Dialog>
   )
+  const workspacePlaceholder = (failed: boolean) => dialogPlaceholder(failed, "select_working_directory_18240aa3", () => {
+    const version = workspacePickerNavigation()
+    setWorkspacePickerNavigation(null)
+    requestAnimationFrame(() => {
+      if (!workspaceOpen() && navigationVersion === version) restoreCommandFocus(document.getElementById("lotus-message-input"))
+    })
+  })
   const projectManagerPlaceholder = (failed: boolean) => dialogPlaceholder(failed, "manage_projects_302f96cf", () => {
     setProjectManager("unopened")
     restoreProjectManagerFocus(false)
@@ -2517,16 +2524,20 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         </Loading>}
       </Show>
       <Show when={workspaceOpen()}>
-        <WorkspacePicker current={displayWorkspace()} locked={Boolean(chat.currentChat?.config?.workspacePath)}
-          onClose={() => setWorkspacePickerNavigation(null)}
-          onSelect={(path) => {
-            if (workspacePickerNavigation() !== navigationVersion) return false
-            navigationVersion += 1
-            setPickedWorktree(null)
-            setPickedWorkspace(path)
-            if (path && !newSession()?.quick) setNewSession(null)
-            return true
-          }} />
+        <Errored fallback={() => workspacePlaceholder(true)}>
+          <Loading fallback={workspacePlaceholder(false)}>
+            <WorkspacePicker current={displayWorkspace()} locked={Boolean(chat.currentChat?.config?.workspacePath)}
+              onClose={() => setWorkspacePickerNavigation(null)}
+              onSelect={(path) => {
+                if (workspacePickerNavigation() !== navigationVersion) return false
+                navigationVersion += 1
+                setPickedWorktree(null)
+                setPickedWorkspace(path)
+                if (path && !newSession()?.quick) setNewSession(null)
+                return true
+              }} />
+          </Loading>
+        </Errored>
       </Show>
       <Show when={worktreeManager() !== "unopened"}>
         <Loading fallback={null}>
