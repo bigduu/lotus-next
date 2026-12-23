@@ -4,6 +4,7 @@ import { ApiError } from "@services/api/errors"
 import { agentClient, type ChatResponse, type TruncateSessionMessagesResponse } from "@services/chat/AgentService"
 import { appStore } from "@shared/store/appStore/state"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
+import { setInteractiveAnswersEnabled } from "@shared/utils/interactiveAnswers"
 import { setSystemPromptEnhancement } from "@shared/utils/systemPromptEnhancement"
 import { getUsedModels } from "@shared/utils/usedModels"
 import { beginRootModeOperation, getRootModeFenceState } from "@/lib/rootModeTransitionState"
@@ -44,6 +45,40 @@ beforeEach(() => {
 })
 
 describe("Solid send admission and Root mode", () => {
+  it.each(["root-session", "local-chat-c24a7d92-f13d-44fb-a9f7-a31ad90ec217"])(
+    "advertises interactive replies without rewriting the user message in %s", async (id) => {
+      feedSessions([session(id)])
+      const pane = await mount(id)
+      const message = "Compare the two plans"
+      setSystemPromptEnhancement("Use plain language.")
+      try {
+        submit().mockResolvedValueOnce(ack(id))
+        await settleChat(async () => { await pane.chat.send(message) })
+        const request = submit().mock.calls[0][0]
+        expect(request.message).toBe(message)
+        expect(request.system_prompt).toBeUndefined()
+        expect(request.enhance_prompt).toContain("Use plain language.")
+        expect(request.enhance_prompt).toContain("```lotus-ui")
+      } finally {
+        setSystemPromptEnhancement("")
+      }
+    })
+
+  it("keeps the automatic UI guide out of an opted-out request", async () => {
+    feedSessions([session("root-session")])
+    const pane = await mount("root-session")
+    setInteractiveAnswersEnabled(false)
+    try {
+      submit().mockResolvedValueOnce(ack("root-session"))
+      await settleChat(async () => { await pane.chat.send("compare") })
+      const request = submit().mock.calls[0][0]
+      expect(request.enhance_prompt).toContain("Bamboo Operational Guidance")
+      expect(request.enhance_prompt).not.toContain("lotus-ui")
+    } finally {
+      localStorage.removeItem("lotus_interactive_answers_enabled")
+    }
+  })
+
   it.each([undefined, "unknown", "legacy-model"])("never sends a new chat default over saved session model %s", async (stored) => {
     const old = session("saved-session")
     old.config.model = stored

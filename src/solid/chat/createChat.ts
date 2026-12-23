@@ -2810,7 +2810,7 @@ export function createChat(
       try {
         // Client-side prompt enhancement (OS info + operational guidance + the
         // user's own enhancement text), recomputed per send like lotus does.
-        const enhancePrompt = getSystemPromptEnhancementText().trim()
+        const enhancePrompt = getSystemPromptEnhancementText(body).trim()
         // New sessions keep the selected/default system-prompt preset as their
         // durable base. A just-picked home-dashboard template is appended as a
         // task-mode block instead of replacing that base prompt. Existing

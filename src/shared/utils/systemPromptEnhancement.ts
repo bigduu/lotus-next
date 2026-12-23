@@ -1,3 +1,4 @@
+import { hasLayoutGuide, interactiveAnswerGuide, interactiveAnswersEnabled } from "./interactiveAnswers";
 import { getMermaidEnhancementPrompt, isMermaidEnhancementEnabled } from "./mermaidUtils";
 import { getTaskEnhancementPrompt, isTaskEnhancementEnabled } from "./taskEnhancementUtils";
 import { getOSInfoEnhancementPrompt } from "./osInfoUtils";
@@ -64,12 +65,16 @@ export const setSystemPromptEnhancement = (value: string): void => {
   }
 };
 
-export const getSystemPromptEnhancementPipeline = (): string[] => {
+export const getSystemPromptEnhancementPipeline = (message = ""): string[] => {
   const pipeline: string[] = [];
 
   // OS info enhancement is ALWAYS included first (user cannot disable)
   pipeline.push(getOSInfoEnhancementPrompt().trim());
   pipeline.push(getBambooOperationalGuidancePrompt().trim());
+
+  if (interactiveAnswersEnabled() && !hasLayoutGuide(message)) {
+    pipeline.push(interactiveAnswerGuide());
+  }
 
   const userEnhancement = getSystemPromptEnhancement().trim();
 
@@ -88,8 +93,8 @@ export const getSystemPromptEnhancementPipeline = (): string[] => {
   return pipeline;
 };
 
-export const getSystemPromptEnhancementText = (): string => {
-  return joinPromptSegments(getSystemPromptEnhancementPipeline());
+export const getSystemPromptEnhancementText = (message = ""): string => {
+  return joinPromptSegments(getSystemPromptEnhancementPipeline(message));
 };
 
 export const buildEnhancedSystemPrompt = (basePrompt: string, enhancement?: string): string => {

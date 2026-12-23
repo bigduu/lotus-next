@@ -3671,6 +3671,8 @@ export const uiZhCn = {
   "custom_content_appended_to_system_prompts_for_all_sessi_7e014a9a": "追加到系统提示词末尾的自定义内容,对所有会话生效。",
   "enter_enhancement_text_to_append_bb366915": "输入要追加的增强内容…",
   "saved_1bd91a7d": "已保存",
+  "interactive_answers_auto": "自动使用交互式回答",
+  "interactive_answers_auto_description": "让模型在适合时使用图表、滑块和审查视图。关闭后仍可用 /ui 主动指定布局。",
   "enhancement_switches_e2a6a5a8": "增强开关",
   "mermaid_diagram_enhancement_267bc7a4": "Mermaid 图表增强",
   "encourage_mermaid_diagrams_when_explaining_workflows_an_d05fbd2a": "引导模型在解释流程、架构时输出 Mermaid 图表。",

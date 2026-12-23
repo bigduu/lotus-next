@@ -3673,6 +3673,8 @@ export const uiEnUs = {
   "custom_content_appended_to_system_prompts_for_all_sessi_7e014a9a": "Custom content appended to system prompts for all sessions.",
   "enter_enhancement_text_to_append_bb366915": "Enter enhancement text to append…",
   "saved_1bd91a7d": "Saved",
+  "interactive_answers_auto": "Interactive answers",
+  "interactive_answers_auto_description": "Let the model choose charts, sliders and review views when helpful. You can still request a layout with /ui when this is off.",
   "enhancement_switches_e2a6a5a8": "Enhancement switches",
   "mermaid_diagram_enhancement_267bc7a4": "Mermaid diagram enhancement",
   "encourage_mermaid_diagrams_when_explaining_workflows_an_d05fbd2a": "Encourage Mermaid diagrams when explaining workflows and architecture.",
