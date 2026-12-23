@@ -29,9 +29,9 @@ export const preferences = {
   on_run_failed: "运行失败",
 }
 export const strategies = [
+  { value: "retrieval_window", label: "检索窗口" },
   { value: "summary", label: "完整摘要" },
   { value: "message_summary", label: "消息摘要" },
-  { value: "retrieval_window", label: "检索窗口" },
   { value: "state_first", label: "状态优先" },
 ]
 type Preferences = Record<keyof typeof preferences, boolean>

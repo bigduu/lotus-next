@@ -63,6 +63,7 @@ describe("ContextManagementSettings", () => {
   it("defaults to retrieval without writing and follows an externally reset strategy", async () => {
     const save = vi.fn()
     const update = await mount({}, save)
+    expect(document.querySelector('[role="radiogroup"] input')).toBe(choice("retrieval_window"))
     expect(choice("retrieval_window").checked).toBe(true)
     expect(saveButton().disabled).toBe(true)
     expect(document.body.textContent).toContain("保留已有摘要")
