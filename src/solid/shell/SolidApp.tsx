@@ -1095,6 +1095,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     setSettingsOpen(false)
     requestAnimationFrame(() => {
       if (settingsOpen() || (mobileSidebar() && sidebarOpen())) return
+      if (document.activeElement?.closest("[data-composer-editor]")) return
       const opener = returnFocus()
       if (opener?.isConnected && opener.getClientRects().length && !opener.closest('[inert]')
         && (desktopSidebar() || !opener.closest('[data-slot="sidebar"]'))) opener.focus({ preventScroll: true })

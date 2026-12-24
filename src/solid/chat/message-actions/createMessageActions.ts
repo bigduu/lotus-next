@@ -168,7 +168,7 @@ export function createMessageActions(options: {
   const focusRow = (key: string, fallbackToViewport = false) => {
     const origin = session()
     focusAfterRender(() => {
-      if (!owns(origin)) return
+      if (!owns(origin) || document.activeElement?.closest("[data-composer-editor]")) return
       const viewport = options.viewport()
       const row = Array.from(viewport?.querySelectorAll<HTMLElement>("[data-message-occurrence]") ?? [])
         .find((element) => element.dataset.messageOccurrence === key && element.isConnected)
