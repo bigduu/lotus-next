@@ -1127,3 +1127,75 @@ for (const home of [true, false]) {
     expect(observation.pageErrors).toEqual([])
   })
 }
+
+test("Bodhi drops file references only inside the composer and sends the exact paths", async ({ page }) => {
+  await page.addInitScript((port) => {
+    const callbacks = new Map<number, (event: unknown) => void>()
+    const listeners = new Map<string, number>()
+    Object.assign(window, {
+      __BAMBOO_BACKEND_PORT__: port,
+      __TAURI_INTERNALS__: {
+        metadata: { currentWindow: { label: "main" } },
+        transformCallback(callback: (event: unknown) => void) {
+          const id = callbacks.size + 1
+          callbacks.set(id, callback)
+          return id
+        },
+        async invoke(command: string, args: { event: string; handler: number }) {
+          if (command === "plugin:window|scale_factor") return devicePixelRatio
+          if (command === "plugin:window|inner_size") return { width: innerWidth * 1.2 * devicePixelRatio, height: innerHeight * 1.2 * devicePixelRatio }
+          if (command === "plugin:event|listen") {
+            listeners.set(args.event, args.handler)
+            return args.handler
+          }
+          return null
+        },
+      },
+      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: (event: string) => listeners.delete(event) },
+    })
+    window.addEventListener("fixture-drag", (event) => {
+      const { type, ...payload } = (event as CustomEvent).detail
+      const id = listeners.get("tauri://drag-" + type)
+      if (id) callbacks.get(id)?.({ payload })
+    })
+  }, Number(new URL(standaloneScenario.origin).port))
+  const { editor, chats, observation } = await openComposer(page, [], { selectRoot: true })
+  await editor.fill("Check")
+  const paths = [workspace + "/docs/设计 文档@v2.md", workspace + "-other/a.txt", "https://example.org/", "/tmp/line\nbreak"]
+  const drag = (type: string, inside = true) => editor.evaluate((element, data) => {
+    const box = element.getBoundingClientRect()
+    const scale = navigator.userAgent.includes("Windows") ? devicePixelRatio : 1.2
+    const position = data.inside ? { x: (box.right - 16) * scale, y: (box.top + 16) * scale } : { x: 1, y: 1 }
+    window.dispatchEvent(new CustomEvent("fixture-drag", { detail: { ...data, position } }))
+  }, { type, paths, inside })
+  const hint = page.getByText("Drop to reference files", { exact: true })
+  await expect(async () => {
+    await drag("enter")
+    await expect(hint).toBeVisible({ timeout: 300 })
+  }).toPass({ timeout: 4000 })
+  await drag("over", false)
+  await expect(hint).toHaveCount(0)
+  await drag("drop", false)
+  await expectComposerText(editor, "Check")
+  await drag("enter")
+  await drag("leave")
+  await expect(hint).toHaveCount(0)
+  await drag("enter")
+  await drag("drop")
+  await expect(hint).toHaveCount(0)
+  const mentions = editor.locator('[data-type="mention"][contenteditable="false"]')
+  await expect(mentions).toHaveText(["@docs/设计 文档@v2.md", "@" + paths[1]])
+  await expect(editor).toBeFocused()
+  await page.keyboard.insertText("please")
+  const message = "Check @docs/设计 文档@v2.md @" + paths[1] + " please"
+  await expectComposerText(editor, message)
+  expect(chats).toHaveLength(0)
+  await selectSession(page, "Other composer draft")
+  await expectComposerText(editor, "")
+  await selectSession(page, "Composer editor acceptance")
+  await expectComposerText(editor, message)
+  await editor.press("Enter")
+  await expect.poll(() => chats.map((request) => request.message)).toEqual([message])
+  expect(chats[0].images ?? []).toHaveLength(0)
+  expect(observation.pageErrors).toEqual([])
+})

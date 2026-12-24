@@ -2195,6 +2195,7 @@ export const uiZhCn = {
   "export_as_pdf_e42c8735": "导出 PDF",
   "close_side_by_side_comparison_2b7637f6": "关闭分屏对比",
   "compare_side_by_side_a17b7763": "分屏对比",
+  "drop_to_reference_files": "松开以引用文件",
   "drop_to_open_session": "松开以在此处打开会话",
   "drop_to_add_images_6ccb05f2": "松开以添加图片",
   "select_a_session_to_compare_74d69a72": "选择会话并排…",
