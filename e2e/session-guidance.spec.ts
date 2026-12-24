@@ -119,6 +119,18 @@ for (const scenario of [standaloneScenario, embeddedScenario, secureRemoteScenar
     await expect(interjectionRow).toBeVisible()
     await expect(withdrawInterjection).toBeEnabled()
     await testInfo.attach("interjection-in-transcript", { body: await page.screenshot(), contentType: "image/png" })
+    await timing.selectOption("after_run")
+    for (const text of ["请让 Nova 搜索 Keynote", "打开详情页，核对开发者"]) {
+      await input.fill(text)
+      await surface.getByRole("button", { name: "加入队列", exact: true }).click()
+      await expectComposerText(input, "")
+    }
+    await expect(pending.locator("summary")).toHaveText("队列中 2")
+    await pending.locator("summary").click()
+    await pending.getByRole("button", { name: "清空队列", exact: true }).click()
+    await expect(pending).toHaveCount(0)
+    expect(queue).toEqual([interjection])
+    await expect(surface.getByRole("button", { name: "停止生成", exact: true })).toBeVisible()
     await withdrawInterjection.click()
     await expect(interjectionRow).toHaveCount(0)
     expect(queue).toHaveLength(0)

@@ -1,21 +1,23 @@
 import { createMemo, createSignal, onSettled } from "solid-js"
-import { settingsService, type FabricCluster, type FabricNode } from "@services/config/SettingsService"
+import { isApiError } from "@services/api"
+import { settingsService, type FabricCluster, type FabricNode, type NodeAction } from "@services/config/SettingsService"
 import { createUiText } from "../../shell/uiText"
 import { readScheduling, snapshotLifetime } from "./schedulingSnapshot"
 import { buildNodeRequest, nodeForm, validateNodeForm, type NodeForm } from "./nodeForm"
 
 export const ACTION_LABEL = {
-  test: "test_6aa8f49c",
+  test: "node_preflight",
+  echo: "node_check",
   deploy: "deploy_3ca77185",
   stop: "stop_ca4d973c",
 } as const
 const ACTION_OK = {
-  test: "connected_successfully_4a19cb8a",
-  deploy: "deployment_triggered_7e32b41b",
-  stop: "stop_triggered_72121661",
+  test: "node_connected",
+  echo: "node_verified",
+  deploy: "node_deployed",
+  stop: "node_stopped",
 } as const
 
-type NodeAction = keyof typeof ACTION_LABEL
 type Operation =
   | { kind: "action"; id: string; action: NodeAction }
   | { kind: "toggle" | "delete-node"; id: string }
@@ -107,8 +109,9 @@ export function createClusterFabric() {
       setClusters(result.clusters ?? [])
       setLoadError(undefined)
     } catch (error) {
-      if (mounted && sequence === fetchSequence && !silent) {
-        setLoadError(errorMessage(error, text("could_not_load_cluster_settings_96bba618")))
+      if (mounted && sequence === fetchSequence && (!silent || writing)) {
+        const fallback = text("could_not_load_cluster_settings_96bba618")
+        setLoadError(writing ? fallback : errorMessage(error, fallback))
       }
     } finally {
       if (mounted && sequence === fetchSequence) setLoading(false)
@@ -209,17 +212,31 @@ export function createClusterFabric() {
     } finally { finish() }
   }
 
+  function canRun(node: FabricNode, action: NodeAction) {
+    if (operation() || loading() || loadError()) return false
+    if (action === "test") return true
+    const status = node.state?.status ?? "not_deployed"
+    if (action === "stop") return status !== "not_deployed" && status !== "stopped"
+    // Both deployments can replace an existing worker, even a disconnected one.
+    return node.enabled && (status === "not_deployed" || status === "stopped" ||
+      (status === "failed" && !node.state?.worker_id && !node.state?.remote_pid))
+  }
+
   async function runAction(node: FabricNode, action: NodeAction) {
-    if (!start({ kind: "action", id: node.id, action })) return
+    if (!canRun(node, action) || !nodes().includes(node) || !start({ kind: "action", id: node.id, action })) return
+    // Ignore an in-flight background read from before this decision.
+    fetchSequence++
+    dismissNotice()
     try {
-      const result = await settingsService.nodeAction(node.id, action)
-      const preflight = action === "test" && result && typeof result === "object" && "preflight" in result
-        ? String(result.preflight ?? "") : ""
-      notify("ok", preflight ? text("connected_d82f3f8f", { v0: preflight }) : text(ACTION_OK[action]))
-      await refresh(true)
+      await settingsService.nodeAction(node.id, action, revision)
+      notify("ok", text(ACTION_OK[action]))
     } catch (error) {
-      notify("err", text("failed_aaf317fd", { v0: text(ACTION_LABEL[action]), v1: errorMessage(error, text("unknown_error")) }))
-    } finally { finish() }
+      notify("err", text(isApiError(error) && error.status === 409 ? "node_changed" : "node_unconfirmed"))
+    } finally {
+      // A timeout can follow a durable write. Read the Host before another decision.
+      await refresh(true)
+      finish()
+    }
   }
 
   function closeLogs() {
@@ -319,7 +336,7 @@ export function createClusterFabric() {
 
   return {
     text, nodes, clusters, scheduling, loading, loadError, notice, nodeClusters, operation, nodeEditor, clusterEditor, logs, deleteTarget,
-    refresh, dismissNotice, openNode, closeNode, setNodeField, saveNode, toggleNode, runAction, readLogs, closeLogs,
+    refresh, dismissNotice, openNode, closeNode, setNodeField, saveNode, toggleNode, canRun, runAction, readLogs, closeLogs,
     openCluster, closeCluster, setClusterField, toggleMember, saveCluster, requestDelete, cancelDelete, confirmDelete,
   }
 }

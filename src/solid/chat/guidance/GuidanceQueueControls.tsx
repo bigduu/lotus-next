@@ -60,6 +60,14 @@ export function GuidanceQueueControls(props: {
               {text("queued_f9e719c6")} {afterRun().length}
               <ChevronDown aria-hidden="true" class="size-3.5 -rotate-90 text-muted-foreground group-open:rotate-0" />
             </summary>
+            <div class="flex justify-end border-t px-2 py-1">
+              <Button type="button" size="sm" variant="ghost" disabled={props.queue.busy}
+                onClick={() => {
+                  if (sessionId === props.sessionId && props.queue.sessionId === sessionId) void props.queue.clearQueue()
+                }}>
+                {text("clear_pending_queue")}
+              </Button>
+            </div>
             <div class="max-h-[min(12rem,25dvh)] divide-y overflow-y-auto overscroll-contain px-3 py-1">
               <For each={afterRun()} keyed={(item: PendingGuidance) => item.id}>
                 {(item) => (
