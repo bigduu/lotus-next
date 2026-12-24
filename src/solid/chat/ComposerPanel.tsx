@@ -891,7 +891,7 @@ export function ComposerPanel(props: {
             <ComposerModelControls controls={models} onRestoreFocus={focusEditor} />
             <Show when={queuedSend() && !loopDraft()}><GuidanceTimingControl queue={queue} compact={compactDelivery()} disabled={blocked() || submitting()} /></Show>
             <Show when={running() || (props.chat.sending && !props.chat.submissionPending)}>
-              <Button size="icon" class="composer-touch size-8 rounded-full" type="button"
+              <Button size="icon" class="composer-touch composer-primary size-8 rounded-full" type="button"
                 aria-label={text(monitoredCommand() ? "stop_background_command" : "stop_generation_9ad0aac3")}
                 disabled={monitoredCommand() ? props.chat.backgroundCommandStopStatus === "stopping" : props.chat.stopPending} onClick={() => {
                   if (!monitoredCommand()) liveRetry.cancelForStop()
@@ -901,7 +901,7 @@ export function ComposerPanel(props: {
               </Button>
             </Show>
             <Show when={!submissionPending()} fallback={
-              <Button size="icon" class="composer-touch size-8 rounded-full" type="button" disabled
+              <Button size="icon" class="composer-touch composer-primary size-8 rounded-full" type="button" disabled
                 aria-label={text(commands.compactBusy ? sendLabels().action : "sending_2d88d503")}>
                 <Show when={!commands.compactBusy} fallback={<ArrowUp aria-hidden="true" />}>
                   <LoaderCircle class="size-4 motion-safe:animate-spin" aria-hidden="true" />
@@ -909,7 +909,7 @@ export function ComposerPanel(props: {
               </Button>
             }>
               <Show when={!props.chat.sending || queuedSend() || props.semantic || sideChatCommand() || loopDraft()}>
-                <Button size="icon" class="composer-touch composer-send size-8 rounded-full" type="button"
+                <Button size="icon" class="composer-touch composer-primary size-8 rounded-full" type="button"
                   aria-label={text(showResume() ? "resume_interrupted_chat" : sendLabels().action)}
                   title={showResume() ? text("resume_interrupted_chat") : undefined}
                   disabled={!props.chat.booted || (showResume()

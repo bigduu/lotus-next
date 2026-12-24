@@ -28,9 +28,5 @@ details[open] > summary > .file-disclosure { rotate: 90deg; }
     }
     .file-disclosure { transition: rotate var(--motion-fast) var(--motion-ease); }
     .review-mark svg { transition: scale var(--motion-normal) var(--motion-ease); }
-    .folder-location {
-      transition: opacity var(--motion-fast) var(--motion-ease), translate var(--motion-normal) var(--motion-ease);
-      @starting-style { opacity: .55; translate: 0 3px; }
-    }
   }
 }
