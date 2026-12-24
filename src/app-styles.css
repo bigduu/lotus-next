@@ -324,18 +324,9 @@ body[data-vdi-safe="true"] :is(.button-interaction, .sidebar-drawer, .feedback-m
   }
 }
 
-.sidebar-tools {
-  display: flex;
-  flex: none;
-  align-items: center;
-  padding: .625rem .625rem .5rem .875rem;
-  container: sidebar-tools / inline-size;
-}
-.sidebar-tools [data-slot="sidebar-title"] { margin-left: .5rem; }
+.sidebar-tools { container: sidebar-tools / inline-size; }
 .sidebar-tools button, .sidebar-read-all { color: var(--muted-foreground); width: 2rem; height: 2rem; }
 .sidebar-tools button:is(:hover, :focus-visible) { color: var(--sidebar-foreground); }
-.sidebar-tools > button { margin-left: .375rem; }
-.sidebar-quick { flex: none; margin: -.25rem .75rem .5rem; }
 :is(.sidebar-quick, .sidebar-activity) > summary::-webkit-details-marker { display: none; }
 :is(.sidebar-quick, .sidebar-activity) > summary > svg:last-child { transition: transform var(--motion-fast) var(--motion-ease); }
 :is(.sidebar-quick, .sidebar-activity)[open] > summary > svg:last-child { transform: rotate(90deg); }
@@ -345,7 +336,15 @@ body[data-vdi-safe="true"] :is(.button-interaction, .sidebar-drawer, .feedback-m
 }
 @media (pointer: coarse) {
   .sidebar-tools button, .sidebar-read-all { width: 2.75rem; height: 2.75rem; }
-  :is(.sidebar-quick, .sidebar-activity) > summary { min-height: 2.75rem; }
+  .sidebar-drawer :is(button, input, summary) { min-height: 2.75rem; }
+  .sidebar-drawer button { min-width: 2.75rem; }
+  .sidebar-drawer button > svg:only-child { margin-inline: auto; }
+  .sidebar-drawer { container: sidebar / inline-size; }
+  @container sidebar (width < 19rem) {
+    .sidebar-drawer :is(.session-action, .sidebar-disclosure ~ button) { min-width: 2rem; }
+    [data-project-disclosure] .sidebar-count { @apply sr-only; }
+    [data-session-title] { @apply line-clamp-2 whitespace-normal wrap-anywhere; }
+  }
   @container sidebar-tools (width < 17rem) {
     .sidebar-tools [data-slot="sidebar-title"] { display: none; }
   }
@@ -362,42 +361,21 @@ body[data-vdi-safe="true"] :is(.button-interaction, .sidebar-drawer, .feedback-m
   .sidebar-drawer > * { flex-shrink: 0; }
 }
 
-.sidebar-view {
-  display: flex;
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  padding: 3px;
-}
 .sidebar-view::before {
   content: "";
   position: absolute;
-  inset: 3px auto 3px 3px;
-  width: calc(50% - 3px);
-  border-radius: .5625rem;
-  background: var(--sidebar-accent);
+  bottom: -1px;
+  width: 50%;
+  border-bottom: 2px solid var(--sidebar-primary);
   transition: transform var(--motion-normal) var(--motion-ease);
 }
 .sidebar-view[data-project]::before { transform: translateX(100%); }
-.sidebar-view button {
-  position: relative;
-  display: flex;
-  flex: 1;
-  align-items: center;
-  justify-content: center;
-  gap: .375rem;
-  min-width: 0;
-  height: 1.875rem;
-  padding-inline: .25rem;
-  border-radius: .5625rem;
-  font-size: .75rem;
-  cursor: pointer;
-  color: var(--muted-foreground);
-}
-.sidebar-view button:hover { color: var(--foreground); }
 .sidebar-view button[aria-pressed="true"] {
   font-weight: 600;
-  color: var(--foreground);
+  color: var(--sidebar-foreground);
+}
+@media (hover: hover) and (pointer: fine) {
+  .session-row:not(:hover, :focus-within) .session-action:not([data-state="open"]) { opacity: 0; }
 }
 
 /* The transcript can be narrow even in a desktop window with a dock. */
@@ -470,10 +448,6 @@ body[data-vdi-safe="true"] :is(.button-interaction, .sidebar-drawer, .feedback-m
 :is(#sidebar-panel, [role="banner"], .workbench-tools, .settings-nav, .settings-panel-heading,
     [data-composer-toolbar], .composer-tools, .inspector-row, .provider-page) svg.lucide {
   stroke-width: 1.75;
-}
-@media (hover: hover) and (pointer: fine) {
-  .session-count { opacity: 0; transition: opacity var(--motion-fast); }
-  button:is(:hover,:focus-visible) .session-count { opacity: 1; }
 }
 [data-composer-new-actions] ~ .composer-delivery {
   flex: 1 1 8rem;

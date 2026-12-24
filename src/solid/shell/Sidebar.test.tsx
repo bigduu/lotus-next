@@ -528,7 +528,8 @@ describe("Sidebar date disclosures", () => {
   it("collapses individual dates without changing session actions", async () => {
     render()
     const today = button("今天")
-    expect(today.textContent).toBe("今天1 个会话")
+    expect(today.textContent).toBe("今天1")
+    expect(today.getAttribute("aria-label")).toBe("今天 1 个会话")
     expect(today.getAttribute("aria-expanded")).toBe("true")
     click("今天")
     expect(row("day-0")).toBeNull()
@@ -617,15 +618,16 @@ describe("Sidebar navigation hierarchy", () => {
     localStorage.removeItem("lotus.sidebar.grouping-mode.v1")
   })
 
-  it("keeps the canonical Supervisor above primary controls and out of ordinary sessions", async () => {
+  it("keeps the canonical Supervisor between new session and search and out of ordinary sessions", async () => {
     const supervisor = chat(DEFAULT_SUPERVISOR_SESSION_ID, 5, { title: "Renamed assistant", pinned: true, isRunning: true })
     render({ chats: [supervisor, chat("ordinary", 5, { title: "Supervisor" })], currentSessionId: supervisor.id })
     const entry = button("Renamed assistant")
     expect(entry.getAttribute("aria-current")).toBe("page")
-    expect(container.textContent!.indexOf("Renamed assistant")).toBeLessThan(container.textContent!.indexOf("新建会话"))
+    expect(button("新建会话").compareDocumentPosition(entry) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+    expect(entry.compareDocumentPosition(container.querySelector('input[placeholder="搜索会话"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
     expect(row(supervisor.id)).toBeNull()
     expect(row("ordinary")).not.toBeNull()
-    expect(button("今天").textContent).toBe("今天1 个会话")
+    expect(button("今天").getAttribute("aria-label")).toBe("今天 1 个会话")
     expect(container.textContent).not.toContain("Pin bamboo-default-supervisor")
     expect(document.getElementById(entry.getAttribute("aria-describedby")!.split(" ")[1]!)?.textContent).toBe("运行中")
     await settle(async () => entry.click())
@@ -655,7 +657,7 @@ describe("Sidebar navigation hierarchy", () => {
   it("keeps the empty Supervisor entry visible before load, after an empty refresh and after remount", async () => {
     render({ chats: [], booted: false })
     expect(button("Supervisor").disabled).toBe(true)
-    expect(container.textContent!.indexOf("Supervisor")).toBeLessThan(container.textContent!.indexOf("新建会话"))
+    expect(button("新建会话").compareDocumentPosition(button("Supervisor")) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
     render({ booted: true })
     await settle(async () => button("Supervisor").click())
     expect(props.onSelect).toHaveBeenCalledWith(DEFAULT_SUPERVISOR_SESSION_ID)

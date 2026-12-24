@@ -150,7 +150,7 @@ function Disclosure(props: {
   detail?: string
   stackedDetail?: boolean
   compact?: boolean
-  dateGroup?: boolean
+  dateCount?: number
   disabled?: boolean
   actions?: JSX.Element
   wrapHeader?: (header: JSX.Element) => JSX.Element
@@ -162,17 +162,23 @@ function Disclosure(props: {
 }) {
   const id = createUniqueId()
   const header = () => (
-      <div class="flex items-center pt-3 pb-1" onContextMenu={props.contextMenu?.onContextMenu}
+      <div class="flex items-center pt-1" onContextMenu={props.contextMenu?.onContextMenu}
         onKeyDown={props.contextMenu?.onKeyDown}>
         <button type="button" aria-expanded={props.expanded ? "true" : "false"} aria-controls={id}
           data-project-disclosure={props.projectId || props.sectionHeader ? "" : undefined}
           data-sidebar-section-header={props.sectionHeader ? "" : undefined}
           disabled={props.disabled} onClick={props.onToggle}
-          class="sidebar-disclosure flex select-none min-w-0 flex-1 items-center gap-1 rounded-md px-2 text-left text-xs font-medium text-muted-foreground outline-none hover:text-foreground disabled:cursor-default">
+          aria-label={props.dateCount != null ? `${props.label} ${props.detail}` : undefined}
+          class={cn("sidebar-disclosure flex min-h-8 select-none min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 text-left text-xs font-semibold outline-none hover:bg-sidebar-accent disabled:cursor-default",
+            props.projectId ? "text-sidebar-foreground" : "text-muted-foreground hover:text-foreground")}>
           <ChevronRight aria-hidden="true" class="size-3 shrink-0" />
           <Show when={props.stackedDetail} fallback={<>
             <span title={props.label} class="truncate">{props.label}</span>
-            <Show when={props.detail}><span class={cn(props.compact ? "sr-only" : "ml-auto whitespace-nowrap pl-2 font-normal", props.dateGroup && props.expanded && "session-count")}>{props.detail}</span></Show>
+            <Show when={props.detail}>
+              <span class={props.compact ? "sr-only" : "sidebar-count ml-auto whitespace-nowrap pl-2 font-normal tabular-nums text-muted-foreground"}>
+                {props.dateCount ?? props.detail}
+              </span>
+            </Show>
           </>}>
             <span class="flex min-w-0 flex-col">
               <span title={props.label} class="truncate">{props.label}</span>
@@ -191,6 +197,8 @@ function Disclosure(props: {
     </div>
   )
 }
+
+const viewButton = "flex h-9 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 px-1 text-xs text-muted-foreground hover:text-foreground"
 
 export function Sidebar(props: Props) {
   const text = createUiText()
@@ -1124,7 +1132,7 @@ export function Sidebar(props: Props) {
     return (
       <Disclosure label={group().label} expanded={expanded()} disabled={!!query()} onToggle={toggle}
         projectId={project()?.id} projectBusy={props.sections.busy().has(group().key)} contextMenu={context}
-        compact={hasProject() && props.compactHeaders} detail={countLabel()} dateGroup={!projectMode()} stackedDetail={discussionCount() > 0}
+        compact={hasProject() && props.compactHeaders} detail={countLabel()} dateCount={projectMode() ? undefined : sessionCount()} stackedDetail={discussionCount() > 0}
         wrapHeader={hasProject() ? wrapProjectHeader : undefined}
         actions={<Show when={project()}>{(current) => <>
           <button type="button" aria-expanded={props.activeProjectWorkId === current().id ? "true" : "false"}
@@ -1330,9 +1338,9 @@ export function Sidebar(props: Props) {
           props.collapsed && "md:hidden",
         )}
       >
-        <div class="sidebar-tools">
+        <div class="sidebar-tools flex shrink-0 items-center px-3 py-2.5">
           <BrandMark class="size-7" />
-          <span data-slot="sidebar-title" class="text-base font-semibold tracking-tight">Bodhi</span>
+          <span data-slot="sidebar-title" class="ml-2 text-base font-semibold tracking-tight">Bodhi</span>
           <div class="ml-auto flex items-center">
             <Button variant="ghost" size="icon" title={text("manage_projects_302f96cf")} aria-label={text("manage_projects_302f96cf")} onClick={(event) => { props.onOpenProjectManager(event.currentTarget); props.onClose() }}>
               <FolderClosed class="size-4" /><span class="sr-only">{text("manage_projects_302f96cf")}</span>
@@ -1363,27 +1371,16 @@ export function Sidebar(props: Props) {
             <Show when={props.mobile} fallback={<PanelLeftClose class="size-4" />}><X class="size-4" /></Show>
           </Button>
         </div>
-        <div class="px-3 pb-2">
-          <SupervisorEntry chat={supervisor()} active={props.currentSessionId === DEFAULT_SUPERVISOR_SESSION_ID}
-            unread={Boolean(supervisor() && isSessionUnread(supervisor()!, readMarkers()))}
-            busy={supervisorOpening()} running={Boolean(supervisor() && props.isRunning(supervisor()!))}
-            activityUnconfirmed={props.activityUnconfirmed}
-            disabled={!props.booted || supervisorOpening()}
-            onSelect={() => { void openSupervisor() }}
-            onRename={props.onRename} onClear={props.onClear} />
-          <Show when={supervisorError()}>
-            <p role="alert" class="px-2 pb-2 text-sm text-destructive">{supervisorError()}</p>
-          </Show>
-          <div class="my-1 flex min-w-0 items-center rounded-xl bg-background">
-            <Button id="sidebar-new-session" variant="ghost" class="min-w-0 flex-1 justify-start rounded-l-xl" onClick={() => {
+        <div class="px-3">
+          <div class="mb-1 flex min-w-0 items-center">
+            <Button id="sidebar-new-session" class="min-w-0 flex-1 justify-start rounded-r-none shadow-none" onClick={() => {
               props.onNewChat()
               props.onClose()
             }}>
-              <SquarePen class="size-4 text-primary" /><span class="truncate">{text("new_session_58e21b87")}</span>
+              <SquarePen class="size-4" /><span class="truncate">{text("new_session_58e21b87")}</span>
             </Button>
-            <span aria-hidden="true" class="h-4 border-s" />
             <DropdownMenu>
-              <DropdownMenuTrigger as={Button} type="button" variant="ghost" size="icon" class="rounded-r-xl text-muted-foreground"
+              <DropdownMenuTrigger as={Button} type="button" size="icon" class="rounded-l-none border-s border-primary-foreground/30 shadow-none"
                 ref={(element: HTMLButtonElement) => { newActionsTrigger = element }}
                 aria-label={text("discussion_manage_new_actions")} title={text("discussion_manage_new_actions")}>
                 <ChevronDown class="size-4" />
@@ -1411,9 +1408,19 @@ export function Sidebar(props: Props) {
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
+          <SupervisorEntry chat={supervisor()} active={props.currentSessionId === DEFAULT_SUPERVISOR_SESSION_ID}
+            unread={Boolean(supervisor() && isSessionUnread(supervisor()!, readMarkers()))}
+            busy={supervisorOpening()} running={Boolean(supervisor() && props.isRunning(supervisor()!))}
+            activityUnconfirmed={props.activityUnconfirmed}
+            disabled={!props.booted || supervisorOpening()}
+            onSelect={() => { void openSupervisor() }}
+            onRename={props.onRename} onClear={props.onClear} />
+          <Show when={supervisorError()}>
+            <p role="alert" class="px-2 pb-2 text-sm text-destructive">{supervisorError()}</p>
+          </Show>
         </div>
         <Show when={props.quick && !selecting() && props.quick}>{(entry) => (
-          <details class="sidebar-quick">
+          <details class="sidebar-quick mx-3 shrink-0">
             <summary class="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-sidebar-accent">
               <ListChecks class="size-4" aria-hidden="true" />{text("quick_task")}
               <ChevronRight class="ml-auto size-3.5 text-muted-foreground" aria-hidden="true" />
@@ -1421,7 +1428,7 @@ export function Sidebar(props: Props) {
             <Loading><QuickTaskEntry entry={entry()} /></Loading>
           </details>
         )}</Show>
-        <div class="px-3 pb-2">
+        <div class="px-3 py-1.5">
           <div class="sidebar-search relative" data-filtering={query() ? "" : undefined}>
             <Search class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input ref={(element) => { searchInput = element }} value={search()}
@@ -1429,7 +1436,7 @@ export function Sidebar(props: Props) {
               onCompositionStart={() => { searchComposing = true }} onCompositionEnd={() => { searchComposing = false }}
               onBlur={() => { searchComposing = false }} aria-label={text("search_sessions_feb95554")}
               placeholder={text("search_sessions_feb95554")}
-              class={cn("border-transparent bg-transparent py-1.5 pl-8 shadow-none hover:bg-sidebar-accent focus:bg-background", !props.mobile && props.onOpenPalette && !search() ? "pr-16" : "pr-8")} />
+              class={cn("pl-8 shadow-none", !props.mobile && props.onOpenPalette && !search() ? "pr-16" : "pr-12")} />
             <Show when={!props.mobile && props.onOpenPalette && !search()}>
               <button type="button" title={text("search_sessions_or_actions_b2a0f9e8")}
                 aria-label={text("search_sessions_or_actions_b2a0f9e8")} aria-keyshortcuts="Meta+k Control+k"
@@ -1440,20 +1447,20 @@ export function Sidebar(props: Props) {
             </Show>
             <Show when={search()}>
               <button type="button" onClick={clearSearch} aria-label={text("clear_bce23772")}
-                class="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground">
+                class="absolute right-1 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground">
                 <X class="size-3.5" />
               </button>
             </Show>
           </div>
         </div>
-        <div class="flex items-center gap-1 px-3 pb-1">
-          <div class="sidebar-view" data-project={projectMode() ? "" : undefined}>
-            <button type="button" aria-pressed={projectMode() ? "false" : "true"} onClick={() => { if (projectMode()) changeGrouping() }}
+        <div class="mx-3 mb-1 flex items-center gap-1 border-b border-sidebar-border">
+          <div class="sidebar-view relative flex min-w-0 flex-1" data-project={projectMode() ? "" : undefined}>
+            <button type="button" class={viewButton} aria-pressed={projectMode() ? "false" : "true"} onClick={() => { if (projectMode()) changeGrouping() }}
               aria-label={projectMode() ? text("switch_to_recent_view_fce00dbe") : text("recent_997a5e6e")}>
               <CalendarDays class="size-3.5 shrink-0" aria-hidden="true" />
               <span class="truncate">{text("recent_997a5e6e")}</span>
             </button>
-            <button type="button" aria-pressed={projectMode() ? "true" : "false"} onClick={() => { if (!projectMode()) changeGrouping() }}
+            <button type="button" class={viewButton} aria-pressed={projectMode() ? "true" : "false"} onClick={() => { if (!projectMode()) changeGrouping() }}
               aria-label={projectMode() ? text("project_79f326be") : text("switch_to_project_view_43561b9a")}>
               <FolderClosed class="size-3.5 shrink-0" aria-hidden="true" />
               <Show when={props.sections.busy().size > 0} fallback={<span class="truncate">{text("project_79f326be")}</span>}>
@@ -1462,7 +1469,7 @@ export function Sidebar(props: Props) {
             </button>
           </div>
           <Show when={!selecting() && props.booted && rootChats().length > 0 && props.deletion}>{(deletion) => (
-            <Button type="button" variant="ghost" size="icon" class="size-7 text-muted-foreground"
+            <Button type="button" variant="ghost" size="icon" class="size-8 text-muted-foreground"
               aria-label={text("session_delete_start_selection")} title={text("session_delete_start_selection")}
               onClick={deletion().startSelection}><ListChecks class="size-4" aria-hidden="true" /></Button>
           )}</Show>
@@ -1495,7 +1502,7 @@ export function Sidebar(props: Props) {
               <details class="sidebar-activity" open={approvalCount() > 0 || questionCount() > 0 || undefined}>
                 <summary class={cn("flex cursor-pointer list-none items-center rounded-md px-2 py-2 text-xs tabular-nums text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
                   mixedCounts() || approvalCount() || props.compactHeaders ? "gap-1.5" : "gap-3")}>
-                  <Show when={!props.mobile && !(props.compactHeaders && mixedCounts())}><span class="shrink-0 font-medium text-sidebar-foreground">{text("sidebar_now")}</span></Show>
+                  <Show when={!props.mobile && !(props.compactHeaders && mixedCounts())}><span class="shrink-0 font-semibold text-sidebar-foreground pointer-coarse:hidden">{text("sidebar_now")}</span></Show>
                   <Show when={approvalCount() > 0}>
                     <span class="flex shrink-0 items-center gap-1 text-sidebar-foreground" title={text("sidebar_approval")}>
                       <ShieldQuestionMark class="size-3.5" aria-hidden="true" />
@@ -1532,7 +1539,7 @@ export function Sidebar(props: Props) {
           </Show>
           <Show when={shownDiscussions(null).length > 0}>
             <section class="mb-2" aria-label={text("discussion_title")}>
-              <h2 class="px-2 pb-1 pt-2 text-xs font-medium text-muted-foreground">{text("discussion_title")}</h2>
+              <h2 class="px-2 pb-1 pt-2 text-xs font-semibold text-muted-foreground">{text("discussion_title")}</h2>
               <DiscussionRows projectId={null} />
             </section>
           </Show>

@@ -23,10 +23,8 @@ import { createUiLocale, createUiText } from "./uiText"
 import { WorktreeStateBadge, worktreeStateLabel } from "./WorktreeStateBadge"
 
 const actionsButtonClass = [
-  "mr-1 shrink-0 rounded p-1 text-muted-foreground outline-none feedback-motion transition-opacity",
+  "session-action mr-1 shrink-0 rounded p-1 text-muted-foreground outline-none feedback-motion transition-opacity",
   "hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-  "opacity-100 data-[state=open]:opacity-100 focus-within:opacity-100",
-  "md:opacity-0 md:group-hover/row:opacity-100 md:group-focus-within/row:opacity-100",
 ].join(" ")
 
 export function SidebarUnreadDot(props: { besideIcon?: boolean }) {
@@ -81,7 +79,6 @@ export function SessionRow(props: {
     previous || approachedActions() || context.open())
   let focusedAction: HTMLButtonElement | undefined
   const actionsClass = () => cn(actionsButtonClass, props.selection && "hidden")
-  const actionsStyle = () => props.active ? { opacity: "1" } : undefined
   const useTrigger = (button: HTMLButtonElement) => {
     context.triggerRef(button)
     const previous = focusedAction
@@ -178,9 +175,9 @@ export function SessionRow(props: {
           if (event.dataTransfer) event.dataTransfer.effectAllowed = "copyMove"
         }}
         onContextMenu={context.onContextMenu} onKeyDown={context.onKeyDown}
-        style={props.active ? { "box-shadow": "inset 2px 0 var(--sidebar-primary)" } : undefined}
+        style={props.active ? { "box-shadow": "inset 3px 0 var(--sidebar-primary)" } : undefined}
         class={cn(
-          "group/row relative mb-0.5 flex select-none items-center rounded-md feedback-motion switch-feedback hover:bg-sidebar-accent",
+          "session-row relative mb-0.5 flex select-none items-center rounded-sm feedback-motion switch-feedback hover:bg-sidebar-accent",
           props.active && "bg-sidebar-accent text-sidebar-accent-foreground",
         )}
       >
@@ -207,8 +204,8 @@ export function SessionRow(props: {
             props.onSelect()
           }}
           class={cn(
-            "flex min-w-0 flex-1 items-center gap-2 py-2 pl-2 pr-1 text-left text-sm rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            (props.active || props.unread) && "font-medium",
+            "flex min-w-0 flex-1 items-center gap-2.5 py-1.5 pl-2.5 pr-1 text-left text-sm rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            (props.active || props.unread) && "font-semibold",
           )}
         >
           <Show when={props.selection}>{(selection) => (
@@ -229,9 +226,9 @@ export function SessionRow(props: {
               <Pin class="size-3.5 text-muted-foreground" aria-hidden="true" />
             ) : props.unread ? null : props.chat.createdByScheduleId ? (
               <CalendarClock aria-hidden="true" class="size-3.5 text-muted-foreground" />
-            ) : (
-              <MessageSquare aria-hidden="true" class="size-3.5 text-muted-foreground" />
-            )}
+            ) : props.active ? (
+              <MessageSquare aria-hidden="true" class="size-3.5" />
+            ) : null}
             <Show when={props.unread && !runFailed()}>
               <SidebarUnreadDot besideIcon={running() || props.chat.pinned} />
             </Show>
@@ -279,7 +276,7 @@ export function SessionRow(props: {
         <Show when={mountActions()} fallback={
           <button type="button" disabled={props.actionsPending} data-slot="dropdown-menu-trigger" data-state="closed"
             aria-haspopup="menu" aria-expanded="false" aria-label={text("session_actions_e6f6d875")}
-            style={actionsStyle()} class={actionsClass()}
+            class={actionsClass()}
             onPointerOver={(event) => {
               if (!props.actionsPending && event.pointerType === "mouse") setApproachedActions(true)
             }}
@@ -300,7 +297,7 @@ export function SessionRow(props: {
               ref={useTrigger} disabled={props.actionsPending}
               aria-haspopup="menu"
               aria-label={text("session_actions_e6f6d875")}
-              style={actionsStyle()} class={actionsClass()}
+              class={actionsClass()}
             >
               <MoreHorizontal class="size-4" />
             </DropdownMenuTrigger>
