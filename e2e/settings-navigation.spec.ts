@@ -64,6 +64,39 @@ for (const outcome of ["slow", "failed"] as const) {
   });
 }
 
+test("automatic interactive answers can be turned off without losing the manual command", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1");
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN");
+  });
+  const observation = await installArtifactRuntime(page, standaloneScenario);
+  await page.goto(standaloneScenario.entryUrl);
+  const settings = settingsSurface(page);
+  const open = async () => {
+    if ((page.viewportSize()?.width ?? 0) < 768) {
+      await page.getByRole("button", { name: "菜单", exact: true }).click();
+    }
+    await page.getByRole("button", { name: "系统设置", exact: true }).click();
+    await selectSettingsCategory(settings, "prompts", "提示词");
+  };
+  await open();
+  const toggle = settings.getByRole("switch", { name: "自动使用交互式回答" });
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await closeSettings(settings);
+  await page.reload();
+  await open();
+  await expect(toggle).not.toBeChecked();
+  await closeSettings(settings);
+  const editor = page.locator('[data-composer-editor][contenteditable="true"]').first();
+  await editor.fill("/ui compare orders");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(editor).toContainText("lotus-ui");
+  await expect(editor).toContainText("compare orders");
+  expect(observation.pageErrors).toEqual([]);
+});
+
 test("real-lane Settings helpers navigate the built page and responsive categories", async ({ page }, testInfo) => {
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1");
@@ -99,7 +132,7 @@ test("real-lane Settings helpers navigate the built page and responsive categori
   await expect(preferences).toHaveCSS("box-shadow", "none");
   await expect(settings.locator(".settings-row + .settings-row").first()).toHaveCSS("border-top-width", "0px");
   await expect(settings.locator(".settings-preferences + .settings-preferences").first()).toHaveCSS("border-top-width", "1px");
-  await expect(preferences.locator(".settings-description")).toHaveCSS("font-size", "14px");
+  await expect(settings.locator(".settings-label + .settings-description").first()).toHaveCSS("font-size", "14px");
   const alignment = await settings.locator(".settings-general").evaluate((general) => {
     const labels = Array.from(general.querySelectorAll(".settings-label"));
     const starts = Array.from(general.querySelectorAll(
@@ -161,6 +194,41 @@ test("real-lane Settings helpers navigate the built page and responsive categori
   await closeSettings(settings);
   await expect(composer).toBeVisible();
   expect(observation.errorResponses).toEqual([]);
+  expect(observation.pageErrors).toEqual([]);
+});
+
+test("appearance previews follow the selected colors and remember a keyboard choice", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1");
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN");
+  });
+  const observation = await installArtifactRuntime(page, standaloneScenario);
+  await page.goto(standaloneScenario.entryUrl + "#settings/general");
+  const settings = settingsSurface(page);
+  const appearance = settings.getByRole("group", { name: "外观", exact: true });
+  const light = appearance.getByRole("button", { name: "浅色", exact: true });
+  const dark = appearance.getByRole("button", { name: "深色", exact: true });
+  const system = appearance.getByRole("button", { name: "跟随系统", exact: true });
+  for (const option of [light, dark, system]) {
+    await expect(option).toBeInViewport({ ratio: 1 });
+  }
+  await expect(system).toHaveAttribute("aria-pressed", "true");
+  const preview = light.locator(".settings-theme-preview");
+  const initial = await preview.screenshot({ animations: "disabled" });
+  await settings.getByRole("button", { name: "蓝色", exact: true }).click();
+  const accented = await preview.screenshot({ animations: "disabled" });
+  expect(accented.equals(initial)).toBe(false);
+  await settings.getByRole("button", { name: "雾蓝", exact: true }).click();
+  expect((await preview.screenshot({ animations: "disabled" })).equals(accented)).toBe(false);
+  await light.press("Enter");
+  await expect(page.locator("html")).not.toHaveClass(/\bdark\b/);
+  await page.keyboard.press("Tab");
+  await expect(dark).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+  await page.reload();
+  await expect(dark).toHaveAttribute("aria-pressed", "true");
+  await expect(system).toHaveAttribute("aria-pressed", "false");
   expect(observation.pageErrors).toEqual([]);
 });
 

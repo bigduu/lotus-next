@@ -67,7 +67,8 @@ export function GoalSection(props: FeatureProps & { request?: { section: Session
           <button type="button" class="plan-choice" onClick={() => navigate("loop")}>
             <Repeat2 aria-hidden="true" />
             <span><strong>{text("plans_loop")}</strong>
-              <small>{loop()?.prompt || text("plans_loop_hint")}</small></span>
+              <small>{loop()?.inbox_attention === "blocked_activation"
+                ? text("plans_loop_inbox_blocked") : loop()?.prompt || text("plans_loop_hint")}</small></span>
             <Show when={loop()}>{current => <em>{text(props.tools.loop.snapshot?.stale
               ? "session_loop_status_unconfirmed" : loopLabels[current().state])}</em>}</Show>
             <ChevronRight aria-hidden="true" />

@@ -1,5 +1,5 @@
 import { AlertCircle, Loader2, Monitor, Network, Pencil, Plus, RefreshCw, Server, Trash2, X } from "@lucide/solid"
-import { For, Show } from "solid-js"
+import { createSignal, For, Show } from "solid-js"
 import type { FabricCluster, FabricNode, NodeStatus } from "@services/config/SettingsService"
 import { uiList } from "@shared/i18n/text"
 import { cn } from "@/lib/utils"
@@ -7,6 +7,7 @@ import { Badge } from "../../ui/badge"
 import { Button } from "../../ui/button"
 import { Switch } from "../../ui/switch"
 import { ClusterDialog, NodeDialog, NodeLogsDialog, placementLabel } from "./ClusterDialogs"
+import { PoolScheduling } from "./PoolScheduling"
 import { ACTION_LABEL, createClusterFabric, type ClusterFabric } from "./createClusterFabric"
 
 const STATUS: Record<NodeStatus, { label: Parameters<ClusterFabric["text"]>[0]; class: string }> = {
@@ -18,7 +19,7 @@ const STATUS: Record<NodeStatus, { label: Parameters<ClusterFabric["text"]>[0]; 
   failed: { label: "failed_28384d7a", class: "bg-destructive/15 text-destructive" },
 }
 
-const ACTIONS = ["test", "deploy", "stop"] as const
+const ACTIONS = ["test", "echo", "deploy", "stop"] as const
 
 function lastSeen(iso: string | undefined, text: ClusterFabric["text"]) {
   const at = iso ? new Date(iso).getTime() : NaN
@@ -61,6 +62,7 @@ function EditDeleteControls(props: { fabric: ClusterFabric; id: string; kind: "n
 function NodeRow(props: { fabric: ClusterFabric; node: FabricNode }) {
   const c = props.fabric
   const text = c.text
+  const [checking, setChecking] = createSignal<FabricNode>()
   const status = () => props.node.state?.status ?? "not_deployed"
   const meta = () => STATUS[status()] ?? STATUS.not_deployed
   const failure = () => status() === "unreachable" || status() === "failed" ? props.node.state?.last_error : undefined
@@ -93,13 +95,23 @@ function NodeRow(props: { fabric: ClusterFabric; node: FabricNode }) {
     </div>
     <Show when={failure()}><p class="truncate text-xs text-destructive" title={failure()}>{failure()}</p></Show>
     <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
-      <For each={ACTIONS}>{(action) =>
-        <Button type="button" size="sm" variant="secondary" class="h-7 px-2 text-xs" disabled={!!c.operation()}
-          onClick={() => void c.runAction(props.node, action)}>
-          <Show when={actionInFlight(action)}><Loader2 class="size-3 animate-spin" /></Show>
-          {text(ACTION_LABEL[action])}
-        </Button>
-      }</For>
+      <Show when={checking() === props.node && c.canRun(props.node, "echo")} fallback={
+        <For each={ACTIONS}>{(action) =>
+          <Button type="button" size="sm" variant="secondary" class="h-7 px-2 text-xs" disabled={!c.canRun(props.node, action)}
+            onClick={() => action === "echo" ? setChecking(props.node) : void c.runAction(props.node, action)}>
+            <Show when={actionInFlight(action)}><Loader2 class="size-3 animate-spin" /></Show>
+            {text(ACTION_LABEL[action])}
+          </Button>
+        }</For>
+      }>
+        <p class="settings-help basis-full">{text("node_check_hint")}</p>
+        <Button type="button" size="sm" class="h-7 px-2 text-xs" onClick={() => {
+          setChecking(undefined)
+          void c.runAction(props.node, "echo")
+        }}>{text("node_check_start")}</Button>
+        <Button type="button" size="sm" variant="secondary" class="h-7 px-2 text-xs"
+          onClick={() => setChecking(undefined)}>{text("cancel_2cd0f3be")}</Button>
+      </Show>
       <Button type="button" size="sm" variant="secondary" class="h-7 px-2 text-xs" onClick={() => void c.readLogs(props.node)}>
         {text("logs_7dbac1c2")}
       </Button>
@@ -190,6 +202,7 @@ export function SettingsClusters() {
           onClick={() => void c.refresh()}>{text("retry_b8784c8d")}</Button>
       </div>
     </Show>
+    <PoolScheduling fabric={c} />
     <FabricSection kind="node" fabric={c} />
     <FabricSection kind="cluster" fabric={c} />
     <NodeDialog fabric={c} />

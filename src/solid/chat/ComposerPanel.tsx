@@ -4,6 +4,7 @@ import type { ImageRequestStatus } from "@services/chat/AgentService"
 import { importWithLocalPreloadRecovery } from "@/runtime/preloadErrorPolicy"
 import { canAnimateFeedback, motionTiming } from "@shared/theme/motion"
 import type { Attachment } from "@shared/store/appStore/slices/inputStateSlice"
+import { watchFileDrops } from "@shared/services/FileOperationsService"
 import { appStore } from "@shared/store/appStore/state"
 import { newSessionPermissionStore } from "@shared/store/newSessionPermissionState"
 import { createDraftCompletions } from "@services/chat/draftCompletion"
@@ -308,7 +309,16 @@ export function ComposerPanel(props: {
     openWorkflowRuns: props.onOpenWorkflowRuns,
     openSideChat: () => props.onOpenSideChat,
   })
+  const [fileHover, setFileHover] = createSignal(false)
+  let input: ComposerInputHandle | null = null
+  onSettled(() => watchFileDrops((event) => {
+    const inside = event && input && props.pageVisible !== false
+      && surface.contains(document.elementFromPoint(event.left, event.top))
+    setFileHover(Boolean(inside && !event.dropped))
+    if (inside && event.dropped) input?.dropFiles(event.paths, event)
+  }))
   const setInputRef = (handle: ComposerInputHandle | null) => {
+    input = handle
     commands.setInputRef(handle)
     props.onEditorReadyChange?.(handle !== null)
   }
@@ -780,7 +790,12 @@ export function ComposerPanel(props: {
         </div>
       </Show>
       <div ref={(element) => { surface = element }} data-composer-surface="" data-submitting={submitting() ? "" : undefined}
-        class="min-w-0 rounded-2xl border border-input bg-card p-1.5">
+        class="min-w-0 rounded-2xl border border-input bg-card p-1.5" style={{ position: fileHover() ? "relative" : undefined }}>
+        <Show when={fileHover()}>
+          <div class="pointer-events-none absolute inset-0 z-[60] flex items-center justify-center rounded-2xl border-2 border-dashed border-primary bg-primary/10 text-sm font-medium text-primary">
+            <span class="rounded-lg bg-background px-3 py-2 shadow-sm">{text("drop_to_reference_files")}</span>
+          </div>
+        </Show>
         <Show when={attachments().length}>
           <div data-composer-attachments=""
             class="max-h-[clamp(5.25rem,calc(35dvh-2rem),16rem)] overflow-y-auto overscroll-contain scroll-py-1 px-2 py-1">

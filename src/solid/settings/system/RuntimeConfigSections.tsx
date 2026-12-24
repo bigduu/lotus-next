@@ -44,9 +44,9 @@ export function ProxySettings(props: ConfigProps) {
 }
 
 const strategies = [
+  { value: "retrieval_window", label: "context_retrieval_window_label", description: "context_retrieval_window_description", unconfirmed: "the_backend_has_not_confirmed_the_retrieval_window_poli_f71a7519" },
   { value: "summary", label: "context_full_summary_label", description: "context_full_summary_description", unconfirmed: "the_backend_has_not_confirmed_the_summary_policy_it_is__a1931a8d" },
   { value: "message_summary", label: "context_message_summary_label", description: "context_message_summary_description", unconfirmed: "context_message_summary_unconfirmed" },
-  { value: "retrieval_window", label: "context_retrieval_window_label", description: "context_retrieval_window_description", unconfirmed: "the_backend_has_not_confirmed_the_retrieval_window_poli_f71a7519" },
   { value: "state_first", label: "context_state_first_label", description: "context_state_first_description", unconfirmed: "context_state_first_unconfirmed" },
 ] as const
 

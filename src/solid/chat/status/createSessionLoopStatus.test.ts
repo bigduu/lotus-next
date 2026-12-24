@@ -34,6 +34,45 @@ afterEach(() => {
 })
 
 describe("Loop status observations", () => {
+  it("shows blocked Inbox work only on a fresh stopped loop and never persists it", async () => {
+    const blocked = { ...stopped, loop: { ...stopped.loop, inbox_attention: "blocked_activation" } } as const
+    const scope = "loop-inbox"
+    const key = `lotus-next.recent-loops.v1.${scope}`
+    vi.spyOn(agentClient, "applySessionLoop")
+      .mockResolvedValueOnce(blocked)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(blocked)
+      .mockResolvedValueOnce(stopped)
+      .mockResolvedValue({ session_id: "other", loop: null })
+    try {
+      const { view, select } = mount(true, scope)
+      await settleChat()
+      expect(view.snapshot).toEqual({ ...blocked, stale: false })
+      expect(sessionStorage.getItem(key)).not.toContain("inbox_attention")
+      await settleChat(() => view.refresh())
+      expect(view.snapshot).toEqual({ ...stopped, stale: true })
+      await settleChat(() => view.refresh())
+      expect(view.snapshot?.loop?.inbox_attention).toBe("blocked_activation")
+      await settleChat(() => view.refresh())
+      expect(view.snapshot).toEqual({ ...stopped, stale: false })
+      await settleChat(() => view.accept(blocked))
+      await settleChat(() => select("other"))
+      expect(view.snapshot).toEqual({ session_id: "other", loop: null, stale: false })
+    } finally {
+      sessionStorage.removeItem(key)
+    }
+  })
+
+  it("ignores unknown Inbox hints and hints on a scheduled loop", async () => {
+    const unknown = { ...stopped, loop: { ...stopped.loop, inbox_attention: "future" } }
+    vi.spyOn(agentClient, "applySessionLoop").mockResolvedValue(unknown as SessionLoopStatus)
+    const { view } = mount()
+    await settleChat()
+    expect(view.snapshot).toEqual({ ...stopped, stale: false })
+    await settleChat(() => view.accept({ ...active, loop: { ...scheduledLoop, inbox_attention: "blocked_activation" } }))
+    expect(view.snapshot).toEqual({ ...active, stale: false })
+  })
+
   it("allows an explicit check and retry without assuming an unsupported server has no loop", async () => {
     const read = vi.spyOn(agentClient, "applySessionLoop")
       .mockRejectedValueOnce(new ApiError("Missing endpoint", 404, "Not Found"))

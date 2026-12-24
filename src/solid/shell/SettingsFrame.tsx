@@ -20,10 +20,10 @@ export function SettingsFrame(props: { onClose: () => void; children: JSX.Elemen
         event.preventDefault()
         props.onClose()
       }}>
-      <header class="flex shrink-0 items-center gap-4 p-4 sm:px-6">
-        <Button type="button" size="sm" variant="ghost" onClick={props.onClose}>
-          <ArrowLeft aria-hidden="true" />
-          {text("back_to_chat_5b8ac6b1")}
+      <header class="flex min-h-16 shrink-0 items-center gap-2.5 bg-sidebar px-4">
+        <Button type="button" size="icon" variant="ghost" onClick={props.onClose}
+          title={text("back_to_chat_5b8ac6b1")} aria-label={text("back_to_chat_5b8ac6b1")}>
+          <ArrowLeft aria-hidden="true" class="size-5" />
         </Button>
         <h1 id={titleId} ref={(element) => { title = element }} tabindex={-1}
           class="min-w-0 text-base font-semibold tracking-tight outline-none sm:text-lg">

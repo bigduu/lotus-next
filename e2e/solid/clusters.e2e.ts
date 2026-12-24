@@ -28,13 +28,13 @@ const nodeSection = (page: Page) => settingsRoot(page).getByRole("region", { nam
 const clusterSection = (page: Page) => settingsRoot(page).getByRole("region", { name: "Clusters", exact: true }).last()
 const nodeRow = (page: Page, label: string) => nodeSection(page).getByRole("listitem").filter({ hasText: label })
 
-async function installFixture(page: Page, baseURL: string | undefined) {
+async function installFixture(page: Page, baseURL: string | undefined, locale = "en-US") {
   const entryUrl = new URL("/", baseURL).href
-  await page.addInitScript(() => {
+  await page.addInitScript((language) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
-    localStorage.setItem("lotus_ui_locale_v1", "en-US")
+    localStorage.setItem("lotus_ui_locale_v1", language)
     localStorage.setItem("lotus_experience_mode_v1", "advanced")
-  })
+  }, locale)
   const observed = await installArtifactRuntime(page, {
     ...standaloneScenario, origin: new URL(entryUrl).origin, entryUrl,
   }, [], { serveStaticFromLocalServer: true })
@@ -42,11 +42,12 @@ async function installFixture(page: Page, baseURL: string | undefined) {
   const clusters: FabricCluster[] = []
   const requests: RequestEntry[] = []
   let refuseMembership = false
+  let revision = 4
   await page.route("**/api/v1/bamboo/config/sections/cluster-fabric", (route) => {
     const ssh = nodes[0]?.placement
     const password = ssh?.type === "ssh" && ssh.auth.method === "password"
     requests.push({ method: "GET", path: "nodes" })
-    return route.fulfill({ json: { revision: 4, data: { nodes, clusters, credential_status: {
+    return route.fulfill({ json: { revision, data: { nodes, clusters, credential_status: {
       [remoteId]: {
         password: { state: password ? "configured" : "missing" },
         private_key: { state: "missing" },
@@ -89,7 +90,7 @@ async function installFixture(page: Page, baseURL: string | undefined) {
     }
     return route.fulfill({ status: 418, json: { message: `Unexpected fixture request ${method} ${path}` } })
   })
-  return { entryUrl, nodes, requests, observed, refuseMembership: (value: boolean) => { refuseMembership = value } }
+  return { entryUrl, nodes, requests, observed, revision: () => revision, advance: () => ++revision, refuseMembership: (value: boolean) => { refuseMembership = value } }
 }
 
 async function openClusters(page: Page, entryUrl: string, mobile: boolean, expectWorker = true) {
@@ -219,15 +220,113 @@ test("round-trips cluster membership and removes the cluster without removing it
   expect(fixture.observed.pageErrors).toEqual([])
 })
 
+test("checks a new local worker using fresh revisions without replaying stale or uncertain deployments", async ({ page, baseURL, isMobile }) => {
+  const fixture = await installFixture(page, baseURL)
+  const settings = await openClusters(page, fixture.entryUrl, isMobile)
+  await button(nodeSection(page), "Add node").click()
+  const create = page.getByRole("dialog", { name: "Add node", exact: true })
+  await create.getByLabel("Name", { exact: true }).fill("Local fixture")
+  await select(create, "Deployment location", "Local")
+  await button(create, "Save").click()
+  const local = nodeRow(page, "Local fixture")
+  await expect(local).toBeVisible()
+  const calls: string[] = []
+  const id = "local-test-node"
+  await page.route(/\/nodes\/local-test-node\/(test|deploy|stop)(\?.*)?$/, (route) => {
+    const url = new URL(route.request().url())
+    const action = url.pathname.split("/").at(-1)
+    calls.push(route.request().method() + " " + action + url.search)
+    const revision = fixture.revision()
+    if (url.searchParams.get("expected_revision") !== String(revision)) {
+      return route.fulfill({ status: 409, json: { message: backendSecretMarker } })
+    }
+    if (action === "test") {
+      return route.fulfill({ json: { id, revision, ok: true, preflight: "local" } })
+    }
+    const node = fixture.nodes.find((item) => item.id === id)!
+    node.state = action === "stop" ? { status: "stopped" } : { status: "running", worker_id: "fixture" }
+    fixture.advance()
+    // The Host may persist the change before losing the reply.
+    if (action === "deploy" && !url.searchParams.has("echo")) {
+      return route.fulfill({ status: 503, json: { message: backendSecretMarker } })
+    }
+    return route.fulfill({ json: { id, revision: fixture.revision(), state: node.state } })
+  })
+  await button(local, "Test connection").click()
+  await expect(settings.getByRole("status")).toContainText("No worker started")
+  await button(local, "Check worker").click()
+  await expect(local).toContainText("without a model")
+  await button(local, "Cancel").click()
+  expect(calls).toEqual(["POST test?expected_revision=4"])
+  fixture.advance()
+  await button(local, "Check worker").click()
+  await button(local, "Start check").click()
+  await expect(settings.getByRole("alert")).toContainText("Node settings changed")
+  await expect(button(local, "Check worker")).toBeEnabled()
+  expect(calls).toHaveLength(2)
+  await button(local, "Check worker").click()
+  await button(local, "Start check").click()
+  await expect(settings.getByRole("status")).toContainText("Echo received")
+  await expect(local).toContainText("Running")
+  await expect(button(local, "Check worker")).toBeDisabled()
+  await expect(button(local, "Deploy")).toBeDisabled()
+  await button(local, "Stop").click()
+  await expect(local).toContainText("Stopped")
+  await button(local, "Deploy").click()
+  await expect(settings.getByRole("alert")).toContainText("Action unconfirmed")
+  await expect(local).toContainText("Running")
+  await expect(settings).not.toContainText(backendSecretMarker)
+  expect(calls).toEqual([
+    "POST test?expected_revision=4", "POST deploy?expected_revision=4&echo=true",
+    "POST deploy?expected_revision=5&echo=true", "POST stop?expected_revision=6",
+    "POST deploy?expected_revision=7",
+  ])
+  expect(fixture.observed.pageErrors).toEqual([])
+})
+
+test("refuses unconfirmed worker replies and blocks repeat actions until inventory recovers", async ({ page, baseURL, isMobile }) => {
+  const fixture = await installFixture(page, baseURL)
+  fixture.nodes[0].state = { status: "stopped" }
+  const settings = await openClusters(page, fixture.entryUrl, isMobile)
+  const remote = nodeRow(page, "Remote fixture")
+  let posts = 0
+  await page.route(`**/api/v1/bamboo/settings/nodes/${remoteId}/deploy?*`, (route) => {
+    posts++
+    return route.fulfill({ json: { id: "another-node", revision: 5, state: { status: "running", worker_id: "wrong" } } })
+  })
+  await page.route("**/api/v1/bamboo/config/sections/cluster-fabric", (route) =>
+    route.fulfill({ status: 409, json: { message: backendSecretMarker } }), { times: 1 })
+  await button(remote, "Check worker").click()
+  await button(remote, "Start check").click()
+  await expect(settings).toContainText("Action unconfirmed")
+  await expect(settings).not.toContainText("Echo received")
+  await expect(button(settings, "Retry")).toBeVisible()
+  await expect(settings).not.toContainText(backendSecretMarker)
+  await expect(button(remote, "Check worker")).toBeDisabled()
+  await expect(button(remote, "Deploy")).toBeDisabled()
+  fixture.advance()
+  fixture.nodes[0].state = { status: "deploying" }
+  await button(settings, "Retry").click()
+  await expect(remote).toContainText("Deploying")
+  await expect(button(remote, "Check worker")).toBeDisabled()
+  await expect(button(remote, "Test connection")).toBeEnabled()
+  expect(posts).toBe(1)
+  expect(fixture.observed.pageErrors).toEqual([])
+})
+
 test("refreshes exact lifecycle state, tails logs, and suspends health polling while a dialog is open", async ({ page, baseURL, isMobile }) => {
   const fixture = await installFixture(page, baseURL)
-  const actions: Array<{ action: string; body: unknown }> = []
+  const actions: string[] = []
   const logReads: string[] = []
-  await page.route(new RegExp(`/bamboo/settings/nodes/${remoteId}/(test|deploy|stop)$`), (route) => {
-    const action = new URL(route.request().url()).pathname.split("/").at(-1)!
-    actions.push({ action, body: route.request().postDataJSON() })
-    fixture.nodes[0].state = { status: action === "deploy" ? "deploying" : action === "stop" ? "stopped" : "running" }
-    return route.fulfill({ json: { ...(action === "test" ? { preflight: "synthetic preflight" } : {}) } })
+  await page.route(new RegExp(`/bamboo/settings/nodes/${remoteId}/(test|deploy|stop)[?]`), (route) => {
+    const url = new URL(route.request().url())
+    const action = url.pathname.split("/").at(-1)!
+    actions.push(action + url.search)
+    const revision = fixture.revision()
+    if (action === "test") return route.fulfill({ json: { id: remoteId, revision, ok: true, preflight: "synthetic" } })
+    const node = fixture.nodes[0]
+    node.state = action === "stop" ? { status: "stopped" } : { status: "running", worker_id: "fixture-remote" }
+    return route.fulfill({ json: { id: remoteId, revision: fixture.advance(), state: node.state } })
   })
   await page.route(`**/api/v1/bamboo/settings/nodes/${remoteId}/logs?*`, (route) => {
     logReads.push(new URL(route.request().url()).search)
@@ -236,13 +335,15 @@ test("refreshes exact lifecycle state, tails logs, and suspends health polling w
 
   const settings = await openClusters(page, fixture.entryUrl, isMobile)
   const remote = nodeRow(page, "Remote fixture")
-  await button(remote, "Test").click()
-  await expect(settings.getByRole("status")).toContainText("Connected: synthetic preflight")
-  await button(remote, "Deploy").click()
-  await expect(remote).toContainText("Deploying")
+  await expect(button(remote, "Check worker")).toBeDisabled()
+  await button(remote, "Test connection").click()
+  await expect(settings.getByRole("status")).toContainText("Connection OK")
   await button(remote, "Stop").click()
   await expect(remote).toContainText("Stopped")
-  expect(actions).toEqual(["test", "deploy", "stop"].map((action) => ({ action, body: {} })))
+  await button(remote, "Deploy").click()
+  await expect(settings.getByRole("status")).toContainText("Worker deployed and connected")
+  await expect(remote).toContainText("Running")
+  expect(actions).toEqual(["test?expected_revision=4", "stop?expected_revision=4", "deploy?expected_revision=5"])
 
   await button(remote, "Logs").click()
   const logs = page.getByRole("dialog", { name: "Logs — Remote fixture", exact: true })
@@ -259,6 +360,7 @@ test("refreshes exact lifecycle state, tails logs, and suspends health polling w
   await visibility()
   await expect(remote).toContainText("Unreachable")
   await expect(remote).toContainText("Synthetic worker disconnected")
+  await expect(button(remote, "Check worker")).toBeDisabled()
   expect(logReads).toEqual(["?lines=200", "?lines=200"])
   expect(fixture.observed.pageErrors).toEqual([])
 })
@@ -354,3 +456,65 @@ test("pending and failed inventory reads do not claim the lists are empty", asyn
   await expect(empty).toHaveCount(1)
   await expect(error).toHaveCount(0)
 })
+
+// Keep the same online node throughout. Only the owner diagnostic changes.
+for (const [locale, clusters, unknown, unbound, missing, busy, assigned] of [
+  ["en-US", "Clusters", "Unknown", "No roles mapped", "Missing tools", "At capacity", "Dispatched"],
+  ["zh-CN", "集群", "未知", "未绑定角色", "缺少工具", "容量已满", "已派发"],
+  ["zh-TW", "叢集", "未知", "未綁定角色", "缺少工具", "容量已滿", "已派送"],
+  ["fr-FR", "Clusters", "Inconnu", "Aucun rôle associé", "Outils manquants", "Capacité atteinte", "Envoyé"],
+  ["ja-JP", "クラスター", "不明", "ロール未設定", "不足しているツール", "空きなし", "送信済み"],
+  ["hi-IN", "क्लस्टर", "अज्ञात", "कोई भूमिका नहीं जुड़ी", "आवश्यक टूल उपलब्ध नहीं", "क्षमता पूरी है", "भेजा गया"],
+]) {
+  test("pool scheduling in " + locale, async ({ page, baseURL, isMobile }) => {
+    const fixture = await installFixture(page, baseURL, locale)
+    const zh = locale.startsWith("zh")
+    const settings = zh ? "系统设置" : "System Settings"
+    const timestamp = "2026-05-02T12:00:00Z"
+    const binding = { reviewer: "build-pool" }
+    const attempt = { role: "reviewer", pool: "build-pool", observed_at: timestamp, eligible: 0, candidates: 1,
+      blockers: ["missing_tools"], missing_tools: ["session_message.send"], dispatched: false }
+    const success = { ...attempt, eligible: 1, blockers: [], missing_tools: [], dispatched: true, worker_label: "Runner B" }
+    let response: object | undefined
+    await page.route("**/api/v1/bamboo/settings/placement-decision", (route) => response
+      ? route.fulfill({ json: { observed_at: timestamp, ...response } })
+      : route.fulfill({ status: 403, json: { message: backendSecretMarker } }))
+    await page.goto(fixture.entryUrl)
+    if (isMobile) await button(page.locator("body"), zh ? "菜单" : "Menu").click()
+    await button(page.locator("body"), settings).click()
+    const root = settingsRoot(page)
+    if (isMobile) await root.getByRole("combobox", { name: settings, exact: true }).selectOption("clusters")
+    else await button(root, clusters).click()
+    await expect(root.getByText("Remote fixture", { exact: true })).toBeVisible()
+    const panel = root.locator('[data-slot="pool-scheduling"]')
+    const refresh = () => button(root, zh ? "刷新" : "Refresh").click()
+    await expect(panel).toContainText(unknown)
+    await expect(root).not.toContainText(backendSecretMarker)
+    response = { pool_bindings: {}, last_decision: null }
+    await refresh()
+    await expect(panel).toContainText(unbound)
+    response = { pool_bindings: binding, last_decision: attempt }
+    await refresh()
+    await expect(panel).toContainText(missing)
+    await expect(panel).toContainText("reviewer")
+    await expect(panel).toContainText("build-pool")
+    await expect(panel).toContainText("session_message.send")
+    await expect(panel).not.toContainText("Remote fixture")
+    const delivery = panel.getByRole("definition").last()
+    await expect(delivery).not.toContainText(assigned)
+    expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+    response = { pool_bindings: binding, last_decision: { ...attempt, blockers: ["at_capacity"], missing_tools: [] } }
+    await refresh()
+    await expect(panel).toContainText(busy)
+    await expect(panel).not.toContainText("session_message.send")
+    response = { pool_bindings: binding, last_decision: success }
+    await refresh()
+    await expect(delivery).toContainText(assigned)
+    await expect(delivery).toContainText("Runner B")
+    response = { pool_bindings: binding, last_decision: { ...success, observed_at: "2026-05-02T10:00:00Z" } }
+    await refresh()
+    await expect(panel).not.toContainText("Runner B")
+    await expect(panel).toContainText(unknown)
+    expect(fixture.observed.pageErrors).toEqual([])
+  })
+}

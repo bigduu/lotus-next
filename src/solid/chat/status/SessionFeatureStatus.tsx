@@ -1,4 +1,4 @@
-import { ChevronRight, ChevronUp, Repeat2, Target } from "@lucide/solid"
+import { AlertTriangle, ChevronRight, ChevronUp, Repeat2, Target } from "@lucide/solid"
 import { createMemo, createSignal, Show } from "solid-js"
 import type { GoalState, GoldConfig } from "@services/chat/AgentService"
 import type { SessionLoopState } from "@services/chat/sessionLoop"
@@ -36,6 +36,7 @@ export function SessionFeatureStatus(props: {
     return status ? text("session_goal_indicator", { status: text(status) }) : null
   }
   const loop = () => props.loop?.loop
+  const blocked = () => loop()?.inbox_attention === "blocked_activation"
   const loopLabel = createMemo(() => {
     const current = loop()
     if (!current) return null
@@ -47,6 +48,7 @@ export function SessionFeatureStatus(props: {
   const loopDetail = createMemo(() => {
     const current = loop()
     if (props.loop?.stale) return text("session_loop_status_unconfirmed")
+    if (blocked()) return text("plans_loop_inbox_blocked")
     if (current?.state !== "scheduled" || !current.next_fire_at) return null
     const time = new Intl.DateTimeFormat(locale(), {
       month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
@@ -73,7 +75,10 @@ export function SessionFeatureStatus(props: {
           </Show>
           <Show when={loopLabel()}>{(label) =>
             <span class="flex min-w-0 items-center gap-1.5" data-session-loop-status="">
-              <Repeat2 class={`size-3.5 ${loopIconClass()}`} aria-hidden="true" />
+              <Show when={blocked()} fallback={<Repeat2 class={`size-3.5 ${loopIconClass()}`} aria-hidden="true" />}>
+                <AlertTriangle class="size-3.5 shrink-0 text-amber-700 dark:text-amber-400"
+                  role="img" aria-label={text("plans_loop_inbox_blocked")} />
+              </Show>
               <span class="truncate" aria-live="polite">{label()}</span>
             </span>}
           </Show>
@@ -102,7 +107,7 @@ export function SessionFeatureStatus(props: {
                 <span class="flex items-center gap-1 text-sm">{label()}<ChevronRight class="size-3.5" aria-hidden="true" /></span>
                 <Show when={loop()?.prompt}>{prompt => <span class="block truncate text-xs text-muted-foreground">{prompt()}</span>}</Show>
                 <Show when={loopDetail()}>
-                  {(detail) => <span class="mt-0.5 block text-xs text-muted-foreground">{detail()}</span>}
+                  {(detail) => <span class={`mt-0.5 block text-xs ${blocked() ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"}`}>{detail()}</span>}
                 </Show>
               </button>
               <Show when={loopAction()}>{(action) =>
