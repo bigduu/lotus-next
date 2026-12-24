@@ -137,3 +137,42 @@ test("Bodhi opens an unfiltered native chooser and previews only a requested loc
   expect(previews).toEqual([])
   expect(sends).toEqual([])
 })
+
+test("switches slides, shows worksheet values and loads a video without autoplay", async ({page}) => {
+  const { open, panel, sends } = await setup(page)
+  await page.route("**/api/v1/workspace/files", route => route.fulfill({json:
+    ["brief.pptx", "plan.xlsx", "clip.webm"].map(name => ({name, path: root + "/" + name, is_directory:false})),
+  }))
+  await page.route("**/api/v1/sessions/*/file-preview", route => {
+    const file = route.request().postDataJSON().path
+    if (file.endsWith(".webm")) return route.fulfill({ contentType:"video/webm", path:"docs/screenshots/fluent-experience/process-progressive-demo.webm" })
+    const parts = file.endsWith(".pptx") ? {
+      "ppt/presentation.xml": '<presentation xmlns:r="urn:r"><sldId r:id="a"/><sldId r:id="b"/></presentation>',
+      "ppt/_rels/presentation.xml.rels": '<rels><Relationship Id="a" Target="slides/slide1.xml"/><Relationship Id="b" Target="slides/slide2.xml"/></rels>',
+      "ppt/slides/slide1.xml": "<sld><p><t>Overview</t></p></sld>",
+      "ppt/slides/slide2.xml": "<sld><p><t>Schedule</t></p></sld>",
+    } : {
+      "xl/workbook.xml": '<book xmlns:r="urn:r"><sheet name="Budget" r:id="a"/></book>',
+      "xl/_rels/workbook.xml.rels": '<rels><Relationship Id="a" Target="worksheets/sheet1.xml"/></rels>',
+      "xl/worksheets/sheet1.xml": '<sheet><row><c t="inlineStr"><is><t>Total</t></is></c><c><v>320</v></c></row></sheet>',
+    }
+    return route.fulfill({ contentType:"application/vnd.lotus.office+json", body: JSON.stringify(parts) })
+  })
+  await open()
+  const preview = (file: string) => panel.getByRole("button", {name:"Preview " + file, exact:true}).click()
+  const back = panel.getByRole("button", {name:"Back", exact:true})
+  await preview("brief.pptx")
+  await expect(panel).toContainText("Overview")
+  await panel.getByRole("combobox").selectOption("1")
+  await expect(panel).toContainText("Schedule")
+  await back.click()
+  await preview("plan.xlsx")
+  await expect(panel.getByRole("cell")).toHaveText(["Total","320"])
+  await back.click()
+  await preview("clip.webm")
+  const video = panel.locator("video")
+  await expect(video).toHaveJSProperty("controls", true)
+  await expect.poll(() => video.evaluate(el => (el as HTMLVideoElement).videoWidth)).toBeGreaterThan(0)
+  await expect(video).toHaveJSProperty("paused", true)
+  expect(sends).toEqual([])
+})
