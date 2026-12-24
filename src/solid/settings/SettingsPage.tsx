@@ -192,11 +192,23 @@ export function SettingsPage(props: {
     }
     activate(next, task)
   }
+  // Scroll only the restored navigation list. The editor owns focus and its own scroll position.
+  const revealSelection = (id: SettingsTab) => requestAnimationFrame(() => {
+    if (current().id !== id || normalized() || !navigation?.isConnected || !navigation.clientHeight) return
+    const item = navigation.querySelector<HTMLElement>('.settings-nav-item[aria-current="page"]')
+    if (!item) return
+    const viewport = navigation.getBoundingClientRect()
+    const bounds = item.getBoundingClientRect()
+    if (bounds.top < viewport.top) navigation.scrollTop += bounds.top - viewport.top
+    else if (bounds.bottom > viewport.bottom) navigation.scrollTop += bounds.bottom - viewport.bottom
+  })
   const activate = (next: Tab, task?: SettingsTask) => {
     destination = task
     const filtered = Boolean(query()) || gated(next)
     if (needsAdvanced(next)) experienceModeStore.getState().setMode("advanced")
     reveal(next.id)
+    // Re-selecting the current search result restores the list without changing the tab.
+    if (filtered && current().id === next.id) revealSelection(next.id)
     setQuery("")
     props.onTabChange(next.id)
     if (filtered && !task) requestAnimationFrame(() => {
@@ -210,18 +222,7 @@ export function SettingsPage(props: {
     if (destination && taskTabs[destination] !== id) destination = undefined
     content.scrollTop = 0
     reveal(id)
-    // Clearing a search restores the full navigation list, possibly placing
-    // the selected category below the viewport. Scroll just that list, without
-    // stealing focus from the editor or moving the surrounding Settings frame.
-    requestAnimationFrame(() => {
-      if (current().id !== id || normalized() || !navigation?.isConnected || !navigation.clientHeight) return
-      const item = navigation.querySelector<HTMLElement>('.settings-nav-item[aria-current="page"]')
-      if (!item) return
-      const viewport = navigation.getBoundingClientRect()
-      const bounds = item.getBoundingClientRect()
-      if (bounds.top < viewport.top) navigation.scrollTop += bounds.top - viewport.top
-      else if (bounds.bottom > viewport.bottom) navigation.scrollTop += bounds.bottom - viewport.bottom
-    })
+    revealSelection(id)
     return revealPanel(content.querySelector<HTMLElement>(".settings-panel"), "rise")
   })
 
