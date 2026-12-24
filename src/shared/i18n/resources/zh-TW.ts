@@ -571,6 +571,8 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     composer_interject_placeholder: "輸入訊息，傳送後將插話…",
     type_a_message_to_add_to_the_queue_38c6f67b: "輸入訊息，傳送後加入佇列…",
     after_tool_call_252b019e: "插話",
+    "clear_pending_queue": "清空佇列",
+    "queue_clear_incomplete": "有 {{count}} 則訊息無法撤回，可能已開始執行。",
     after_run_81638e07: "排隊",
     add_to_queue_bc3b684c: "加入佇列",
     send_timing_22388dde: "傳送時機",
