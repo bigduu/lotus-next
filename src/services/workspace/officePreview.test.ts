@@ -28,3 +28,20 @@ test("OpenDocument tables bound repeated cells and reject active XML", () => {
   expect(officePreview({"content.xml": xml})[0].rows[0]).toHaveLength(32)
   expect(() => officePreview({"content.xml": "<!DOCTYPE document>" + xml})).toThrow()
 })
+
+test("does not include notes, deleted text, hidden slides or blank shared string references", () => {
+  expect(officePreview({
+    "content.xml": "<doc><body><presentation><page><p>visible</p><notes><p>speaker</p></notes><tracked-changes><p>old</p></tracked-changes></page></presentation></body></doc>",
+  })[0].rows).toEqual([["visible"]])
+  expect(officePreview({
+    "ppt/presentation.xml": '<show xmlns:r="urn:r"><sldId r:id="a"/></show>',
+    "ppt/_rels/presentation.xml.rels": '<rels><Relationship Id="a" Target="slides/slide1.xml"/></rels>',
+    "ppt/slides/slide1.xml": '<slide show="false"><p><t>hidden</t></p></slide>',
+  })).toEqual([])
+  expect(officePreview({
+    "xl/workbook.xml": '<book xmlns:r="urn:r"><sheet r:id="a"/></book>',
+    "xl/_rels/workbook.xml.rels": '<rels><Relationship Id="a" Target="worksheets/sheet1.xml"/></rels>',
+    "xl/sharedStrings.xml": "<sst><si><t>unreferenced</t></si></sst>",
+    "xl/worksheets/sheet1.xml": '<sheet><row><c t="s"/><c t="s"><v> </v></c></row></sheet>',
+  })[0].rows).toEqual([["", ""]])
+})

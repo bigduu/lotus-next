@@ -30,6 +30,7 @@ function runs(el: Element) {
 function sheetRows(root: Element, shared: string[], odf = false) {
   return elements(root, odf ? "table-row" : "row", maxRows).map(row => {
     const cells: string[] = []
+    if (/^(1|true|on)$/.test(attribute(row, "hidden"))) return cells
     for (const cell of Array.from(row.children)) {
       if (cells.length >= maxColumns) break
       if (odf) {
@@ -45,7 +46,8 @@ function sheetRows(root: Element, shared: string[], odf = false) {
       while (cells.length < col) cells.push("")
       const value = elements(cell, "v", 1)[0]?.textContent ?? ""
       const type = attribute(cell, "t")
-      cells.push(type === "s" ? shared[Number(value)] ?? "" : type === "inlineStr" ? runs(cell) : value.slice(0, 4096))
+      cells.push(type === "s" ? (/^\d+$/.test(value) ? shared[Number(value)] ?? "" : "")
+        : type === "inlineStr" ? runs(cell) : value.slice(0, 4096))
     }
     return cells
   })
@@ -55,6 +57,12 @@ function odfPages(xml: string): OfficePage[] {
   const root = parse(xml)
   const body = elements(root, "body", 1)[0]?.firstElementChild
   if (!body) return []
+  // Remove non-content subtrees before reading any text, including text in cells.
+  const ignored = new Set(["notes", "tracked-changes", "deletion", "annotation", "hidden-text"])
+  for (const el of Array.from(body.getElementsByTagName("*"))) {
+    if (ignored.has(el.localName) || ["hidden", "collapse", "filter"].includes(attribute(el, "visibility"))
+      || attribute(el, "display") === "false") el.remove()
+  }
   const paragraphs = (el: Element) => elements(el, "p", maxRows).map(p => [(p.textContent ?? "").slice(0, 4096)])
   if (body.localName === "text") return [{ name: "", rows: paragraphs(body) }]
   const sheet = body.localName === "spreadsheet"
@@ -90,7 +98,7 @@ export function officePreview(parts: Parts): OfficePage[] {
     if (!path || seen.has(path) || !parts[path]) continue
     seen.add(path)
     const page = parse(parts[path])
-    if (slides && attribute(page, "show") === "0") continue
+    if (slides && /^(0|false|off)$/.test(attribute(page, "show"))) continue
     const rows = slides ? elements(page, "p", maxRows).map(p => [runs(p)]).filter(row => row[0]) : sheetRows(page, shared)
     pages.push({name: attribute(item, "name"), rows})
   }
