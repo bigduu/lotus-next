@@ -562,6 +562,8 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     composer_interject_placeholder: "Écrivez un message pour intervenir…",
     type_a_message_to_add_to_the_queue_38c6f67b: "Écrivez un message à ajouter à la file…",
     after_tool_call_252b019e: "Intervenir",
+    "clear_pending_queue": "Vider la file",
+    "queue_clear_incomplete": "Retrait impossible pour {{count}} message(s). Le traitement a peut-être commencé.",
     after_run_81638e07: "En file",
     add_to_queue_bc3b684c: "Ajouter à la file",
     send_timing_22388dde: "Moment de l’envoi",

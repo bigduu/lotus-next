@@ -224,24 +224,37 @@ export function createGuidanceQueue(
     }
   }
 
-  const cancel = async (id: string) => {
+  const withdraw = async (ids: string[], clearing: boolean) => {
     const target = sessionId()
-    if (!target || active) return
+    if (!target || active || !ids.length) return
     active = true
     setBusy(target)
     setFailure(null)
     try {
-      await guidanceService.cancel(target, id)
-      if (mounted) {
-        removeAccepted(target, (messageId) => messageId === id)
+      // Withdraw only the clicked snapshot. A claim, poll or session switch
+      // during this operation must never retarget a later request.
+      const removed = new Set<string>()
+      for (let offset = 0; offset < ids.length; offset += 4) {
+        await Promise.all(ids.slice(offset, offset + 4).map(async (id) => {
+          try {
+            await guidanceService.cancel(target, id)
+            removed.add(id)
+          } catch { /* Never drop a row without a successful withdrawal. */ }
+        }))
+      }
+      if (!mounted) return
+      if (removed.size) {
+        removeAccepted(target, (id) => removed.has(id))
         if (sessionId() === target) ++revision
         setSnapshot((value) =>
-          value?.sessionId === target ? { ...value, messages: value.messages.filter((item) => item.id !== id) } : value,
+          value?.sessionId === target ? { ...value, messages: value.messages.filter((item) => !removed.has(item.id)) } : value,
         )
       }
-    } catch {
-      if (mounted && sessionId() === target) {
-        setFailure({ sessionId: target, text: uiText("could_not_withdraw_the_message_may_already_be_applying_f01042f1") })
+      if (sessionId() === target && removed.size < ids.length) {
+        const text = clearing
+          ? uiText("queue_clear_incomplete", { count: ids.length - removed.size })
+          : uiText("could_not_withdraw_the_message_may_already_be_applying_f01042f1")
+        setFailure({ sessionId: target, text })
       }
     } finally {
       active = false
@@ -249,10 +262,13 @@ export function createGuidanceQueue(
     }
   }
 
+  const cancel = (id: string) => withdraw([id], false)
+  const clearQueue = () => withdraw(pending().filter((item) => item.mode === "after_run").map((item) => item.id), true)
+
   return {
     get sessionId() { return sessionId() },
     get mode() { return mode() },
-    setMode, send, cancel,
+    setMode, send, cancel, clearQueue,
     get pending() { return pending() },
     get transcript() { return transcript() },
     get error() {

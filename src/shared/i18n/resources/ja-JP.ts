@@ -562,6 +562,8 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     composer_interject_placeholder: "割り込んで送るメッセージを入力…",
     type_a_message_to_add_to_the_queue_38c6f67b: "キューに追加するメッセージを入力…",
     after_tool_call_252b019e: "割り込み",
+    "clear_pending_queue": "キューを空にする",
+    "queue_clear_incomplete": "{{count}} 件のメッセージを取り消せませんでした。処理が始まっている可能性があります。",
     after_run_81638e07: "順番待ち",
     add_to_queue_bc3b684c: "キューに追加",
     send_timing_22388dde: "送信のタイミング",

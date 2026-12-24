@@ -241,3 +241,44 @@ it.each([false, true])("restores a prior uncertain receipt when changed guidance
   expect(vi.mocked(guidanceService.send).mock.calls[2]).toEqual(first)
   expect(sessionStorage.getItem("lotus-next.guidance-submission.s/1")).toBeNull()
 })
+
+it("clears only pending after-run IDs and retains failed withdrawals for retry", async () => {
+  const messages = [
+    { id: "a", text: "open App Store", mode: "after_run" as const, created_at: "now" },
+    { id: "b", text: "interject", mode: "after_round" as const, created_at: "now" },
+    { id: "c", text: "open detail", mode: "after_run" as const, created_at: "now" },
+    { id: "d", text: "legacy", created_at: "now" },
+  ]
+  vi.mocked(guidanceService.list).mockResolvedValue({ messages })
+  vi.mocked(guidanceService.cancel).mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("claimed"))
+  await mount()
+  await settle(() => queue.clearQueue())
+  expect(vi.mocked(guidanceService.cancel).mock.calls).toEqual([["s/1", "a"], ["s/1", "c"]])
+  expect(queue.pending.map((item) => item.id)).toEqual(["b", "c", "d"])
+  expect(queue.error).toContain("1 条消息未能撤回")
+  await settle(() => queue.clearQueue())
+  expect(queue.error).toBeNull()
+  expect(queue.pending.map((item) => item.id)).toEqual(["b", "d"])
+})
+
+it("binds an in-flight queue clear to its original session even across batches", async () => {
+  const [id, setId] = createSignal("old")
+  const messages = Array.from({ length: 6 }, (_, i) => ({
+    id: String(i), text: "follow-up", mode: "after_run" as const, created_at: "now",
+  }))
+  vi.mocked(guidanceService.list).mockResolvedValue({ messages })
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  vi.mocked(guidanceService.cancel).mockImplementation(() => gate)
+  await mount(id)
+  const clearing = queue.clearQueue()
+  flush()
+  expect(queue.busy).toBe(true)
+  await queue.clearQueue()
+  setId("new")
+  flush()
+  release()
+  await settle(() => clearing)
+  expect(vi.mocked(guidanceService.cancel).mock.calls).toEqual(messages.map((m) => ["old", m.id]))
+  expect(queue.pending).toEqual(messages)
+})

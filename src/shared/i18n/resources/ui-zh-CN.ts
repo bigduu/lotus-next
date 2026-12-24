@@ -2336,6 +2336,8 @@ export const uiZhCn = {
   "send_when_the_run_finishes_1525b79a": "运行结束后发送",
   "send_after_the_current_tool_call_before_the_next_model__ce3a9c75": "当前工具调用完成后、下一次模型调用前发送",
   "after_tool_call_252b019e": "插话",
+  "clear_pending_queue": "清空队列",
+  "queue_clear_incomplete": "有 {{count}} 条消息未能撤回，可能已开始执行。",
   "after_run_81638e07": "排队",
   "sending_2d88d503": "正在发送",
   "add_to_queue_bc3b684c": "加入队列",
