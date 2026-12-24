@@ -2214,9 +2214,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                     shell.querySelector<HTMLElement>("[data-exit-focus]")?.focus({ preventScroll: true })
                   }
                 }}>
-                  <DropdownMenuItem onSelect={() => openWorkbenchTab("results")}>
-                    <ChartColumn />{text("workbench_results")}
-                  </DropdownMenuItem>
                   <Show when={environment.preference() !== "auto"}>
                     <DropdownMenuItem onSelect={() => { if (currentSession() === id) environment.restoreAutomaticLayout() }}>
                       <Monitor />{text("environment_restore_automatic_layout")}
@@ -2242,6 +2239,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                       <Bot />{text("open_subagent_tree")}
                     </DropdownMenuItem>
                   </Show>
+                  <DropdownMenuItem onSelect={() => openWorkbenchTab("results")}>
+                    <ChartColumn />{text("workbench_results")}
+                  </DropdownMenuItem>
                   <Show when={compactHeader() || taskList().length || agentsInMenu()}><DropdownMenuSeparator /></Show>
                   <Show when={workExecutionSession()}>
                     <DropdownMenuItem onSelect={() => {

@@ -142,12 +142,6 @@
 @media (hover: hover) and (pointer: fine) {
   .sidebar-row:not(:hover, :focus-within) > [data-sidebar-drag-handle]:not([data-sidebar-dragging]) {
     opacity: 0;
-    position: absolute;
-    inset-inline-end: 2rem;
-  }
-  .sidebar-row:not([data-current], :hover, :focus-within) > [aria-haspopup="menu"]:not([data-state="open"]) {
-    position: absolute;
-    inset-inline-end: 0;
   }
 }
 @container navigation (width < 16rem) {
