@@ -15,7 +15,7 @@ type Transcript = {
 export type ComposedValues = Readonly<Record<string, number>>
 export type ComposedTransfer = { initial?: ComposedValues; save?(values: ComposedValues): void }
 
-type Views = { comparison: ComparisonView; composed: ComposedValues }
+type Views = { jsx: string; comparison: ComparisonView; composed: ComposedValues }
 type Pending = { scope: string; source: string; receiver?: string; views: Partial<Views> }
 
 /** One viewport, one handoff from the streaming row to its replacement in history.
@@ -64,6 +64,7 @@ export function createComparisonHandoff(transcript: () => Transcript) {
   return Object.assign(channel("comparison"), {
     claim: (messageId: string) => scopeFor(messageId),
     sessionId: () => transcript().currentSessionId,
+    jsx: channel("jsx"),
     composed: channel("composed"),
   })
 }

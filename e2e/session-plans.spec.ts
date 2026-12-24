@@ -258,3 +258,49 @@ test("slash shortcuts reveal the correct form and do not start work", async ({ p
   await expectComposerText(main, "")
   expect([...actions, ...patches, ...sent]).toEqual([])
 })
+
+test("a stopped loop shows blocked Inbox work until a fresh read clears it", async ({ page }, testInfo) => {
+  const { panel, main, actions, sent, observation, back, close } = await prepare(page)
+  let blocked = true
+  const warning = "消息仍在排队，会话暂时无法开始新一轮。"
+  await page.route("**" + endpoint + "/loop", route => {
+    if (route.request().method() !== "GET") return route.fallback()
+    return route.fulfill({ json: { session_id: id, loop: {
+      state: "stopped", mode: "fixed", prompt: task, interval_seconds: 600,
+      next_fire_at: null, last_run_status: "failed",
+      ...(blocked ? { inbox_attention: "blocked_activation" } : {}),
+    } } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  const marker = page.locator("[data-session-loop-status]")
+  await expect(marker).toHaveText("循环 · 已停止")
+  await expect(marker.getByRole("img", { name: warning })).toBeVisible()
+  await main.fill(draft)
+  await page.locator("[data-session-feature-trigger]").click()
+  const popover = page.locator("[data-session-feature-panel]")
+  await expect(popover.getByText(warning)).toBeVisible()
+  await expect(popover.getByRole("button", { name: /停止循环|恢复循环/ })).toHaveCount(0)
+  const screenshot = testInfo.outputPath("stopped-loop-inbox.png")
+  await page.screenshot({ path: screenshot, animations: "disabled" })
+  await testInfo.attach("Stopped loop and queued messages", { path: screenshot, contentType: "image/png" })
+  await popover.getByRole("button", { name: "设置循环任务" }).click()
+  await expect(panel.getByText(warning)).toBeVisible()
+  await back()
+  await expect(panel.getByText(warning)).toBeVisible()
+  await panel.getByRole("button", { name: /循环任务/ }).click()
+  const field = panel.getByRole("textbox", { name: "每次要做什么？" })
+  await expect(field).toHaveValue(task)
+  await field.fill("继续检查构建")
+  blocked = false
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
+  await expect(panel.getByText(warning)).toHaveCount(0)
+  await expect(field).toHaveValue("继续检查构建")
+  await close()
+  await expect(marker).toHaveText("循环 · 已停止")
+  await expect(marker.getByRole("img", { name: warning })).toHaveCount(0)
+  await expectComposerText(main, draft)
+  expect(actions).toEqual([])
+  expect(sent).toEqual([])
+  expect(observation.pageErrors).toEqual([])
+  expect(observation.errorResponses).toEqual([])
+})

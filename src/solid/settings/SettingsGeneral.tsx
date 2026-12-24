@@ -1,9 +1,10 @@
-import { ChartNoAxesCombined, Gauge, Info, Keyboard, Languages, MessageCircle, Monitor, Moon, Palette, Sun, SunMoon } from "@lucide/solid"
+import { ChartNoAxesCombined, Check, Gauge, Info, Keyboard, Languages, MessageCircle, Monitor, Moon, Palette, Sun, SunMoon } from "@lucide/solid"
 import { createMemo, createSignal, createUniqueId, For, onSettled, Show } from "solid-js"
 import { changeLocale } from "@shared/i18n/runtime"
 import { APP_LOCALE_NATIVE_NAMES, isSupportedAppLocale, SUPPORTED_APP_LOCALES } from "@shared/i18n/types"
-import { themeStore } from "@shared/store/themeState"
+import { themeStore, type ThemeState } from "@shared/store/themeState"
 import { experienceModeStore } from "@shared/store/experienceModeState"
+import { THEME_COLORS } from "@shared/theme/colorTokens"
 import { getUserMessageColors, USER_MESSAGE_COLOR_PRESETS } from "@shared/theme/userMessageColors"
 import { getGlobalAccentColors, GLOBAL_ACCENT_PRESETS } from "@shared/theme/globalAccentColors"
 import {
@@ -14,6 +15,32 @@ import { createUiLocale, createUiText } from "../shell/uiText"
 import { createStoreSelector } from "../state/createStoreSelector"
 import { Button } from "../ui/button"
 import { Switch } from "../ui/switch"
+
+const themeChoices = [
+  { preference: "light", label: "light_aa0819df", Icon: Sun },
+  { preference: "dark", label: "dark_a6b75d06", Icon: Moon },
+  { preference: "system", label: "system_217cfe7d", Icon: Monitor },
+] as const
+
+function ThemePreview(props: { preference: ThemeState["themePreference"]; theme: ThemeState }) {
+  const modes = props.preference === "system" ? ["light", "dark"] as const : [props.preference]
+  return (
+    <span class="settings-theme-preview" aria-hidden="true">
+      <For each={modes}>{mode => (
+        <span class="settings-theme-chat" style={{
+          "--preview-sidebar": THEME_COLORS[mode].sidebar,
+          "--preview-foreground": THEME_COLORS[mode].foreground,
+          "--preview-background": THEME_COLORS[mode].background,
+          "--preview-accent": getGlobalAccentColors(mode, props.theme.globalAccentPreset, props.theme.customGlobalAccentColor).primary,
+          "--preview-bubble": getUserMessageColors(mode, props.theme.userMessageColorPreset, props.theme.customUserMessageColor).background,
+        }}>
+          <span class="settings-theme-bubble" />
+        </span>
+      )}</For>
+      <Check class="settings-theme-check size-5" />
+    </span>
+  )
+}
 
 function Stat(props: { label: string; value: number | undefined }) {
   return <div class="settings-stat">
@@ -61,57 +88,20 @@ export function SettingsGeneral(props: { ownerAccess: boolean; onProviders: () =
   return (
     <div class="settings-general">
       <div class="settings-preferences">
-        <section class="settings-row settings-row-responsive">
-          <label for="app-language" class="settings-label"><Languages aria-hidden="true" />
-            {uiText("language_label")}
-          </label>
-          <div class="settings-language">
-            <select
-              id="app-language"
-              value={locale()}
-              class="settings-select"
-              onChange={(event) => {
-                const next = event.currentTarget.value
-                if (!isSupportedAppLocale(next)) return
-                setLanguageError(false)
-                void changeLocale(next, { persist: true }).catch(() => setLanguageError(true))
-              }}
-            >
-              <For each={SUPPORTED_APP_LOCALES}>{language =>
-                <option value={language}>{APP_LOCALE_NATIVE_NAMES[language]}</option>
-              }</For>
-            </select>
-            {languageError() && <p role="alert" class="mt-2 text-xs text-destructive">{uiText("language_load_failed")}</p>}
-          </div>
-        </section>
-        <section class="settings-row settings-row-responsive">
-          <div>
-            <label for={draftCompletionId} class="settings-label"><Keyboard aria-hidden="true" />{uiText("chat_draft_completion")}</label>
-            <p id={draftCompletionDescriptionId} class="settings-description">{uiText("chat_draft_completion_hint")}</p>
-          </div>
-          <Switch id={draftCompletionId} aria-describedby={draftCompletionDescriptionId}
-            checked={draftCompletionEnabled()} onCheckedChange={setDraftCompletionEnabled} />
-        </section>
-      </div>
-      <div class="settings-preferences">
-        <section class="settings-row settings-row-responsive">
+        <section>
           <h3 id={appearanceId} class="settings-label"><SunMoon aria-hidden="true" />{uiText("appearance_86a63f23")}</h3>
-          <div role="group" aria-labelledby={appearanceId} class="settings-choice-group">
-            <For each={["light", "dark", "system"] as const}>{(m) => {
-              const Icon = m === "light" ? Sun : m === "dark" ? Moon : Monitor
-              return (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-pressed={theme().themePreference === m ? "true" : "false"}
-                  class="settings-choice"
-                  onClick={() => themeStore.getState().setThemePreference(m)}
-                >
-                  <Icon aria-hidden="true" class="size-4" />
-                  {m === "light" ? uiText("light_aa0819df") : m === "dark" ? uiText("dark_a6b75d06") : uiText("system_217cfe7d")}
-                </Button>
-              )
-            }}</For>
+          <div role="group" aria-labelledby={appearanceId} class="settings-theme-options">
+            <For each={themeChoices}>{({ preference, label, Icon }) => (
+              <button
+                type="button"
+                aria-pressed={theme().themePreference === preference ? "true" : "false"}
+                class="settings-choice settings-theme-choice"
+                onClick={() => themeStore.getState().setThemePreference(preference)}
+              >
+                <ThemePreview preference={preference} theme={theme()} />
+                <span class="settings-theme-caption"><Icon aria-hidden="true" class="size-4 shrink-0" />{uiText(label)}</span>
+              </button>
+            )}</For>
           </div>
         </section>
         <section class="settings-row settings-palette">
@@ -226,6 +216,39 @@ export function SettingsGeneral(props: { ownerAccess: boolean; onProviders: () =
               </p>
             </div>
           </details>
+        </section>
+      </div>
+      <div class="settings-preferences">
+        <section class="settings-row settings-row-responsive">
+          <label for="app-language" class="settings-label"><Languages aria-hidden="true" />
+            {uiText("language_label")}
+          </label>
+          <div class="settings-language">
+            <select
+              id="app-language"
+              value={locale()}
+              class="settings-select"
+              onChange={(event) => {
+                const next = event.currentTarget.value
+                if (!isSupportedAppLocale(next)) return
+                setLanguageError(false)
+                void changeLocale(next, { persist: true }).catch(() => setLanguageError(true))
+              }}
+            >
+              <For each={SUPPORTED_APP_LOCALES}>{language =>
+                <option value={language}>{APP_LOCALE_NATIVE_NAMES[language]}</option>
+              }</For>
+            </select>
+            {languageError() && <p role="alert" class="mt-2 text-xs text-destructive">{uiText("language_load_failed")}</p>}
+          </div>
+        </section>
+        <section class="settings-row settings-row-responsive">
+          <div>
+            <label for={draftCompletionId} class="settings-label"><Keyboard aria-hidden="true" />{uiText("chat_draft_completion")}</label>
+            <p id={draftCompletionDescriptionId} class="settings-description">{uiText("chat_draft_completion_hint")}</p>
+          </div>
+          <Switch id={draftCompletionId} aria-describedby={draftCompletionDescriptionId}
+            checked={draftCompletionEnabled()} onCheckedChange={setDraftCompletionEnabled} />
         </section>
       </div>
       <div class="settings-preferences">

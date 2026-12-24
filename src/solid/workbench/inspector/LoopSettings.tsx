@@ -93,6 +93,9 @@ export function LoopSettings(props: { sessionId: string; tools: SessionFeatureTo
     }>
       <Show when={active()} fallback={<>
         <Show when={loop()}>{previous => <p class="plan-caption" role="status">{text(loopLabels[previous().state])}</p>}</Show>
+        <Show when={loop()?.inbox_attention === "blocked_activation"}>
+          <p role="status" class="text-sm text-amber-700 dark:text-amber-400">{text("plans_loop_inbox_blocked")}</p>
+        </Show>
         <label class="plan-field">{text("plans_loop_question")}
           <textarea rows={3} placeholder={text("plans_loop_example")} value={draft()} disabled={pending()}
             onInput={e => { setDraft(e.currentTarget.value); setError(false) }} />
