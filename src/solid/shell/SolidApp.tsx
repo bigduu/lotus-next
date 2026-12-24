@@ -1,3 +1,4 @@
+import { LEDGER_FEATURE } from "@services/ledger"
 import { ChartColumn, BookText, Bot, ChevronLeft, Container, Download, FileDown, FolderClosed, ListChecks, Loader2, Maximize, MessageSquarePlus, Minimize, Monitor, MoreHorizontal, PanelLeftOpen, PanelRightClose, PanelRightOpen, RotateCcw, Server, Sparkles, WifiOff, Workflow } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, Errored, lazy, Loading, onSettled, Show } from "solid-js"
 import { Dynamic } from "@solidjs/web"
@@ -133,6 +134,7 @@ const ImagePreviewDialog = lazy(() => importWithLocalPreloadRecovery(() => impor
 const WorkflowRunsDialog = lazy(() => import("../workbench/workflows/WorkflowRunsDialog"), { export: "WorkflowRunsDialog" })
 const WorktreeManager = lazy(() => import("../workspace/WorktreeManager"), { export: "WorktreeManager" })
 const MagpieHandoffNotice = lazy(() => import("../settings/MagpieHandoffNotice"), { export: "MagpieHandoffNotice" })
+const LedgerPage = lazy(() => import("../ledger/LedgerPage"), { export: "LedgerPage" })
 const SettingsPage = lazy(() => import("../settings/SettingsPage"), { export: "SettingsPage" })
 const SubagentsPane = lazy(() => import("../workbench/subagents/SubagentsPane"), { export: "SubagentsPane" })
 const SupervisorOverview = lazy(() => importWithLocalPreloadRecovery(() => import("../workbench/work/SupervisorOverview")), { export: "SupervisorOverview" })
@@ -238,7 +240,17 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     () => Math.min(720, Math.floor((projectWorkSpace() - 1) / 2)),
     () => ({ min: MIN_WORKBENCH_WIDTH, max: getWorkbenchMaxWidth(containerWidth(), prefersSidebar() ? sidebarWidth.width() : 0) }))
   const projectWorkFull = () => Boolean(projectWork()) && !projectWorkDocked()
-  const chatPageVisible = () => !settingsOpen() && !projectWorkFull() && !activeDiscussion()
+  const [ledgerOpen, setLedgerOpen] = createSignal(false)
+  const [ledgerPending, setLedgerPending] = createSignal(0)
+  const ledgerEnabled = () => props.ownerAccess && capabilities.includes(LEDGER_FEATURE)
+  const showLedger = () => {
+    navigationVersion += 1
+    setDiscussionId(null)
+    setProjectWork(null)
+    setSidebarOpen(false)
+    setLedgerOpen(true)
+  }
+  const chatPageVisible = () => !ledgerOpen() && !settingsOpen() && !projectWorkFull() && !activeDiscussion()
   const tabDrag = { current: null as WorkbenchTabDrag | null }
   let paletteReturnFocus = () => null as HTMLElement | null
   let paletteNavigationVersion = 0
@@ -641,7 +653,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       ;(target ?? sessionHeading).focus({ preventScroll: true })
     })
   }
-  const workbenchAvailable = () => !activeDiscussion() && !projectWork() && !environmentFromWorkbench() && !focused()
+  const workbenchAvailable = () => !ledgerOpen() && !activeDiscussion() && !projectWork() && !environmentFromWorkbench() && !focused()
   const paneOpen = () => workbenchState().open || !!currentPreview()
   const workbenchVisible = () => workbenchAvailable() && paneOpen()
   const setPaneOpen = (open: boolean) => {
@@ -1468,6 +1480,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     }
     setDiscussionId(null)
     if (!retainDraft()) setNewSession(null)
+    setLedgerOpen(false)
     const work = projectWork()
     const workSessionId = work?.managerSessionId ?? work?.executionSession?.id
     if (projectWorkFull() || (workSessionId && workSessionId !== id)) setProjectWork(null)
@@ -1482,6 +1495,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   const openDiscussion = (binding: DiscussionBinding) => {
     if (!supportsDiscussions() || retiredDiscussions.has(binding.group_id)) return
+    setLedgerOpen(false)
     setMemberRequest(null)
     navigationVersion += 1
     dismissSidebar()
@@ -1574,6 +1588,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const openProjectWork = (id: string, options: {
     executionSession?: WorkExecutionSession; managerSessionId?: string; initialTicketId?: string; opener?: HTMLElement
   } = {}) => {
+    setLedgerOpen(false)
     const { executionSession, managerSessionId, opener = document.activeElement } = options
     setDiscussionId(null)
     const current = projectWork()
@@ -1659,6 +1674,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   const retainDraft = () => quickSupported && (hasNewChatText() || hasDraftImages() || Boolean(newSession()?.quick))
   const beginNewDraft = () => {
+    setLedgerOpen(false)
     navigationVersion += 1
     setDiscussionId(null)
     if (projectWorkFull() || projectWork()?.executionSession) setProjectWork(null)
@@ -1847,7 +1863,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             dismissSidebar()
             requestAnimationFrame(() => document.getElementById("lotus-message-input")?.focus())
           }}
-          chats={chat.chats} currentSessionId={activeDiscussion() ? null : currentSession()}
+          chats={chat.chats} currentSessionId={ledgerOpen() || activeDiscussion() ? null : currentSession()}
           viewingSessionId={activeDiscussion() ? null : viewingSession()}
           discussions={supportsDiscussions() ? {
             bindings: sidebarDiscussions(), selected: discussionId(), onSelect: openDiscussion,
@@ -1872,6 +1888,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             setOnboardingVisit((visit) => visit + 1)
             showOnboardingStep("composer")
           } : undefined}
+          ledger={ledgerEnabled() ? {active: ledgerOpen(), pending: ledgerPending(), open: showLedger} : undefined}
           onOpenSettings={openSettings} onOpenPalette={openPalette}
           onMoveToSection={(projectId, sessionId, sectionId) => {
             return sections.update(projectId, (previous) =>
@@ -2067,8 +2084,20 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             )}</Show>
           )}</Show>}
         </Show>
-        <main class={`relative min-h-0 min-w-0 flex-col ${activeDiscussion() || projectWorkFull() ? "hidden" : "flex flex-1"}`}
-          inert={!!activeDiscussion() || projectWorkFull()} data-conversation-focus={focused() ? "" : undefined}
+        <Show when={ledgerEnabled() && chat.booted}>
+          <Loading fallback={null}><LedgerPage open={ledgerOpen()} projects={projects()}
+            menu={mobileSidebar() || sidebarHidden()} onMenu={openSidebar} onPending={setLedgerPending}
+            onOpen={showLedger} onClose={() => setLedgerOpen(false)}
+            sessionTitle={id => chat.chats.find(c => c.id === id)?.title}
+            onSession={async id => {
+              if (!selectSessionById(id)(appStore.getState()) && !await appStore.getState().restoreSession(id)) {
+                throw new Error(text("session_content_search_message_unavailable"))
+              }
+              await select(id)
+            }} /></Loading>
+        </Show>
+        <main class={`relative min-h-0 min-w-0 flex-col ${ledgerOpen() || activeDiscussion() || projectWorkFull() ? "hidden" : "flex flex-1"}`}
+          inert={ledgerOpen() || !!activeDiscussion() || projectWorkFull()} data-conversation-focus={focused() ? "" : undefined}
           onDragOver={(event) => {
             const transfer = event.dataTransfer
             if (!transfer?.types.includes("Files")) return
