@@ -158,6 +158,8 @@ export interface DeployProfile {
   auto_recover?: boolean;
 }
 
+export type NodeAction = "test" | "echo" | "deploy" | "stop";
+
 export interface NodeState {
   status: NodeStatus;
   worker_id?: string;
@@ -408,6 +410,7 @@ export class SettingsService {
 
   async listNodes() {
     const { data, revision } = await this.getTypedSection<FabricListResponse>("cluster-fabric");
+    if (!Number.isSafeInteger(revision) || revision < 0) throw new Error("Invalid cluster revision");
     const nodes = data.nodes.map((node): FabricNode => {
       const target = node.placement;
       const status = data.credential_status[node.id];
@@ -425,32 +428,46 @@ export class SettingsService {
   }
 
   async createNode(req: NodeUpsertRequest): Promise<void> {
-    await apiClient.post("/bamboo/settings/nodes", req);
+    await apiClient.postOnce("/bamboo/settings/nodes", req);
   }
 
   async updateNode(id: string, req: NodeUpsertRequest): Promise<void> {
-    await apiClient.put(`/bamboo/settings/nodes/${encodeURIComponent(id)}`, req);
+    await apiClient.putOnce(`/bamboo/settings/nodes/${encodeURIComponent(id)}`, req);
   }
 
   async deleteNode(id: string, revision: number): Promise<void> {
-    await apiClient.delete(`/bamboo/settings/nodes/${encodeURIComponent(id)}?expected_revision=${revision}`);
+    await apiClient.deleteOnce(`/bamboo/settings/nodes/${encodeURIComponent(id)}?expected_revision=${revision}`);
   }
 
   async createCluster(req: ClusterUpsertRequest): Promise<void> {
-    await apiClient.post("/bamboo/settings/clusters", req);
+    await apiClient.postOnce("/bamboo/settings/clusters", req);
   }
 
   async updateCluster(name: string, req: ClusterUpsertRequest): Promise<void> {
-    await apiClient.put(`/bamboo/settings/clusters/${encodeURIComponent(name)}`, req);
+    await apiClient.putOnce(`/bamboo/settings/clusters/${encodeURIComponent(name)}`, req);
   }
 
   async deleteCluster(name: string, revision: number): Promise<void> {
-    await apiClient.delete(`/bamboo/settings/clusters/${encodeURIComponent(name)}?expected_revision=${revision}`);
+    await apiClient.deleteOnce(`/bamboo/settings/clusters/${encodeURIComponent(name)}?expected_revision=${revision}`);
   }
 
-  /** Trigger a node lifecycle action (deploy/test/stop). Stubbed 501 until P2. */
-  async nodeAction(id: string, action: "test" | "deploy" | "stop"): Promise<unknown> {
-    return apiClient.post(`/bamboo/settings/nodes/${encodeURIComponent(id)}/${action}`, {});
+  /** The Host verifies an echo worker during deployment. Never replay a deployment or stop. */
+  async nodeAction(id: string, action: NodeAction, revision: number): Promise<void> {
+    if (!Number.isSafeInteger(revision) || revision < 0) throw new Error("Invalid cluster revision");
+    const endpoint = action === "echo" ? "deploy" : action;
+    const query = new URLSearchParams({ expected_revision: String(revision) });
+    if (action === "echo") query.set("echo", "true");
+    const result = await apiClient.postOnce<{
+      id: string; revision: number; ok?: boolean; preflight?: string; state?: NodeState;
+    }>(`/bamboo/settings/nodes/${encodeURIComponent(id)}/${endpoint}?${query}`, {}, { logicalTimeoutMs: 120_000 });
+    const confirmed = action === "test"
+      ? result.ok === true && typeof result.preflight === "string" && result.revision === revision
+      : action === "stop"
+        ? result.state?.status === "stopped"
+        : result.state?.status === "running" && typeof result.state.worker_id === "string" && result.state.worker_id.trim();
+    if (!confirmed || result.id !== id || !Number.isSafeInteger(result.revision) || result.revision < revision) {
+      throw new Error("Unconfirmed node action");
+    }
   }
 
   /** Read a node's persisted lifecycle state. */
