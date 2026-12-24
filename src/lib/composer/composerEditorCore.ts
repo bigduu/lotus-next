@@ -17,16 +17,16 @@ import { composerDocument, composerSlice, composerText, isComposerLink } from ".
 export type ComposerFocusSnapshot = { text: string; from: number; to: number } | "end" | null
 export type ComposerInputHandle = {
   focus: () => void
-  dropFiles: (paths: string[], point: { left: number; top: number }) => void
+  insertFiles: (paths: string[], point?: { left: number; top: number }) => void
 }
 export type FileSuggestion = { query: string; pick: (path: string) => void; dismiss: () => void }
 
-/** A drop is one undoable insertion, even when the editor has a selection. */
-export function dropFileReferences(editor: Editor, paths: string[], workspace: string | null | undefined,
-  point: { left: number; top: number }) {
+/** A file selection is one undoable insertion, even when the editor has a selection. */
+export function insertFileReferences(editor: Editor, paths: string[], workspace: string | null | undefined,
+  point?: { left: number; top: number }) {
   const { view, state } = editor
   const { doc, schema } = state
-  const position = view.posAtCoords(point)?.pos ?? state.selection.to
+  const position = (point && view.posAtCoords(point)?.pos) ?? state.selection.to
   const cursor = TextSelection.near(doc.resolve(position)).$from
   const space = schema.text(" ")
   const content: typeof space[] = []

@@ -4,6 +4,7 @@ import type { ImageRequestStatus } from "@services/chat/AgentService"
 import { importWithLocalPreloadRecovery } from "@/runtime/preloadErrorPolicy"
 import { canAnimateFeedback, motionTiming } from "@shared/theme/motion"
 import type { Attachment } from "@shared/store/appStore/slices/inputStateSlice"
+import { recentReferences, type Reference } from "./files/references"
 import { watchFileDrops } from "@shared/services/FileOperationsService"
 import { appStore } from "@shared/store/appStore/state"
 import { newSessionPermissionStore } from "@shared/store/newSessionPermissionState"
@@ -67,6 +68,7 @@ type RecalledDraft = { text: string; revision: number }
 // Share the attachment height with the privacy summary in short windows.
 const thumbnailLimit = "clamp(2.25rem, 25dvh - 2.75rem, 4rem)"
 const ImagePrivacy = lazy(() => importWithLocalPreloadRecovery(() => import("./ImagePrivacy")), { export: "ImagePrivacy" })
+const ReferencePicker = lazy(() => importWithLocalPreloadRecovery(() => import("./files/ReferencePicker")), { export: "ReferencePicker" })
 const ComposerEditor = lazy(() => import("../composer/ComposerEditor"), { export: "ComposerEditor" })
 
 const legLabels = {
@@ -116,6 +118,7 @@ export function ComposerPanel(props: {
   captureSessionCreated: () => (sessionId: string, keepDraft?: boolean, preparedPath?: string) => void
   onPreviewImage: (url: string) => void
   onAttachmentsChange?: (attachments: readonly ChatImageAttachment[]) => void
+  previewSupported?: boolean
   registerImageDrop?: (handler: ((files: FileList) => void) | null) => void
   onEditorReadyChange?: (ready: boolean) => void
   onSubmitMessage?: () => void
@@ -309,13 +312,19 @@ export function ComposerPanel(props: {
     openWorkflowRuns: props.onOpenWorkflowRuns,
     openSideChat: () => props.onOpenSideChat,
   })
+  const recent = recentReferences()
+  const referenceScope = () => JSON.stringify([draftOrigin() ?? getBackendStorageScope(), mentionWorkspace()])
   const [fileHover, setFileHover] = createSignal(false)
   let input: ComposerInputHandle | null = null
   onSettled(() => watchFileDrops((event) => {
     const inside = event && input && props.pageVisible !== false
       && surface.contains(document.elementFromPoint(event.left, event.top))
     setFileHover(Boolean(inside && !event.dropped))
-    if (inside && event.dropped) input?.dropFiles(event.paths, event)
+    if (inside && event.dropped) {
+      input?.insertFiles(event.paths, event)
+      recent.remember(referenceScope(), event.paths.map(path => ({ path, local: true })))
+      setPicking(false)
+    }
   }))
   const setInputRef = (handle: ComposerInputHandle | null) => {
     input = handle
@@ -346,6 +355,19 @@ export function ComposerPanel(props: {
   const draftIdentity = createMemo<DraftIdentity>(() => ({ key: draftKey() }), {
     equals: (previous, next) => previous?.key === next.key,
   })
+  const [picking, setPicking] = createSignal(false)
+  const pickerScope = createMemo(() => ({
+    draft: draftIdentity(), scope: referenceScope(), epoch: props.draftEpoch,
+    visible: props.pageVisible !== false, birth: props.chat.currentChat?.createdAtExact,
+  }))
+  createEffect(pickerScope, () => { setPicking(false) })
+  const closePicker = () => { setPicking(false); queueMicrotask(focusEditor) }
+  const insertReferences = (scope: ReturnType<typeof pickerScope>, items: Reference[]) => {
+    if (!input || !picking() || scope !== pickerScope()) return
+    input.insertFiles(items.map(item => item.path))
+    recent.remember(scope.scope, items)
+    closePicker()
+  }
   createEffect(inputs, (current) => {
     const saved = recalledDrafts()
     if (!saved.size) return
@@ -601,10 +623,14 @@ export function ComposerPanel(props: {
   const secondaryControls = () => (
     <div class="flex min-w-0 max-w-full flex-wrap items-center gap-1" data-composer-secondary-controls="">
       <Button type="button" variant="ghost" size="icon" class={composerIconButtonClassName}
-        aria-label={text("add_images_9f0d4e46")} title={text("add_images_9f0d4e46")}
-        onClick={() => { filePicker.click(); setMoreOpen(false) }}>
+        aria-label={text("picker_add_files")} title={text("picker_add_files")}
+        aria-haspopup="dialog" aria-expanded={picking()}
+        onClick={() => {
+          if (moreOpen()) { browsing = true; setMoreOpen(false) }
+          setPicking(open => !open)
+        }}>
         <Paperclip class="size-4" />
-        <Show when={useToolsMenu()}><span>{text("add_images_9f0d4e46")}</span></Show>
+        <Show when={useToolsMenu()}><span>{text("picker_add_files")}</span></Show>
       </Button>
       <Show when={props.onOpenFeature && featureSessionId()}>{id =>
         <Button type="button" variant="ghost" size="icon" class={composerIconButtonClassName}
@@ -649,7 +675,7 @@ export function ComposerPanel(props: {
     <Popover placement="top-start" open={moreOpen()} onOpenChange={setMoreOpen}>
       <PopoverTrigger ref={(element: HTMLButtonElement) => { toolsButton = element }}
         as={Button} type="button" variant="ghost" size="icon" class={cn(composerIconButtonClassName, "composer-touch", !draftKey() && "composer-add shrink-0 rounded-full bg-muted text-foreground hover:bg-accent")}
-        aria-label={text("more_38844b13")} title={props.home ? [text("add_images_9f0d4e46"), text("home_templates"), text("more_38844b13")].join(" · ") : text("more_38844b13")}>
+        aria-label={text("more_38844b13")} title={props.home ? [text("picker_add_files"), text("home_templates"), text("more_38844b13")].join(" · ") : text("more_38844b13")}>
         <Show when={!draftKey()} fallback={<Ellipsis class="size-4" />}><Plus class="size-4" /></Show>
       </PopoverTrigger>
       <PopoverContent ref={setMoreLayer} aria-label={text("more_38844b13")}
@@ -788,6 +814,16 @@ export function ComposerPanel(props: {
             </button>
           }</Show>
         </div>
+      </Show>
+      <Show when={picking() && pickerScope()} keyed>{scope =>
+        <Loading fallback={<p role="status">{text("loading_4927a53b")}</p>}>
+          <ReferencePicker workspace={mentionWorkspace()} recents={recent.read(scope.scope)}
+            session={{ session: scope.draft.key, birth: scope.birth, workspace: props.chat.currentChat?.config.workspacePath,
+              project: props.chat.currentChat?.config.projectId, supported: Boolean(props.previewSupported) }}
+            onInsert={items => insertReferences(scope, items)}
+            onImages={() => { closePicker(); filePicker.click() }}
+            close={closePicker} />
+        </Loading>}
       </Show>
       <div ref={(element) => { surface = element }} data-composer-surface="" data-submitting={submitting() ? "" : undefined}
         class="min-w-0 rounded-2xl border border-input bg-card p-1.5" style={{ position: fileHover() ? "relative" : undefined }}>

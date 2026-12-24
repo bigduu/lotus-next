@@ -264,7 +264,7 @@ for (const width of [320, 390, 820, 1440]) {
         const more = page.getByRole("button", { name: english ? "More" : "更多", exact: true }).last()
         await more.click()
         const dialog = page.getByRole("dialog", { name: english ? "More" : "更多", exact: true })
-        await expect(dialog.getByRole("button", { name: english ? "Add images" : "添加图片", exact: true })).toBeVisible()
+        await expect(dialog.getByRole("button", { name: english ? "Add files" : "添加文件", exact: true })).toBeVisible()
         await page.keyboard.press("Escape")
         await expect(more).toBeFocused()
       }
