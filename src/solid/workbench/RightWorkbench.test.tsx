@@ -25,7 +25,7 @@ vi.mock("@kobalte/core/dropdown-menu", () => compiledPrimitive("@kobalte/core/dr
 vi.mock("@lucide/solid", () => {
   const icon = () => null
   return { ArrowLeft: icon, Bot: icon, Columns2: icon, ChevronDown: icon, ChevronLeft: icon, ChevronRight: icon, Check: icon, Circle: icon,
-    FileDiff: icon, Globe2: icon, GripVertical: icon, ListChecks: icon, MessageSquare: icon,
+    ChartLine: icon, PanelRight: icon, FileDiff: icon, Globe2: icon, GripVertical: icon, ListChecks: icon, MessageSquare: icon,
     Plus: icon, Search: icon, Settings: icon, RotateCcw: icon, Sparkles: icon, SlidersHorizontal: icon, Workflow: icon, X: icon }
 })
 
@@ -131,6 +131,28 @@ it("uses the supplied docked width without a percentage cap and retains the mobi
   expect(button(host, "收起工作面板")).not.toBeNull()
 })
 
+it("offers Results when supplied, mounts it on selection and routes close through the workbench", () => {
+  const onTabChange = vi.fn(), onToolClose = vi.fn()
+  const [tab, setTab] = createSignal<"results" | null>(null)
+  const mounted = vi.fn()
+  function Results() {
+    onSettled(() => { mounted() })
+    return <div>Current session results</div>
+  }
+  const { host } = mount({}, () => <RightWorkbench docked activeTab={tab()} openToolTabs={tab() ? ["results"] : []}
+    onTabChange={onTabChange} onToolClose={onToolClose} onClose={vi.fn()} inspector={null}
+    review={null} browser={null} subagents={null} results={<Results />} />)
+  const launcher = [...host.querySelectorAll("button")].find(item => item.textContent?.startsWith("结果"))
+  expect(mounted).not.toHaveBeenCalled()
+  dispatch(() => launcher!.click())
+  expect(onTabChange).toHaveBeenCalledWith("results")
+  dispatch(() => setTab("results"))
+  expect(host.querySelector('[role="tabpanel"]')?.textContent).toContain("Current session results")
+  expect(mounted).toHaveBeenCalledOnce()
+  dispatch(() => button(host, "关闭结果标签页").click())
+  expect(onToolClose).toHaveBeenCalledWith("results")
+})
+
 it("only creates the task map for the open tool, never to populate the tool menu", () => {
   const taskDag = vi.fn(() => <div>Task graph</div>)
   const { host, update } = mount({ taskDag })
@@ -206,6 +228,7 @@ it("shows a launcher without creating an about:blank tab", () => {
   expect(button(host, "已打开的标签页").hidden).toBe(true)
   expect(exposedTabs(host)).toHaveLength(0)
   expect(host.textContent).not.toContain("about:blank")
+  expect([...host.querySelectorAll("button")].some(item => item.textContent?.startsWith("结果"))).toBe(false)
   const browser = [...host.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent?.includes("输入网址后打开"))!
   dispatch(() => browser.click())
   expect(onTabChange).toHaveBeenCalledWith("browser")

@@ -57,7 +57,7 @@ import { createComposerDraftRecovery, protectTransientDrafts, type ComposerDraft
 import { LiveBootstrapRetryNotice } from "./status/live-retry/LiveBootstrapRetryNotice"
 
 const composerLabels = {
-  direct: { placeholder: "send_a_message_ae2f86f0", action: "send_message_00881483" },
+  direct: { placeholder: "composer_follow_up_hint", action: "send_message_00881483" },
   after_round: { placeholder: "composer_interject_placeholder", action: "after_tool_call_252b019e" },
   after_run: { placeholder: "type_a_message_to_add_to_the_queue_38c6f67b", action: "add_to_queue_bc3b684c" },
 } as const
@@ -826,7 +826,8 @@ export function ComposerPanel(props: {
         </Loading>}
       </Show>
       <div ref={(element) => { surface = element }} data-composer-surface="" data-submitting={submitting() ? "" : undefined}
-        class="min-w-0 rounded-2xl border border-input bg-card p-1.5" style={{ position: fileHover() ? "relative" : undefined }}>
+        class={cn("min-w-0 rounded-2xl border border-input bg-card p-1.5", draftKey() && "session-composer")}
+        style={{ position: fileHover() ? "relative" : undefined }}>
         <Show when={fileHover()}>
           <div class="pointer-events-none absolute inset-0 z-[60] flex items-center justify-center rounded-2xl border-2 border-dashed border-primary bg-primary/10 text-sm font-medium text-primary">
             <span class="rounded-lg bg-background px-3 py-2 shadow-sm">{text("drop_to_reference_files")}</span>
@@ -877,7 +878,7 @@ export function ComposerPanel(props: {
               busy={submissionPending()}
               label={text("messages_4da199fa")}
               title={text("enter_to_send_shift_enter_for_a_new_line_b6153e81")}
-              placeholder={text(props.home ? "home_draft_hint" : sendLabels().placeholder)}
+              placeholder={text(props.home ? "home_draft_hint" : !draftKey() ? "send_a_message_ae2f86f0" : sendLabels().placeholder)}
               inputRef={setInputRef}
               mentionsEnabled={Boolean(mentionWorkspace())}
               mentionScope={mentionWorkspace()}
@@ -942,7 +943,7 @@ export function ComposerPanel(props: {
             <ComposerModelControls controls={models} onRestoreFocus={focusEditor} />
             <Show when={queuedSend() && !loopDraft()}><GuidanceTimingControl queue={queue} compact={compactDelivery()} disabled={blocked() || submitting()} /></Show>
             <Show when={running() || (props.chat.sending && !props.chat.submissionPending)}>
-              <Button size="icon" class="composer-touch size-8 rounded-full" type="button"
+              <Button size="icon" class="composer-touch composer-primary size-8 rounded-full" type="button"
                 aria-label={text(monitoredCommand() ? "stop_background_command" : "stop_generation_9ad0aac3")}
                 disabled={monitoredCommand() ? props.chat.backgroundCommandStopStatus === "stopping" : props.chat.stopPending} onClick={() => {
                   if (!monitoredCommand()) liveRetry.cancelForStop()
@@ -952,7 +953,7 @@ export function ComposerPanel(props: {
               </Button>
             </Show>
             <Show when={!submissionPending()} fallback={
-              <Button size="icon" class="composer-touch size-8 rounded-full" type="button" disabled
+              <Button size="icon" class="composer-touch composer-primary size-8 rounded-full" type="button" disabled
                 aria-label={text(commands.compactBusy ? sendLabels().action : "sending_2d88d503")}>
                 <Show when={!commands.compactBusy} fallback={<ArrowUp aria-hidden="true" />}>
                   <LoaderCircle class="size-4 motion-safe:animate-spin" aria-hidden="true" />
@@ -960,7 +961,7 @@ export function ComposerPanel(props: {
               </Button>
             }>
               <Show when={!props.chat.sending || queuedSend() || props.semantic || sideChatCommand() || loopDraft()}>
-                <Button size="icon" class="composer-touch size-8 rounded-full" type="button"
+                <Button size="icon" class="composer-touch composer-primary size-8 rounded-full" type="button"
                   aria-label={text(showResume() ? "resume_interrupted_chat" : sendLabels().action)}
                   title={showResume() ? text("resume_interrupted_chat") : undefined}
                   disabled={!props.chat.booted || (showResume()

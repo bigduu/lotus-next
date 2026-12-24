@@ -1,0 +1,63 @@
+.chat-transcript [data-message-list-content] {
+  padding-block: clamp(1.25rem, 4dvh, 2.875rem) .75rem;
+}
+.chat-transcript .user-message-surface {
+  border-radius: 1.0625rem 1.0625rem .3125rem 1.0625rem;
+  padding: .6875rem 1.0625rem;
+  font-size: .9375rem;
+  line-height: 1.5625rem;
+  letter-spacing: .005em;
+}
+.chat-transcript .user-row {
+  padding-bottom: .625rem;
+}
+.chat-transcript [data-message-role="assistant"] {
+  padding-block: .125rem .5rem;
+  letter-spacing: .005em;
+}
+.chat-transcript :is([data-turn-toggle], .process-activity-toggle) {
+  font-size: .8125rem;
+  line-height: 1.25rem;
+  padding-block: .125rem;
+}
+.chat-transcript [data-turn-toggle] > [title] {
+  max-width: 45%;
+  color: var(--foreground);
+}
+.chat-transcript [data-turn-toggle] > [title] + [data-turn-brief]::before {
+  content: "·";
+  padding-inline-end: .375rem;
+}
+.chat-transcript [data-turn-toggle]:hover,
+.chat-transcript [data-turn-toggle]:hover > [title] {
+  color: var(--workspace-accent, var(--primary));
+}
+.chat-transcript .turn-collapse-content > .disclosure-panel-clip > div {
+  margin: .5rem 0 .5rem 1.25rem;
+  border-inline-start: 1px solid var(--border);
+}
+/* Keep a streamed answer at its final width when tool results arrive below it. */
+.chat-transcript [data-live-tools] ~ [data-message-row] > .reply-row { display: block; }
+.reply-with-results {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: .25rem;
+}
+.reply-with-results > :not([data-message-actions]) { flex-basis: 100%; }
+.reply-with-results > [data-message-actions] {
+  margin-inline: .4375rem 0;
+  opacity: 1;
+}
+.reply-with-results > [data-message-actions] > div:empty { display: none; }
+@media (max-width: 660px) {
+  .chat-transcript [data-message-list-content] { padding-top: 1.0625rem; }
+  .chat-transcript .user-message-surface {
+    border-radius: .9375rem .9375rem .3125rem .9375rem;
+    padding: .5625rem .8125rem;
+    font-size: .90625rem;
+    line-height: 1.4375rem;
+  }
+  .chat-transcript .user-row { padding-bottom: .25rem; }
+  .chat-transcript :is([data-turn-toggle], .process-activity-toggle) { font-size: .75rem; }
+}

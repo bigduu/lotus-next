@@ -55,6 +55,19 @@ describe("session workbench persistence", () => {
     expect(localStorage.getItem(latest.key()!)).not.toMatch(/password|cookie|token|pageContent/)
   })
 
+  it("opens Results on request and restores it only in its own session", () => {
+    selectSession("a")
+    expect(latest.state().open).toBe(false)
+    applyChanges(() => {
+      latest.capture().openToolForSession("a", "results")
+      latest.capture().setField("order", ["tool:results"])
+    })
+    mount("a")
+    expect(latest.state()).toMatchObject({ open: true, tab: "results", tools: ["results"], order: ["tool:results"] })
+    selectSession("b")
+    expect(latest.state()).toEqual(emptyWorkbenchState())
+  })
+
   it("isolates sessions/backends and ignores stale asynchronous updates", () => {
     selectSession("same-id")
     applyChanges(() => { latest.capture().setField("tools", ["inspector"]); latest.capture().setField("tab", "inspector") })

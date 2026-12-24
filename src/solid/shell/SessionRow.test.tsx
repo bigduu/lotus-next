@@ -156,7 +156,7 @@ it("keeps selected-row emphasis and actions stable when a running session finish
   </>)
   const selected = view.row("first")
   const selectedClasses = selected.className
-  expect(selected.style.boxShadow).toContain("inset")
+  expect(selected.querySelector('[aria-current="page"]')).not.toBeNull()
   expect(selectedClasses).toContain("feedback-motion")
   const menu = selected.querySelector<HTMLElement>('[aria-haspopup="menu"]')
   expect(menu?.style.opacity).toBe("1")
@@ -205,7 +205,8 @@ it("shows the running indicator for work in flight even when the backend reports
   expect(indicator()?.getAttribute("aria-hidden")).toBe("true")
   expect(indicator()?.querySelector(".activity-pulse")).not.toBeNull()
   const button = view.row("s").querySelector("button")!
-  expect(button.textContent).toBe("s")
+  expect(button.querySelector("[data-session-title]")?.textContent).toBe("s")
+  expect(button.querySelector(".sidebar-row-status")?.textContent).toBe("运行中")
   expect(button.firstElementChild?.contains(indicator())).toBe(true)
   expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toBe("运行中")
 
@@ -213,6 +214,7 @@ it("shows the running indicator for work in flight even when the backend reports
   flush()
   expect(indicator()).toBeNull()
   expect(view.row("s").querySelector(".activity-pulse")).toBeNull()
+  expect(button.textContent).toBe("s")
 
   setState({ isRunning: true })
   flush()

@@ -149,6 +149,22 @@ it("folds the activity only after the recorded final answer arrives", () => {
   expect(display.at(-1)).toMatchObject({ kind: "msg", m: { id: final.id, content: final.content } })
 })
 
+it("summarizes a folded turn with public progress and leaves its notices inside", () => {
+  const entries = buildDisplayItems(buildRenderItems(mapHistory([...progressHistory, notice, final])), true)
+  const fold = entries.find(item => item.kind === "collapsedTurn")!
+  const host = document.createElement("div")
+  const dispose = render(() => <RenderHistoryRow item={fold} theme="light"
+    disclosure={{ isOpen: () => false, toggle: vi.fn() }} onOpenLink={vi.fn()} onPreviewImage={vi.fn()} />, host)
+  try {
+    flush()
+    const toggle = host.querySelector("button")!
+    expect(toggle.getAttribute("aria-expanded")).toBe("false")
+    expect(toggle.textContent).toContain("The build has started.")
+    expect(toggle.textContent).not.toContain(handle)
+    expect(host.querySelector("[data-process-activity]")).toBeNull()
+  } finally { dispose() }
+})
+
 it("keeps an inspectable background command visible after the final answer folds the process", () => {
   const inspectable = { ...notice, metadata: { ...notice.metadata, run_id: "original-run" } }
   const display = buildDisplayItems(buildRenderItems(mapHistory([...progressHistory, inspectable, final])), true)
