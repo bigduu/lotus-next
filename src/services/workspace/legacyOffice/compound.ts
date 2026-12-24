@@ -4,7 +4,7 @@ export function check(ok: unknown): asserts ok {
   if (!ok) throw new Error("Unsupported Office structure")
 }
 
-export class Binary extends DataView {
+export class Binary extends DataView<ArrayBufferLike> {
   byte(offset: number) { return this.getUint8(offset) }
   short(offset: number) { return this.getUint16(offset, true) }
   long(offset: number) { return this.getUint32(offset, true) }

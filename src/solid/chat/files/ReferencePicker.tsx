@@ -188,7 +188,7 @@ export function ReferencePicker(props: {
             <Show when={recent() && i() === props.recents.length}><div class="picker-label">{text("workspace_files_c0c1e416")}</div></Show>
             <div data-picker-row="" class={(quick() && active() === i()) || checked(file) ? "picker-active" : ""}
               onMouseMove={() => setActive(i())}>
-              <button type="button" class="picker-file" aria-pressed={immediate() ? undefined : checked(file)}
+              <button type="button" class="picker-file" aria-pressed={immediate() ? undefined : checked(file) ? "true" : "false"}
                 onClick={() => choose(file)}>
                 <Show when={!immediate()}><span class="picker-box"><Show when={checked(file)}><Check /></Show></span></Show>
                 <FileIcon path={file.path} />

@@ -41,7 +41,8 @@ async function setup(page: Page) {
   const editor = page.locator("#lotus-message-input")
   const panel = page.locator("[data-file-picker]")
   const open = async () => {
-    const more = page.getByRole("button", { name: "More", exact: true })
+    await expect(editor).toBeVisible()
+    const more = page.locator("[data-composer-column]").getByRole("button", { name: "More", exact: true })
     if (await more.isVisible()) await more.click()
     await page.getByRole("button", { name: "Add files", exact: true }).click()
     await expect(panel).toBeVisible()

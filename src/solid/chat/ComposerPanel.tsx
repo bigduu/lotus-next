@@ -624,7 +624,7 @@ export function ComposerPanel(props: {
     <div class="flex min-w-0 max-w-full flex-wrap items-center gap-1" data-composer-secondary-controls="">
       <Button type="button" variant="ghost" size="icon" class={composerIconButtonClassName}
         aria-label={text("picker_add_files")} title={text("picker_add_files")}
-        aria-haspopup="dialog" aria-expanded={picking()}
+        aria-haspopup="dialog" aria-expanded={picking() ? "true" : "false"}
         onClick={() => {
           if (moreOpen()) { browsing = true; setMoreOpen(false) }
           setPicking(open => !open)
