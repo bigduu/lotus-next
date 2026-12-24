@@ -583,6 +583,8 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     composer_interject_placeholder: "बीच में भेजने के लिए संदेश लिखें…",
     type_a_message_to_add_to_the_queue_38c6f67b: "कतार में जोड़ने के लिए संदेश लिखें…",
     after_tool_call_252b019e: "बीच में भेजें",
+    "clear_pending_queue": "कतार खाली करें",
+    "queue_clear_incomplete": "{{count}} संदेश वापस नहीं लिए जा सके। उन पर काम शुरू हो गया होगा।",
     after_run_81638e07: "कतार",
     add_to_queue_bc3b684c: "कतार में जोड़ें",
     send_timing_22388dde: "भेजने का समय",

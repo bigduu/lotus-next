@@ -2353,6 +2353,8 @@ export const uiEnUs = {
   "send_when_the_run_finishes_1525b79a": "Send when the run finishes",
   "send_after_the_current_tool_call_before_the_next_model__ce3a9c75": "Send after the current tool call, before the next model call",
   "after_tool_call_252b019e": "Interject",
+  "clear_pending_queue": "Clear queue",
+  "queue_clear_incomplete": "Could not withdraw {{count}} queued message(s). Processing may have started.",
   "after_run_81638e07": "Queue",
   "sending_2d88d503": "Sending",
   "add_to_queue_bc3b684c": "Add to queue",
