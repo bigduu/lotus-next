@@ -161,7 +161,9 @@ for (const colorScheme of ["light", "dark"] as const) {
             accounting_pending: !resolved,
             ...(stale ? { pending_diagnostic_usage: "awaiting_provider" } : {}),
             blocked_reason: stale ? { budget: "daily" } : null,
-            escalation: { operation: { kind: "escalation", incident: id }, reason: stale ? "budget_blocked" : "uncertain", deliveries: 1, queued, next_delivery_ms: at + 30_000 },
+            escalation: { operation: { kind: "escalation", incident: id }, reason: stale ? "budget_blocked" : "uncertain",
+              ...(resolved ? {} : { cursor: 9, source_revision: 8 }),
+              deliveries: 1, queued, next_delivery_ms: at + 30_000 },
           },
         },
       } })
@@ -312,6 +314,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(patrol.locator("time").first()).toHaveAttribute("datetime", new Date(at - 2000).toISOString())
     const patrolField = (label: string) => patrol.locator("dl > div")
       .filter({ has: page.getByText(label, { exact: true }) }).locator("dd")
+    const escalationField = patrolField("升级状态")
+    await expect(escalationField).toContainText("事件 9 · 执行记录第 8 版")
     const expectSavedIncident = async () => {
       await expect(patrolField("项目 ID")).toHaveText(project.id)
       await expect(patrolField("工单 ID")).toHaveText("work-1")
@@ -378,6 +382,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(revision).toHaveText("巡检时的执行记录为第 8 版，当前为第 9 版。以下字段显示历史记录。")
     await expectSavedIncident()
     await expect(patrol.getByText("每日 Token 预算不足", { exact: true })).toBeVisible()
+    await expect(escalationField).toContainText("事件 9 · 执行记录第 8 版")
     await expect(patrol.getByText("预算限制导致无法诊断", { exact: true })).toBeVisible()
     await expect(patrol).not.toContainText("诊断结论不确定")
     await expect(patrol).not.toContainText("诊断冷却结束时间")
@@ -392,6 +397,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(patrol).toContainText("巡检记录为已解决")
     await expect(patrolField("记录的下次投递")).toHaveCount(0)
     await expect(patrol.getByText(delivery, { exact: true })).toBeVisible()
+    await expect(escalationField).toHaveText(delivery)
     await expect(patrolField("投递次数")).toHaveText("1")
     await expect(patrolField("升级原因")).toHaveText("诊断结论不确定")
     await info.attach(`project-work-patrol-resolved-${colorScheme}`, { body: await patrol.screenshot(), contentType: "image/png" })
