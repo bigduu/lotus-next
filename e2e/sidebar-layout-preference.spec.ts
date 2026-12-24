@@ -56,3 +56,16 @@ test("the mobile drawer can open without changing the desktop preference", async
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(menu).toHaveAttribute("aria-expanded", "false")
 })
+
+test("compact navigation expands on desktop and yields to the mobile drawer", async ({ page }) => {
+  const rail = page.locator("[data-compact-navigation]")
+  const collapse = page.getByRole("button", { name: "收起侧栏", exact: true })
+  await collapse.click()
+  await expect(rail).toBeInViewport()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(rail).toHaveCount(0)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await rail.getByRole("button", { name: "展开侧栏" }).click()
+  await expect(collapse).toBeVisible()
+  await expect(rail).toHaveCount(0)
+})

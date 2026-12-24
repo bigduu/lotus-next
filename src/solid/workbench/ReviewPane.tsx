@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Columns2, FileDiff, MessageSquarePlus, Rows3, WrapText } from "@lucide/solid"
+import { Check, ChevronRight, Columns2, CornerDownLeft, FileDiff, GitBranch, Rows3, WrapText } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js"
 import type { JSX } from "@solidjs/web"
 import { reviewExcerpt } from "@/lib/chat/reviewExcerpt"
@@ -14,7 +14,8 @@ export { DiffBody }
 function FileChanges(props: {
   group: SessionFileChangeGroup
   workspace?: string
-  initialOpen: boolean
+  open: boolean
+  onOpenChange: (open: boolean) => void
   selected: boolean
   request?: number
   reviewed: boolean
@@ -22,15 +23,15 @@ function FileChanges(props: {
   onDiscuss?: () => void
 }) {
   const text = createUiText()
-  const [open, setOpen] = createSignal(untrack(() => props.initialOpen))
   const [wide, setWide] = createSignal(false)
   const [compare, setCompare] = createSignal(false)
   const [wrapLines, setWrapLines] = createSignal(false)
   const [mode, setMode] = createSignal<"before" | "after" | "diff">("after")
-  const excerpt = createMemo(() => open() ? reviewExcerpt(props.group) : null)
+  const excerpt = createMemo(() => props.open ? reviewExcerpt(props.group) : null)
   const preview = () => mode() !== "diff" && excerpt()
   const sample = () => mode() === "before" ? excerpt()?.before : excerpt()?.after
   const path = () => displayFileChangePath(props.group.filePath, "relative", props.workspace)
+  const extension = () => path().match(/\.([a-z0-9]{1,5})$/i)?.[1].toUpperCase()
   let details!: HTMLDetailsElement
 
   onSettled(() => {
@@ -43,18 +44,26 @@ function FileChanges(props: {
   createEffect(wide, (value) => { if (!value) setCompare(false) })
   createEffect(() => props.selected ? props.request ?? 0 : null, (request) => {
     if (request === null) return
-    setOpen(true)
+    props.onOpenChange(true)
     const frame = requestAnimationFrame(() => details.scrollIntoView({ block: "start" }))
     return () => cancelAnimationFrame(frame)
   })
 
   return (
-    <details ref={(element) => { details = element }} open={open()} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary class="sticky top-0 z-20 flex cursor-pointer select-none items-center gap-2 rounded-md bg-background px-2 py-2.5 text-sm hover:bg-accent [&::-webkit-details-marker]:hidden">
-        <Show when={props.reviewed} fallback={<FileDiff class="size-4 shrink-0 text-muted-foreground" />}>
+    <details ref={(element) => { details = element }} open={props.open}
+      onToggle={(event) => props.onOpenChange(event.currentTarget.open)}
+      class={cn("scroll-mt-3 overflow-clip rounded-xl border", props.selected && "border-[color:var(--workspace-accent,var(--primary))]")}>
+      <summary aria-current={props.selected ? "true" : undefined}
+        class="sticky top-0 z-20 flex cursor-pointer select-none items-center gap-2 bg-sidebar px-3 py-2.5 text-[13px] font-medium hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+        <ChevronRight aria-hidden="true" class="file-disclosure size-3.5 shrink-0" />
+        <Show when={props.reviewed} fallback={
+          <Show when={extension()} fallback={<FileDiff class="size-3.5 shrink-0 text-muted-foreground" />}>
+            <span aria-hidden="true" class="text-[10px] font-semibold text-blue-600 dark:text-blue-400">{extension()}</span>
+          </Show>
+        }>
           <Check class="size-4 shrink-0 text-green-700 dark:text-green-400" aria-label={text("review_seen")} />
         </Show>
-        <span class="min-w-0 flex-1 truncate font-mono" title={props.group.filePath}>{path()}</span>
+        <span class="min-w-0 flex-1 truncate" title={props.group.filePath}>{path()}</span>
         <Show when={props.group.changes.length > 1}>
           <span class="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
             {text("count_changes", { count: props.group.changes.length })}
@@ -63,15 +72,14 @@ function FileChanges(props: {
         <Show when={props.group.truncated}>
           <span class="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">{text("truncated_4fb9aa6e")}</span>
         </Show>
-        <span class="shrink-0 text-xs">
-          <span class="text-green-600 dark:text-green-400">+{props.group.addedLines}</span>{" "}
+        <span class="shrink-0 font-mono text-xs font-normal">
+          <span class="text-emerald-700 dark:text-emerald-400">+{props.group.addedLines}</span>{" "}
           <span class="text-red-600 dark:text-red-400">−{props.group.removedLines}</span>
         </span>
-        <ChevronRight aria-hidden="true" class="file-disclosure size-3.5 shrink-0 text-muted-foreground" />
       </summary>
-      <Show when={open()}>
+      <Show when={props.open}>
         <div>
-          <div data-review-modes="" class="flex flex-wrap items-center gap-1 px-2 pb-2">
+          <div data-review-modes="" class="flex flex-wrap items-center gap-1 bg-muted/30 px-2 py-1">
             <Show when={excerpt()}>
               <For each={["before", "after", "diff"] as const}>{item =>
                 <Button size="sm" variant={mode() === item ? "secondary" : "ghost"} class="h-7 px-2 text-xs"
@@ -97,7 +105,7 @@ function FileChanges(props: {
               </Button>
             </Show>
           </div>
-          <div style={{ "max-height": "min(50dvh, 32rem)" }} class="space-y-2 overflow-y-auto focus-visible:ring-2 focus-visible:ring-ring"
+          <div style={{ "max-height": "min(50dvh, 32rem)" }} class="space-y-2 overflow-y-auto focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&_[role=row]]:leading-6"
             data-review-scroll tabindex={0} role="group" aria-label={path()}>
             <For each={props.group.changes} keyed={(change) => change.id}>{(change, index) => (
               <section aria-label={text("change_1d9f6496", { v0: path(), v1: index() + 1 })}>
@@ -132,10 +140,10 @@ function FileChanges(props: {
               </section>
             )}</For>
           </div>
-          <div class="flex flex-wrap items-center justify-between gap-1 p-2">
+          <div class="flex flex-wrap items-center justify-between gap-1 px-1.5 py-1">
             <Show when={props.onDiscuss}>
-              <Button size="sm" variant="ghost" class="text-xs text-muted-foreground" onClick={() => props.onDiscuss?.()}>
-                <MessageSquarePlus class="size-3.5" />{text("review_discuss")}
+              <Button size="sm" variant="ghost" class="text-xs text-[color:var(--workspace-accent,var(--primary))]" onClick={() => props.onDiscuss?.()}>
+                <CornerDownLeft class="size-3.5" />{text("review_discuss")}
               </Button>
             </Show>
             <Show when={!props.group.truncated}>
@@ -184,7 +192,22 @@ export function ReviewPane(props: {
     else seen().set(key(group), group)
     setRevision(value => value + 1)
   }
-  const selectedId = () => props.groups.find((group) => group.id === props.targetFile || group.filePath === props.targetFile)?.id
+  const selectedId = createMemo(() => props.groups.find((group) => group.id === props.targetFile || group.filePath === props.targetFile)?.id)
+  const populatedSession = createMemo(() => props.groups.length ? props.sessionId : null)
+  // A history refresh must not reset disclosures the user has already changed.
+  const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(() => {
+    if (!populatedSession()) return new Set<string>()
+    return untrack(() => new Set([selectedId() ?? props.groups.at(-1)!.id]))
+  })
+  const setOpen = (id: string, open: boolean) => setExpanded(current => {
+    if (current.has(id) === open) return current
+    const next = new Set(current)
+    if (open) next.add(id)
+    else next.delete(id)
+    return next
+  })
+  const anyOpen = createMemo(() => props.groups.some(group => expanded().has(group.id)))
+  const toggleAll = () => setExpanded(new Set(anyOpen() ? [] : props.groups.map(group => group.id)))
   return (
     <Show when={props.sessionId} fallback={
       <div class="flex min-h-0 flex-1 items-center justify-center p-8 text-center text-sm text-muted-foreground">
@@ -198,18 +221,26 @@ export function ReviewPane(props: {
           {props.historyStatus || (!props.incomplete && text("this_session_has_no_file_changes_to_review_yet_062e5342"))}
         </div>
       }>
-        <div class="min-h-0 min-w-0 flex-1 overflow-y-auto p-3">
-          <div class="mb-3 flex flex-wrap items-center gap-2 text-sm font-medium">
-            <FileDiff class="size-4 text-muted-foreground" />
-            <span>{text("file_changes_4d016b2f")}</span>
-            <span class="text-xs font-normal text-muted-foreground">
-              {text("count_files", { count: summary().fileCount })} · {text("count_changes", { count: summary().editCount })}
-            </span>
+        <div class="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 pt-5 pb-8 sm:px-5">
+          <div class="mb-2 flex flex-wrap items-center gap-2">
+            <h2 class="font-semibold">{text("file_changes_4d016b2f")}</h2>
+            <span aria-hidden="true" class="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">{summary().fileCount}</span>
+            <Button size="sm" variant="ghost" class="ml-auto px-1.5 text-xs text-muted-foreground" onClick={toggleAll}>
+              {text(anyOpen() ? "review_collapse_all" : "review_expand_all")}
+            </Button>
+          </div>
+          <div class="mb-4 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <Show when={props.workspace}>{workspace => <>
+              <GitBranch class="size-3.5 shrink-0" aria-hidden="true" />
+              <span class="max-w-1/3 truncate" title={workspace()}>{displayFileChangePath(workspace(), "basename")}</span>
+              <span aria-hidden="true">/</span>
+            </>}</Show>
+            <span>{text("count_files", { count: summary().fileCount })} · {text("count_changes", { count: summary().editCount })}</span>
             <Show when={count()}>
-              <span class="text-xs font-normal text-muted-foreground">{text("review_seen")} {count()} / {summary().fileCount}</span>
+              <span>{text("review_seen")} {count()} / {summary().fileCount}</span>
             </Show>
-            <span class="ml-auto shrink-0 text-xs font-normal">
-              <span class="text-green-600 dark:text-green-400">+{summary().addedLines}</span>{" "}
+            <span class="ml-auto shrink-0 font-mono">
+              <span class="text-emerald-700 dark:text-emerald-400">+{summary().addedLines}</span>{" "}
               <span class="text-red-600 dark:text-red-400">−{summary().removedLines}</span>
             </span>
           </div>
@@ -217,12 +248,12 @@ export function ReviewPane(props: {
             <p role="status" class="mb-3 text-xs text-muted-foreground">{props.historyStatus}</p>
           </Show>
           {props.status}
-          <div class="divide-y divide-border [&>details]:py-1">
-            <For each={props.groups} keyed={key}>{(group, index) => (
+          <div class="space-y-4">
+            <For each={props.groups} keyed={key}>{(group) => (
               <FileChanges group={group()} workspace={props.workspace ?? undefined}
                 reviewed={reviewed(group())} onToggleReviewed={() => toggle(group())}
                 onDiscuss={props.onDiscuss ? () => { if (props.sessionId) props.onDiscuss?.(props.sessionId, group()) } : undefined}
-                initialOpen={selectedId() ? selectedId() === group().id : index() === props.groups.length - 1}
+                open={expanded().has(group().id)} onOpenChange={open => setOpen(group().id, open)}
                 selected={selectedId() === group().id} request={props.request} />
             )}</For>
           </div>

@@ -40,7 +40,7 @@ export function SessionRow(props: {
   priority?: boolean
   shortcutProject?: string
   approval?: boolean
-  pinnedShortcut?: boolean
+  pinnedRow?: "shortcut" | "home"
   active: boolean
   unread: boolean
   running?: boolean
@@ -160,10 +160,10 @@ export function SessionRow(props: {
     )}>
       <div
         role="group" aria-label={text("session_a6328025")}
-        data-sidebar-session={props.priority || props.pinnedShortcut ? undefined : props.chat.id}
-        data-sidebar-pinned-session={props.pinnedShortcut ? props.chat.id : undefined}
-        data-session-project={props.priority || props.pinnedShortcut ? undefined : props.projectId}
-        draggable={props.priority || props.pinnedShortcut || props.selection || props.actionsPending || props.projectDragBound ? "false" : "true"}
+        data-sidebar-session={props.priority || props.pinnedRow === "shortcut" ? undefined : props.chat.id}
+        data-sidebar-pinned-session={props.pinnedRow ? props.chat.id : undefined}
+        data-session-project={props.priority || props.pinnedRow === "shortcut" ? undefined : props.projectId}
+        draggable={props.priority || props.pinnedRow === "shortcut" || props.selection || props.actionsPending || props.projectDragBound ? "false" : "true"}
         onPointerDown={() => { dragged = false }}
         onDragStart={(event) => {
           if (props.projectDragBound || props.selection || props.actionsPending) {
@@ -178,9 +178,9 @@ export function SessionRow(props: {
           if (event.dataTransfer) event.dataTransfer.effectAllowed = "copyMove"
         }}
         onContextMenu={context.onContextMenu} onKeyDown={context.onKeyDown}
-        style={props.active ? { "box-shadow": "inset 2px 0 var(--sidebar-primary)" } : undefined}
+        data-current={props.active ? "" : undefined}
         class={cn(
-          "group/row relative mb-0.5 flex select-none items-center rounded-md feedback-motion switch-feedback hover:bg-sidebar-accent",
+          "sidebar-row group/row relative flex select-none items-center rounded-md feedback-motion switch-feedback hover:bg-sidebar-accent",
           props.active && "bg-sidebar-accent text-sidebar-accent-foreground",
         )}
       >
@@ -218,7 +218,8 @@ export function SessionRow(props: {
             </span>
           )}</Show>
           <span title={props.approval ? text("sidebar_approval") : failureDetail()} data-session-run-failure={runFailed() ? "" : undefined}
-            class="relative flex size-3.5 shrink-0 items-center justify-center">
+            class="relative flex size-3.5 shrink-0 items-center justify-center"
+            data-plain-session={!props.approval && !running() && !runFailed() && !props.chat.pinned && !props.unread && !props.chat.createdByScheduleId ? "" : undefined}>
             {props.approval ? (
               <ShieldQuestionMark aria-hidden="true" class="size-3.5 text-sidebar-foreground" />
             ) : running() ? (
@@ -259,6 +260,13 @@ export function SessionRow(props: {
               <span aria-hidden="true" class="line-clamp-2 wrap-anywhere text-xs font-normal text-muted-foreground">{worktreeStateLabel(merge(), text)}</span>
             )}</Show>
           </span>
+          <Show when={!props.priority && !props.selection && !props.mergeState && !runTitle() && !runFailed()
+            && (props.approval || running() || props.chat.activity === "waiting_user")}>
+            <span class="sidebar-row-status" aria-hidden="true" data-waiting={props.approval || !running() ? "" : undefined}>
+              {text(props.approval ? "sidebar_approval_short" : running()
+                ? props.activityUnconfirmed ? "session_activity_unconfirmed" : "running_1f0eb99b" : "org_wait_user")}
+            </span>
+          </Show>
         </button>
         <Show when={props.approval}>
           <span id={approvalId} class="sr-only">{text("sidebar_approval")}</span>

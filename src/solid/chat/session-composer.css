@@ -1,0 +1,31 @@
+.session-composer {
+  background: var(--background);
+  border-color: color-mix(in srgb, var(--muted-foreground) 35%, var(--background));
+  border-radius: 1.1875rem;
+  padding-block: .5rem .6875rem;
+  box-shadow: 0 3px 16px rgb(20 46 50 / 6%), 0 1px 3px rgb(20 46 50 / 6%);
+}
+.session-composer:focus-within {
+  border-color: var(--workspace-accent, var(--primary));
+}
+.session-composer [data-composer-toolbar] {
+  padding-inline-end: .375rem;
+}
+.session-composer .composer-send {
+  background: var(--workspace-accent, var(--primary));
+  color: var(--workspace-accent-foreground, var(--primary-foreground));
+}
+.session-composer .composer-send:hover {
+  background: color-mix(in srgb, var(--workspace-accent, var(--primary)) 85%, var(--background));
+}
+.session-composer .composer-send:disabled { opacity: .72; }
+@media (min-width: 661px) and (min-height: 601px) and (pointer: fine) {
+  .session-composer [data-composer-toolbar] { margin-top: .375rem; }
+}
+@media (max-width: 660px), (max-height: 600px) {
+  .session-composer {
+    border-radius: 1.0625rem;
+    padding-block: .375rem .5rem;
+  }
+  .session-composer [data-composer-toolbar] { padding-inline-end: 0; }
+}

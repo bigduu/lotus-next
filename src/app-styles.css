@@ -8,8 +8,7 @@
 @import "./shared/theme/chat-motion.css";
 /* Load tab geometry before docking so WebKit can lay out the separator in the same frame. */
 @import "./solid/workbench/workbench-tabs.css";
-@import "./solid/workbench/workbench-motion.css";
-@import "./solid/shell/sidebar-motion.css";
+@import "./solid/chat/session-composer.css";
 /* Reading typography is loaded with AssistantMarkdown. */
 /* Translation prose is not a source of utility classes. */
 @source not "./shared/i18n";
@@ -29,16 +28,34 @@
   initial-value: 0px;
 }
 
+[data-slot="chat-shell"] {
+  --workspace-accent: var(--primary);
+  --workspace-accent-foreground: var(--primary-foreground);
+  --workspace-tint: var(--accent);
+}
+
+[data-slot="chat-shell"][data-neutral-accent] {
+  --workspace-accent: #087660;
+  --workspace-accent-foreground: #fff;
+  --workspace-tint: #e0f1eb;
+}
+
+.dark [data-slot="chat-shell"][data-neutral-accent] {
+  --workspace-accent: #73d7b9;
+  --workspace-accent-foreground: #191d21;
+  --workspace-tint: #1e3a34;
+}
+
 [data-conversation-focus] .chat-column { max-width: 46rem; }
 
 @utility chat-column {
   margin-inline: auto;
-  width: min(calc(100% - 1.5rem), max(90%, 52rem));
+  width: min(calc(100% - 1.5rem), 52rem);
 
   /* WebKit can retain stale query units when container padding changes. */
   @container chat (width > 0px) {
     --chat-pane-width: calc(100cqw - var(--chat-environment-inset, 0px));
-    width: min(100%, calc(var(--chat-pane-width) - 1.5rem), max(calc(var(--chat-pane-width) * 0.9), 52rem));
+    width: min(100%, calc(var(--chat-pane-width) - 1.5rem), 52rem);
   }
 }
 
