@@ -2486,7 +2486,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               <ToastCard notice={recovery} onDismiss={dismissNotice} onRestoreFocus={restoreNoticeFocus} />
             </div>
           )}</Show>
-          <ComposerPanel home={showHome() ? homeActions() : undefined} chat={chat} running={composerRunning()} guidanceQueue={guidanceQueue}
+          <ComposerPanel previewSupported={props.ownerAccess && capabilities.includes("sessions.file_preview.v1")}
+            home={showHome() ? homeActions() : undefined} chat={chat} running={composerRunning()} guidanceQueue={guidanceQueue}
             inputId="lotus-message-input" workspacePath={displayWorkspace()} worktreeRootRevision={worktreeRootRevision()}
             setupNeedsModel={!currentSession() && Boolean(needsModelSetup())}
             projectId={!currentSession() ? newSession()?.projectId ?? null : null} onSelectProject={selectDraftProject}
