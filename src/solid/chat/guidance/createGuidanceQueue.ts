@@ -42,7 +42,9 @@ export function createGuidanceQueue(
   // through that gap, until their exact history ID or a successful withdrawal.
   const [accepted, setAccepted] = createSignal(new Map<string, readonly QueuedGuidanceView[]>())
   const [failure, setFailure] = createSignal<{ sessionId: string; text: string } | null>(null)
-  const [busy, setBusy] = createSignal<string | null>(null)
+  // The synchronous operation lock is shared across sessions. Keep controls
+  // disabled after navigation until the same lock is released.
+  const [busy, setBusy] = createSignal(false)
   const [modeState, setModeState] = createSignal<{ sessionId: string | null; mode: GuidanceMode } | null>(null)
   const [uncertain, setUncertain] = createSignal<string | null>(null)
   let active = false
@@ -147,7 +149,7 @@ export function createGuidanceQueue(
     if (getRootModeFenceState(target) !== "clear" || isSessionExecutionBlocked(target)) return { kind: "blocked" }
     if (active) return { kind: "busy" }
     active = true
-    setBusy(target)
+    setBusy(true)
     setFailure(null)
     const timing = mode()
     const submittedImages = images.map((image) => ({ ...image }))
@@ -220,7 +222,7 @@ export function createGuidanceQueue(
       return { kind: "unconfirmed", operationId: 0 }
     } finally {
       active = false
-      if (mounted) setBusy(null)
+      if (mounted) setBusy(false)
     }
   }
 
@@ -228,7 +230,7 @@ export function createGuidanceQueue(
     const target = sessionId()
     if (!target || active || !ids.length) return
     active = true
-    setBusy(target)
+    setBusy(true)
     setFailure(null)
     try {
       // Withdraw only the clicked snapshot. A claim, poll or session switch
@@ -258,7 +260,7 @@ export function createGuidanceQueue(
       }
     } finally {
       active = false
-      if (mounted) setBusy(null)
+      if (mounted) setBusy(false)
     }
   }
 
@@ -275,10 +277,7 @@ export function createGuidanceQueue(
       const current = failure()
       return current?.sessionId === sessionId() ? current.text : null
     },
-    get busy() {
-      const target = busy()
-      return target !== null && target === sessionId()
-    },
+    get busy() { return busy() },
     get hasUnconfirmed() {
       const id = sessionId()
       // Busy changes after mutating the receipt, including a definitive refusal.
