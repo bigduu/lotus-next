@@ -1,10 +1,11 @@
+import "./workbench-motion.css"
 import { useTabsContext, type TabsContextValue } from "@kobalte/core/tabs"
 import { createContext, createEffect, createMemo, createSignal, For, Loading, onCleanup, onSettled, Show, useContext, type Accessor } from "solid-js"
 import { Dynamic, type JSX } from "@solidjs/web"
 import { DragDropManager } from "@dnd-kit/dom"
 import { isSortable, Sortable } from "@dnd-kit/dom/sortable"
 import { hideOthers } from "aria-hidden"
-import { ArrowLeft, Bot, ChevronDown, Columns2, FileDiff, Globe2, GripVertical, ListChecks, Maximize2, MessageSquare, Minimize2, Plus, SlidersHorizontal, Workflow, X } from "@lucide/solid"
+import { ArrowLeft, Bot, ChartLine, ChevronDown, Columns2, FileDiff, Globe2, GripVertical, ListChecks, Maximize2, MessageSquare, Minimize2, PanelRight, Plus, SlidersHorizontal, Workflow, X } from "@lucide/solid"
 
 import { workbenchDragCancellation } from "@/lib/workbench/workbenchDragCancellation"
 import { workbenchSensors } from "@/lib/workbench/workbenchSensors"
@@ -63,6 +64,7 @@ export interface RightWorkbenchProps extends Omit<WorkbenchSurfaceProps, "childr
   onTabReorder?: (order: string[]) => void
   inspector: JSX.Element
   review: JSX.Element
+  results?: JSX.Element
   browser: JSX.Element
   subagents: JSX.Element
   sideChat?: JSX.Element
@@ -86,6 +88,7 @@ const toolEntries = [
   { id: "work", label: "supervisor_work_tab", description: "supervisor_work_description", icon: ListChecks },
   { id: "inspector", label: "inspector_fc48a7f2", description: "view_current_session_ea4cbea5", icon: SlidersHorizontal },
   { id: "review", label: "workbench_review", description: "view_file_changes_93cce2ed", icon: FileDiff },
+  { id: "results", label: "workbench_results", description: "workbench_results_description", icon: ChartLine },
   { id: "browser", label: "browser_e19c3b9e", description: "enter_a_url_to_open_0d932314", icon: Globe2 },
   { id: "subagents", label: "subagent_workbench_tab", description: "subagent_workbench_description", icon: Bot },
   { id: "task-dag", label: "session_task_dag_title", description: "session_task_dag_description", icon: Workflow },
@@ -98,8 +101,8 @@ const toolEntries = [
 
 const nameOf = (entry: typeof toolEntries[number], text: UiText) => text(entry.label)
 const entryFor = (id: RightWorkbenchTab) => toolEntries.find((entry) => entry.id === id)!
-const triggerClass = "h-full min-w-0 flex-1 justify-start gap-1.5 bg-transparent px-1 text-xs feedback-motion"
-const triggerStyle = { "background-color": "transparent", "border-color": "transparent", "box-shadow": "none", "outline-width": "2px" }
+const triggerClass = "h-full min-w-0 flex-1 justify-start gap-1.5 bg-transparent px-1 text-[13px] feedback-motion"
+const triggerStyle = { color: "inherit", "background-color": "transparent", "border-color": "transparent", "box-shadow": "none", "outline-width": "2px" }
 const closeClass = "flex size-6 shrink-0 items-center justify-center rounded-sm outline-none feedback-motion transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
 
 const WorkbenchScope = createContext<{
@@ -316,8 +319,8 @@ function SortableWorkbenchTab(props: {
       ref={setNode}
       data-workbench-tab={props.selected ? "active" : "inactive"}
       data-dragging={props.dragging ? "" : undefined}
-      class={cn("group/row flex h-9 min-w-0 flex-none select-none items-center rounded-md text-muted-foreground feedback-motion switch-feedback",
-        props.selected ? "text-foreground" : "hover:bg-accent hover:text-foreground")}
+      class={cn("group/row flex h-full min-w-0 flex-none select-none items-center rounded-md text-muted-foreground feedback-motion switch-feedback",
+        props.selected ? "text-[color:var(--workspace-accent,var(--primary))]" : "hover:bg-accent hover:text-foreground")}
       style={{ "max-width": "min(100%, 208px)", opacity: props.dragging ? 0.6 : 1 }}
     >
       <button
@@ -392,6 +395,7 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
     (browserEnabled() || entry.id !== "browser") &&
     (props.workEnabled || entry.id !== "work") &&
     (props.sideChatEnabled || entry.id !== "side-chat") &&
+    (entry.id !== "results" || "results" in props) &&
     (entry.id !== "task-dag" || props.taskDag != null),
   ))
 
@@ -550,8 +554,8 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
       <RegisterTabsContext />
       <div class={cn("workbench-tools flex shrink-0 items-center gap-0.5 px-2",
         props.activeTab === "browser"
-          ? "min-h-[38px] [&_[data-workbench-tab]]:h-8"
-          : "min-h-14")}>
+          ? "h-[38px]"
+          : "h-15 border-b")}>
         <Show when={hasTabs()} fallback={
           <Show when={props.activeTab === "browser"} fallback={<span class="min-w-0 flex-1 px-2 text-sm text-muted-foreground">{text("workbench_c2730bc7")}</span>}>
             <Button size="sm" variant="ghost" class="min-w-0 flex-1 justify-start" onClick={() => props.onTabChange(null)}>
@@ -562,7 +566,7 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
           <TabsList
             ref={setTabList}
             aria-label={text("workbench_tabs_e5ddf68a")}
-            class="min-w-0 flex-1 justify-start gap-1 overflow-x-auto rounded-none bg-transparent p-0" style={{ "scrollbar-width": "none" }}
+            class="h-full min-w-0 flex-1 justify-start gap-0 overflow-x-auto rounded-none bg-transparent p-0" style={{ "scrollbar-width": "none" }}
             // Kobalte handles Escape even when it cannot clear the tab selection.
             onKeyDown={scope?.escape}
           >
@@ -584,7 +588,7 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
                       {...(virtualTabSelected() ? { tabindex: index() === 0 ? 0 : -1 } : {})}
                     >
                       <Dynamic component={tab().icon} class="size-4" aria-hidden="true" />
-                      <span class={cn("truncate", !tab().isBrowser && !active() && "sr-only")}>{tab().title}</span>
+                      <span class="truncate">{tab().title}</span>
                     </TooltipTrigger>
                     <TooltipContent style={{ "max-width": "min(24rem, calc(100vw - 2rem))", "overflow-wrap": "anywhere" }}>{tab().title}</TooltipContent>
                   </Tooltip>
@@ -675,7 +679,9 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
             <Show when={props.expanded} fallback={<Maximize2 />}><Minimize2 /></Show>
           </Button>
         </Show>
-        <Button size="icon" variant="ghost" class="size-8 shrink-0" aria-label={text("collapse_workbench_739b282d")} onClick={props.onClose}><X /></Button>
+        <Button size="icon" variant="ghost" class="size-8 shrink-0" aria-label={text("collapse_workbench_739b282d")} onClick={props.onClose}>
+          <Show when={props.docked} fallback={<X />}><PanelRight /></Show>
+        </Button>
       </div>
 
       {/* Keep the tab strip and dock mounted while the destination loads. */}
@@ -687,6 +693,11 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
       <Show when={visible() && props.openToolTabs.includes("review")}>
         <TabsContent value="review" class="flex min-h-0 overflow-hidden">
           <Loading fallback={<span role="status" class="sr-only">{text("loading_4927a53b")}</span>}>{props.review}</Loading>
+        </TabsContent>
+      </Show>
+      <Show when={visible() && props.openToolTabs.includes("results")}>
+        <TabsContent value="results" class="flex min-h-0 min-w-0 overflow-hidden">
+          <Loading fallback={<span role="status" class="sr-only">{text("loading_4927a53b")}</span>}>{props.results}</Loading>
         </TabsContent>
       </Show>
       <Show when={props.workEnabled && props.openToolTabs.includes("work")}>

@@ -164,3 +164,25 @@ test("a pending goal card keeps the dock available and respects resumed typing",
   await expect(heading).toBeFocused()
   expect(observation.pageErrors).toEqual([])
 })
+
+test("the latest result links to its file and keeps the current draft across review", async ({ page }) => {
+  const observation = await prepare(page)
+  await page.route("**/api/v1/history/" + root, route => route.fulfill({ json: {
+    session_id: root, messages: messages.slice(0, -2),
+  } }))
+  await page.goto(standaloneScenario.entryUrl)
+  const editor = page.locator("#lotus-message-input")
+  await editor.fill("Keep my notes")
+  await page.getByRole("banner").getByRole("button", { name: "More", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Results", exact: true }).click()
+  const panel = page.locator("#right-workbench")
+  const result = panel.locator("[data-session-results]")
+  await expect(result).toContainText("Design guide")
+  await result.locator('[data-result="file"]').first().click()
+  await expect(panel.locator("details[open] summary")).toContainText("a/app.tsx")
+  await panel.getByRole("button", { name: "Add to draft" }).click()
+  await expect(editor).toBeFocused()
+  await expect(editor).toContainText("Keep my notes")
+  await expect(editor).toContainText("/work/a/app.tsx")
+  expect(observation.pageErrors).toEqual([])
+})

@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, FileDiff, Image, Maximize2 } from "@lucide/solid"
+import { ChevronDown, FileDiff, Image, Maximize2 } from "@lucide/solid"
 import { createMemo, For, Show, useContext } from "solid-js"
 import type { Message } from "@shared/types/chatMessages"
 import { displayFileChangePath } from "@/lib/chat/fileChangePresentation"
@@ -7,6 +7,7 @@ import { FileReviewContext } from "./fileReviewContext"
 import type { HistoryDisclosure } from "./ToolActivity"
 import { turnResults } from "./collectTurnResults"
 import "../../ui/result-tile.css"
+import "./turn-results.css"
 
 const limit = 2
 
@@ -21,6 +22,17 @@ export function TurnResults(props: {
   const text = createUiText()
   const results = createMemo(() => turnResults(props.sources, props.workspace)
     .filter(item => review || item.kind === "image"))
+  const duplicateNames = createMemo(() => {
+    const names = new Set<string>()
+    const duplicates = new Set<string>()
+    for (const result of results()) {
+      if (result.kind !== "file") continue
+      const name = displayFileChangePath(result.group.filePath, "basename")
+      if (names.has(name)) duplicates.add(name)
+      names.add(name)
+    }
+    return duplicates
+  })
   const key = () => "results-" + props.rowKey
   const expanded = () => props.disclosure.isOpen(key())
   const visible = createMemo(() => expanded() ? results() : results().slice(0, limit))
@@ -38,22 +50,21 @@ export function TurnResults(props: {
           }
           const label = () => image()?.name || text("tool_image_7b8fcc11", { v0: image()?.number ?? 1 })
           const path = () => displayFileChangePath(group()?.filePath ?? "", "relative", props.workspace)
+          const name = () => displayFileChangePath(path(), "basename")
+          const extension = () => name().match(/^.+\.([a-z0-9]{1,5})$/i)?.[1].toUpperCase()
           return <>
             <Show when={group()}>{(file) =>
-              <button type="button" class="result-tile" data-result="file" title={file().filePath}
+              <button type="button" class="turn-file-chip" data-result="file" title={file().filePath}
                 aria-label={text("view_in_review_93af0688", { v0: path() })}
+                aria-description={`+${file().addedLines} −${file().removedLines}${file().truncated ? " · " + text("truncated_4fb9aa6e") : ""}`}
                 onClick={() => review?.(file().changes[0].payload)}>
-                <span class="result-icon"><FileDiff aria-hidden="true" /></span>
-                <span class="result-copy">
-                  <span class="truncate">{displayFileChangePath(path(), "basename")}</span>
-                  <span class="result-detail">
-                    <span class="text-green-700 dark:text-green-400">+{file().addedLines}</span>
-                    <span class="text-red-700 dark:text-red-400">−{file().removedLines}</span>
-                    <Show when={file().truncated}>{text("truncated_4fb9aa6e")}</Show>
-                    <Show when={path().includes("/")}><span class="truncate" dir="auto">{path().split("/").slice(-3, -1).join("/")}</span></Show>
-                  </span>
+                <span aria-hidden="true" class="turn-file-type">
+                  <Show when={extension()} fallback={<FileDiff class="size-3.5" />}>{extension()}</Show>
                 </span>
-                <ChevronRight aria-hidden="true" />
+                <span class="truncate" dir="auto">{duplicateNames().has(name()) ? path() : name()}</span>
+                <span class="turn-file-added">+{file().addedLines}</span>
+                <span class="text-red-700 dark:text-red-400">−{file().removedLines}</span>
+                <Show when={file().truncated}><span class="truncate">{text("truncated_4fb9aa6e")}</span></Show>
               </button>}
             </Show>
             <Show when={image()}>{(preview) =>

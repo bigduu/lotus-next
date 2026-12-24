@@ -22,10 +22,13 @@
       transition: transform var(--motion-fast) var(--motion-ease);
     }
     /* Only move the content. Scroll and drop targets stay put. */
-    .chat-arrival {
+    .chat-arrival, .folder-location {
       transition: opacity var(--motion-fast) var(--motion-ease),
         translate var(--motion-normal) var(--motion-ease);
-      @starting-style { opacity: .55; translate: 0 4px; }
+    }
+    @starting-style {
+      .chat-arrival { opacity: .55; translate: 0 4px; }
+      .folder-location { opacity: .55; translate: 0 3px; }
     }
   }
 }
