@@ -52,6 +52,7 @@ function mount(overrides: Partial<EditorProps> = {}) {
     get input() { return input() },
     get editor() { return input().editor },
     focus: () => handle!.focus(),
+    dropFiles: (paths: string[]) => handle!.dropFiles(paths, { left: 10, top: 10 }),
     render: (updates: Partial<EditorProps>) => {
       const [, setCurrent] = scope()
       setCurrent((draft) => { Object.assign(draft, scopedProps(updates)) })
@@ -322,6 +323,30 @@ describe("Tiptap composer integration", () => {
     view.editor.commands.setTextSelection({ from, to })
     paste(view.input, text)
     expect(composerText(view.editor.state.doc)).toBe(expected)
+  })
+  it("drops files between words without replacing selected text and undoes the group at once", () => {
+    const view = mount({ value: "before after", mentionScope: "/workspace/" })
+    view.editor.commands.selectAll()
+    vi.spyOn(view.editor.view, "posAtCoords").mockReturnValue({ pos: 7, inside: 0 })
+    view.dropFiles(["/workspace/one.md", "/workspace/a & b.txt"])
+    expect(composerText(view.editor.state.doc)).toBe("before @one.md @a & b.txt after")
+    expect(view.input.querySelectorAll('[data-type="mention"]')).toHaveLength(2)
+    expect(view.props.onChange).toHaveBeenCalledOnce()
+    expect(view.editor.commands.undo()).toBe(true)
+    expect(composerText(view.editor.state.doc)).toBe("before after")
+    expect(view.props.onSubmit).not.toHaveBeenCalled()
+  })
+  it.each([
+    [null, "/tmp/a.txt", "/tmp/a.txt"],
+    ["C:\\work", "C:\\work\\a.txt", "a.txt"],
+    ["/work", "/workdir/a.txt", "/workdir/a.txt"],
+  ])("uses the current caret for drops on the surrounding surface in %s", (scope, path, id) => {
+    const view = mount({ value: "Read", mentionScope: scope })
+    view.editor.commands.setTextSelection(5)
+    vi.spyOn(view.editor.view, "posAtCoords").mockReturnValue(null)
+    view.dropFiles([path])
+    view.editor.commands.insertContent("now")
+    expect(composerText(view.editor.state.doc)).toBe("Read @" + id + " now")
   })
   it("turns external HTML drops into literal text at the drop position", () => {
     const view = mount({ value: "before after" })
