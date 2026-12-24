@@ -2209,6 +2209,7 @@ export const uiEnUs = {
   "export_as_pdf_e42c8735": "Export as PDF",
   "close_side_by_side_comparison_2b7637f6": "Close side-by-side comparison",
   "compare_side_by_side_a17b7763": "Compare side by side",
+  "drop_to_reference_files": "Drop to reference files",
   "drop_to_open_session": "Drop to open session here",
   "drop_to_add_images_6ccb05f2": "Drop to add images",
   "select_a_session_to_compare_74d69a72": "Select a session to compare…",
