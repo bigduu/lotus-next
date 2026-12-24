@@ -76,7 +76,7 @@ function doc(tracked = false) {
   return file({ WordDocument: body, "0Table": table })
 }
 
-function xls(encrypted = false) {
+function xls(encrypted = false, cells?: Uint8Array) {
   const record = (type: number, data = new Uint8Array()) => join(block(4, { 0: type, 2: data.length }), data)
   const bof = (kind: number) => record(0x809, block(16, { 0: 0x600, 2: kind }))
   const sheet = (hidden: number, offset: number) => record(0x85, join(
@@ -85,7 +85,8 @@ function xls(encrypted = false) {
   const globals = join(bof(5), encrypted ? record(0x2f) : sst, sheet(0, 128), sheet(1, 256), record(10))
   const book = new Uint8Array(4096)
   book.set(globals)
-  book.set(join(bof(16), record(0xfd, block(10)), record(0x27e, block(10, { 2: 1 }, { 6: 42 * 4 + 2 })), record(10)), 128)
+  const values = cells ?? join(record(0xfd, block(10)), record(0x27e, block(10, { 2: 1 }, { 6: 42 * 4 + 2 })))
+  book.set(join(bof(16), values, record(10)), 128)
   book.set(join(bof(16), record(0xfd, block(10, {}, { 6: 1 })), record(10)), 256)
   return file({ Workbook: book })
 }
@@ -117,6 +118,17 @@ describe("read-only legacy Office excerpts", () => {
   it("resolves BIFF8 cells without exposing hidden sheets or unreferenced strings", () => {
     expect(legacyOffice(xls(), excel)).toEqual([{ name: "计划", rows: [["价格", "42"]] }])
     expect(legacyOffice(xls(true), excel)).toEqual([])
+  })
+  it("shows cached BIFF8 formula results, ignoring the expression and orphan strings", () => {
+    const formula = (column: number, value: Uint8Array) =>
+      join(block(10, { 0: 6, 2: 25, 6: column }), value, block(8, { 6: 3 }), new Uint8Array([0x1e, 7, 0]))
+    const number = new Uint8Array(8)
+    new DataView(number.buffer).setFloat64(0, 42, true)
+    const special = (kind: number, data = 0) => block(8, { 0: kind, 2: data, 6: 0xffff })
+    const text = join(block(6, { 0: 0x207, 2: 7, 4: 2 }), new Uint8Array([1]), wide("金额"))
+    const cells = join(formula(0, number), formula(1, special(1, 1)), formula(2, special(0)), text)
+    expect(legacyOffice(xls(false, cells), excel)[0]?.rows).toEqual([["42", "TRUE", "金额"]])
+    expect(legacyOffice(xls(false, join(formula(0, special(2, 7)), text)), excel)[0]?.rows).toEqual([["#DIV/0!"]])
   })
   it("follows the mini stream to the current PPT edit and skips notes and stale atoms", () => {
     expect(legacyOffice(slides(), ppt)).toEqual([{ name: "", rows: [["计划"], ["AB"]] }])

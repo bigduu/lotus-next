@@ -45,3 +45,22 @@ test("does not include notes, deleted text, hidden slides or blank shared string
     "xl/worksheets/sheet1.xml": '<sheet><row><c t="s"/><c t="s"><v> </v></c></row></sheet>',
   })[0].rows).toEqual([["", ""]])
 })
+
+test("Excel does not duplicate phonetic guides in shared or inline strings", () => {
+  const runs = '<r><t>東</t></r><r><t>京</t></r><rPh sb="0" eb="2"><t>とうきょう</t></rPh>'
+  expect(officePreview({
+    "xl/workbook.xml": '<book xmlns:r="urn:r"><sheet r:id="a"/></book>',
+    "xl/_rels/workbook.xml.rels": '<rels><Relationship Id="a" Target="worksheets/sheet1.xml"/></rels>',
+    "xl/sharedStrings.xml": '<sst><si>' + runs + '</si></sst>',
+    "xl/worksheets/sheet1.xml": '<sheet><row><c t="s"><v>0</v></c><c t="inlineStr"><is>' + runs + '</is></c></row></sheet>',
+  })[0].rows).toEqual([["東京", "東京"]])
+})
+
+test("ODS expands repeated rows only within the 200-row excerpt", () => {
+  const first = '<table-row number-rows-repeated="3"><table-cell>A</table-cell></table-row>'
+  const rest = '<table-row number-rows-repeated="9999999"><table-cell>B</table-cell></table-row>'
+  const xml = '<doc><body><spreadsheet><table>' + first + rest + '</table></spreadsheet></body></doc>'
+  const rows = officePreview({"content.xml":xml})[0].rows
+  expect(rows.slice(0, 4)).toEqual([["A"], ["A"], ["A"], ["B"]])
+  expect(rows).toHaveLength(200)
+})

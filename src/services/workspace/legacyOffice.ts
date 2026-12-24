@@ -99,6 +99,25 @@ function rk(bits: number) {
   return String(bits & 1 ? n / 100 : n)
 }
 
+const formulaErrors: Record<number, string> = {
+  0: "#NULL!", 7: "#DIV/0!", 15: "#VALUE!", 23: "#REF!", 29: "#NAME?", 36: "#NUM!", 42: "#N/A",
+}
+
+// The BIFF8 FormulaValue field is a double or a tagged result. A string
+// result's text lives in a separate STRING record, never in the expression.
+function formulaCache(item: Binary) {
+  if (item.short(12) !== 0xffff) {
+    const value = item.getFloat64(6, true)
+    return Number.isFinite(value) ? String(value) : ""
+  }
+  switch (item.byte(6)) {
+    case 0: return null
+    case 1: return item.byte(8) ? "TRUE" : "FALSE"
+    case 2: return formulaErrors[item.byte(8)] ?? "#ERROR!"
+    default: return ""
+  }
+}
+
 // BIFF8. BoundSheet8 points at active worksheet substreams. Unreferenced
 // strings, chart streams, hidden sheets, formula tokens and macros are ignored.
 function workbook(stream: Stream): OfficePage[] {
@@ -133,8 +152,19 @@ function workbook(stream: Stream): OfficePage[] {
   let remaining = 1_000_000
   for (const sheet of sheets) {
     const rows: string[][] = []
+    let pendingString: ((value: string) => void) | undefined
     for (const { type, item } of records(sheet.offset, 0x10)) {
-      if (![0xfd, 0x203, 0x27e, 0xbd, 0x205].includes(type)) continue
+      if (pendingString) {
+        // Shared/array formula metadata may precede the cached STRING.
+        if ([0x4bc, 0x221, 0x236].includes(type)) continue
+        if (type === 0x207) {
+          const wide = !!(item.byte(2) & 1)
+          const size = item.short(0) * (wide ? 2 : 1)
+          if (size <= item.byteLength - 3) pendingString(item.part(3, size).text(wide).slice(0, 4096))
+        }
+        pendingString = undefined
+      }
+      if (![0x06, 0xfd, 0x203, 0x27e, 0xbd, 0x205].includes(type)) continue
       const row = item.short(0)
       const col = item.short(2)
       if (row >= 200 || col >= 32) continue
@@ -143,6 +173,11 @@ function workbook(stream: Stream): OfficePage[] {
         while (rows.length <= row) rows.push([])
         while (rows[row].length <= c) rows[row].push("")
         rows[row][c] = value
+      }
+      if (type === 0x06) {
+        const value = formulaCache(item)
+        if (value === null) pendingString = text => set(col, text)
+        else set(col, value)
       }
       if (type === 0xfd) set(col, strings[item.long(6)] ?? "")
       if (type === 0x203) set(col, String(item.getFloat64(6, true)))

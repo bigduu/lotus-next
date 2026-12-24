@@ -24,19 +24,24 @@ function attribute(el: Element, key: string) {
 }
 
 function runs(el: Element) {
-  return elements(el, "t", 512).map(node => node.textContent).join("").slice(0, 4096)
+  return elements(el, "t", 512)
+    .filter(node => node.parentElement?.localName !== "rPh")
+    .map(node => node.textContent).join("").slice(0, 4096)
 }
 
 function sheetRows(root: Element, shared: string[], odf = false) {
-  return elements(root, odf ? "table-row" : "row", maxRows).map(row => {
+  const rows: string[][] = []
+  for (const row of elements(root, odf ? "table-row" : "row", maxRows)) {
+    if (rows.length === maxRows) break
     const cells: string[] = []
-    if (/^(1|true|on)$/.test(attribute(row, "hidden"))) return cells
+    if (/^(1|true|on)$/.test(attribute(row, "hidden"))) continue
     for (const cell of Array.from(row.children)) {
       if (cells.length >= maxColumns) break
       if (odf) {
         if (!["covered-table-cell", "table-cell"].includes(cell.localName)) continue
         const count = Math.min(maxColumns - cells.length, Math.max(1, Number(attribute(cell, "number-columns-repeated")) || 1))
-        for (let i = 0; i < count; i++) cells.push((cell.textContent ?? "").slice(0, 4096))
+        const text = (cell.textContent ?? "").slice(0, 4096)
+        for (let i = 0; i < count; i++) cells.push(text)
         continue
       }
       if (cell.localName !== "c") continue
@@ -49,8 +54,10 @@ function sheetRows(root: Element, shared: string[], odf = false) {
       cells.push(type === "s" ? (/^\d+$/.test(value) ? shared[Number(value)] ?? "" : "")
         : type === "inlineStr" ? runs(cell) : value.slice(0, 4096))
     }
-    return cells
-  })
+    const count = odf ? Math.max(1, Number(attribute(row, "number-rows-repeated")) || 1) : 1
+    for (let i = 0; i < count && rows.length < maxRows; i++) rows.push(cells)
+  }
+  return rows
 }
 
 function odfPages(xml: string): OfficePage[] {
