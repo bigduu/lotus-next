@@ -16,7 +16,7 @@ import {
   X,
 } from "@lucide/solid"
 import { createUiText } from "../shell/uiText"
-import { priorities, reminderTimes, tabOf } from "./model"
+import { local, priorities, reminderTimes, tabOf } from "./model"
 import type { Ledger } from "./controller"
 import type { Priority } from "@services/ledger"
 
@@ -200,7 +200,7 @@ export function LedgerEditor(props: {
                     <input
                       aria-label={text("ledger_custom")}
                       type="datetime-local"
-                      value={date()}
+                      value={local(date())}
                       onChange={(e) => {
                         const value = e.currentTarget.value
                         c.update({ dates: d().dates.with(index, value) })

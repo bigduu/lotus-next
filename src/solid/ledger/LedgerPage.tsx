@@ -53,6 +53,7 @@ export function LedgerPage(props: {
       ]),
     ),
   )
+  const activeProjects = () => projects().filter((k) => props.projects[k]?.status === "active")
   const format = (date?: string) => {
     if (!date) return text("ledger_undated")
     const at = new Date(date),
@@ -100,7 +101,7 @@ export function LedgerPage(props: {
             <button aria-label={text("ledger_refresh")} disabled={c.loading() || c.busy()} onClick={c.refresh}>
               <RotateCw class={c.loading() ? "animate-spin" : ""} />
             </button>
-            <button class="primary" disabled={c.busy()} onClick={c.add}>
+            <button class="primary" disabled={c.busy()} onClick={() => c.add(activeProjects())}>
               <Plus />
               {text("ledger_new")}
             </button>
@@ -307,7 +308,7 @@ export function LedgerPage(props: {
                 c={c}
                 format={format}
                 projectName={name}
-                projects={projects().filter((k) => props.projects[k]?.status === "active")}
+                projects={activeProjects()}
                 onSession={props.onSession}
                 sessionTitle={props.sessionTitle}
               />

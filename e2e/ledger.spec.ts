@@ -81,6 +81,7 @@ test("snooze an alert from chat, then complete its global to-do", async ({ page 
     bootstrapCapabilities: ["ledger.todos.v1"],
     bootstrapRequestState: "local_bypass",
   })
+  let conflict = true
   const at = new Date(Date.now() - 1000).toISOString()
   const record = {
     id: "rec_alert",
@@ -104,6 +105,11 @@ test("snooze an alert from chat, then complete its global to-do", async ({ page 
     expect(url.searchParams.get("scope")).toBe("global")
     const fields = req.postDataJSON()
     expect(fields.expected_updated_at).toBe(record.updated_at)
+    if (conflict) {
+      conflict = false
+      record.updated_at = new Date().toISOString()
+      return route.fulfill({ status: 409, json: { error: "conflict" } })
+    }
     writes.push(fields)
     if (fields.snooze_at) record.time.remind_at = [new Date(Date.now() + 600000).toISOString()]
     if (fields.status) record.status = fields.status
@@ -111,6 +117,8 @@ test("snooze an alert from chat, then complete its global to-do", async ({ page 
     await route.fulfill({ json: { record, body: "", synced: true } })
   })
   await page.goto(standaloneScenario.entryUrl)
+  await page.getByRole("button", { name: "Remind in 10 min" }).click()
+  await expect(page.getByText(/This to-do has changed/)).toBeVisible()
   await page.getByRole("button", { name: "Remind in 10 min" }).click()
   await expect(page.getByLabel("To-do title", { exact: true })).toHaveValue(record.title)
   await expect(page.getByText("To-do reminder")).toHaveCount(0)

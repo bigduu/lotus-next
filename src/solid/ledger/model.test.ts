@@ -26,6 +26,12 @@ describe("Ledger editor", () => {
     expect(tabOf({ ...item.record, source: { created_by: "agent" } })).toBe("active")
     expect(keyOf(item.record)).not.toEqual(keyOf({ ...item.record, project_key: "p" }))
   })
+  it("retains sub-minute alarms when adding and removing another reminder", () => {
+    const d = draftOf(item)
+    const extra = "2030-11-12T18:30"
+    const edit = changes({ ...d, dates: [d.dates[0], extra] }, item, Date.parse("2030-11-10T11:00:02Z"))
+    expect(edit).toEqual({ confirm: true, remind_at: ["2030-11-10T11:00:04.034Z", new Date(extra).toISOString()] })
+  })
   it("keeps deadlines distinct from notifications", () => {
     const d = { ...draftOf(item), mode: "30" }
     expect(changes(d, item, 0)).toEqual({ confirm: true, reminder_lead_minutes: 30 })

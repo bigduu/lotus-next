@@ -11,7 +11,7 @@ export function tabOf(r: Todo): Tab {
 }
 export const localInput = (date: Date) =>
   new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
-const local = (s?: string) => (s ? localInput(new Date(s)) : "")
+export const local = (s?: string) => (s ? localInput(new Date(s)) : "")
 export function draftOf(item?: Item, project = "") {
   const r = item?.record,
     time = r?.time,
@@ -24,7 +24,8 @@ export function draftOf(item?: Item, project = "") {
     priority: r?.priority ?? "medium",
     due: local(time?.due_at),
     mode: lead != null ? String(lead) : dates.length ? "custom" : "none",
-    dates: dates.map(local),
+    // Keep exact server timestamps until their own input is edited.
+    dates: [...dates],
   }
 }
 export type Draft = ReturnType<typeof draftOf>
@@ -59,11 +60,12 @@ export function changes(d: Draft, original?: Item, now = Date.now()): Edit | "ti
         (at, i) =>
           !Number.isFinite(at) ||
           (at <= now && !(d.mode === "custom" && old.dates.includes(d.dates[i]))) ||
-          (d.mode === "custom" && localInput(new Date(at)) !== d.dates[i]),
+          (d.mode === "custom" && !old.dates.includes(d.dates[i]) && localInput(new Date(at)) !== d.dates[i]),
       )
     )
       return "time"
-    if (d.mode === "custom" || d.mode === "none") result.remind_at = times.map((at) => new Date(at).toISOString())
+    if (d.mode === "custom" || d.mode === "none")
+      result.remind_at = times.map((at, i) => (old.dates.includes(d.dates[i]) ? d.dates[i] : new Date(at).toISOString()))
     else result.reminder_lead_minutes = Number(d.mode)
   }
   return result

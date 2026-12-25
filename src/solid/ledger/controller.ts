@@ -224,8 +224,8 @@ export function createLedger(
     guard(() => {
       pick()
       props.onOpen()
-      dismiss(a)
       if (op === "view") {
+        dismiss(a)
         targetAlert = a
         if (props.open) void load(false, a)
         return
@@ -235,13 +235,14 @@ export function createLedger(
         ++version
         try {
           const updated = await ledgerApi.patch(a, op === "done" ? { status: "done" } : { snooze_at: a.at })
-          if (!updated.synced) setError(text("ledger_not_synced"))
+          dismiss(a)
           setBusy(false)
           await load(false, a)
           if (updated.synced) notify(text(op === "done" ? "ledger_done" : "ledger_synced"))
-        } catch {
+        } catch (e) {
+          await load(false, a)
           setBusy(false)
-          setError(text("ledger_error"))
+          if (!disposed) setError(text(isApiError(e) && e.status === 409 ? "ledger_conflict" : "ledger_error"))
         }
       })()
     })
@@ -290,10 +291,12 @@ export function createLedger(
         pick()
         void load()
       }),
-    add: () =>
+    add: (activeProjects: string[]) =>
       guard(() => {
         pick()
-        setDraft(draftOf(undefined, scope() === "*" ? "" : scope()))
+        const project = activeProjects.includes(scope()) ? scope() : ""
+        if (!project && scope()) setScope("*")
+        setDraft(draftOf(undefined, project))
       }),
     changeTab: (v: Tab) =>
       navigate(() => {
