@@ -13,6 +13,7 @@ import { getBackendStorageScope } from "@services/api"
 import { isSessionLoopCommand, supportsAutomaticSessionLoopStatus } from "@services/chat/sessionLoop"
 import { getDraftCompletionEnabled, subscribeDraftCompletionEnabled } from "@shared/store/draftCompletionPreferenceState"
 import type { SideChatIntent } from "@/lib/sideChatIntent"
+import { createImageReview } from "./createImageReview"
 import { fileToAttachment, type ChatImageAttachment } from "@/lib/chatImageAttachments"
 import { peekPendingTemplatePrompt } from "@/lib/pendingTemplatePrompt"
 import { getRootModeFenceState } from "@/lib/rootModeTransitionState"
@@ -304,6 +305,11 @@ export function ComposerPanel(props: {
     (id) => { props.chat.setModelSelectionSession?.(id) })
   createEffect(() => [draftKey(), props.pageVisible !== false && models.modelError !== null] as const,
     ([, active]) => { props.onModelFailureChange?.(active) })
+  const imageReview = createImageReview(draftKey, imageDraft, () => inputs()[draftKey()]?.contentRevision)
+  const imageRoute = createMemo(() => imageDraft()?.length && !textOnly() && !props.semantic && !queuedSend()
+    ? models.imageRoute : undefined)
+  const fallbackModel = () => { const route = imageRoute(); return typeof route === "object" ? route : undefined }
+  const imageUnavailable = () => imageReview.busy() || imageReview.large() || imageRoute() === "unsupported"
   const submissionUnavailable = () => props.setupNeedsModel || interactionBlocked() || models.busy ||
     (!props.semantic && running() && !queue.sessionId) ||
     (props.semantic && (!props.canSendIngress || props.ingress.busy || props.ingress.activationPending))
@@ -368,7 +374,7 @@ export function ComposerPanel(props: {
   const loopDraft = () => isSessionLoopCommand(value())
   const sendLabels = createMemo(() => queuedSend() && !sideChatCommand() && !loopDraft()
     ? composerLabels[queue.mode] : composerLabels.direct)
-  const submissionPending = () => readingImages() || submitting() || props.chat.submissionPending || queue.busy || commands.busy
+  const submissionPending = () => imageReview.busy() || readingImages() || submitting() || props.chat.submissionPending || queue.busy || commands.busy
     || models.busy || (props.semantic && props.ingress.busy)
   let filePicker!: HTMLInputElement
   const focusSnapshots = new Map<string, { current: ComposerFocusSnapshot }>()
@@ -496,7 +502,7 @@ export function ComposerPanel(props: {
   const send = async () => {
     const key = draftKey()
     const draft = appStore.getState().getInputState(key)
-    if (readingImages() || (draft.attachments.length && textOnly())) return
+    if (readingImages() || imageUnavailable() || (draft.attachments.length && textOnly())) return
     const birth = props.chat.currentChat?.createdAtExact
     const newSession = !props.chat.currentSessionId
     const quick = !key && props.quick
@@ -587,7 +593,7 @@ export function ComposerPanel(props: {
             (!origin.prepare && draftChanged)) return
         }
       }
-      if (readingImages() || (images.length && textOnly())) return
+      if (readingImages() || imageUnavailable() || (images.length && textOnly())) return
       if (origin.isCurrent()) props.onSubmitMessage?.()
       const finishDraftSubmission = suppressDraftSubmission(draft.contentRevision)
       const result = semantic && key
@@ -611,6 +617,8 @@ export function ComposerPanel(props: {
         setRefused({ id: key, birth })
         if (origin.isCurrent()) focusEditor()
       }
+      if (result.kind === "blocked" && "reason" in result && result.reason === "image_request_too_large")
+        imageReview.setOversized({ images: submittedAttachments, revision: draft.contentRevision })
       if (result.kind === "unconfirmed" && origin.isCurrent()) focusEditor()
       if (result.kind !== "accepted") return
       const preparedPath = origin.prepare ? submission.workspacePath ?? undefined : undefined
@@ -895,6 +903,23 @@ export function ComposerPanel(props: {
         <Show when={attachments().length}>
           <div data-composer-attachments=""
             class="max-h-[clamp(5.25rem,calc(35dvh-2rem),16rem)] overflow-y-auto overscroll-contain scroll-py-1 px-2 py-1">
+            <Show when={!textOnly()}>
+              <div class="mb-1 text-xs text-muted-foreground" role="status">
+                <Show when={imageRoute() === "unsupported"}><p class="text-destructive">{text("image_route_unsupported")}</p></Show>
+                <Show when={imageRoute() === "unknown"}><p>{text("image_route_unknown")}</p></Show>
+                <Show when={fallbackModel()}>{route =>
+                  <p>{text("image_route_fallback", { model: route().provider + " / " + route().model })}</p>}
+                </Show>
+                <Show when={imageReview.large() || imageReview.refused() || imageReview.compressed()}>
+                  <p>{text(imageReview.large() ? "image_request_limit" : imageReview.refused() ? "image_request_rejected" : "image_compressed")}</p>
+                  <button type="button" disabled={submissionPending()} class="min-h-8 text-primary underline"
+                    onClick={() => { void imageReview.update() }}>
+                    {text(imageReview.compressed() ? "image_restore" : "image_compress")}
+                  </button>
+                  <Show when={imageReview.failed()}><p>{text("image_compression_failed")}</p></Show>
+                </Show>
+              </div>
+            </Show>
             <Show when={!textOnly() && props.pageVisible !== false}>
               <Errored fallback={() => <p role="alert" class="mb-1 text-xs text-muted-foreground">
                 {text("image_pixels_unchecked")} · {text("image_message_unchecked")}
@@ -1023,7 +1048,7 @@ export function ComposerPanel(props: {
                 <Button size="icon" class="composer-touch composer-primary size-8 rounded-full" type="button"
                   aria-label={text(showResume() ? "resume_interrupted_chat" : sendLabels().action)}
                   title={showResume() ? text("resume_interrupted_chat") : undefined}
-                  disabled={!props.chat.booted || imageBlocked() || (showResume()
+                  disabled={!props.chat.booted || imageBlocked() || imageUnavailable() || (showResume()
                     ? blocked()
                     : !hasDraft() || (!sideChatCommand() && submissionUnavailable()))}
                   onClick={() => {
