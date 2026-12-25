@@ -16,7 +16,8 @@ async function showSidebar(page: Page, group: string) {
   const menu = page.getByRole("button", { name: "菜单", exact: true })
   if (!await menu.isVisible()) return
   const sidebar = page.getByRole("complementary", { name: "会话", exact: true })
-  if (await sidebar.evaluate(element => element.classList.contains("-translate-x-full"))) await menu.click()
+  if (!await sidebar.isVisible()) await menu.click()
+  await expect(sidebar).toBeInViewport()
   await expect(row(page, group)).toBeInViewport()
 }
 
