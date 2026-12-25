@@ -390,7 +390,6 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
     <div data-message-row={props.item.m.id} data-message-occurrence={key()} tabindex={-1} class="group min-w-0 rounded-lg">
       <Show when={editing()} fallback={
         <div class={rowLayout()}>
-          <Show when={user()}>{actions()}</Show>
           <div class="min-w-0 flex-1" data-side-chat-source={source() ? props.item.m.id : undefined}
             data-side-chat-occurrence={source() ? key() : undefined}>
             <Show when={runtimeNotice()} fallback={
@@ -456,7 +455,7 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
                 disclosure={props.disclosure} rowKey={key()} onPreviewImage={props.onPreviewImage} />
             </Loading>}
           </Show>
-          <Show when={!user()}>{actions()}</Show>
+          {actions()}
         </div>
       }>
         {(draft) => <MessageEdit controller={props.messageActions!} target={draft().target} />}
