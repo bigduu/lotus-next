@@ -57,6 +57,30 @@ test("the mobile drawer can open without changing the desktop preference", async
   await expect(menu).toHaveAttribute("aria-expanded", "false")
 })
 
+test("the narrow sidebar keeps creation, search and keyboard actions within reach", async ({ page }) => {
+  await page.getByRole("separator", { name: "调整侧栏宽度" }).press("Home")
+  const sidebar = page.getByRole("complementary", { name: "会话", exact: true })
+  await expect(sidebar).toHaveJSProperty("clientWidth", 220)
+  const create = sidebar.getByRole("button", { name: "新建会话", exact: true })
+  const more = sidebar.getByRole("button", { name: "更多新建选项", exact: true })
+  await create.press("Tab")
+  await expect(more).toBeFocused()
+  await more.press("Enter")
+  await expect(page.getByRole("menuitem", { name: "新建项目" })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(more).toBeFocused()
+
+  const search = sidebar.getByPlaceholder("搜索会话")
+  await search.fill("All-surface")
+  const session = sidebar.getByRole("button", { name: "All-surface acceptance", exact: true })
+  await expect(session).toBeInViewport({ ratio: 1 })
+  await session.press("Tab")
+  const menu = sidebar.getByRole("button", { name: "会话操作", exact: true }).last()
+  await expect(menu).toBeFocused()
+  await expect(menu).toHaveCSS("opacity", "1")
+  await expect(sidebar).toHaveJSProperty("scrollWidth", 220)
+})
+
 test("compact navigation expands on desktop and yields to the mobile drawer", async ({ page }) => {
   const rail = page.locator("[data-compact-navigation]")
   const collapse = page.getByRole("button", { name: "收起侧栏", exact: true })
