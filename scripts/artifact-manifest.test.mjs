@@ -18,6 +18,8 @@ import {
   ARTIFACT_MANIFEST_FILE,
   BOOTSTRAP_REQUIREMENTS_FILE,
   LOTUS_NEXT_PACKAGE_NAME,
+  RELEASE_NOTES_FILE,
+  releaseNotes,
   assertPackageVersion,
   assertResourcePath,
   buildArtifactManifest,
@@ -63,6 +65,27 @@ afterEach(() => {
   for (const directory of temporaryDirectories.splice(0)) {
     rmSync(directory, { recursive: true, force: true })
   }
+})
+
+describe("packaged release notes", () => {
+  it("uses the previous numeric tag and only the selected source, never the current controller", () => {
+    const root = createArtifact()
+    const git = (...args) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.org",
+      "-c", "commit.gpgsign=false", ...args], { cwd: root, encoding: "utf8" }).trim()
+    git("init", "-q")
+    git("commit", "--allow-empty", "-qm", "Old release")
+    git("tag", "lotus-next-v2026.12.9")
+    git("commit", "--allow-empty", "-qm", "Previous release")
+    git("tag", "lotus-next-v2026.12.10")
+    git("commit", "--allow-empty", "-qm", "修复启动", "-m", "Internal body")
+    git("tag", "lotus-next-v2026.12.11")
+    const sourceRevision = git("rev-parse", "HEAD")
+    git("commit", "--allow-empty", "-qm", "Later release")
+    const identity = { packageName: LOTUS_NEXT_PACKAGE_NAME, packageVersion: "2026.12.11", sourceRevision }
+    expect(releaseNotes(root, identity, true)).toEqual({
+      schemaVersion: 1, ...identity, changes: ["修复启动"],
+    })
+  })
 })
 
 describe("packaged Bootstrap requirements", () => {
@@ -125,6 +148,15 @@ describe("packaged Bootstrap requirements", () => {
     expect(artifactManifest.resources.map(({ path: filename }) => filename)).toContain(
       BOOTSTRAP_REQUIREMENTS_FILE,
     )
+    expect(artifactManifest.resources.map(item => item.path)).toContain(RELEASE_NOTES_FILE)
+    const notes = JSON.parse(readFileSync(path.join(distDirectory, RELEASE_NOTES_FILE), "utf8"))
+    expect(notes).toEqual({
+      schemaVersion: 1,
+      packageName: LOTUS_NEXT_PACKAGE_NAME,
+      packageVersion: pack.version,
+      sourceRevision,
+      changes: expect.any(Array),
+    })
     verifyBootstrapRequirements({ distDirectory, artifactManifest })
   })
 
