@@ -1,5 +1,6 @@
 import { hasSubmittedReply, queuedInputId, waitForQueuedOutcome } from "./queuedReply"
 import type { Classification, QuickTaskAttempt } from "@services/chat/quickTaskCreation"
+import { exceedsChatLimit } from "@/lib/chatImageAdmission"
 import { newChatRequestId } from "@services/chat/requestId"
 import { supportsContinuousUpstreamRetry, readUpstreamRetryCapability, isRetryRunId, type UpstreamRetrySelection, type UpstreamRetryFeedback } from "@services/chat/upstreamRetry"
 import type { PublicRunDiagnostic } from "@services/chat/runDiagnostic"
@@ -179,7 +180,7 @@ const toFailureMessage = (error: unknown): string | undefined => {
 export type SendSubmissionResult =
   | { kind: "accepted"; operationId: number; sessionId: string; navigated: boolean }
   | { kind: "unconfirmed"; operationId: number; rejectionCode?: SubmissionRejectionCode }
-  | { kind: "blocked"; reason?: "unconfirmed-request-changed" | "local_chat_unsupported_input" }
+  | { kind: "blocked"; reason?: "unconfirmed-request-changed" | "local_chat_unsupported_input" | "image_request_too_large" }
   | { kind: "busy" }
   | { kind: "ignored" }
 
@@ -497,7 +498,7 @@ export function createChat(
   const operationSequenceRef = cell(0)
   const activeSendRef = cell<ActiveSendOperation | null>(null)
   // Per-pane, retained across navigation and ambiguous creation/message responses.
-  let quickAttempt: QuickTaskAttempt | undefined
+  let quickAttempt: (QuickTaskAttempt & { editableTarget?: string }) | undefined
   const [quickFeedback, setQuickFeedback] = createSignal<{ sessionId?: string; text: string; error?: boolean; created?: boolean; category?: string | null }>()
   let unconfirmedSend: {
     backend: string
@@ -2806,6 +2807,11 @@ export function createChat(
       let startedRunId: string | undefined
       let chatReceipt: ChatResponse | undefined
       let registeredStop: { readObservedRunId?: () => string | null } | undefined
+      let quickTarget: string | undefined
+      const allowQuickRevision = () => {
+        if (quickTarget && quickAttempt?.session) quickAttempt.editableTarget = quickTarget
+      }
+      let repeatedAttempt = false
       let startError: string | undefined
       try {
         // Client-side prompt enhancement (OS info + operational guidance + the
@@ -2857,10 +2863,12 @@ export function createChat(
         if (opts?.quickTask) {
           const intent = opts.quickTask
           const signature = JSON.stringify([intent, request, opts.liveBootstrapResume])
+          quickTarget = JSON.stringify([intent, { ...request, message: undefined, images: undefined }, opts.liveBootstrapResume])
           const { freezeQuickTask, resolveQuickTask, readCreation, requireBackend, CreationRejected } = await import("@services/chat/quickTaskCreation")
           try {
             requireBackend(backend)
-            if (quickAttempt && (quickAttempt.signature !== signature || quickAttempt.backend !== backend)) {
+            if (quickAttempt && (quickAttempt.backend !== backend ||
+                (quickAttempt.signature !== signature && quickAttempt.editableTarget !== quickTarget))) {
               await readCreation(quickAttempt)
               throw new Error(uiText("quick_request_changed"))
             }
@@ -2874,6 +2882,11 @@ export function createChat(
             const { confirmQuickMode } = await import("./quickTaskMode")
             await confirmQuickMode(quickAttempt, request.thinking_mode === "ultra")
             requireBackend(backend)
+            if (quickAttempt.editableTarget) {
+              quickAttempt.signature = signature
+              quickAttempt.messageKey = newChatRequestId()
+              delete quickAttempt.editableTarget
+            }
             request.session_id = session.id
             delete request.thinking_mode
             delete request.root_orchestration_only
@@ -2900,18 +2913,23 @@ export function createChat(
             ...(opts?.liveBootstrapResume ? { live_bootstrap_resume: true } : {}),
           }
         }
+        if (exceedsChatLimit(request)) {
+          allowQuickRevision()
+          releaseSubmission()
+          return { kind: "blocked", reason: "image_request_too_large" }
+        }
         const navigationEpoch = operation.originNavigationEpoch
         const previous = unconfirmedSend
         // Compare wire content only after an ambiguous submission. Successful sends
         // serialize their attachments once in the transport.
-        const sameAttempt = previous !== null && previous.backend === backend && previous.navigationEpoch === navigationEpoch
+        repeatedAttempt = previous !== null && previous.backend === backend && previous.navigationEpoch === navigationEpoch
           && previous.local === local
           && JSON.stringify(previous.request) === JSON.stringify(request)
-        if (retryUnconfirmed !== undefined && (!sameAttempt || previous.operationId !== retryUnconfirmed)) {
+        if (retryUnconfirmed !== undefined && (!repeatedAttempt || previous?.operationId !== retryUnconfirmed)) {
           releaseSubmission()
           return { kind: "blocked", reason: "unconfirmed-request-changed" }
         }
-        const id = opts?.quickTask && quickAttempt ? quickAttempt.messageKey : sameAttempt ? previous.id : newChatRequestId()
+        const id = opts?.quickTask && quickAttempt ? quickAttempt.messageKey : repeatedAttempt && previous ? previous.id : newChatRequestId()
         noteSessionOperation(startSid, operation.id)
         clearSendFailure(startSid)
         unconfirmedSend = { backend, navigationEpoch, request, id, operationId: operation.id, local }
@@ -2954,8 +2972,11 @@ export function createChat(
       } catch (err) {
         if (opts?.quickTask) setQuickFeedback(undefined)
         console.error("[createChat] message submission was not acknowledged", err)
-        const imageRefused = startSid && submittedImages.length && isApiError(err) && err.status === 400
-          && getApiErrorCode(err) === "local_chat_unsupported_input"
+        const imageRefused = !repeatedAttempt && submittedImages.length && isApiError(err) && (
+          err.status === 413 ? "image_request_too_large"
+            : startSid && err.status === 400 && getApiErrorCode(err) === "local_chat_unsupported_input"
+              ? "local_chat_unsupported_input" : undefined
+        )
         const compatibilityConflict = observeSessionExecutionConflict(startSid, err)
         const rejectionCode = submissionRejectionCode(err)
         const conflict = !startSid && !opts?.projectId && !opts?.quickTask ? workspaceConflict(err, opts?.workspacePath) : undefined
@@ -2981,8 +3002,9 @@ export function createChat(
           })
         }
         if (imageRefused) {
+          if (imageRefused === "image_request_too_large") allowQuickRevision()
           unconfirmedSend = null
-          return { kind: "blocked", reason: "local_chat_unsupported_input" }
+          return { kind: "blocked", reason: imageRefused }
         }
         if (compatibilityConflict) return { kind: "blocked" }
         return { kind: "unconfirmed", operationId: operation.id, ...(rejectionCode ? { rejectionCode } : {}) }

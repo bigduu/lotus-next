@@ -12,9 +12,9 @@ describe.each(["light", "dark"] as const)("%s semantic color contract", (mode) =
   const colors = THEME_COLORS[mode]
   const surfaces = [colors.background, colors.card, colors.popover, colors.sidebar, colors["focus-surface"]]
 
-  it("keeps normal and muted text readable on chat surfaces", () => {
+  it("keeps normal, muted and destructive text readable on chat surfaces", () => {
     for (const surface of surfaces) {
-      for (const text of [colors.foreground, colors["muted-foreground"]]) {
+      for (const text of [colors.foreground, colors["muted-foreground"], colors.destructive]) {
         expect(contrast(text, surface), `${text} on ${surface}`).toBeGreaterThanOrEqual(4.5)
       }
     }
