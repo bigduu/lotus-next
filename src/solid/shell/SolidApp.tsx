@@ -1066,6 +1066,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   const showSettings = (trigger?: HTMLElement) => {
     if (settingsOpen()) return
+    if (ledgerOpen()) navigationVersion += 1
     const element = trigger ?? document.activeElement
     const opener = element instanceof HTMLElement ? element : null
     settingsReturnFocus = mobileSidebar() && sidebarOpen()
@@ -2087,11 +2088,16 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         <Show when={ledgerEnabled() && chat.booted}>
           <Loading fallback={null}><LedgerPage open={ledgerOpen()} projects={projects()}
             menu={mobileSidebar() || sidebarHidden()} onMenu={openSidebar} onPending={setLedgerPending}
-            onOpen={showLedger} onClose={() => setLedgerOpen(false)}
+            onOpen={showLedger} onClose={() => { navigationVersion += 1; setLedgerOpen(false) }}
             sessionTitle={id => chat.chats.find(c => c.id === id)?.title}
             onSession={async id => {
-              if (!selectSessionById(id)(appStore.getState()) && !await appStore.getState().restoreSession(id)) {
-                throw new Error(text("session_content_search_message_unavailable"))
+              const initial = appStore.getState()
+              if (!selectSessionById(id)(initial) && id !== DEFAULT_SUPERVISOR_SESSION_ID) {
+                const version = ++navigationVersion
+                const restored = await initial.restoreSession(id)
+                if (version !== navigationVersion || !ledgerOpen() || settingsOpen()
+                  || initial.currentSessionId !== appStore.getState().currentSessionId) return
+                if (!restored) throw new Error(text("session_content_search_message_unavailable"))
               }
               await select(id)
             }} /></Loading>
