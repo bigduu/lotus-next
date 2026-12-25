@@ -1310,6 +1310,8 @@ export const uiZhCn = {
   "desktop_preview": "{{preview}} · {{count}} 张图片",
   "desktop_forget": "删除本机副本",
   "desktop_restore": "恢复已保存的草稿",
+  "desktop_expired": "回执已过期，消息可能已送达。",
+  "desktop_new_draft": "作为新草稿继续编辑",
   "desktop_uncertain": "尚未确认是否送达，请先核对。",
   "desktop_check": "核对发送结果",
   "desktop_save_failed": "本机保存失败，最新编辑仅保留在当前窗口。",

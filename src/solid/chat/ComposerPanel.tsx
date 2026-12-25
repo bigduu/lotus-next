@@ -286,15 +286,16 @@ export function ComposerPanel(props: {
   const desktopScope = () => {
     if (props.draftRecoveryMode !== "ordinary" || props.semantic || props.reference || props.quick) return
     const session = props.chat.currentSessionId
-    const birth = textOnly() ? props.chat.currentChat?.createdAtExact : props.rootAuthority.authority?.birthToken
+    const birth = props.rootAuthority.authority?.birthToken ?? (localText() ? props.chat.currentChat?.createdAtExact : undefined)
     return desktop?.scopeFor(handoff()?.source ?? session ?? "", handoff()?.birth ?? birth)
   }
   const desktopEntry = () => desktop?.get(desktopScope() ?? "")
   const desktopBlocked = () => {
     const entry = desktopEntry()
-    return entry && (entry.row.attempt || (!entry.input && !props.chat.currentSessionId && attachments().length))
+    return desktop?.expired(desktopScope() ?? "") ||
+      entry && (entry.row.attempt || (!entry.input && !props.chat.currentSessionId && attachments().length))
   }
-  createEffect(() => props.reference || props.semantic || props.draftRecoveryMode === "work" || props.quick ? draftKey() : null,
+  createEffect(() => props.reference || props.draftRecoveryMode === "work" || props.quick ? draftKey() : null,
     key => { if (key !== null) desktop?.detach(key) })
   const canSave = () => Boolean(hasDraft() && (!props.chat.currentSessionId || textOnly() || attachments().length)
     && !ownedRecall(draftKey(), inputs()[draftKey()]?.contentRevision ?? 0))

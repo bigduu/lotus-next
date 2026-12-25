@@ -1310,6 +1310,8 @@ export const uiEnUs = {
   "desktop_preview": "{{preview}} · Images {{count}}",
   "desktop_forget": "Delete local copy",
   "desktop_restore": "Restore saved draft",
+  "desktop_expired": "The receipt expired. This message may already have been delivered.",
+  "desktop_new_draft": "Treat as a new draft",
   "desktop_uncertain": "Delivery unconfirmed. Check before resending.",
   "desktop_check": "Check delivery",
   "desktop_save_failed": "Local save failed. Your latest edits are only in this window.",

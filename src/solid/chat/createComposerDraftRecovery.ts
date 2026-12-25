@@ -127,7 +127,7 @@ export function createComposerDraftRecovery(
           const state = appStore.getState().inputStates[id]
           const last = lastInput.get(id)
           if (state?.contentRevision === revision && last?.revision === revision && last.birthToken === scope.birthToken) {
-            saveComposerDraft(scope, recoverableText(state))
+            saveComposerDraft(scope, desktopOwns?.(id) ? "" : recoverableText(state))
           }
         }
       },

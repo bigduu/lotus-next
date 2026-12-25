@@ -17,11 +17,12 @@ type Entry = {
 const same = (a: Input | undefined, b: Input) =>
   a?.contentRevision === b.contentRevision && a.attachments === b.attachments
 
-export function createDesktopDrafts(origin: Accessor<string | null>) {
+export function createDesktopDrafts(origin: Accessor<string | null>, forgetRequest: (id: string) => void) {
   const [owner, setOwner] = createSignal<string>()
   const [entries, setEntries] = createSignal(new Map<string, Entry>())
   const [unavailable, setUnavailable] = createSignal(false)
   const [checking, setChecking] = createSignal<string>()
+  const [expiredDeliveries, setExpiredDeliveries] = createSignal(new Set<string>())
   const get = (scope: string) => entries().get(scope)
   const publish = (scope: string, entry?: Entry) => {
     const next = new Map(entries())
@@ -70,12 +71,17 @@ export function createDesktopDrafts(origin: Accessor<string | null>) {
       closed = true
       release?.()
       setOwner(undefined)
-      setEntries(new Map())
     }
     const expired = () => {
       const now = Date.now()
       for (const [scope, entry] of entries()) {
         const retained = expireAttempt(entry.row, now)
+        if (entry.row.attempt && !retained?.attempt) {
+          forgetRequest(entry.row.attempt.id)
+          if (!retained && same(entry.input, appStore.getState().getInputState(entry.row.key))) {
+            setExpiredDeliveries(current => new Set(current).add(scope))
+          }
+        }
         if (!retained || retained.updatedAt <= now - draftLifetime) void discard(scope)
         else if (retained !== entry.row) void save(retained, entry.input, entry.state === "memory")
       }
@@ -100,6 +106,9 @@ export function createDesktopDrafts(origin: Accessor<string | null>) {
       window.removeEventListener("pagehide", close)
       clearInterval(timer)
       close()
+      // pagehide also flushes the text-only store. Keep ownership until disposal.
+      setEntries(new Map())
+      setExpiredDeliveries(new Set<string>())
     }
   })
 
@@ -131,6 +140,12 @@ export function createDesktopDrafts(origin: Accessor<string | null>) {
 
   return {
     scopeFor, get, unavailable, edit, checking,
+    expired(scope: string) { return expiredDeliveries().has(scope) },
+    startFresh(scope: string) {
+      const next = new Set(expiredDeliveries())
+      next.delete(scope)
+      setExpiredDeliveries(next)
+    },
     forget(scope: string) { return discard(scope, true) },
     detach(key: string) {
       for (const [scope, entry] of entries()) {
@@ -172,7 +187,7 @@ export function createDesktopDrafts(origin: Accessor<string | null>) {
       return {
         async prepare(request: FirstImageRequest) {
           const entry = get(scope)
-          if (!owner() || entry?.row.attempt || entry && !entry.input) return false
+          if (!owner() || expiredDeliveries().has(scope) || entry?.row.attempt || entry && !entry.input) return false
           const revision = entry && same(entry.input, input) ? entry.row.revision : newChatRequestId()
           const attempt = { ...request, revision, startedAt: Date.now() }
           requestId = request.id

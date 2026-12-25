@@ -18,6 +18,7 @@ const maxLength = 32 * 1024 * 1024
 const database = new Dexie("lotus-next.desktop-drafts")
 database.version(1).stores({ drafts: "scope, updatedAt" })
 const drafts = database.table<DesktopDraft, string>("drafts")
+const admittedKey = "lotus-next.desktop-drafts.admitted"
 
 export function validDesktopDraft(row: DesktopDraft, now: number) {
   if (!row || typeof row.scope !== "string" || typeof row.key !== "string" || typeof row.revision !== "string"
@@ -44,7 +45,12 @@ export function expireAttempt(row: DesktopDraft, now: number) {
   return { ...row, attempt: undefined }
 }
 
-export function readDesktopDrafts() {
+export async function readDesktopDrafts() {
+  // The synchronous marker survives an interrupted or failed IndexedDB clear.
+  if (localStorage.getItem(admittedKey) !== "1") {
+    await drafts.clear()
+    localStorage.setItem(admittedKey, "1")
+  }
   return database.transaction("rw", drafts, async () => {
     const rows = await drafts.toArray()
     const now = Date.now()
@@ -71,4 +77,7 @@ export async function writeDesktopDraft(row: DesktopDraft) {
 }
 
 export const removeDesktopDraft = (scope: string) => drafts.delete(scope)
-export const clearDesktopDrafts = () => drafts.clear()
+export async function clearDesktopDrafts() {
+  try { localStorage.removeItem(admittedKey) }
+  finally { await drafts.clear() }
+}

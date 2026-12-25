@@ -369,7 +369,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   let navigationVersion = 0
   const openWorkspacePicker = () => setWorkspacePickerNavigation(navigationVersion)
   const currentSession = () => chat.currentSessionId
-  const desktopDrafts = createDesktopDrafts(useComposerDraftOrigin())
+  const desktopDrafts = createDesktopDrafts(useComposerDraftOrigin(), chat.resolveFirstImage)
   const [imageHandoff, setImageHandoff] = createSignal<ImageDraftHandoff>()
   const reviewingImages = () => !currentSession() && imageHandoff()
   const viewingSession = () => {
@@ -1699,7 +1699,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const key = restoredKey ?? "__image_draft__" + newChatRequestId()
     if (!store.moveInputContentIfRevision(source, draft, key)) return
     desktopDrafts.move(source, key, draft)
-    const entry = { source, key, birth: chat.currentChat?.createdAtExact }
+    const entry = { source, key, birth: rootAuthority.authority?.birthToken ?? chat.currentChat?.createdAtExact }
     setImageHandoff(entry)
     navigationVersion += 1
     setDraftEpoch(epoch => epoch + 1)

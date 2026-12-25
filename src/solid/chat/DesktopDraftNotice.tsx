@@ -22,7 +22,7 @@ export function DesktopDraftNotice(props: {
   const check = () => Boolean(attempt() && !props.busy)
   const failed = () => entry()?.state === "failed"
   const busy = () => props.busy || Boolean(props.drafts.checking())
-  return <Show when={entry() || props.canSave}>
+  return <Show when={props.drafts.expired(props.scope)} fallback={<Show when={entry() || props.canSave}>
     <div class="mx-2 mb-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
       <Show when={entry()} fallback={
         <Button size="sm" variant="ghost" type="button" disabled={busy()} title={text("desktop_save_detail")}
@@ -60,6 +60,12 @@ export function DesktopDraftNotice(props: {
             onClick={() => { void props.drafts.forget(props.scope) }}>{text("desktop_forget")}</Button>
         </Show>
       </Show>
+    </div>
+  </Show>}>
+    <div class="mx-2 mb-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+      <span role="alert">{text("desktop_expired")}</span>
+      <Button type="button" size="sm" variant="outline" disabled={busy()}
+        onClick={() => props.drafts.startFresh(props.scope)}>{text("desktop_new_draft")}</Button>
     </div>
   </Show>
 }
