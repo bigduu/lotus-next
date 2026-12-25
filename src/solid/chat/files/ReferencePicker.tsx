@@ -61,6 +61,7 @@ export function ReferencePicker(props: {
   let disposed = false
   let search: HTMLInputElement | undefined
   let backControl: HTMLButtonElement | undefined
+  let browseControl: HTMLButtonElement | undefined
   let results: HTMLDivElement | undefined
   onCleanup(() => { disposed = true })
   const quick = () => location().kind === "quick"
@@ -84,7 +85,7 @@ export function ReferencePicker(props: {
   function focusLocation(to: Location, keyboard: boolean) {
     queueMicrotask(() => {
       if (disposed || location() !== to || preview()) return
-      const target = keyboard || to.kind === "quick" ? search : backControl
+      const target = keyboard ? search : to.kind === "quick" ? browseControl : backControl
       if (target?.isConnected) target.focus({ preventScroll: true })
     })
   }
@@ -139,11 +140,11 @@ export function ReferencePicker(props: {
     if (immediate()) return props.onInsert([file])
     setSelected(checked(file) ? selected().filter(item => item.path !== file.path) : [...selected(), file])
   }
-  function back() {
+  function back(keyboard: boolean) {
     if (preview()) {
       setPreview(undefined)
-      focusLocation(location(), true)
-    } else if (!quick()) navigate({ kind: "quick" }, true)
+      focusLocation(location(), keyboard)
+    } else if (!quick()) navigate({ kind: "quick" }, keyboard)
     else props.close()
   }
   const onSearchKey = (event: KeyboardEvent) => {
@@ -166,9 +167,9 @@ export function ReferencePicker(props: {
     <PopoverAnchor style={{display:"block", width:"100%", height:"1px"}} />
     <PopoverContent data-file-picker="" aria-label={text("picker_add_files")} class="picker-shell"
       onCloseAutoFocus={event => event.preventDefault()}
-      onEscapeKeyDown={event => { event.preventDefault(); back() }}>
+      onEscapeKeyDown={event => { event.preventDefault(); back(true) }}>
       <div class="picker-bar">
-        <Show when={!quick() || preview()}><button ref={el => { backControl = el }} type="button" aria-label={text("back_2d1d8c1e")} onClick={back}><ArrowLeft /></button></Show>
+        <Show when={!quick() || preview()}><button ref={el => { backControl = el }} type="button" aria-label={text("back_2d1d8c1e")} onClick={event => back(event.detail === 0)}><ArrowLeft /></button></Show>
         <Show when={preview()} fallback={
           <label class="picker-search"><Search />
             <input ref={el => { search = el }} autofocus type="search" autocomplete="off"
@@ -208,7 +209,11 @@ export function ReferencePicker(props: {
             <div data-picker-row="" class={(quick() && active() === i()) || checked(file) ? "picker-active" : ""}
               onMouseMove={() => setActive(i())}>
               <button type="button" class="picker-file" aria-pressed={immediate() ? undefined : checked(file) ? "true" : "false"}
-                onClick={() => choose(file)}>
+                onClick={event => {
+                  choose(file)
+                  // The row disappears as soon as a selected item is removed.
+                  if (location().kind === "selected") focusLocation(location(), event.detail === 0)
+                }}>
                 <Show when={!immediate()}><span class="picker-box"><Show when={checked(file)}><Check /></Show></span></Show>
                 <FileIcon path={file.path} />
                 <span class="picker-name" title={file.path}>
@@ -230,7 +235,7 @@ export function ReferencePicker(props: {
       <div class="picker-foot">
         <Show when={!preview()}>
           <Show when={quick()}>
-            <button type="button" onClick={event => folder(props.workspace ?? undefined, event.detail === 0)}><FolderOpen />{text("picker_browse")}</button>
+            <button ref={el => { browseControl = el }} type="button" onClick={event => folder(props.workspace ?? undefined, event.detail === 0)}><FolderOpen />{text("picker_browse")}</button>
             <button type="button" onClick={props.onImages}><ImagePlus />{text("add_images_9f0d4e46")}</button>
           </Show>
           <Show when={desktop}><button type="button" disabled={choosing()} onClick={() => void chooseLocal()}>{text("picker_local")}</button></Show>
@@ -239,7 +244,7 @@ export function ReferencePicker(props: {
         <Show when={preview()}>{file => <>
           <small>{text("preview_read_only")}</small>
           <Show when={!immediate()}>
-            <button type="button" onClick={() => { choose(file()); back() }}>{text(checked(file()) ? "remove_6135d415" : "picker_select")}</button>
+            <button type="button" onClick={event => { choose(file()); back(event.detail === 0) }}>{text(checked(file()) ? "remove_6135d415" : "picker_select")}</button>
           </Show>
         </>}</Show>
         <Show when={immediate() ? preview() : selected().length > 0 && (!preview() || checked(preview()!))}>
