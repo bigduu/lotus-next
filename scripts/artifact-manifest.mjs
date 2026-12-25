@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url"
 
 export const ARTIFACT_MANIFEST_FILE = "lotus-next-manifest.json"
 export const ARTIFACT_MANIFEST_SCHEMA_VERSION = 1
+export const RELEASE_NOTES_FILE = "release-notes-v1.json"
 export const BOOTSTRAP_REQUIREMENTS_FILE = "lotus-next-bootstrap-requirements.json"
 export const LOTUS_NEXT_PACKAGE_NAME = "@bigduu/lotus-next"
 
@@ -270,6 +271,32 @@ export const verifyBootstrapRequirements = ({ distDirectory, artifactManifest })
   }
 }
 
+// Read only local history. The publisher has already tagged the selected
+// revision, so the range starts after the preceding reachable numeric tag.
+export const releaseNotes = (repositoryDirectory, identity, publishing) => {
+  const { packageName, packageVersion, sourceRevision } = identity
+  const git = (...args) => execFileSync("git", ["--no-replace-objects", ...args], {
+    cwd: repositoryDirectory, encoding: "utf8",
+  }).trim()
+  if (publishing && git("rev-parse", "--is-shallow-repository") !== "false") {
+    throw new Error("Release notes require complete source history")
+  }
+  const tags = git("tag", "--merged", sourceRevision, "--sort=-version:refname", "--list", "lotus-next-v*")
+  const previous = tags.split("\n").find((tag) => {
+    const match = /^lotus-next-v(\d+\.\d+\.\d+)$/.exec(tag)
+    if (!match || !strictSemver.test(match[1])) return false
+    const current = packageVersion.split(".").map(Number)
+    const parts = match[1].split(".").map(Number)
+    const changed = parts.findIndex((part, i) => part !== current[i])
+    return changed >= 0 && parts[changed] < current[changed]
+  })
+  const range = previous ? `refs/tags/${previous}..${sourceRevision}` : sourceRevision
+  const changes = git("log", "--no-merges", "--max-count=64", "--format=%s", range, "--")
+    .split("\n").map(line => line.trim()).filter(Boolean)
+    .map(line => Array.from(line).slice(0, 400).join(""))
+  return { schemaVersion: 1, packageName, packageVersion, sourceRevision, changes }
+}
+
 export const writeArtifactManifest = ({
   distDirectory,
   packageJsonPath,
@@ -289,6 +316,13 @@ export const writeArtifactManifest = ({
     assertRegularFile(requirementsPath, "Existing Bootstrap requirements")
   }
   writeFileSync(requirementsPath, bootstrapRequirementsBytes(identity), { mode: 0o644 })
+
+  const notesPath = path.join(distDirectory, RELEASE_NOTES_FILE)
+  if (lstatSync(notesPath, { throwIfNoEntry: false })) {
+    assertRegularFile(notesPath, "Existing release notes")
+  }
+  const notes = releaseNotes(repositoryDirectory, identity, Boolean(environment.LOTUS_NEXT_RELEASE_VERSION))
+  writeFileSync(notesPath, `${JSON.stringify(notes, null, 2)}\n`, { mode: 0o644 })
 
   const manifest = buildArtifactManifest({ distDirectory, ...identity })
   const manifestPath = path.join(distDirectory, ARTIFACT_MANIFEST_FILE)
