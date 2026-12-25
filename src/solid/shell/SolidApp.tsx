@@ -399,7 +399,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const id = newSession()?.projectId
     return id ? projects()[id] : undefined
   }
-  const displayWorkspace = () => reviewingImages() ? null : chat.currentChat?.config?.workspacePath ?? selectedWorktreePath()
+  const displayWorkspace = () => reviewingImages() ? imageHandoff()?.workspace?.path ?? null : chat.currentChat?.config?.workspacePath ?? selectedWorktreePath()
     ?? (!currentSession() ? draftProject()?.project_path ?? pickedWorkspace() : null)
   const remotePlacement = () => {
     const session = chat.currentChat
@@ -1691,15 +1691,16 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     if (draft.reasoningEffort !== undefined) store.clearInputReasoningEffort(entry.key)
     store.clearInputState(entry.key)
     setImageHandoff(undefined)
-    if (navigate) void select(entry.source).catch(openError)
+    if (navigate && entry.source) void select(entry.source).catch(openError)
   }
-  const moveImages = (source: string, draft: InputState, restoredKey?: string) => {
+  const moveImages = (source: string, draft: InputState, restoredKey?: string, workspace?: ImageDraftHandoff["workspace"]) => {
     const store = appStore.getState()
-    if (store.currentSessionId !== source || chat.submissionPending || imageHandoff() || !draft.attachments.length) return
+    if ((store.currentSessionId ?? "") !== source || chat.submissionPending || imageHandoff() || (!workspace && !draft.attachments.length)) return
     const key = restoredKey ?? "__image_draft__" + newChatRequestId()
-    if (!store.moveInputContentIfRevision(source, draft, key)) return
+    if (store.inputStates[source] && !store.moveInputContentIfRevision(source, draft, key)) return
     desktopDrafts.move(source, key, draft)
-    const entry = { source, key, birth: rootAuthority.authority?.birthToken ?? chat.currentChat?.createdAtExact }
+    const birth = source ? rootAuthority.authority?.birthToken ?? chat.currentChat?.createdAtExact : undefined
+    const entry = { source, key, workspace, birth }
     setImageHandoff(entry)
     navigationVersion += 1
     setDraftEpoch(epoch => epoch + 1)
@@ -1915,7 +1916,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           isRunning={(entry) => sessionHasLiveWork(entry, executions()[entry.id], backgroundBash())}
           activityUnconfirmed={activityUnconfirmed()}
           onClose={() => setSidebarOpen(false)} onDismiss={dismissSidebar}
-          onToggleCollapse={() => uiLayoutStore.getState().setSidebarCollapsed(!sidebarCollapsed())}
+          onToggleCollapse={() => {
+            uiLayoutStore.getState().setSidebarCollapsed(true)
+            requestAnimationFrame(() => sidebarLauncher?.focus({ preventScroll: true }))
+          }}
           onSelect={select} onNewChat={newGlobalChat} onNewProjectChat={newChat}
           onOpenProjectManager={openProjects} onOpenProjectManagerChat={openProjectManagerChat}
           activeProjectWorkId={projectWork()?.id} onOpenProjectWork={openProjectWork}
@@ -2176,7 +2180,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           </Show>
           <header role="banner" class={cn("flex min-h-14 min-w-0 shrink-0 items-center gap-1 px-2 py-2 md:min-h-[60px] md:px-4",
             focused() && "hidden", showHome() ? "text-muted-foreground" : "border-b")}>
-            <Button ref={(element) => { sidebarLauncher = element }} variant="ghost" size="icon" class={sidebarHidden() ? "" : "md:hidden"}
+            <Button ref={(element) => { sidebarLauncher = element }} variant="ghost" size="icon" class={desktopSidebar() ? "hidden" : ""}
               aria-label={text("menu_4ce4cafd")} title={text("menu_4ce4cafd")} aria-controls={mobileSidebar() ? "sidebar-panel" : undefined}
               aria-expanded={mobileSidebar() ? (sidebarOpen() ? "true" : "false") : undefined}
               onClick={() => focusSessionNavigation("sidebar-navigation")}>
@@ -2507,7 +2511,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             {(sessionId) => <SessionVersionMigrationGate sessionId={sessionId} state={chat.executionCompatibility} />}
           </Show>
           <Show when={showHome() && needsModelSetup() && visibleOnboardingStep() !== "conversation"}>
-            <div class="flex items-center justify-between gap-3 border-t px-4 py-2">
+            <div class="chat-column flex shrink-0 items-center justify-between gap-3 border-t py-2">
               <p class="text-sm text-muted-foreground">{text("model_setup_for_first_message")}</p>
               <Button size="sm" onClick={openModelSetup}>{text("model_setup_open")}</Button>
             </div>

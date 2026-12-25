@@ -4,7 +4,8 @@ import type { ImageRequestStatus } from "@services/chat/AgentService"
 import { importWithLocalPreloadRecovery } from "@/runtime/preloadErrorPolicy"
 import { canAnimateFeedback, motionTiming } from "@shared/theme/motion"
 import type { Attachment, InputState } from "@shared/store/appStore/slices/inputStateSlice"
-import { recentReferences, type Reference } from "./files/references"
+import { checkAnalysisWorkspace, type AnalysisWorkspace } from "./files/analysisWorkspace"
+import { containsFilePath, recentReferences, type Reference } from "./files/references"
 import { watchFileDrops } from "@shared/services/FileOperationsService"
 import { appStore } from "@shared/store/appStore/state"
 import { newSessionPermissionStore } from "@shared/store/newSessionPermissionState"
@@ -13,6 +14,7 @@ import { getBackendStorageScope } from "@services/api"
 import { isSessionLoopCommand, supportsAutomaticSessionLoopStatus } from "@services/chat/sessionLoop"
 import { getDraftCompletionEnabled, subscribeDraftCompletionEnabled } from "@shared/store/draftCompletionPreferenceState"
 import type { SideChatIntent } from "@/lib/sideChatIntent"
+import { createImageReview } from "./createImageReview"
 import { fileToAttachment, type ChatImageAttachment } from "@/lib/chatImageAttachments"
 import { peekPendingTemplatePrompt } from "@/lib/pendingTemplatePrompt"
 import { getRootModeFenceState } from "@/lib/rootModeTransitionState"
@@ -65,12 +67,13 @@ const composerLabels = {
 } as const
 
 type Chat = ReturnType<typeof createChat>
-export type ImageDraftHandoff = { source: string; key: string; birth?: string }
+export type ImageDraftHandoff = { source: string; key: string; birth?: string; workspace?: AnalysisWorkspace }
 type DraftIdentity = { key: string }
 type RecalledDraft = { text: string; revision: number }
 // Share the attachment height with the privacy summary in short windows.
 const thumbnailLimit = "clamp(2.25rem, 25dvh - 2.75rem, 4rem)"
 const ImagePrivacy = lazy(() => importWithLocalPreloadRecovery(() => import("./ImagePrivacy")), { export: "ImagePrivacy" })
+const AnalysisDialog = lazy(() => importWithLocalPreloadRecovery(() => import("./files/AnalysisDialog")), { export: "AnalysisDialog" })
 const ReferencePicker = lazy(() => importWithLocalPreloadRecovery(() => import("./files/ReferencePicker")), { export: "ReferencePicker" })
 const ComposerEditor = lazy(() => import("../composer/ComposerEditor"), { export: "ComposerEditor" })
 
@@ -105,7 +108,7 @@ export function ComposerPanel(props: {
   imageHandoff?: ImageDraftHandoff
   desktopDrafts?: ReturnType<typeof createDesktopDrafts>
   onRecoveredMessage?: (session: string, message: string) => void
-  onMoveImages?: (source: string, draft: InputState, restoredKey?: string) => void
+  onMoveImages?: (source: string, draft: InputState, restoredKey?: string, workspace?: AnalysisWorkspace) => void
   onReturnImages?: (handoff: ImageDraftHandoff, navigate: boolean) => void
   navigationVersion: () => number
   onOpenWorkspacePicker: () => void
@@ -356,6 +359,11 @@ export function ComposerPanel(props: {
     (id) => { props.chat.setModelSelectionSession?.(id) })
   createEffect(() => [draftKey(), props.pageVisible !== false && models.modelError !== null] as const,
     ([, active]) => { props.onModelFailureChange?.(active) })
+  const imageReview = createImageReview(draftKey, imageDraft, () => inputs()[draftKey()]?.contentRevision)
+  const imageRoute = createMemo(() => imageDraft()?.length && !textOnly() && !props.semantic && !queuedSend()
+    ? models.imageRoute : undefined)
+  const fallbackModel = () => { const route = imageRoute(); return typeof route === "object" ? route : undefined }
+  const imageUnavailable = () => imageReview.busy() || imageReview.large() || imageRoute() === "unsupported"
   const submissionUnavailable = () => props.setupNeedsModel || interactionBlocked() || models.busy ||
     (!props.semantic && running() && !queue.sessionId) ||
     (props.semantic && (!props.canSendIngress || props.ingress.busy || props.ingress.activationPending))
@@ -420,7 +428,7 @@ export function ComposerPanel(props: {
   const loopDraft = () => isSessionLoopCommand(value())
   const sendLabels = createMemo(() => queuedSend() && !sideChatCommand() && !loopDraft()
     ? composerLabels[queue.mode] : composerLabels.direct)
-  const submissionPending = () => readingImages() || submitting() || props.chat.submissionPending || queue.busy || commands.busy
+  const submissionPending = () => imageReview.busy() || readingImages() || submitting() || props.chat.submissionPending || queue.busy || commands.busy
     || models.busy || (props.semantic && props.ingress.busy)
   let filePicker!: HTMLInputElement
   const focusSnapshots = new Map<string, { current: ComposerFocusSnapshot }>()
@@ -432,7 +440,13 @@ export function ComposerPanel(props: {
     draft: draftIdentity(), scope: referenceScope(), epoch: props.draftEpoch,
     visible: props.pageVisible !== false, birth: props.chat.currentChat?.createdAtExact,
   }))
-  createEffect(pickerScope, () => { setPicking(false) })
+  const [analyzing, setAnalyzing] = createSignal(false)
+  const [keepAsText, setKeepAsText] = createSignal(false)
+  const hasPath = createMemo(() => containsFilePath(value()))
+  const allowAnalysis = () => !handoff() && !props.semantic && !props.quick && !props.reference && !!props.onMoveImages
+  createEffect(() => hasPath() && pickerScope(), () => { setKeepAsText(false) })
+  createEffect(pickerScope, () => { setPicking(false); setAnalyzing(false) })
+  const closeAnalysis = () => { setAnalyzing(false); queueMicrotask(focusEditor) }
   const closePicker = () => { setPicking(false); queueMicrotask(focusEditor) }
   const insertReferences = (scope: ReturnType<typeof pickerScope>, items: Reference[]) => {
     if (!input || !picking() || scope !== pickerScope()) return
@@ -494,7 +508,7 @@ export function ComposerPanel(props: {
     return () => { unsubscribe(); predictions.clear() }
   })
   const completion = createMemo(() => {
-    if (!predict()) return undefined
+    if (!predict() || hasPath() || value().includes("[File] ")) return undefined
     const session = props.chat.currentChat
     if (session?.historyWindow?.invalidated) {
       predictions.discard(session.id)
@@ -548,7 +562,7 @@ export function ComposerPanel(props: {
   const send = async () => {
     const key = draftKey()
     const draft = appStore.getState().getInputState(key)
-    if (Boolean(desktopBlocked()) || readingImages() || (draft.attachments.length && textOnly())) return
+    if (readingImages() || Boolean(desktopBlocked()) || imageUnavailable() || (draft.attachments.length && textOnly())) return
     const birth = props.chat.currentChat?.createdAtExact
     const newSession = !props.chat.currentSessionId
     const quick = !key && props.quick
@@ -596,6 +610,17 @@ export function ComposerPanel(props: {
       reasoningSelection: newSession ? (handoff() ? models.thinking.ordinaryValue : draft.reasoningEffort) : undefined,
     }
     try {
+      const workspace = handoff()?.workspace
+      if (workspace) {
+        const result = await checkAnalysisWorkspace(workspace)
+        const latest = appStore.getState().getInputState(key)
+        if (!origin.isCurrent() || workspace !== handoff()?.workspace || latest.contentRevision !== draft.contentRevision ||
+            latest.attachments !== submittedAttachments || blocked()) return
+        if (result.error || result.workspace?.path !== workspace.path || workspace.backend !== getBackendStorageScope()) {
+          setCommandNotice({ key, message: text(result.error ?? "analysis_changed") })
+          return
+        }
+      }
       const verdict = commands.handleSubmit(draft)
       if (verdict !== "pass") {
         if (await verdict !== "pass" || !origin.isCurrent() || blocked() ||
@@ -639,7 +664,7 @@ export function ComposerPanel(props: {
             (!origin.prepare && draftChanged)) return
         }
       }
-      if (readingImages() || (images.length && textOnly())) return
+      if (readingImages() || imageUnavailable() || (images.length && textOnly())) return
       if (origin.isCurrent()) props.onSubmitMessage?.()
       const scope = desktopScope()
       const saved = scope && desktop?.submission(scope, key, draft)
@@ -667,6 +692,8 @@ export function ComposerPanel(props: {
         setRefused({ id: key, birth })
         if (origin.isCurrent()) focusEditor()
       }
+      if (result.kind === "blocked" && "reason" in result && result.reason === "image_request_too_large")
+        imageReview.setOversized({ images: submittedAttachments, revision: draft.contentRevision })
       if (result.kind === "unconfirmed" && origin.isCurrent()) focusEditor()
       if (result.kind !== "accepted") return
       const preparedPath = origin.prepare ? submission.workspacePath ?? undefined : undefined
@@ -861,6 +888,31 @@ export function ComposerPanel(props: {
       <Show when={commandNotice()?.key === draftKey()}><p role="alert" class="mx-2 mb-2 text-xs text-destructive">
         {commandNotice()?.message}
       </p></Show>
+      <Show when={allowAnalysis() && hasPath() && !keepAsText()}>
+        <div class="mx-2 mb-1 flex flex-wrap items-center gap-x-3 text-xs">
+          <span class="text-muted-foreground">{text("analysis_hint")}</span>
+          <button type="button" class="py-1 font-medium text-primary hover:underline" disabled={submissionPending()}
+            onClick={() => setAnalyzing(true)}>{text("analysis_open")}</button>
+          <button type="button" class="py-1 text-muted-foreground hover:underline"
+            onClick={() => { setKeepAsText(true); focusEditor() }}>{text("analysis_keep")}</button>
+        </div>
+      </Show>
+      <Show when={allowAnalysis() && analyzing() && pickerScope()} keyed>{scope =>
+        <Loading fallback={<p role="status">{text("loading_4927a53b")}</p>}>
+          <AnalysisDialog provider={models.modelProvider} close={closeAnalysis} onInsert={snapshot => {
+            if (scope !== pickerScope() || submissionPending()) return
+            const store = appStore.getState()
+            const draft = store.getInputState(draftKey())
+            store.setInputContent(draftKey(), draft.content ? draft.content + "\n\n" + snapshot : snapshot)
+            closeAnalysis()
+          }} onPrepare={workspace => {
+            if (scope !== pickerScope() || submissionPending()) return
+            const source = draftKey()
+            props.onMoveImages?.(source, appStore.getState().getInputState(source), undefined, workspace)
+            closeAnalysis()
+          }} />
+        </Loading>}
+      </Show>
       <Show when={imageBlocked() || handoff()}>
         <div class="mx-2 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted p-2 text-sm">
           <Show when={handoff()} fallback={<>
@@ -872,7 +924,8 @@ export function ComposerPanel(props: {
               if (event.detail === 0) focusMovedDraft(source)
             }}>{text("local_image_move")}</Button>
           </>}>{entry => <>
-            <span role="status" class="min-w-0 flex-1 basis-56">{text("local_image_review")}</span>
+            <span role="status" class="min-w-0 flex-1 basis-56 break-words">{entry().workspace
+              ? text("analysis_review", { path: entry().workspace?.path, provider: models.modelProvider ?? text("not_set_2f5f1d6f") }) : text("local_image_review")}</span>
             <Button type="button" size="sm" variant="outline" disabled={submissionPending()}
               onClick={event => {
                 const current = entry()
@@ -942,6 +995,7 @@ export function ComposerPanel(props: {
             session={{ session: props.chat.currentSessionId ?? "", birth: scope.birth, workspace: props.chat.currentChat?.config.workspacePath,
               project: props.chat.currentChat?.config.projectId, supported: Boolean(props.previewSupported) }}
             onInsert={items => insertReferences(scope, items)}
+            onAnalyze={allowAnalysis() && !submissionPending() ? () => { setPicking(false); setAnalyzing(true) } : undefined}
             onImages={() => { closePicker(); filePicker.click() }}
             close={closePicker} />
         </Loading>}
@@ -957,6 +1011,23 @@ export function ComposerPanel(props: {
         <Show when={attachments().length}>
           <div data-composer-attachments=""
             class="max-h-[clamp(5.25rem,calc(35dvh-2rem),16rem)] overflow-y-auto overscroll-contain scroll-py-1 px-2 py-1">
+            <Show when={!textOnly()}>
+              <div class="mb-1 text-xs text-muted-foreground" role="status">
+                <Show when={imageRoute() === "unsupported"}><p class="text-destructive">{text("image_route_unsupported")}</p></Show>
+                <Show when={imageRoute() === "unknown"}><p>{text("image_route_unknown")}</p></Show>
+                <Show when={fallbackModel()}>{route =>
+                  <p>{text("image_route_fallback", { model: route().provider + " / " + route().model })}</p>}
+                </Show>
+                <Show when={imageReview.large() || imageReview.refused() || imageReview.compressed()}>
+                  <p>{text(imageReview.large() ? "image_request_limit" : imageReview.refused() ? "image_request_rejected" : "image_compressed")}</p>
+                  <button type="button" disabled={submissionPending()} class="min-h-8 text-primary underline"
+                    onClick={() => { void imageReview.update() }}>
+                    {text(imageReview.compressed() ? "image_restore" : "image_compress")}
+                  </button>
+                  <Show when={imageReview.failed()}><p>{text("image_compression_failed")}</p></Show>
+                </Show>
+              </div>
+            </Show>
             <Show when={!textOnly() && props.pageVisible !== false}>
               <Errored fallback={() => <p role="alert" class="mb-1 text-xs text-muted-foreground">
                 {text("image_pixels_unchecked")} · {text("image_message_unchecked")}
@@ -1085,7 +1156,7 @@ export function ComposerPanel(props: {
                 <Button size="icon" class="composer-touch composer-primary size-8 rounded-full" type="button"
                   aria-label={text(showResume() ? "resume_interrupted_chat" : sendLabels().action)}
                   title={showResume() ? text("resume_interrupted_chat") : undefined}
-                  disabled={!props.chat.booted || Boolean(desktopBlocked()) || imageBlocked() || (showResume()
+                  disabled={!props.chat.booted || imageBlocked() || Boolean(desktopBlocked()) || imageUnavailable() || (showResume()
                     ? blocked()
                     : !hasDraft() || (!sideChatCommand() && submissionUnavailable()))}
                   onClick={() => {
