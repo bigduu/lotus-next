@@ -33,7 +33,7 @@ describe("readPatrolStatus", () => {
   it("reads the exact current attempt, including an older immutable epoch after restart", async () => {
     post.mockResolvedValue(wire)
     expect(await read()).toEqual({
-      status: "available", checkpoint: { checkedRevision: 19, currentRevision: 19, lastCheck: 1000, nextCheck: 2000, incident: {
+      status: "available", checkpoint: { cursor: 20, checkedRevision: 19, currentRevision: 19, lastCheck: 1000, nextCheck: 2000, incident: {
         projectId: "project", workId: "work", assignmentId: "attempt", generation: 2, progressSequence: 10,
         assignmentAuthorityEpoch: 4, opened: null, diagnosis: null, resolution: null,
         reason: "evidence_unknown", phase: "blocked", attempts: 1,
@@ -179,17 +179,17 @@ describe("readPatrolStatus", () => {
     post.mockResolvedValue({ ...wire, state: "stale", execution_facts_revision: 21,
       checkpoint: { ...checkpoint, execution_facts_match: false } })
     expect(await read()).toMatchObject({
-      status: "stale", checkpoint: { checkedRevision: 19, currentRevision: 21, incident: {
+      status: "stale", checkpoint: { cursor: 20, checkedRevision: 19, currentRevision: 21, incident: {
         projectId: "project", workId: "work", assignmentId: "attempt", generation: 2, progressSequence: 10,
       } },
     })
   })
 
-  it("keeps zero as a checked revision even without an incident", async () => {
+  it("keeps zero as a saved event position and checked revision without an incident", async () => {
     post.mockResolvedValue({ ...wire, state: "stale", execution_facts_revision: 3,
-      checkpoint: { ...checkpoint, source_revision: 0, execution_facts_match: false, incident: null } })
+      checkpoint: { ...checkpoint, cursor: 0, source_revision: 0, execution_facts_match: false, incident: null } })
     expect(await read()).toMatchObject({
-      status: "stale", checkpoint: { checkedRevision: 0, currentRevision: 3, incident: null },
+      status: "stale", checkpoint: { cursor: 0, checkedRevision: 0, currentRevision: 3, incident: null },
     })
   })
 

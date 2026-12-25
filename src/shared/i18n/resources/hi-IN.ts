@@ -61,6 +61,7 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     "patrol_status_current_hint": "जाँच में निष्पादन रिकॉर्ड का मौजूदा संस्करण {{checked}} इस्तेमाल हुआ।",
     "patrol_status_historical_hint": "जाँच में निष्पादन रिकॉर्ड का संस्करण {{checked}} इस्तेमाल हुआ था। मौजूदा संस्करण {{current}} है। नीचे जाँच के समय का रिकॉर्ड है।",
     "patrol_status_heading": "निगरानी का रिकॉर्ड",
+    "patrol_checkpoint_cursor": "इवेंट की स्थिति {{cursor}}",
     "patrol_status_saved": "सहेजा गया चेकपॉइंट",
     "patrol_status_stale": "पुराना चेकपॉइंट",
     "patrol_status_hint": "निगरानी के रिकॉर्ड में जाँच और Supervisor के इनबॉक्स में संदेश की डिलीवरी की जानकारी मिलती है। निष्पादन के प्रमाण और स्वामी की स्वीकृति अलग से दर्ज होती हैं।",

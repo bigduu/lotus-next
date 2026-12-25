@@ -61,6 +61,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     "patrol_status_current_hint": "巡檢依據目前的執行記錄（第 {{checked}} 版）。",
     "patrol_status_historical_hint": "巡檢時的執行記錄為第 {{checked}} 版，目前為第 {{current}} 版。以下欄位顯示歷史記錄。",
     "patrol_status_heading": "巡檢記錄",
+    "patrol_checkpoint_cursor": "事件位置 {{cursor}}",
     "patrol_status_saved": "已儲存檢查點",
     "patrol_status_stale": "檢查點已過期",
     "patrol_status_hint": "巡檢記錄顯示檢查和投遞至 Supervisor 收件匣的情況。執行階段的證據與擁有者的驗收結果會另行記錄。",

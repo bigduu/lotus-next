@@ -36,7 +36,7 @@ const sample = (facts: Partial<RuntimeFacts> = {}): RuntimeObservationRead => ({
 })
 type Checkpoint = Extract<PatrolStatusRead, { checkpoint: unknown }>["checkpoint"]
 const checkpoint = (incident: Partial<NonNullable<Checkpoint["incident"]>> = {}): Checkpoint => ({
-  checkedRevision: 19, currentRevision: 19, lastCheck: now - 1000, nextCheck: now + 60_000,
+  cursor: 20, checkedRevision: 19, currentRevision: 19, lastCheck: now - 1000, nextCheck: now + 60_000,
   incident: {
     projectId: target.projectId, workId: target.workId, assignmentId: target.assignmentId, generation: target.generation,
     assignmentAuthorityEpoch: target.assignmentAuthorityEpoch, opened: null, diagnosis: null, resolution: null,
@@ -463,6 +463,24 @@ it("compares live progress with the incident opening independently of queue deli
       runtimeObservation: runtime(9, now) })
     expect(metric(label)).toBeUndefined()
   }
+})
+
+it("shows the saved event position without an incident and clears it on refresh", async () => {
+  const position = () => host.querySelector('[data-testid="patrol-checkpoint-cursor"]')?.textContent
+  const saved = { ...checkpoint(), incident: null }
+  update({ patrolStatus: { status: "available", checkpoint: saved } })
+  expect(position()).toBe("Event position 20")
+  update({ patrolStatus: { status: "stale", checkpoint: { ...saved, cursor: 0, checkedRevision: 0 } } })
+  for (const [locale, expected] of [
+    ["en-US", "Event position 0"], ["zh-CN", "事件位置 0"], ["zh-TW", "事件位置 0"],
+    ["fr-FR", "Position dans le journal 0"], ["ja-JP", "イベント位置 0"], ["hi-IN", "इवेंट की स्थिति 0"],
+  ] as const) {
+    await changeLocale(locale, { persist: false })
+    flush()
+    expect(position()).toBe(expected)
+  }
+  update({ patrolStatus: { status: "busy" } })
+  expect(position()).toBeUndefined()
 })
 
 it("shows the two execution revisions on stale checks without incidents and clears them on refresh", async () => {
