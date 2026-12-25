@@ -1,7 +1,7 @@
 import { createEffect, createRoot, createSignal } from "solid-js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { apiClient } from "@services/api"
-import { NetworkRequestError } from "@services/api/errors"
+import { ApiError, NetworkRequestError } from "@services/api/errors"
 import { agentClient, type AgentEventHandlers, type ChatResponse, type ExecuteResponse, type SessionSummary } from "@services/chat/AgentService"
 import { clearSessionCompatibilityObservations } from "@services/chat/sessionExecutionCompatibility"
 import { appStore } from "@shared/store/appStore/state"
@@ -365,6 +365,26 @@ describe("createChat single-request acknowledgement", () => {
     expect(chat.sending).toBe(false)
     expect(chat.submissionPending).toBe(false)
     expect(chat.streaming).toBeNull()
+  })
+
+  it.each([
+    [400, "local_chat_unsupported_input", "blocked"],
+    [400, "other_error", "unconfirmed"],
+    [409, "local_chat_unsupported_input", "unconfirmed"],
+  ] as const)("identifies image rejection by HTTP %i and %s", async (status, code, kind) => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    vi.mocked(agentClient.sendMessage).mockRejectedValueOnce(
+      new ApiError("Unsupported input", status, "Failed", JSON.stringify({ error: { code } })),
+    )
+    const { chat } = await mount("existing-session")
+    await settleChat(async () => {
+      const result = await chat.send("review", { images: [image] })
+      expect(result.kind).toBe(kind)
+      if (kind === "blocked") expect(result).toMatchObject({ reason: code })
+    })
+    expect(Boolean(chat.sendFailure)).toBe(kind === "unconfirmed")
+    expect(chat.submissionPending).toBe(false)
+    expect(agentClient.sendMessage).toHaveBeenCalledTimes(1)
   })
 
   it.each([
