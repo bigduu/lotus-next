@@ -61,6 +61,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     "patrol_status_current_hint": "巡回時に確認した実行記録は最新版（バージョン {{checked}}）です。",
     "patrol_status_historical_hint": "巡回時に確認した実行記録はバージョン {{checked}} です。現在はバージョン {{current}} です。以下は巡回時の記録です。",
     "patrol_status_heading": "巡回記録",
+    "patrol_checkpoint_cursor": "イベント位置 {{cursor}}",
     "patrol_status_saved": "保存済みのチェックポイント",
     "patrol_status_stale": "古いチェックポイント",
     "patrol_status_hint": "巡回記録には確認結果と Supervisor の受信トレイへの配信状況が表示されます。実行時の情報と所有者の承認は別に記録されます。",

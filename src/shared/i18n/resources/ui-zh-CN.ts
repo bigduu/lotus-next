@@ -597,6 +597,7 @@ export const uiZhCn = {
   "chat_worktree_context_changed": "项目或工作区已改变，请在发送前重新检查 worktree 配置。",
   "assignment_health_opening_session": "正在检查会话访问权限…",
   "patrol_status_heading": "巡检记录",
+  "patrol_checkpoint_cursor": "事件位置 {{cursor}}",
   "patrol_status_saved": "已保存检查点",
   "patrol_status_stale": "检查点已过期",
   "patrol_status_denied": "无权读取巡检状态",

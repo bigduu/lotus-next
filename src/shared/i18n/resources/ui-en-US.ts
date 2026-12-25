@@ -597,6 +597,7 @@ export const uiEnUs = {
   "chat_worktree_context_changed": "The Project or workspace changed. Review the worktree configuration before sending.",
   "assignment_health_opening_session": "Checking Session access…",
   "patrol_status_heading": "Saved patrol status",
+  "patrol_checkpoint_cursor": "Event position {{cursor}}",
   "patrol_status_saved": "Saved checkpoint",
   "patrol_status_stale": "Stale checkpoint",
   "patrol_status_denied": "Access to patrol status was denied",

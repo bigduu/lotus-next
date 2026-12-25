@@ -31,6 +31,7 @@ interface SavedIncident extends SavedTimeline, Pick<PatrolReadTarget,
 }
 
 interface SavedCheckpoint {
+  cursor: number
   checkedRevision: number
   currentRevision: number
   lastCheck: number
@@ -167,7 +168,7 @@ function decode(value: unknown, target: PatrolReadTarget): PatrolStatusRead {
   })
   if (incident === undefined) return { status: "unknown" }
   return { status, checkpoint: {
-    checkedRevision: cp.source_revision, currentRevision: data.execution_facts_revision,
+    cursor: cp.cursor, checkedRevision: cp.source_revision, currentRevision: data.execution_facts_revision,
     lastCheck: cp.last_check_ms, nextCheck: cp.next_check_ms, incident,
   } }
 }
