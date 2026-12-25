@@ -1,4 +1,4 @@
-import { Activity, Archive, ArchiveRestore, Clock3, CheckCheck, ChevronRight, CircleHelp, Cog, FolderClosed, FolderOpen, GitBranch, GripVertical, Hash, Kanban, List, ListChecks, MessageSquarePlus, Moon, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, Sun, X } from "@lucide/solid"
+import { Activity, NotebookTabs, Archive, ArchiveRestore, Clock3, CheckCheck, ChevronRight, CircleHelp, Cog, FolderClosed, FolderOpen, GitBranch, GripVertical, Hash, Kanban, List, ListChecks, MessageSquarePlus, Moon, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, Sun, X } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, omit, onSettled, Show, untrack } from "solid-js"
 import type { JSX } from "@solidjs/web"
 import type { QuickEntry } from "../chat/QuickTaskEntry"
@@ -120,6 +120,7 @@ type Props = {
   onOpenProjectWork: (projectId: string) => void
   onEditProject?: (projectId: string) => void
   onOpenOnboarding?: () => void
+  ledger?: { active: boolean; pending: number; open: () => void }
   onOpenSettings: (opener: HTMLButtonElement) => void
   onOpenPalette?: (opener: HTMLElement) => void
   onOpenWorktrees?: () => void
@@ -1461,6 +1462,13 @@ export function Sidebar(props: Props) {
           <Show when={supervisorError()}>
             <p role="alert" class="px-2 pb-2 text-sm text-destructive">{supervisorError()}</p>
           </Show>
+          <Show when={props.ledger}>{(ledger) => (
+            <Button variant="ghost" class={cn("w-full justify-start gap-2 px-3", ledger().active && "bg-sidebar-accent font-semibold")}
+              aria-current={ledger().active ? "page" : undefined} onClick={() => { ledger().open(); props.onClose() }}>
+              <NotebookTabs class="size-4" />Ledger
+              <Show when={ledger().pending > 0}><span class="ml-auto rounded-md bg-background px-2 text-xs">{ledger().pending}</span></Show>
+            </Button>
+          )}</Show>
           <Show when={priorityChats().length > 0}>
             <section aria-label={text(props.mobile ? "sidebar_priority" : "sidebar_now")}>
               <Show when={pendingCount() > 0}>
