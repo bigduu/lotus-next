@@ -1878,7 +1878,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           isRunning={(entry) => sessionHasLiveWork(entry, executions()[entry.id], backgroundBash())}
           activityUnconfirmed={activityUnconfirmed()}
           onClose={() => setSidebarOpen(false)} onDismiss={dismissSidebar}
-          onToggleCollapse={() => uiLayoutStore.getState().setSidebarCollapsed(!sidebarCollapsed())}
+          onToggleCollapse={() => {
+            uiLayoutStore.getState().setSidebarCollapsed(true)
+            requestAnimationFrame(() => sidebarLauncher?.focus({ preventScroll: true }))
+          }}
           onSelect={select} onNewChat={newGlobalChat} onNewProjectChat={newChat}
           onOpenProjectManager={openProjects} onOpenProjectManagerChat={openProjectManagerChat}
           activeProjectWorkId={projectWork()?.id} onOpenProjectWork={openProjectWork}
@@ -2139,7 +2142,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           </Show>
           <header role="banner" class={cn("flex min-h-14 min-w-0 shrink-0 items-center gap-1 px-2 py-2 md:min-h-[60px] md:px-4",
             focused() && "hidden", showHome() ? "text-muted-foreground" : "border-b")}>
-            <Button ref={(element) => { sidebarLauncher = element }} variant="ghost" size="icon" class={sidebarHidden() ? "" : "md:hidden"}
+            <Button ref={(element) => { sidebarLauncher = element }} variant="ghost" size="icon" class={desktopSidebar() ? "hidden" : ""}
               aria-label={text("menu_4ce4cafd")} title={text("menu_4ce4cafd")} aria-controls={mobileSidebar() ? "sidebar-panel" : undefined}
               aria-expanded={mobileSidebar() ? (sidebarOpen() ? "true" : "false") : undefined}
               onClick={() => focusSessionNavigation("sidebar-navigation")}>
@@ -2466,7 +2469,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             {(sessionId) => <SessionVersionMigrationGate sessionId={sessionId} state={chat.executionCompatibility} />}
           </Show>
           <Show when={showHome() && needsModelSetup() && visibleOnboardingStep() !== "conversation"}>
-            <div class="flex items-center justify-between gap-3 border-t px-4 py-2">
+            <div class="chat-column flex shrink-0 items-center justify-between gap-3 border-t py-2">
               <p class="text-sm text-muted-foreground">{text("model_setup_for_first_message")}</p>
               <Button size="sm" onClick={openModelSetup}>{text("model_setup_open")}</Button>
             </div>

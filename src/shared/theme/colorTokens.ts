@@ -12,7 +12,7 @@ export const COLOR_PALETTE = {
       11: "#20392f", 12: "#24312c",
     },
     steel: { 11: "#637183", 12: "#3c4652" },
-    danger: "oklch(0.577 0.245 27.325)",
+    danger: "#b42318",
   },
   dark: {
     neutral: {
@@ -25,7 +25,7 @@ export const COLOR_PALETTE = {
       11: "#d0e4da", 12: "#e8eeea",
     },
     steel: { 11: "#a4adba", 12: "#e6e9ef" },
-    danger: "oklch(0.704 0.191 22.216)",
+    danger: "#ff8980",
   },
 } as const
 

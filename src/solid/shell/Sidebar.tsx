@@ -223,7 +223,7 @@ export function Sidebar(props: Props) {
   const selecting = () => props.deletion?.selection() != null
   let drawer: HTMLElement | undefined
   const drawerOpen = () => props.mobile && props.open
-  const drawerClosed = () => props.mobile && !props.open
+  const sidebarHidden = () => props.mobile ? !props.open : props.collapsed
   const dismissOnEscape = (event: KeyboardEvent) => {
     if (event.key !== "Escape" || event.defaultPrevented || isCommandComposing(event)
       || !drawerOpen() || props.suspended) return
@@ -249,7 +249,7 @@ export function Sidebar(props: Props) {
   let searchInput: HTMLInputElement | undefined
   const restoreRowFocus = (id: string) => {
     requestAnimationFrame(() => {
-      if (document.activeElement !== document.body || drawerClosed() || props.suspended) return
+      if (document.activeElement !== document.body || sidebarHidden() || props.suspended) return
       const row = Array.from(drawer?.querySelectorAll<HTMLElement>("[data-sidebar-session]") ?? [])
         .find(node => node.dataset.sidebarSession === id)
       const trigger = row?.querySelector<HTMLButtonElement>('[data-slot="dropdown-menu-trigger"]')
@@ -301,7 +301,7 @@ export function Sidebar(props: Props) {
   const archiveProject = () => { const id = pendingArchive(); return id ? props.projects[id] : undefined }
 
   // Resolve the destination after keyed rows move, never during a list render.
-  const sidebarVisible = () => !props.suspended && (props.mobile ? props.open : !props.collapsed)
+  const sidebarVisible = () => !props.suspended && !sidebarHidden()
   const revealProject = (id: string) => requestAnimationFrame(() => {
     if (!drawer?.isConnected || !sidebarVisible()) return
     revealSidebarChange(drawer.querySelector<HTMLElement>(`[data-sidebar-project="${CSS.escape(id)}"] .sidebar-disclosure > span:first-of-type`))
@@ -1342,8 +1342,8 @@ export function Sidebar(props: Props) {
 
   return (
     <>
-      <Show when={props.open}>
-        <button type="button" class="fixed inset-0 z-40 bg-black/50 md:hidden"
+      <Show when={drawerOpen()}>
+        <button type="button" class="fixed inset-0 z-40 bg-black/50"
           aria-label={text("close_3fd47edc")} onClick={props.onDismiss} onKeyDown={dismissOnEscape} />
       </Show>
       <Show when={roomDrag.hint()}>{hint => (
@@ -1361,7 +1361,7 @@ export function Sidebar(props: Props) {
         aria-label={text("sessions_c980de33")}
         data-slot="sidebar"
         data-sidebar-mode={grouping()}
-        inert={drawerClosed()}
+        inert={sidebarHidden()}
         tabindex={-1}
         onKeyDown={dismissOnEscape}
         style={{
@@ -1369,10 +1369,9 @@ export function Sidebar(props: Props) {
           color: "var(--sidebar-foreground)",
         }}
         class={cn(
-          "fixed inset-y-0 left-0 z-50 flex w-[84%] max-w-xs flex-col bg-sidebar sidebar-drawer md:static md:w-[var(--sidebar-w)] md:max-w-none md:translate-x-0",
-          props.open ? "translate-x-0" : "-translate-x-full",
-          props.activeProjectWorkId && !props.open && "max-md:invisible",
-          props.collapsed && "md:hidden",
+          "sidebar-drawer z-50 flex flex-col bg-sidebar",
+          props.mobile ? "fixed inset-y-0 left-0 w-[85%] max-w-[21rem]" : "w-[var(--sidebar-w)]",
+          sidebarHidden() && (props.mobile ? "invisible -translate-x-full" : "hidden"),
         )}
       >
         <div class="sidebar-tools flex shrink-0 items-center px-3 py-2.5">
@@ -1678,7 +1677,7 @@ export function Sidebar(props: Props) {
               setSectionDialog(null)
               // The originating menu item unmounts when the dialog opens.
               if (scope.fromNewActions) requestAnimationFrame(() => {
-                if (!sectionDialog() && !drawerClosed() && !props.suspended) restoreCommandFocus(newActionsTrigger)
+                if (!sectionDialog() && !sidebarHidden() && !props.suspended) restoreCommandFocus(newActionsTrigger)
               })
             }} />
         )}</Show>

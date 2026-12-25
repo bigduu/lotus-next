@@ -135,7 +135,6 @@
   .sidebar-drawer > footer button:not(:first-child) { width: 1.75rem; }
 }
 @media (max-width: 47.99rem) {
-  .sidebar-drawer { width: min(85%, 21rem); max-width: none; }
   .sidebar-drawer .sidebar-tools { height: 3.5rem; }
   .sidebar-search > input { height: 2.5rem; font-size: 1rem; }
   .sidebar-drawer > footer { padding-bottom: max(.5rem, env(safe-area-inset-bottom)); }

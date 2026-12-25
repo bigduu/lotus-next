@@ -105,7 +105,7 @@ export function DialogContent(props: DialogContentProps) {
           props.sheetSide
             ? cn("surface-fade surface-slide bg-background fixed z-50 flex flex-col gap-4 shadow-lg", sheetSides[props.sheetSide])
             : props.responsive
-            ? "surface-responsive bg-card text-card-foreground fixed z-[130] flex flex-col border shadow-xl outline-none inset-x-0 bottom-0 max-h-[90dvh] rounded-t-2xl pb-[env(safe-area-inset-bottom)] sm:inset-x-auto sm:bottom-auto sm:top-1/2 sm:left-1/2 sm:max-h-[85vh] sm:w-full sm:max-w-md sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:pb-0"
+            ? "surface-responsive bg-card text-card-foreground fixed z-[130] flex flex-col border shadow-xl outline-none inset-x-0 bottom-0 max-h-[90dvh] rounded-t-2xl pb-[env(safe-area-inset-bottom)] sm:inset-0 sm:m-auto sm:h-fit sm:max-h-[85vh] sm:w-full sm:max-w-md sm:rounded-2xl sm:pb-0"
             : "bg-background fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border p-6 shadow-lg sm:max-w-lg",
           props.class,
         )}
