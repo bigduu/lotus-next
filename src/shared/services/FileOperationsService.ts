@@ -36,6 +36,21 @@ export async function pickLocalFiles(): Promise<string[]> {
   return paths ?? [];
 }
 
+export async function pickAnalysisFile(): Promise<string | null> {
+  if (!isTauriEnvironment()) return null;
+  const { open } = await loadTauriDialog();
+  return open({ multiple: false, directory: false });
+}
+
+export type ZipTextEntry = { name: string; size: number; text?: string };
+
+export async function readPickedZipText(path: string, entries: string[]) {
+  if (!isTauriEnvironment()) throw new Error("Desktop ZIP reading unavailable");
+  const { invoke } = await loadCore();
+  const result = await invoke<{ entries: ZipTextEntry[] }>("read_picked_zip_text", { path, entries });
+  return result.entries;
+}
+
 export async function readPickedFilePreview(path: string) {
   if (!isTauriEnvironment()) throw new Error("Desktop file preview unavailable");
   const { invoke } = await loadCore();

@@ -43,6 +43,7 @@ export function ReferencePicker(props: {
   recents: Reference[]
   onInsert: (items: Reference[]) => void
   onImages: () => void
+  onAnalyze?: () => void
   close: () => void
 }) {
   const text = createUiText()
@@ -236,6 +237,7 @@ export function ReferencePicker(props: {
         <Show when={!preview()}>
           <Show when={quick()}>
             <button ref={el => { browseControl = el }} type="button" onClick={event => folder(props.workspace ?? undefined, event.detail === 0)}><FolderOpen />{text("picker_browse")}</button>
+            <Show when={props.onAnalyze}><button type="button" onClick={props.onAnalyze}>{text("analysis_open")}</button></Show>
             <button type="button" onClick={props.onImages}><ImagePlus />{text("add_images_9f0d4e46")}</button>
           </Show>
           <Show when={desktop}><button type="button" disabled={choosing()} onClick={() => void chooseLocal()}>{text("picker_local")}</button></Show>
