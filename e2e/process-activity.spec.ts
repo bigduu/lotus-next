@@ -864,13 +864,13 @@ test("completed history merges tools and reasoning while preserving each assista
   await expect(actions).toHaveCount(2)
   expect(await actions.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-message-actions"))))
     .toEqual(["saved-user", "saved-body-two"])
-  for (const [id, role, follows] of [["saved-user", "user", true], ["saved-body-two", "assistant", false]] as const) {
+  for (const id of ["saved-user", "saved-body-two"]) {
     const row = transcript.locator(`[data-message-row="${id}"]`)
-    expect(await row.evaluate((element, { role, follows }) => {
-      const body = element.querySelector(`[data-message-role="${role}"]`)!
-      const buttons = element.querySelector("[data-message-actions]")!
-      return !!(buttons.compareDocumentPosition(body) & (follows ? Node.DOCUMENT_POSITION_FOLLOWING : Node.DOCUMENT_POSITION_PRECEDING))
-    }, { role, follows })).toBe(true)
+    const gap = await row.evaluate(element => {
+      const buttons = element.querySelector("[data-message-actions]")!.getBoundingClientRect()
+      return element.getBoundingClientRect().right - buttons.right
+    })
+    expect(Math.abs(gap)).toBeLessThanOrEqual(1)
   }
 
   // Expanding the divider restores the original processes and the intermediate body.

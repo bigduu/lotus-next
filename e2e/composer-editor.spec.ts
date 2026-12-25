@@ -21,7 +21,14 @@ async function openComposer(
     localStorage.setItem("lotus_ui_locale_v1", "en-US")
     localStorage.setItem("lotus_next_last_session", id)
   }, mainId)
-  const observation = await installArtifactRuntime(page, standaloneScenario)
+  const observation = await installArtifactRuntime(page, standaloneScenario, [], {
+    providerInstancesResponse: options?.local ? {
+      default_provider_instance_id: "fixture-provider",
+      instances: [{ id: "fixture-provider", type: "openai", label: "Fixture provider", enabled: true, config: { model: "fixture-model" } }],
+      defaults: { chat: { provider: "fixture-provider", model: "fixture-model", reasoning_effort: "high" } },
+      features: { provider_model_ref: true },
+    } : undefined,
+  })
   const sessions = [mainId, sideId].map((id, index) => ({
     id, title: index ? "Other composer draft" : "Composer editor acceptance", kind: "root", title_version: 1,
     root_session_id: id, parent_session_id: null, spawn_depth: 0, pinned: false,
@@ -837,6 +844,7 @@ test("local image drafts move only on request and return without replacing New S
   expect(chats[0].session_id).toBeUndefined()
   expect(chats[0]).not.toHaveProperty("workspace_path")
   expect(chats[0].message).toBe("Compare both")
+  expect(chats[0]).toMatchObject({ reasoning_effort: "high", execution: { reasoning_effort: "high" } })
   expect(chats[0].images?.map(item => item.name)).toEqual(["paste.png", "drop.png"])
   await expect(back).toBeHidden()
   await selectSession(page, "New Session")

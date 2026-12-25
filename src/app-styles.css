@@ -452,11 +452,11 @@ body[data-vdi-safe="true"] :is(.button-interaction, .sidebar-drawer, .feedback-m
   [data-composer-compact="true"] .composer-delivery {
     min-width: min(100%, calc(var(--model-effort-limit) + 48px));
   }
-  .user-row { grid-template-columns: 44px minmax(0, 1fr); }
-  .user-can-quote { grid-template-columns: 90px minmax(0, 1fr); }
+  .user-row { grid-template-columns: minmax(0, 1fr) 44px; }
+  .user-can-quote { grid-template-columns: minmax(0, 1fr) 90px; }
   @media (min-width: 48rem) {
-    .user-row { grid-template-columns: 136px minmax(0, 1fr); }
-    .user-can-quote { grid-template-columns: 182px minmax(0, 1fr); }
+    .user-row { grid-template-columns: minmax(0, 1fr) 136px; }
+    .user-can-quote { grid-template-columns: minmax(0, 1fr) 182px; }
   }
   [data-message-actions] { opacity: 1; }
   [data-message-actions] > div { min-width: 44px; min-height: 44px; }
