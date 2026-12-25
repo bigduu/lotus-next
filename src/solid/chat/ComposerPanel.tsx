@@ -587,7 +587,7 @@ export function ComposerPanel(props: {
       const cleared = latest.setInputContentIfRevision(key, draft.contentRevision, "")
       const afterAck = latest.getInputState(key)
       if (result.navigated && key !== result.sessionId && (!cleared || afterAck.attachments.length)) {
-        latest.moveInputContentIfRevision(key, afterAck.contentRevision, result.sessionId)
+        latest.moveInputContentIfRevision(key, afterAck, result.sessionId)
       }
       if (quick) {
         const remaining = latest.getInputState(key)
