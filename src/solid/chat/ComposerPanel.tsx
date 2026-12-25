@@ -4,6 +4,8 @@ import type { ImageRequestStatus } from "@services/chat/AgentService"
 import { importWithLocalPreloadRecovery } from "@/runtime/preloadErrorPolicy"
 import { canAnimateFeedback, motionTiming } from "@shared/theme/motion"
 import type { Attachment } from "@shared/store/appStore/slices/inputStateSlice"
+import { recentReferences, type Reference } from "./files/references"
+import { watchFileDrops } from "@shared/services/FileOperationsService"
 import { appStore } from "@shared/store/appStore/state"
 import { newSessionPermissionStore } from "@shared/store/newSessionPermissionState"
 import { createDraftCompletions } from "@services/chat/draftCompletion"
@@ -55,7 +57,7 @@ import { createComposerDraftRecovery, protectTransientDrafts, type ComposerDraft
 import { LiveBootstrapRetryNotice } from "./status/live-retry/LiveBootstrapRetryNotice"
 
 const composerLabels = {
-  direct: { placeholder: "send_a_message_ae2f86f0", action: "send_message_00881483" },
+  direct: { placeholder: "composer_follow_up_hint", action: "send_message_00881483" },
   after_round: { placeholder: "composer_interject_placeholder", action: "after_tool_call_252b019e" },
   after_run: { placeholder: "type_a_message_to_add_to_the_queue_38c6f67b", action: "add_to_queue_bc3b684c" },
 } as const
@@ -66,6 +68,7 @@ type RecalledDraft = { text: string; revision: number }
 // Share the attachment height with the privacy summary in short windows.
 const thumbnailLimit = "clamp(2.25rem, 25dvh - 2.75rem, 4rem)"
 const ImagePrivacy = lazy(() => importWithLocalPreloadRecovery(() => import("./ImagePrivacy")), { export: "ImagePrivacy" })
+const ReferencePicker = lazy(() => importWithLocalPreloadRecovery(() => import("./files/ReferencePicker")), { export: "ReferencePicker" })
 const ComposerEditor = lazy(() => import("../composer/ComposerEditor"), { export: "ComposerEditor" })
 
 const legLabels = {
@@ -115,6 +118,7 @@ export function ComposerPanel(props: {
   captureSessionCreated: () => (sessionId: string, keepDraft?: boolean, preparedPath?: string) => void
   onPreviewImage: (url: string) => void
   onAttachmentsChange?: (attachments: readonly ChatImageAttachment[]) => void
+  previewSupported?: boolean
   registerImageDrop?: (handler: ((files: FileList) => void) | null) => void
   onEditorReadyChange?: (ready: boolean) => void
   onSubmitMessage?: () => void
@@ -308,7 +312,22 @@ export function ComposerPanel(props: {
     openWorkflowRuns: props.onOpenWorkflowRuns,
     openSideChat: () => props.onOpenSideChat,
   })
+  const recent = recentReferences()
+  const referenceScope = () => JSON.stringify([draftOrigin() ?? getBackendStorageScope(), mentionWorkspace()])
+  const [fileHover, setFileHover] = createSignal(false)
+  let input: ComposerInputHandle | null = null
+  onSettled(() => watchFileDrops((event) => {
+    const inside = event && input && props.pageVisible !== false
+      && surface.contains(document.elementFromPoint(event.left, event.top))
+    setFileHover(Boolean(inside && !event.dropped))
+    if (inside && event.dropped) {
+      input?.insertFiles(event.paths, event)
+      recent.remember(referenceScope(), event.paths.map(path => ({ path, local: true })))
+      setPicking(false)
+    }
+  }))
   const setInputRef = (handle: ComposerInputHandle | null) => {
+    input = handle
     commands.setInputRef(handle)
     props.onEditorReadyChange?.(handle !== null)
   }
@@ -336,6 +355,19 @@ export function ComposerPanel(props: {
   const draftIdentity = createMemo<DraftIdentity>(() => ({ key: draftKey() }), {
     equals: (previous, next) => previous?.key === next.key,
   })
+  const [picking, setPicking] = createSignal(false)
+  const pickerScope = createMemo(() => ({
+    draft: draftIdentity(), scope: referenceScope(), epoch: props.draftEpoch,
+    visible: props.pageVisible !== false, birth: props.chat.currentChat?.createdAtExact,
+  }))
+  createEffect(pickerScope, () => { setPicking(false) })
+  const closePicker = () => { setPicking(false); queueMicrotask(focusEditor) }
+  const insertReferences = (scope: ReturnType<typeof pickerScope>, items: Reference[]) => {
+    if (!input || !picking() || scope !== pickerScope()) return
+    input.insertFiles(items.map(item => item.path))
+    recent.remember(scope.scope, items)
+    closePicker()
+  }
   createEffect(inputs, (current) => {
     const saved = recalledDrafts()
     if (!saved.size) return
@@ -591,10 +623,14 @@ export function ComposerPanel(props: {
   const secondaryControls = () => (
     <div class="flex min-w-0 max-w-full flex-wrap items-center gap-1" data-composer-secondary-controls="">
       <Button type="button" variant="ghost" size="icon" class={composerIconButtonClassName}
-        aria-label={text("add_images_9f0d4e46")} title={text("add_images_9f0d4e46")}
-        onClick={() => { filePicker.click(); setMoreOpen(false) }}>
+        aria-label={text("picker_add_files")} title={text("picker_add_files")}
+        aria-haspopup="dialog" aria-expanded={picking() ? "true" : "false"}
+        onClick={() => {
+          if (moreOpen()) { browsing = true; setMoreOpen(false) }
+          setPicking(open => !open)
+        }}>
         <Paperclip class="size-4" />
-        <Show when={useToolsMenu()}><span>{text("add_images_9f0d4e46")}</span></Show>
+        <Show when={useToolsMenu()}><span>{text("picker_add_files")}</span></Show>
       </Button>
       <Show when={props.onOpenFeature && featureSessionId()}>{id =>
         <Button type="button" variant="ghost" size="icon" class={composerIconButtonClassName}
@@ -639,7 +675,7 @@ export function ComposerPanel(props: {
     <Popover placement="top-start" open={moreOpen()} onOpenChange={setMoreOpen}>
       <PopoverTrigger ref={(element: HTMLButtonElement) => { toolsButton = element }}
         as={Button} type="button" variant="ghost" size="icon" class={cn(composerIconButtonClassName, "composer-touch", !draftKey() && "composer-add shrink-0 rounded-full bg-muted text-foreground hover:bg-accent")}
-        aria-label={text("more_38844b13")} title={props.home ? [text("add_images_9f0d4e46"), text("home_templates"), text("more_38844b13")].join(" · ") : text("more_38844b13")}>
+        aria-label={text("more_38844b13")} title={props.home ? [text("picker_add_files"), text("home_templates"), text("more_38844b13")].join(" · ") : text("more_38844b13")}>
         <Show when={!draftKey()} fallback={<Ellipsis class="size-4" />}><Plus class="size-4" /></Show>
       </PopoverTrigger>
       <PopoverContent ref={setMoreLayer} aria-label={text("more_38844b13")}
@@ -779,8 +815,24 @@ export function ComposerPanel(props: {
           }</Show>
         </div>
       </Show>
+      <Show when={picking() && pickerScope()} keyed>{scope =>
+        <Loading fallback={<p role="status">{text("loading_4927a53b")}</p>}>
+          <ReferencePicker workspace={mentionWorkspace()} recents={recent.read(scope.scope)}
+            session={{ session: scope.draft.key, birth: scope.birth, workspace: props.chat.currentChat?.config.workspacePath,
+              project: props.chat.currentChat?.config.projectId, supported: Boolean(props.previewSupported) }}
+            onInsert={items => insertReferences(scope, items)}
+            onImages={() => { closePicker(); filePicker.click() }}
+            close={closePicker} />
+        </Loading>}
+      </Show>
       <div ref={(element) => { surface = element }} data-composer-surface="" data-submitting={submitting() ? "" : undefined}
-        class="min-w-0 rounded-2xl border border-input bg-card p-1.5">
+        class={cn("min-w-0 rounded-2xl border border-input bg-card p-1.5", draftKey() && "session-composer")}
+        style={{ position: fileHover() ? "relative" : undefined }}>
+        <Show when={fileHover()}>
+          <div class="pointer-events-none absolute inset-0 z-[60] flex items-center justify-center rounded-2xl border-2 border-dashed border-primary bg-primary/10 text-sm font-medium text-primary">
+            <span class="rounded-lg bg-background px-3 py-2 shadow-sm">{text("drop_to_reference_files")}</span>
+          </div>
+        </Show>
         <Show when={attachments().length}>
           <div data-composer-attachments=""
             class="max-h-[clamp(5.25rem,calc(35dvh-2rem),16rem)] overflow-y-auto overscroll-contain scroll-py-1 px-2 py-1">
@@ -826,7 +878,7 @@ export function ComposerPanel(props: {
               busy={submissionPending()}
               label={text("messages_4da199fa")}
               title={text("enter_to_send_shift_enter_for_a_new_line_b6153e81")}
-              placeholder={text(props.home ? "home_draft_hint" : sendLabels().placeholder)}
+              placeholder={text(props.home ? "home_draft_hint" : !draftKey() ? "send_a_message_ae2f86f0" : sendLabels().placeholder)}
               inputRef={setInputRef}
               mentionsEnabled={Boolean(mentionWorkspace())}
               mentionScope={mentionWorkspace()}
@@ -891,7 +943,7 @@ export function ComposerPanel(props: {
             <ComposerModelControls controls={models} onRestoreFocus={focusEditor} />
             <Show when={queuedSend() && !loopDraft()}><GuidanceTimingControl queue={queue} compact={compactDelivery()} disabled={blocked() || submitting()} /></Show>
             <Show when={running() || (props.chat.sending && !props.chat.submissionPending)}>
-              <Button size="icon" class="composer-touch size-8 rounded-full" type="button"
+              <Button size="icon" class="composer-touch composer-primary size-8 rounded-full" type="button"
                 aria-label={text(monitoredCommand() ? "stop_background_command" : "stop_generation_9ad0aac3")}
                 disabled={monitoredCommand() ? props.chat.backgroundCommandStopStatus === "stopping" : props.chat.stopPending} onClick={() => {
                   if (!monitoredCommand()) liveRetry.cancelForStop()
@@ -901,7 +953,7 @@ export function ComposerPanel(props: {
               </Button>
             </Show>
             <Show when={!submissionPending()} fallback={
-              <Button size="icon" class="composer-touch size-8 rounded-full" type="button" disabled
+              <Button size="icon" class="composer-touch composer-primary size-8 rounded-full" type="button" disabled
                 aria-label={text(commands.compactBusy ? sendLabels().action : "sending_2d88d503")}>
                 <Show when={!commands.compactBusy} fallback={<ArrowUp aria-hidden="true" />}>
                   <LoaderCircle class="size-4 motion-safe:animate-spin" aria-hidden="true" />
@@ -909,7 +961,7 @@ export function ComposerPanel(props: {
               </Button>
             }>
               <Show when={!props.chat.sending || queuedSend() || props.semantic || sideChatCommand() || loopDraft()}>
-                <Button size="icon" class="composer-touch size-8 rounded-full" type="button"
+                <Button size="icon" class="composer-touch composer-primary size-8 rounded-full" type="button"
                   aria-label={text(showResume() ? "resume_interrupted_chat" : sendLabels().action)}
                   title={showResume() ? text("resume_interrupted_chat") : undefined}
                   disabled={!props.chat.booted || (showResume()

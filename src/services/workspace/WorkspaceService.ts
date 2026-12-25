@@ -214,14 +214,14 @@ export class WorkspaceService {
    */
   async listWorkspaceFiles(
     path: string,
-    options?: Omit<WorkspaceFilesRequest, "path">,
+    options?: Omit<WorkspaceFilesRequest, "path"> & { signal?: AbortSignal },
   ): Promise<WorkspaceFileEntry[]> {
     return apiClient.post<WorkspaceFileEntry[]>("workspace/files", {
       path,
       max_depth: options?.max_depth ?? 3,
       max_entries: options?.max_entries ?? 500,
       include_hidden: options?.include_hidden ?? false,
-    });
+    }, options?.signal ? { signal: options.signal } : undefined);
   }
 
   // =============================================================

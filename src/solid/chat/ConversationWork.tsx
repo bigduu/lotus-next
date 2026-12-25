@@ -204,7 +204,7 @@ export function ConversationWork(props: ConversationActivityProps & {
               <span class="text-red-700 dark:text-red-400">−{props.changes.removedLines}</span>
             </span>
             <span class="flex-1" />
-            <span class="work-label">{text("workbench_review")}</span>
+            <span class="work-label">{text("turn_all_changes")}</span>
             <ChevronRight />
           </button>
         </Show>

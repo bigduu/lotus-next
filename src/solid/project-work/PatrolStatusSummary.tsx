@@ -100,7 +100,10 @@ export function PatrolStatusSummary(props: { read: PatrolStatusRead; locale?: st
       ...(incident?.phase === "cooldown" ? [["patrol_status_cooldown_end", time(incident.cooldownUntil)]] as const : []),
       ...(block ? [["patrol_status_block_reason", blockLabel ? uiText(blockLabel) : <code>{block}</code>]] as const : []),
       ...(escalation ? [
-        ["assignment_health_escalation", uiText(escalation.queued ? "patrol_status_escalation_queued" : "patrol_status_escalation_unconfirmed")],
+        ["assignment_health_escalation", <>
+          <span>{uiText(escalation.queued ? "patrol_status_escalation_queued" : "patrol_status_escalation_unconfirmed")}</span>
+          {escalation.source && source(escalation.source)}
+        </>],
         ["patrol_status_escalation_reason", escalationLabel ? uiText(escalationLabel) : <code>{escalation.reason}</code>],
         ["patrol_status_escalation_attempts", escalation.deliveries],
       ] as const : []),

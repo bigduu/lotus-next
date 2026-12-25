@@ -8,14 +8,42 @@ import Link from "@tiptap/extension-link"
 import { Placeholder } from "@tiptap/extensions/placeholder"
 import { UndoRedo } from "@tiptap/extensions/undo-redo"
 import { exitSuggestion, type SuggestionProps } from "@tiptap/suggestion"
+import { closeHistory } from "@tiptap/pm/history"
 import { PluginKey, TextSelection } from "@tiptap/pm/state"
 import type { DraftCompletion } from "@services/chat/draftCompletion"
 import { ComposerDraftCompletion, refreshDraftCompletion } from "./composerDraftCompletion"
 import { composerDocument, composerSlice, composerText, isComposerLink } from "./composerDocument"
 
 export type ComposerFocusSnapshot = { text: string; from: number; to: number } | "end" | null
-export type ComposerInputHandle = { focus: () => void }
+export type ComposerInputHandle = {
+  focus: () => void
+  insertFiles: (paths: string[], point?: { left: number; top: number }) => void
+}
 export type FileSuggestion = { query: string; pick: (path: string) => void; dismiss: () => void }
+
+/** A file selection is one undoable insertion, even when the editor has a selection. */
+export function insertFileReferences(editor: Editor, paths: string[], workspace: string | null | undefined,
+  point?: { left: number; top: number }) {
+  const { view, state } = editor
+  const { doc, schema } = state
+  const position = (point && view.posAtCoords(point)?.pos) ?? state.selection.to
+  const cursor = TextSelection.near(doc.resolve(position)).$from
+  const space = schema.text(" ")
+  const content: typeof space[] = []
+  const prefix = workspace && (/[\\/]$/.test(workspace) ? workspace : workspace + (workspace.includes("\\") ? "\\" : "/"))
+  for (const path of paths) {
+    const id = prefix && path.startsWith(prefix) && path.length > prefix.length ? path.slice(prefix.length) : path
+    if (content.length || (cursor.nodeBefore && !/\s$/.test(cursor.nodeBefore.text ?? ""))) content.push(space)
+    content.push(schema.nodes.mention.create({ id, label: id }))
+  }
+  if (!content.length) return
+  const existingSpace = /^\s/.test(cursor.nodeAfter?.text ?? "")
+  if (!existingSpace) content.push(space)
+  const tr = closeHistory(state.tr).insert(cursor.pos, content)
+  tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map(cursor.pos) + Number(existingSpace)))
+  view.dispatch(tr.scrollIntoView())
+  view.focus()
+}
 
 const fileSuggestionKey = new PluginKey("composer-files")
 

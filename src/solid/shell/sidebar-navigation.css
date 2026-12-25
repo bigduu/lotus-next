@@ -1,0 +1,152 @@
+.sidebar-drawer {
+  --nav-accent: var(--workspace-accent, var(--sidebar-primary));
+  --nav-tint: var(--workspace-tint, var(--sidebar-accent));
+  --nav-secondary: color-mix(in srgb, var(--muted-foreground) 80%, var(--sidebar-foreground));
+  container: navigation / inline-size;
+}
+
+.sidebar-drawer .sidebar-tools {
+  height: 3.375rem;
+}
+.sidebar-tools > svg { color: var(--nav-accent); }
+.sidebar-tools [data-slot="sidebar-title"] { font-size: 1.25rem; letter-spacing: -.04em; }
+
+.sidebar-compose {
+  background: var(--nav-accent);
+  border-radius: .625rem;
+  color: var(--workspace-accent-foreground, var(--sidebar-primary-foreground));
+  box-shadow: 0 1px 2px #001c1810;
+}
+.sidebar-compose > button {
+  height: 2.375rem;
+  gap: .625rem;
+  font-weight: 550;
+  color: inherit;
+}
+.sidebar-compose > button:hover,
+.sidebar-compose > button[data-state="open"] { background: color-mix(in srgb, currentColor 10%, transparent); }
+.sidebar-search > input {
+  font-size: .8125rem;
+  height: 2.25rem;
+  border: 1px solid var(--sidebar-border);
+  border-radius: .625rem;
+  background: var(--background);
+  padding-inline-start: 2.25rem;
+}
+.sidebar-search > input:focus { border-color: var(--nav-accent); }
+.sidebar-search > svg { left: .75rem; width: 1rem; height: 1rem; }
+
+.sidebar-status { position: relative; margin-block: .375rem .5rem; }
+.sidebar-status > div:first-child { margin-bottom: 0; }
+.sidebar-activity > summary { min-height: 2rem; color: var(--muted-foreground); }
+.sidebar-activity > summary > svg { color: var(--nav-accent); }
+.sidebar-activity[open] > summary { background: var(--nav-tint); color: var(--nav-accent); }
+.sidebar-activity[open] > div { margin-top: .25rem; overscroll-behavior: contain; }
+.sidebar-activity > summary > .sr-only { width: max-content; height: auto; clip-path: inset(50%); }
+
+@media (hover: hover) and (pointer: fine) {
+@container navigation (min-width: 16rem) {
+  .sidebar-status[data-activity]:not(:has(.sidebar-read-all)) {
+    > div:first-child > div:first-child { margin-inline-end: 5.5rem; }
+    .sidebar-activity > summary {
+      position: absolute;
+      top: 2px;
+      inset-inline-end: 0;
+      max-width: 5.5rem;
+    }
+  }
+}
+}
+.sidebar-list { overscroll-behavior: contain; scrollbar-width: thin; }
+.sidebar-group { margin-block: .25rem; }
+.sidebar-disclosure { min-height: 1.6875rem; padding-inline: .625rem; color: var(--nav-secondary); }
+.sidebar-disclosure:focus-visible { outline: 2px solid var(--sidebar-ring); }
+.sidebar-disclosure > svg:first-child { opacity: .7; }
+
+[data-sidebar-mode="project"] [data-pinned-group] {
+  padding-bottom: .8125rem;
+  border-bottom: 1px solid var(--sidebar-border);
+}
+[data-sidebar-project] {
+  --folder-ink: var(--nav-accent);
+  margin: .1875rem 0 .3125rem;
+}
+[data-sidebar-project]:nth-child(4n + 2 of [data-sidebar-project]) { --folder-ink: #5279c0; }
+[data-sidebar-project]:nth-child(4n + 3 of [data-sidebar-project]) { --folder-ink: #9162b2; }
+[data-sidebar-project]:nth-child(4n of [data-sidebar-project]) { --folder-ink: #b17c32; }
+.sidebar-folder {
+  flex: none;
+  width: 1.0625rem;
+  height: 1.0625rem;
+  color: var(--folder-ink);
+  fill: currentColor;
+  fill-opacity: .11;
+}
+.dark .sidebar-folder { color: color-mix(in srgb, var(--folder-ink) 70%, white); }
+[data-sidebar-project] .sidebar-group-header:hover { background: var(--sidebar-accent); border-radius: .5rem; }
+[data-sidebar-project] .sidebar-disclosure:not([data-sidebar-section-header]) {
+  min-height: 2.1875rem;
+  padding-inline: .25rem;
+  gap: .4375rem;
+  font-size: .875rem;
+  font-weight: 600;
+  color: var(--sidebar-foreground);
+}
+[data-sidebar-project] .sidebar-disclosure:not([data-sidebar-section-header])::before { content: none; }
+.sidebar-project-count { color: var(--muted-foreground); font-size: .6875rem; font-weight: 400; }
+.sidebar-project-count::before { content: attr(data-count); }
+[data-sidebar-project] > .sidebar-branches {
+  margin-inline-start: .625rem;
+  padding-inline-start: .125rem;
+  border-inline-start: 1px solid var(--sidebar-border);
+  margin-bottom: .625rem;
+}
+.sidebar-row { margin-block: 1px; border-radius: .5rem; color: var(--nav-secondary); }
+.sidebar-row [data-sidebar-session-open] { min-height: 2.1875rem; padding: .375rem .25rem .375rem .625rem; }
+[data-sidebar-project] .sidebar-row [data-sidebar-session-open] { min-height: 2.0625rem; }
+[data-sidebar-project] [data-plain-session] { display: none; }
+.sidebar-row[data-current] { box-shadow: inset 3px 0 var(--nav-accent); color: var(--nav-accent); background: var(--nav-tint); }
+.sidebar-row[data-current] [data-sidebar-session-open] { font-weight: 575; }
+.sidebar-row[data-current] :is([data-plain-session] svg, [aria-haspopup="menu"]) { color: inherit; }
+.sidebar-row-status {
+  color: var(--nav-accent);
+  font-size: .71875rem;
+  max-width: 42%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.sidebar-row-status[data-waiting] { color: #a35a0d; }
+.dark .sidebar-row-status[data-waiting] { color: #f1b65e; }
+.sidebar-drawer > footer > div { gap: .125rem; color: var(--nav-secondary); }
+.sidebar-drawer > footer button { height: 2.25rem; }
+.sidebar-drawer > footer button:first-child { font-size: .8125rem; padding-inline: .5rem; }
+.sidebar-drawer > footer button:not(:first-child) { width: 2rem; }
+
+@media (hover: hover) and (pointer: fine) {
+  .sidebar-row:not(:hover, :focus-within) > [data-sidebar-drag-handle]:not([data-sidebar-dragging]) {
+    opacity: 0;
+  }
+}
+@container navigation (width < 16rem) {
+  .sidebar-folder { display: none; }
+  [data-sidebar-project] .sidebar-disclosure:not([data-sidebar-section-header]) { font-size: .8125rem; gap: .25rem; }
+  .sidebar-row-status { display: none; }
+  .sidebar-drawer > footer button:not(:first-child) { width: 1.75rem; }
+}
+@media (max-width: 47.99rem) {
+  .sidebar-drawer { width: min(85%, 21rem); max-width: none; }
+  .sidebar-drawer .sidebar-tools { height: 3.5rem; }
+  .sidebar-search > input { height: 2.5rem; font-size: 1rem; }
+  .sidebar-drawer > footer { padding-bottom: max(.5rem, env(safe-area-inset-bottom)); }
+}
+@media (pointer: coarse), (hover: none) {
+  .sidebar-drawer .sidebar-row [data-sidebar-session-open],
+  .sidebar-row > [aria-haspopup="menu"], .sidebar-row > [data-sidebar-drag-handle],
+  .sidebar-group-header > button, .sidebar-compose > button { min-height: 2.75rem; }
+  .sidebar-row > [aria-haspopup="menu"], .sidebar-row > [data-sidebar-drag-handle],
+  .sidebar-group-header > button:not(.sidebar-disclosure) {
+    min-width: 2rem;
+    opacity: 1;
+  }
+}

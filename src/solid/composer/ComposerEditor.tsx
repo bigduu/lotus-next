@@ -5,6 +5,7 @@ import {
   captureComposerFocus,
   createComposerEditorState,
   dismissComposerSuggestion,
+  insertFileReferences,
   normalizeDraft,
   refreshComposerDraftCompletion,
   restoreComposerFocus,
@@ -36,6 +37,9 @@ export function ComposerEditor(props: Props) {
   let focusSnapshot: Props["focusSnapshot"]
   const [composer, setComposer] = createSignal<MountedComposer | null>(null)
   const inputHandle: ComposerInputHandle = {
+    insertFiles: (paths, point) => {
+      if (currentEditor && !currentEditor.isDestroyed) insertFileReferences(currentEditor, paths, props.mentionScope, point)
+    },
     focus: () => {
       if (currentEditor && !currentEditor.isDestroyed) currentEditor.view.focus()
     },

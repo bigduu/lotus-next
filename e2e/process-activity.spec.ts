@@ -784,9 +784,15 @@ test("user-to-final duration and tokens stay with the completed turn after reloa
     await expect(divider).toHaveAccessibleName("处理了 26秒 · 1 次工具调用 · 1,234 个 token")
     await expect(stats("direct-reply")).toHaveText("320 个 token")
     const row = transcript.locator('[data-message-row="direct-reply"]')
-    const answer = (await row.locator('[data-message-role="assistant"]').boundingBox())!
-    const usage = (await stats("direct-reply").boundingBox())!
-    const actions = (await row.locator("[data-message-actions]").boundingBox())!
+    // The whole row moves during disclosure. Compare its children in the same frame.
+    const { answer, usage, actions } = await row.evaluate(element => {
+      const rect = (selector: string) => element.querySelector(selector)!.getBoundingClientRect().toJSON()
+      return {
+        answer: rect('[data-message-role="assistant"]'),
+        usage: rect("[data-turn-stats]"),
+        actions: rect("[data-message-actions]"),
+      }
+    })
     expect(usage.y).toBeGreaterThanOrEqual(answer.y + answer.height)
     expect(usage.x).toBeCloseTo(answer.x, 0)
     if (testInfo.project.name === "desktop-chromium") {

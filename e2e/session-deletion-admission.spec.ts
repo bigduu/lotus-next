@@ -211,7 +211,7 @@ async function measureSelectionEntry(page: Page, total: number) {
     const start = sidebar?.querySelector<HTMLButtonElement>('button[aria-label="Select sessions"]')
     if (!sidebar || !start) return false
     const indexLoaded = [...sidebar.querySelectorAll('button[aria-expanded="true"]')].some((group) =>
-      group.textContent?.replaceAll(",", "").includes(count + " sessions"),
+      group.getAttribute("aria-label")?.replaceAll(",", "").endsWith(" " + count + " sessions"),
     )
     const countRows = () => sidebar.querySelectorAll("[data-sidebar-session]").length
     const before = countRows()

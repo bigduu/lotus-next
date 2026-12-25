@@ -1,0 +1,34 @@
+.turn-results .turn-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.turn-file-chip {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: .375rem;
+  cursor: pointer;
+  color: var(--muted-foreground);
+  font-size: .75rem;
+  border-radius: .5rem;
+  min-height: 2rem;
+  padding: .4375rem .625rem;
+  box-shadow: inset 0 0 0 1px var(--border);
+  font-variant-numeric: tabular-nums;
+}
+.turn-file-type {
+  margin-inline-end: .125rem;
+  color: var(--color-blue-700);
+  font-size: .625rem;
+  letter-spacing: -.02em;
+  font-weight: 600;
+}
+.dark .turn-file-type { color: var(--color-blue-300); }
+.turn-file-added { color: var(--workspace-accent, var(--color-green-700)); }
+.turn-file-chip:hover {
+  box-shadow: inset 0 0 0 1px var(--workspace-accent, var(--primary));
+  background: var(--workspace-tint, var(--accent));
+}
+.turn-file-chip:focus-visible { outline: 2px solid var(--ring); }

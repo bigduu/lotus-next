@@ -1,6 +1,7 @@
 /**
  * Unified file save operations for browser and Tauri runtimes.
  */
+import { detectOS } from "../utils/osInfoUtils";
 import { isTauriEnvironment } from "../../utils/environment";
 
 export interface FileFilter {
@@ -25,12 +26,73 @@ interface PlatformFileOperations {
   pickDirectory(): Promise<string | null>;
 }
 
+const loadCore = () => import("@tauri-apps/api/core");
 const loadTauriDialog = () => import("@tauri-apps/plugin-dialog");
+
+export async function pickLocalFiles(): Promise<string[]> {
+  if (!isTauriEnvironment()) return [];
+  const { open } = await loadTauriDialog();
+  const paths = await open({ multiple: true, directory: false });
+  return paths ?? [];
+}
+
+export async function readPickedFilePreview(path: string) {
+  if (!isTauriEnvironment()) throw new Error("Desktop file preview unavailable");
+  const { invoke } = await loadCore();
+  return invoke<{ mime: string; base64: string }>("read_picked_file_preview", { path });
+}
+
+type FileDrag = { left: number; top: number; paths: string[]; dropped: boolean };
+
+/** Bodhi intercepts OS drops before the DOM receives a DataTransfer. */
+export function watchFileDrops(handle: (event: FileDrag | null) => void) {
+  if (!isTauriEnvironment()) return;
+  let disposed = false;
+  let unlisten: (() => void) | undefined;
+  const windows = detectOS() === "windows";
+  void import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
+    if (disposed) return;
+    const app = getCurrentWindow();
+    // Wry 0.58 emits AppKit points / GTK widget coordinates. Measure the
+    // webview's zoom once per drag. Windows already reports physical pixels.
+    const measureScale = () => windows ? Promise.resolve(window.devicePixelRatio)
+      : Promise.all([app.innerSize(), app.scaleFactor()])
+        .then(([size, factor]) => size.width / factor / window.innerWidth || 1)
+        .catch(() => 1);
+    let drag: { paths: string[]; scale: Promise<number> } | undefined;
+    unlisten = await app.onDragDropEvent(async ({ payload }) => {
+      if (disposed) return;
+      if (payload.type === "leave") {
+        drag = undefined;
+        return handle(null);
+      }
+      if (payload.type !== "over") {
+        // GTK also supplies ordinary URL drags. Only local paths can become references.
+        const paths = payload.paths.filter(path =>
+          /^(?:\/|[a-z]:[\\/]|\\\\)/i.test(path) && !/[\r\n]/.test(path) && !path.includes("\0"));
+        const scale = payload.type === "drop" ? drag?.scale : undefined;
+        drag = paths.length ? { paths, scale: scale ?? measureScale() } : undefined;
+      }
+      if (!drag) return handle(null);
+      const current = drag;
+      const scale = await current.scale;
+      if (disposed || current !== drag) return;
+      const dropped = payload.type === "drop";
+      handle({ left: payload.position.x / scale, top: payload.position.y / scale, paths: current.paths, dropped });
+      if (dropped) drag = undefined;
+    });
+    if (disposed) unlisten();
+  }).catch(() => console.warn("[file-drop] Native drag events unavailable"));
+  return () => {
+    disposed = true;
+    unlisten?.();
+  };
+}
 
 /** Bodhi validates the calling webview and returns only bounded raster image data. */
 export async function readLocalImage(path: string): Promise<string> {
   if (!isTauriEnvironment()) throw new Error("Local image preview requires Bodhi");
-  const { invoke } = await import("@tauri-apps/api/core");
+  const { invoke } = await loadCore();
   return invoke<string>("read_local_image", { path });
 }
 

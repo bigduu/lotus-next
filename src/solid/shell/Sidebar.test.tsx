@@ -29,7 +29,7 @@ vi.mock("./project-drag/SidebarProjectDrag", () => {
 vi.mock("@lucide/solid", () => {
   const Icon = () => <svg aria-hidden="true" />
   const glyphs = [
-    "AlertCircle", "Archive", "ArchiveRestore", "CalendarDays", "CheckCheck", "ChevronDown", "ChevronRight", "Circle", "CircleHelp", "ShieldQuestionMark", "CircleDot", "Cog",
+    "Activity", "Clock3", "Moon", "Sun", "ListChecks", "GripVertical", "AlertCircle", "Archive", "ArchiveRestore", "CalendarDays", "CheckCheck", "ChevronDown", "ChevronRight", "Circle", "CircleHelp", "ShieldQuestionMark", "CircleDot", "Cog",
     "FolderClosed", "FolderOpen", "GitBranch", "Hash", "Kanban", "List", "LoaderCircle", "MessageSquare", "MessageSquarePlus", "MoreHorizontal", "PanelLeftClose", "Pencil", "Pin",
     "PinOff", "Plus", "RotateCcw", "Search", "SquarePen", "Trash2", "X",
   ]
@@ -94,8 +94,8 @@ vi.mock("./SessionRow", () => ({
     const descriptionId = createUniqueId()
     const description = () => props.running ? "运行中" : props.unread ? "未读消息" : undefined
     return (
-      <div data-session={props.priority || props.pinnedShortcut ? undefined : props.chat.id}
-        data-sidebar-pinned-session={props.pinnedShortcut ? props.chat.id : undefined} data-active={String(props.active)}>
+      <div data-session={props.priority || props.pinnedRow === "shortcut" ? undefined : props.chat.id}
+        data-sidebar-pinned-session={props.pinnedRow ? props.chat.id : undefined} data-active={String(props.active)}>
         {props.scheduleDisclosure}
         <button data-sidebar-session-shortcut={props.priority ? props.chat.id : undefined}
           aria-describedby={description() ? descriptionId : undefined} onClick={props.onSelect}>
@@ -476,22 +476,21 @@ describe("Sidebar session priority", () => {
 })
 
 describe("Sidebar date disclosures", () => {
-  it("shows five populated dates plus pinned and counts all older root sessions", () => {
+  it("shows five populated dates and counts older sessions without duplicating pinned rows", () => {
     render({ chats: [...props.chats, chat("pinned", -30, { pinned: true }), chat("old-second", -1), chat("child", -2, { parentSessionId: "day-0" })] })
-    expect(container.querySelectorAll("[data-session]")).toHaveLength(5)
-    expect(container.querySelector('[data-sidebar-pinned-session="pinned"]')).not.toBeNull()
-    expect(row("pinned")).toBeNull()
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(6)
+    expect(row("pinned")).toBe(container.querySelector('[data-sidebar-pinned-session="pinned"]'))
     expect(row("day-4")).not.toBeNull()
     expect(row("day-5")).toBeNull()
     expect(row("child")).toBeNull()
     const older = button("更早")
-    expect(older.textContent).toBe("更早3 天 · 4 个会话")
+    expect(older.textContent).toBe("更早2 天 · 3 个会话")
     expect(older.getAttribute("aria-expanded")).toBe("false")
     expect(document.getElementById(older.getAttribute("aria-controls")!)?.hidden).toBe(true)
     click("更早")
     expect(row("day-5")).not.toBeNull()
     expect(row("old-second")).not.toBeNull()
-    expect(row("pinned")).not.toBeNull()
+    expect(container.querySelectorAll('[data-session="pinned"]')).toHaveLength(1)
     expect(row("child")).toBeNull()
     expect(older.getAttribute("aria-expanded")).toBe("true")
     click("更早")
@@ -618,13 +617,13 @@ describe("Sidebar navigation hierarchy", () => {
     localStorage.removeItem("lotus.sidebar.grouping-mode.v1")
   })
 
-  it("keeps the canonical Supervisor between new session and search and out of ordinary sessions", async () => {
+  it("keeps the canonical Supervisor below search and out of ordinary sessions", async () => {
     const supervisor = chat(DEFAULT_SUPERVISOR_SESSION_ID, 5, { title: "Renamed assistant", pinned: true, isRunning: true })
     render({ chats: [supervisor, chat("ordinary", 5, { title: "Supervisor" })], currentSessionId: supervisor.id })
     const entry = button("Renamed assistant")
     expect(entry.getAttribute("aria-current")).toBe("page")
     expect(button("新建会话").compareDocumentPosition(entry) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
-    expect(entry.compareDocumentPosition(container.querySelector('input[placeholder="搜索会话"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+    expect(container.querySelector('input[placeholder="搜索会话"]')!.compareDocumentPosition(entry) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
     expect(row(supervisor.id)).toBeNull()
     expect(row("ordinary")).not.toBeNull()
     expect(button("今天").getAttribute("aria-label")).toBe("今天 1 个会话")
@@ -855,6 +854,30 @@ describe("Sidebar project grouping", () => {
     const order = Array.from(container.querySelectorAll("[data-sidebar-project]"),
       (projectGroup) => projectGroup.getAttribute("data-sidebar-project"))
     expect(order).toEqual(["newer", "older"])
+  })
+
+  it("keeps a simple pin selectable once across recent, project and project-name search", () => {
+    installProjectBackend({ p1: project("p1", "Lotus Next"), p2: project("p2", "Bamboo") })
+    const pinned = projectChat("design", "p1", { pinned: true })
+    const chats = [pinned, projectChat("debug", "p1"), projectChat("other", "p2")]
+    render({ chats, currentSessionId: pinned.id })
+    const expectOnePin = () => {
+      expect(container.querySelectorAll('[data-session="design"]')).toHaveLength(1)
+      expect(row("design")?.getAttribute("data-active")).toBe("true")
+      expect(row("design")?.getAttribute("data-sidebar-pinned-session")).toBe("design")
+    }
+    expectOnePin()
+    run(() => buttonByLabel("切换为项目视图").click())
+    expectOnePin()
+    expect(button("Lotus Next").textContent).toContain("2 个会话")
+    search("  lOtUs NeXt ")
+    expectOnePin()
+    expect(row("debug")).not.toBeNull()
+    expect(row("other")).toBeNull()
+    search("")
+    render({ chats: [{ ...pinned, pinned: false }, ...chats.slice(1)] })
+    expect(row("design")?.closest("[data-sidebar-project]")?.getAttribute("data-sidebar-project")).toBe("p1")
+    expect(row("design")?.getAttribute("data-active")).toBe("true")
   })
 
   it("groups sessions by project after switching the grouping mode", () => {

@@ -8,8 +8,7 @@
 @import "./shared/theme/chat-motion.css";
 /* Load tab geometry before docking so WebKit can lay out the separator in the same frame. */
 @import "./solid/workbench/workbench-tabs.css";
-@import "./solid/workbench/workbench-motion.css";
-@import "./solid/shell/sidebar-motion.css";
+@import "./solid/chat/session-composer.css";
 /* Reading typography is loaded with AssistantMarkdown. */
 /* Translation prose is not a source of utility classes. */
 @source not "./shared/i18n";
@@ -29,16 +28,34 @@
   initial-value: 0px;
 }
 
+[data-slot="chat-shell"] {
+  --workspace-accent: var(--primary);
+  --workspace-accent-foreground: var(--primary-foreground);
+  --workspace-tint: var(--accent);
+}
+
+[data-slot="chat-shell"][data-neutral-accent] {
+  --workspace-accent: #087660;
+  --workspace-accent-foreground: #fff;
+  --workspace-tint: #e0f1eb;
+}
+
+.dark [data-slot="chat-shell"][data-neutral-accent] {
+  --workspace-accent: #73d7b9;
+  --workspace-accent-foreground: #191d21;
+  --workspace-tint: #1e3a34;
+}
+
 [data-conversation-focus] .chat-column { max-width: 46rem; }
 
 @utility chat-column {
   margin-inline: auto;
-  width: min(calc(100% - 1.5rem), max(90%, 52rem));
+  width: min(calc(100% - 1.5rem), 52rem);
 
   /* WebKit can retain stale query units when container padding changes. */
   @container chat (width > 0px) {
     --chat-pane-width: calc(100cqw - var(--chat-environment-inset, 0px));
-    width: min(100%, calc(var(--chat-pane-width) - 1.5rem), max(calc(var(--chat-pane-width) * 0.9), 52rem));
+    width: min(100%, calc(var(--chat-pane-width) - 1.5rem), 52rem);
   }
 }
 
@@ -331,24 +348,21 @@ body[data-vdi-safe="true"] :is(.button-interaction, .sidebar-drawer, .feedback-m
 :is(.sidebar-quick, .sidebar-activity) > summary > svg:last-child { transition: transform var(--motion-fast) var(--motion-ease); }
 :is(.sidebar-quick, .sidebar-activity)[open] > summary > svg:last-child { transform: rotate(90deg); }
 .sidebar-quick [data-quick-task] { margin: .25rem 0 0; }
-@container sidebar-tools (width < 14rem) {
+@container sidebar-tools (width < 11.5rem) {
   .sidebar-tools [data-slot="sidebar-title"] { display: none; }
 }
 @media (pointer: coarse) {
   .sidebar-tools button, .sidebar-read-all { width: 2.75rem; height: 2.75rem; }
   .sidebar-drawer :is(button, input, summary) { min-height: 2.75rem; }
   .sidebar-drawer button { min-width: 2.75rem; }
-  .sidebar-drawer button > svg:only-child { margin-inline: auto; }
-  .sidebar-drawer { container: sidebar / inline-size; }
-  @container sidebar (width < 19rem) {
-    .sidebar-drawer :is(.session-action, .sidebar-disclosure ~ button) { min-width: 2rem; }
+  @container navigation (width < 19rem) {
+    .sidebar-drawer > footer button { min-width: 0; flex: 1; justify-content: center; }
+    .sidebar-drawer > footer button:first-child span { @apply sr-only; }
     [data-project-disclosure] .sidebar-count { @apply sr-only; }
     [data-session-title] { @apply line-clamp-2 whitespace-normal wrap-anywhere; }
   }
-  @container sidebar-tools (width < 17rem) {
-    .sidebar-tools [data-slot="sidebar-title"] { display: none; }
-  }
-  @container sidebar-tools (width < 13.25rem) {
+  .sidebar-drawer button > svg:only-child { margin-inline: auto; }
+  @container sidebar-tools (width < 9rem) {
     .sidebar-tools > svg { display: none; }
   }
 }
@@ -361,12 +375,16 @@ body[data-vdi-safe="true"] :is(.button-interaction, .sidebar-drawer, .feedback-m
   .sidebar-drawer > * { flex-shrink: 0; }
 }
 
+@container navigation (width < 16rem) {
+  .sidebar-drawer > footer button { min-width: 0; flex: 1; justify-content: center; }
+  .sidebar-drawer > footer button:first-child span { @apply sr-only; }
+}
 .sidebar-view::before {
   content: "";
   position: absolute;
   bottom: -1px;
   width: 50%;
-  border-bottom: 2px solid var(--sidebar-primary);
+  border-bottom: 2px solid var(--nav-accent);
   transition: transform var(--motion-normal) var(--motion-ease);
 }
 .sidebar-view[data-project]::before { transform: translateX(100%); }
@@ -375,7 +393,7 @@ body[data-vdi-safe="true"] :is(.button-interaction, .sidebar-drawer, .feedback-m
   color: var(--sidebar-foreground);
 }
 @media (hover: hover) and (pointer: fine) {
-  .session-row:not(:hover, :focus-within) .session-action:not([data-state="open"]) { opacity: 0; }
+  .sidebar-row:not(:hover, :focus-within) .session-action:not([data-state="open"]) { opacity: 0; }
 }
 
 /* The transcript can be narrow even in a desktop window with a dock. */

@@ -1,3 +1,4 @@
+import "./transcript.css"
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js"
 import type { JSX } from "@solidjs/web"
 import { ArrowDown, CircleHelp, LoaderCircle } from "@lucide/solid"
@@ -267,7 +268,7 @@ export function ChatViewport(props: {
       }}>
       <ComparisonHandoff value={comparisons}>
       <VirtualHistory
-        class="w-full"
+        class="chat-transcript w-full"
         tabIndex={-1}
         entries={timeline().entries}
         estimateSize={(entry) => {

@@ -6,7 +6,7 @@ import { ReviewPane } from "./ReviewPane"
 
 vi.mock("@lucide/solid", () => {
   const Icon = () => <svg aria-hidden="true" />
-  return { Check: Icon, ChevronDown: Icon, ChevronRight: Icon, MessageSquarePlus: Icon, Columns2: Icon, FileDiff: Icon, Rows3: Icon, WrapText: Icon }
+  return { Check: Icon, ChevronDown: Icon, ChevronRight: Icon, CornerDownLeft: Icon, GitBranch: Icon, Columns2: Icon, FileDiff: Icon, Rows3: Icon, WrapText: Icon }
 })
 
 const observers = new Set<() => void>()
@@ -85,13 +85,53 @@ it("opens the file requested by a Review handoff and keeps other details unmount
   const view = mount(grouped, "/workspace/src/b.ts")
   const [selected, recent] = view.disclosures()
   expect(selected.open).toBe(true)
+  expect(selected.querySelector("summary")?.getAttribute("aria-current")).toBe("true")
   expect(selected.textContent).toContain("only b")
   expect(recent.open).toBe(false)
   expect(recent.querySelector("section")).toBeNull()
   view.select(grouped[1].id)
   expect(recent.open).toBe(true)
+  expect(selected.querySelector("summary")?.hasAttribute("aria-current")).toBe(false)
+  expect(recent.querySelector("summary")?.getAttribute("aria-current")).toBe("true")
   expect(recent.textContent).toContain("later a")
   expect(scrollToFile).toHaveBeenCalledWith({ block: "start" })
+})
+
+it("collapses and expands all files and reopens the requested one after a collapse", () => {
+  const { host, disclosures, select } = mount()
+  const click = (name: string) => {
+    const button = [...host.querySelectorAll("button")].find(button => button.textContent === name)!
+    button.click()
+    flush()
+  }
+  click("全部折叠")
+  expect(disclosures().every(file => !file.open && !file.querySelector("section"))).toBe(true)
+  click("全部展开")
+  expect(disclosures().every(file => file.open && file.querySelector("section"))).toBe(true)
+  click("全部折叠")
+  select("/workspace/src/b.ts")
+  expect(disclosures().map(file => file.open)).toEqual([true, false])
+})
+
+it("keeps a manual collapse across history refreshes and resets it for another session", async () => {
+  const host = document.body.appendChild(document.createElement("div"))
+  const [session, setSession] = createSignal("one")
+  const [groups, refresh] = createSignal(grouped)
+  const dispose = render(() => <ReviewPane sessionId={session()} groups={groups()} />, host)
+  disposers.add(() => { dispose(); host.remove() })
+  flush()
+  host.querySelector<HTMLElement>("details[open] summary")!.click()
+  await vi.waitFor(() => {
+    flush()
+    expect(host.querySelector("section")).toBeNull()
+    expect(host.textContent).toContain("全部展开")
+  })
+  refresh(grouped.map(group => ({ ...group })))
+  flush()
+  expect(host.querySelector("details[open]")).toBeNull()
+  setSession("two")
+  flush()
+  expect(host.querySelector("details[open] summary")?.textContent).toContain("src/a.ts")
 })
 
 it("uses unified diff in a narrow disclosure and enables comparison only at a usable width", () => {
