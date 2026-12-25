@@ -29,6 +29,7 @@ import "./ledger.css"
 export function LedgerPage(props: {
   open: boolean
   menu: boolean
+  menuRef: (button: HTMLButtonElement) => void
   projects: Record<string, ProjectManifest>
   onMenu: () => void
   onPending: (n: number) => void
@@ -93,7 +94,7 @@ export function LedgerPage(props: {
         >
           <header class="flex h-14 shrink-0 items-center gap-2 border-b px-3 md:px-5">
             <Show when={props.menu}>
-              <button aria-label={text("ledger_menu")} onClick={props.onMenu}>
+              <button ref={props.menuRef} aria-label={text("ledger_menu")} onClick={props.onMenu}>
                 <PanelLeftOpen />
               </button>
             </Show>

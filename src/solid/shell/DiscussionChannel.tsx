@@ -48,7 +48,8 @@ export function DiscussionChannel(props: {
   drafts: DiscussionDrafts
   guestAccess: boolean
   multipleMentions: boolean
-  sidebarCollapsed: boolean
+  menu: boolean
+  menuRef: (button: HTMLButtonElement) => void
   reading?: {
     tracked: boolean
     unread: boolean
@@ -57,7 +58,7 @@ export function DiscussionChannel(props: {
     onDisplayed: (visible: readonly number[], own: readonly number[]) => void
     onMarkRead: (fetchedTail: number | undefined) => void
   }
-  onOpenSidebar: (button: HTMLButtonElement) => void
+  onOpenSidebar: () => void
   onOpenMemberSession: (link: DiscussionSessionLink) => void
   onAddMember: () => void
   onEditMember: (member: DiscussionMember) => void
@@ -349,8 +350,8 @@ export function DiscussionChannel(props: {
 
   return <main class="discussion-pane relative flex min-h-0 min-w-0 flex-1 flex-col bg-background" aria-label={props.binding.title} data-discussion-channel>
     <header role="banner" class="flex min-h-14 min-w-0 shrink-0 items-center gap-2 border-b px-3 py-2">
-      <Button type="button" size="icon" variant="ghost" class={props.sidebarCollapsed ? "" : "md:hidden"}
-        aria-label={text("menu_4ce4cafd")} onClick={(event) => props.onOpenSidebar(event.currentTarget)}><PanelLeftOpen class="size-4" /></Button>
+      <Button type="button" size="icon" variant="ghost" ref={props.menuRef} class={props.menu ? "" : "hidden"}
+        aria-label={text("menu_4ce4cafd")} onClick={props.onOpenSidebar}><PanelLeftOpen class="size-4" /></Button>
       <Hash class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
       <div class="min-w-0 flex-1">
         <h1 class="truncate text-base font-semibold" title={props.binding.title}>{props.binding.title}</h1>
