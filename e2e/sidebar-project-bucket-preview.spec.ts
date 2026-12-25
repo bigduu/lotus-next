@@ -156,3 +156,27 @@ test("a dense Project bucket reveals one bounded step at a time", async ({ page 
   await info.attach("A dense Project bucket keeps its preview and one bounded step", { path: screenshot, contentType: "image/png" })
   expect(observation.pageErrors).toEqual([])
 })
+
+test("small touch screens keep project names readable alongside board and session actions", async ({ page, hasTouch, isMobile }) => {
+  test.skip(!hasTouch, "Touch sidebar")
+  if (isMobile) await page.setViewportSize({ width: 320, height: 740 })
+  await installArtifactRuntime(page, standaloneScenario)
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "en-US")
+    localStorage.setItem("lotus_next_sidebar_w", "266")
+    localStorage.setItem("lotus.sidebar.grouping-mode.v1", "project")
+  })
+  await page.route("**/api/v1/projects", route => route.fulfill({ json: {
+    projects: ["Lotus Next", "Lotus Docs"].map((name, i) => ({ ...project, id: "lotus-" + i, name })),
+  } }))
+  await page.goto(standaloneScenario.entryUrl)
+  if (isMobile) await page.getByRole("button", { name: "Menu", exact: true }).tap()
+  const sidebar = page.locator('[data-slot="sidebar"]')
+  for (const name of ["Lotus Next", "Lotus Docs"]) {
+    const label = sidebar.getByText(name, { exact: true })
+    await expect(label).toBeVisible()
+    await expect(sidebar.getByRole("button", { name: name + " 0 sessions", exact: true })).toBeVisible()
+    expect(await label.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+  }
+})

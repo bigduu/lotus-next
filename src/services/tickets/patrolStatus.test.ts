@@ -33,7 +33,7 @@ describe("readPatrolStatus", () => {
   it("reads the exact current attempt, including an older immutable epoch after restart", async () => {
     post.mockResolvedValue(wire)
     expect(await read()).toEqual({
-      status: "available", checkpoint: { checkedRevision: 19, currentRevision: 19, lastCheck: 1000, nextCheck: 2000, incident: {
+      status: "available", checkpoint: { cursor: 20, checkedRevision: 19, currentRevision: 19, lastCheck: 1000, nextCheck: 2000, incident: {
         projectId: "project", workId: "work", assignmentId: "attempt", generation: 2, progressSequence: 10,
         assignmentAuthorityEpoch: 4, opened: null, diagnosis: null, resolution: null,
         reason: "evidence_unknown", phase: "blocked", attempts: 1,
@@ -67,6 +67,28 @@ describe("readPatrolStatus", () => {
     const result = await read()
     expect(result).toMatchObject({ status: "available", checkpoint: { incident: { accountingPending: saved.accounting_pending } } })
     if ("checkpoint" in result) expect(result.checkpoint.incident).not.toHaveProperty("pendingDiagnosticUsage")
+  })
+
+  it.each(["available", "stale"])("keeps the original escalation source on a %s checkpoint", async (state) => {
+    const queued = state === "available"
+    const escalation = { ...incident.escalation, queued, cursor: 15, source_revision: 14 }
+    post.mockResolvedValue({ ...wire, state, execution_facts_revision: queued ? 19 : 21,
+      checkpoint: { ...checkpoint, execution_facts_match: queued, incident: { ...resolved, escalation } } })
+    expect(await read()).toMatchObject({ status: state, checkpoint: { incident: {
+      escalation: { queued, source: { cursor: 15, revision: 14 } },
+    } } })
+  })
+
+  it.each([
+    { cursor: 15 }, { source_revision: 14 }, { cursor: null, source_revision: 14 },
+    { cursor: 10, source_revision: 10 }, { cursor: 18, source_revision: 14 },
+    { cursor: 15, source_revision: 9 }, { cursor: 15, source_revision: 20 },
+    { cursor: 15.5, source_revision: 14 }, { cursor: 15, source_revision: "14" },
+  ])("rejects an incomplete or inconsistent escalation source %#", async (source) => {
+    post.mockResolvedValue({ ...wire, checkpoint: { ...checkpoint, incident: {
+      ...resolved, escalation: { ...incident.escalation, ...source },
+    } } })
+    expect(await read()).toEqual({ status: "unknown" })
   })
 
   it("reads the saved assessment separately from the delivery and later checks", async () => {
@@ -157,17 +179,17 @@ describe("readPatrolStatus", () => {
     post.mockResolvedValue({ ...wire, state: "stale", execution_facts_revision: 21,
       checkpoint: { ...checkpoint, execution_facts_match: false } })
     expect(await read()).toMatchObject({
-      status: "stale", checkpoint: { checkedRevision: 19, currentRevision: 21, incident: {
+      status: "stale", checkpoint: { cursor: 20, checkedRevision: 19, currentRevision: 21, incident: {
         projectId: "project", workId: "work", assignmentId: "attempt", generation: 2, progressSequence: 10,
       } },
     })
   })
 
-  it("keeps zero as a checked revision even without an incident", async () => {
+  it("keeps zero as a saved event position and checked revision without an incident", async () => {
     post.mockResolvedValue({ ...wire, state: "stale", execution_facts_revision: 3,
-      checkpoint: { ...checkpoint, source_revision: 0, execution_facts_match: false, incident: null } })
+      checkpoint: { ...checkpoint, cursor: 0, source_revision: 0, execution_facts_match: false, incident: null } })
     expect(await read()).toMatchObject({
-      status: "stale", checkpoint: { checkedRevision: 0, currentRevision: 3, incident: null },
+      status: "stale", checkpoint: { cursor: 0, checkedRevision: 0, currentRevision: 3, incident: null },
     })
   })
 

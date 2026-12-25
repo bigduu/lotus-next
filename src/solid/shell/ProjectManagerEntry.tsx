@@ -38,13 +38,13 @@ export function ProjectManagerEntry(props: {
   }
 
   return (
-    <div class="mb-1 ms-3" data-sidebar-project-manager={props.projectId}>
+    <div class="mb-0.5 ms-3" data-sidebar-project-manager={props.projectId}>
       <button type="button" disabled={props.disabled} aria-disabled={opening() ? "true" : undefined}
         aria-busy={opening() ? "true" : undefined} aria-current={props.active ? "page" : undefined}
         aria-describedby={statusId} data-sidebar-session={props.sessionId ?? undefined}
         onClick={() => { void open() }}
-        class={cn("flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left text-sm outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring",
-          props.active && "bg-sidebar-accent", (props.active || props.unread) && "font-medium")}>
+        class={cn("flex w-full min-w-0 items-center gap-2.5 rounded-sm px-2.5 py-1.5 text-left text-sm outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring",
+          props.active && "bg-sidebar-accent", (props.active || props.unread) && "font-semibold")}>
         {opening() || props.running
           ? <SessionRunningIndicator unconfirmed={!opening() && props.activityUnconfirmed} />
           : <MessageSquare aria-hidden="true" class="size-3.5 shrink-0 text-muted-foreground" />}

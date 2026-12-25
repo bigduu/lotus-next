@@ -784,9 +784,15 @@ test("user-to-final duration and tokens stay with the completed turn after reloa
     await expect(divider).toHaveAccessibleName("处理了 26秒 · 1 次工具调用 · 1,234 个 token")
     await expect(stats("direct-reply")).toHaveText("320 个 token")
     const row = transcript.locator('[data-message-row="direct-reply"]')
-    const answer = (await row.locator('[data-message-role="assistant"]').boundingBox())!
-    const usage = (await stats("direct-reply").boundingBox())!
-    const actions = (await row.locator("[data-message-actions]").boundingBox())!
+    // The whole row moves during disclosure. Compare its children in the same frame.
+    const { answer, usage, actions } = await row.evaluate(element => {
+      const rect = (selector: string) => element.querySelector(selector)!.getBoundingClientRect().toJSON()
+      return {
+        answer: rect('[data-message-role="assistant"]'),
+        usage: rect("[data-turn-stats]"),
+        actions: rect("[data-message-actions]"),
+      }
+    })
     expect(usage.y).toBeGreaterThanOrEqual(answer.y + answer.height)
     expect(usage.x).toBeCloseTo(answer.x, 0)
     if (testInfo.project.name === "desktop-chromium") {
@@ -858,13 +864,13 @@ test("completed history merges tools and reasoning while preserving each assista
   await expect(actions).toHaveCount(2)
   expect(await actions.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-message-actions"))))
     .toEqual(["saved-user", "saved-body-two"])
-  for (const [id, role, follows] of [["saved-user", "user", true], ["saved-body-two", "assistant", false]] as const) {
+  for (const id of ["saved-user", "saved-body-two"]) {
     const row = transcript.locator(`[data-message-row="${id}"]`)
-    expect(await row.evaluate((element, { role, follows }) => {
-      const body = element.querySelector(`[data-message-role="${role}"]`)!
-      const buttons = element.querySelector("[data-message-actions]")!
-      return !!(buttons.compareDocumentPosition(body) & (follows ? Node.DOCUMENT_POSITION_FOLLOWING : Node.DOCUMENT_POSITION_PRECEDING))
-    }, { role, follows })).toBe(true)
+    const gap = await row.evaluate(element => {
+      const buttons = element.querySelector("[data-message-actions]")!.getBoundingClientRect()
+      return element.getBoundingClientRect().right - buttons.right
+    })
+    expect(Math.abs(gap)).toBeLessThanOrEqual(1)
   }
 
   // Expanding the divider restores the original processes and the intermediate body.

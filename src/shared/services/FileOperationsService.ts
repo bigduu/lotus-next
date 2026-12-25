@@ -26,7 +26,36 @@ interface PlatformFileOperations {
   pickDirectory(): Promise<string | null>;
 }
 
+const loadCore = () => import("@tauri-apps/api/core");
 const loadTauriDialog = () => import("@tauri-apps/plugin-dialog");
+
+export async function pickLocalFiles(): Promise<string[]> {
+  if (!isTauriEnvironment()) return [];
+  const { open } = await loadTauriDialog();
+  const paths = await open({ multiple: true, directory: false });
+  return paths ?? [];
+}
+
+export async function pickAnalysisFile(): Promise<string | null> {
+  if (!isTauriEnvironment()) return null;
+  const { open } = await loadTauriDialog();
+  return open({ multiple: false, directory: false });
+}
+
+export type ZipTextEntry = { name: string; size: number; text?: string };
+
+export async function readPickedZipText(path: string, entries: string[]) {
+  if (!isTauriEnvironment()) throw new Error("Desktop ZIP reading unavailable");
+  const { invoke } = await loadCore();
+  const result = await invoke<{ entries: ZipTextEntry[] }>("read_picked_zip_text", { path, entries });
+  return result.entries;
+}
+
+export async function readPickedFilePreview(path: string) {
+  if (!isTauriEnvironment()) throw new Error("Desktop file preview unavailable");
+  const { invoke } = await loadCore();
+  return invoke<{ mime: string; base64: string }>("read_picked_file_preview", { path });
+}
 
 type FileDrag = { left: number; top: number; paths: string[]; dropped: boolean };
 
@@ -78,7 +107,7 @@ export function watchFileDrops(handle: (event: FileDrag | null) => void) {
 /** Bodhi validates the calling webview and returns only bounded raster image data. */
 export async function readLocalImage(path: string): Promise<string> {
   if (!isTauriEnvironment()) throw new Error("Local image preview requires Bodhi");
-  const { invoke } = await import("@tauri-apps/api/core");
+  const { invoke } = await loadCore();
   return invoke<string>("read_local_image", { path });
 }
 

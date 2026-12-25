@@ -131,7 +131,7 @@ async function expectComposerAlignment(scope: Locator) {
     return {
       transcriptWidth: transcript.width, composerWidth: composer.width,
       transcriptLeft: transcript.left, composerLeft: composer.left,
-      expectedWidth: Math.min(paneWidth - 1.5 * rem, Math.max(paneWidth * 0.9, 52 * rem)),
+      expectedWidth: Math.min(paneWidth - 1.5 * rem, 52 * rem),
       textLeft: input.getBoundingClientRect().left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft),
       bodyLeft: element.querySelector('[data-message-role="assistant"] p')!.getBoundingClientRect().left,
     }

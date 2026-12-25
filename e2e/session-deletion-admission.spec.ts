@@ -22,10 +22,21 @@ test("retains a Session and reports the error when the Host refuses deletion", a
   const menu = banner.getByRole("button", { name: "Menu", exact: true })
   if (await menu.isVisible()) await menu.click()
   const row = page.locator(`[data-sidebar-session="${id}"]`)
-  await row.hover()
-  await row.getByRole("button", { name: "Session actions", exact: true }).click()
-  await page.getByRole("menuitem", { name: "Delete", exact: true }).click()
-  await page.getByRole("dialog", { name: "Delete Session", exact: true }).getByRole("button", { name: "Delete", exact: true }).click()
+  const openConfirmation = async () => {
+    await row.hover()
+    await row.getByRole("button", { name: "Session actions", exact: true }).click()
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click()
+  }
+  await openConfirmation()
+  const dialog = page.getByRole("dialog", { name: "Delete Session", exact: true })
+  await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(dialog).toBeHidden()
+  expect(attempts).toBe(0)
+  await openConfirmation()
+  const confirm = dialog.getByRole("button", { name: "Delete Session", exact: true })
+  await expect(confirm).toBeInViewport({ ratio: 1 })
+  await confirm.click()
   await expect.poll(() => attempts).toBe(1)
   await expect.poll(async () => ({
     retained: await row.isVisible(),
@@ -211,7 +222,7 @@ async function measureSelectionEntry(page: Page, total: number) {
     const start = sidebar?.querySelector<HTMLButtonElement>('button[aria-label="Select sessions"]')
     if (!sidebar || !start) return false
     const indexLoaded = [...sidebar.querySelectorAll('button[aria-expanded="true"]')].some((group) =>
-      group.textContent?.replaceAll(",", "").includes(count + " sessions"),
+      group.getAttribute("aria-label")?.replaceAll(",", "").endsWith(" " + count + " sessions"),
     )
     const countRows = () => sidebar.querySelectorAll("[data-sidebar-session]").length
     const before = countRows()

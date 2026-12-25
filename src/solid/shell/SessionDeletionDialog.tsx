@@ -27,7 +27,8 @@ export function SessionDeletionDialog(props: { deletion: SessionDeletion }) {
           </ul>
         </>}
         confirmLabel={props.deletion.busy() || props.deletion.canConfirm()
-          ? text(request().failures.size > 0 ? "session_delete_retry" : "delete_2f9daa82") : undefined}
+          ? text(request().failures.size > 0 ? "session_delete_retry"
+            : request().batch ? "delete_2f9daa82" : "delete_session_d51250d1") : undefined}
         cancelLabel={request().failures.size > 0 ? text("close_3fd47edc") : undefined}
         error={request().batch ? null : request().failures.get(request().targets[0].id)?.message}
         showCloseButton={false} busy={props.deletion.busy()} onClose={props.deletion.close}

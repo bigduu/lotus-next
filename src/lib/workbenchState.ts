@@ -1,5 +1,5 @@
 import { sessionLayoutStorageKey } from "@/lib/sessionLayoutStorage"
-import type { RightWorkbenchTab, WorkbenchToolTab } from "@/lib/workbenchTabTypes"
+import { workbenchToolTabs as tools, type RightWorkbenchTab, type WorkbenchToolTab } from "@/lib/workbenchTabTypes"
 
 export type WorkbenchSubagents = {
   childId: string | null
@@ -18,7 +18,6 @@ export interface WorkbenchState {
   browserActiveId: string | null
   browserPresent: boolean
 }
-const tools: WorkbenchToolTab[] = ["work", "inspector", "review", "subagents", "task-dag", "side-chat"]
 export const emptyWorkbenchState = (): WorkbenchState => ({
   open: false, dockWidth: null, tab: null, tools: [], order: [], subagents: { childId: null, view: "tree" },
   reviewTarget: null, browserActiveId: null, browserPresent: false,

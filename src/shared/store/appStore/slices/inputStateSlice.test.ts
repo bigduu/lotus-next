@@ -110,9 +110,9 @@ describe("input draft revision ownership", () => {
   it("atomically moves only a revision-owned draft into an empty acknowledged session", () => {
     const store = createHarness()
     store.getState().setInputContent("new-chat", "first draft")
-    const staleRevision = store.getState().inputStates["new-chat"].contentRevision
+    const staleRevision = store.getState().inputStates["new-chat"]
     store.getState().setInputContent("new-chat", "newer draft")
-    const currentRevision = store.getState().inputStates["new-chat"].contentRevision
+    const currentRevision = store.getState().inputStates["new-chat"]
 
     expect(
       store
@@ -133,7 +133,7 @@ describe("input draft revision ownership", () => {
     const image = { id: "photo", name: "photo.png", size: 1, type: "image/png", base64: "AA==" }
     store.getState().setInputContent("", "edited during submission")
     store.getState().setAttachments("", [image])
-    const revision = store.getState().getInputState("").contentRevision
+    const revision = store.getState().getInputState("")
     store.getState().setAttachments("target", [{ ...image, id: "other" }])
     expect(store.getState().moveInputContentIfRevision("", revision, "target")).toBe(false)
     expect(store.getState().getInputState("target").attachments[0].id).toBe("other")
@@ -141,6 +141,18 @@ describe("input draft revision ownership", () => {
     expect(store.getState().moveInputContentIfRevision("", revision, "target")).toBe(true)
     expect(store.getState().getInputState("target")).toMatchObject({ content: "edited during submission", attachments: [image] })
     expect(store.getState().getInputState("")).toMatchObject({ content: "", attachments: [] })
+  })
+
+  it("rejects an image-only replacement even when both attachments have the same file id", () => {
+    const store = createHarness().getState()
+    const image = { id: "photo", name: "photo.png", size: 1, type: "image/png", base64: "AA==" }
+    store.setAttachments("local", [image])
+    const initial = store.getInputState("local")
+    const replacement = { ...image, base64: "AQ==" }
+    store.setAttachments("local", [replacement])
+    expect(store.moveInputContentIfRevision("local", initial, "fresh")).toBe(false)
+    expect(store.getInputState("local").attachments).toEqual([replacement])
+    expect(store.getInputState("fresh").attachments).toEqual([])
   })
 
   it("does not reuse an old revision after the input state is cleared and recreated", () => {

@@ -10,7 +10,7 @@
   --muted-foreground: #626262;
   --accent: #ededed;
   --accent-foreground: #202020;
-  --destructive: oklch(0.577 0.245 27.325);
+  --destructive: #b42318;
   --border: #e5e5e5;
   --input: #d4d4d4;
   --focus-ring: #626262;
@@ -46,7 +46,7 @@
   --muted-foreground: #b4b4b4;
   --accent: #383838;
   --accent-foreground: #ececec;
-  --destructive: oklch(0.704 0.191 22.216);
+  --destructive: #ff8980;
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
   --focus-ring: #b4b4b4;

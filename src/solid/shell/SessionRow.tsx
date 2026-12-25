@@ -23,10 +23,8 @@ import { createUiLocale, createUiText } from "./uiText"
 import { WorktreeStateBadge, worktreeStateLabel } from "./WorktreeStateBadge"
 
 const actionsButtonClass = [
-  "mr-1 shrink-0 rounded p-1 text-muted-foreground outline-none feedback-motion transition-opacity",
+  "session-action mr-1 shrink-0 rounded p-1 text-muted-foreground outline-none feedback-motion transition-opacity",
   "hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-  "opacity-100 data-[state=open]:opacity-100 focus-within:opacity-100",
-  "md:opacity-0 md:group-hover/row:opacity-100 md:group-focus-within/row:opacity-100",
 ].join(" ")
 
 export function SidebarUnreadDot(props: { besideIcon?: boolean }) {
@@ -40,7 +38,7 @@ export function SessionRow(props: {
   priority?: boolean
   shortcutProject?: string
   approval?: boolean
-  pinnedShortcut?: boolean
+  pinnedRow?: "shortcut" | "home"
   active: boolean
   unread: boolean
   running?: boolean
@@ -81,7 +79,6 @@ export function SessionRow(props: {
     previous || approachedActions() || context.open())
   let focusedAction: HTMLButtonElement | undefined
   const actionsClass = () => cn(actionsButtonClass, props.selection && "hidden")
-  const actionsStyle = () => props.active ? { opacity: "1" } : undefined
   const useTrigger = (button: HTMLButtonElement) => {
     context.triggerRef(button)
     const previous = focusedAction
@@ -160,10 +157,10 @@ export function SessionRow(props: {
     )}>
       <div
         role="group" aria-label={text("session_a6328025")}
-        data-sidebar-session={props.priority || props.pinnedShortcut ? undefined : props.chat.id}
-        data-sidebar-pinned-session={props.pinnedShortcut ? props.chat.id : undefined}
-        data-session-project={props.priority || props.pinnedShortcut ? undefined : props.projectId}
-        draggable={props.priority || props.pinnedShortcut || props.selection || props.actionsPending || props.projectDragBound ? "false" : "true"}
+        data-sidebar-session={props.priority || props.pinnedRow === "shortcut" ? undefined : props.chat.id}
+        data-sidebar-pinned-session={props.pinnedRow ? props.chat.id : undefined}
+        data-session-project={props.priority || props.pinnedRow === "shortcut" ? undefined : props.projectId}
+        draggable={props.priority || props.pinnedRow === "shortcut" || props.selection || props.actionsPending || props.projectDragBound ? "false" : "true"}
         onPointerDown={() => { dragged = false }}
         onDragStart={(event) => {
           if (props.projectDragBound || props.selection || props.actionsPending) {
@@ -178,9 +175,9 @@ export function SessionRow(props: {
           if (event.dataTransfer) event.dataTransfer.effectAllowed = "copyMove"
         }}
         onContextMenu={context.onContextMenu} onKeyDown={context.onKeyDown}
-        style={props.active ? { "box-shadow": "inset 2px 0 var(--sidebar-primary)" } : undefined}
+        data-current={props.active ? "" : undefined}
         class={cn(
-          "group/row relative mb-0.5 flex select-none items-center rounded-md feedback-motion switch-feedback hover:bg-sidebar-accent",
+          "sidebar-row relative flex select-none items-center rounded-md feedback-motion switch-feedback hover:bg-sidebar-accent",
           props.active && "bg-sidebar-accent text-sidebar-accent-foreground",
         )}
       >
@@ -207,8 +204,8 @@ export function SessionRow(props: {
             props.onSelect()
           }}
           class={cn(
-            "flex min-w-0 flex-1 items-center gap-2 py-2 pl-2 pr-1 text-left text-sm rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            (props.active || props.unread) && "font-medium",
+            "flex min-w-0 flex-1 items-center gap-2.5 py-1.5 pl-2.5 pr-1 text-left text-sm rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            (props.active || props.unread) && "font-semibold",
           )}
         >
           <Show when={props.selection}>{(selection) => (
@@ -218,7 +215,8 @@ export function SessionRow(props: {
             </span>
           )}</Show>
           <span title={props.approval ? text("sidebar_approval") : failureDetail()} data-session-run-failure={runFailed() ? "" : undefined}
-            class="relative flex size-3.5 shrink-0 items-center justify-center">
+            class="relative flex size-3.5 shrink-0 items-center justify-center"
+            data-plain-session={!props.approval && !running() && !runFailed() && !props.chat.pinned && !props.unread && !props.chat.createdByScheduleId ? "" : undefined}>
             {props.approval ? (
               <ShieldQuestionMark aria-hidden="true" class="size-3.5 text-sidebar-foreground" />
             ) : running() ? (
@@ -229,9 +227,9 @@ export function SessionRow(props: {
               <Pin class="size-3.5 text-muted-foreground" aria-hidden="true" />
             ) : props.unread ? null : props.chat.createdByScheduleId ? (
               <CalendarClock aria-hidden="true" class="size-3.5 text-muted-foreground" />
-            ) : (
-              <MessageSquare aria-hidden="true" class="size-3.5 text-muted-foreground" />
-            )}
+            ) : props.active ? (
+              <MessageSquare aria-hidden="true" class="size-3.5" />
+            ) : null}
             <Show when={props.unread && !runFailed()}>
               <SidebarUnreadDot besideIcon={running() || props.chat.pinned} />
             </Show>
@@ -248,7 +246,7 @@ export function SessionRow(props: {
             </span>
             <Show when={props.shortcutProject}>
               <span aria-hidden="true" class="flex min-w-0 items-center gap-1 text-xs font-normal text-muted-foreground">
-                <span title={props.shortcutProject} id={projectLabelId} style={{ "max-width": "60%" }} class="shrink-0 truncate">{props.shortcutProject}</span>
+                <span title={props.shortcutProject} id={projectLabelId} style={{ "max-width": "70%" }} class="shrink-0 truncate">{props.shortcutProject}</span>
                 <span>·</span>
                 <span class="min-w-0 truncate">{text(props.approval ? "sidebar_approval_short" : running()
                   ? props.activityUnconfirmed ? "session_activity_unconfirmed" : "running_1f0eb99b"
@@ -259,6 +257,13 @@ export function SessionRow(props: {
               <span aria-hidden="true" class="line-clamp-2 wrap-anywhere text-xs font-normal text-muted-foreground">{worktreeStateLabel(merge(), text)}</span>
             )}</Show>
           </span>
+          <Show when={!props.priority && !props.selection && !props.mergeState && !runTitle() && !runFailed()
+            && (props.approval || running() || props.chat.activity === "waiting_user")}>
+            <span class="sidebar-row-status" aria-hidden="true" data-waiting={props.approval || !running() ? "" : undefined}>
+              {text(props.approval ? "sidebar_approval_short" : running()
+                ? props.activityUnconfirmed ? "session_activity_unconfirmed" : "running_1f0eb99b" : "org_wait_user")}
+            </span>
+          </Show>
         </button>
         <Show when={props.approval}>
           <span id={approvalId} class="sr-only">{text("sidebar_approval")}</span>
@@ -279,7 +284,7 @@ export function SessionRow(props: {
         <Show when={mountActions()} fallback={
           <button type="button" disabled={props.actionsPending} data-slot="dropdown-menu-trigger" data-state="closed"
             aria-haspopup="menu" aria-expanded="false" aria-label={text("session_actions_e6f6d875")}
-            style={actionsStyle()} class={actionsClass()}
+            class={actionsClass()}
             onPointerOver={(event) => {
               if (!props.actionsPending && event.pointerType === "mouse") setApproachedActions(true)
             }}
@@ -300,7 +305,7 @@ export function SessionRow(props: {
               ref={useTrigger} disabled={props.actionsPending}
               aria-haspopup="menu"
               aria-label={text("session_actions_e6f6d875")}
-              style={actionsStyle()} class={actionsClass()}
+              class={actionsClass()}
             >
               <MoreHorizontal class="size-4" />
             </DropdownMenuTrigger>

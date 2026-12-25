@@ -47,7 +47,7 @@ export interface InputStateSliceActions {
   // Atomically move the text and images together, only into an empty target draft.
   moveInputContentIfRevision: (
     sourceSessionId: string,
-    expectedRevision: number,
+    expected: Pick<InputState, "contentRevision" | "attachments">,
     targetSessionId: string,
   ) => boolean;
   // Set reference text for a chat
@@ -204,14 +204,15 @@ export const createInputStateSlice: StateCreator<AppState, [], [], InputStateSli
     return replaced;
   },
 
-  moveInputContentIfRevision: (sourceSessionId, expectedRevision, targetSessionId) => {
+  moveInputContentIfRevision: (sourceSessionId, expected, targetSessionId) => {
     let moved = false;
     set((state) => {
       const source = state.inputStates[sourceSessionId] ||
         defaultInputStateForSession(sourceSessionId);
       const target = state.inputStates[targetSessionId] ||
         defaultInputStateForSession(targetSessionId);
-      if (source.contentRevision !== expectedRevision || target.content || target.attachments.length) return state;
+      if (source.contentRevision !== expected.contentRevision || source.attachments !== expected.attachments ||
+          target.content || target.attachments.length || target.referenceText) return state;
       moved = true;
       return {
         inputStates: {

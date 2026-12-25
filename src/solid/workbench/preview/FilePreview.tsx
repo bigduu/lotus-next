@@ -1,6 +1,8 @@
-import { createEffect, createSignal, onCleanup, onSettled, Show } from "solid-js"
+import { createEffect, createSignal, For, onCleanup, onSettled, Show } from "solid-js"
 import { Check, ChevronLeft, ChevronRight, Copy, FileText, X } from "@lucide/solid"
 import { getBackendHost } from "@services/api"
+import type { OfficePage } from "@services/workspace/officePreview"
+import "./office.css"
 import { previewFile, type FileContent, type PreviewRequest } from "@services/workspace/preview"
 import { copyText } from "@shared/utils/clipboard"
 import { Button } from "../../ui/button"
@@ -63,18 +65,51 @@ function Pdf(props: { bytes: Uint8Array; fail: () => void }) {
   </>
 }
 
-function Contents(props: { content: FileContent; name: string; fail: () => void }) {
+function OfficePreview(props: { pages: OfficePage[] }) {
+  const text = createUiText()
+  const [index, setIndex] = createSignal(0)
+  const current = () => props.pages[index()]
+  return <div class="office-preview">
+    <div>
+      <span>{text("picker_excerpt")}</span>
+      <select aria-label={text("picker_page")} value={index()} onChange={e => setIndex(Number(e.currentTarget.value))}>
+        <For each={props.pages}>{(page, i) =>
+          <option value={i()}>{i() + 1} / {props.pages.length} {page.name}</option>
+        }</For>
+      </select>
+    </div>
+    <Show when={current()} keyed>{page => <div tabindex={0}>
+      <Show when={page.rows.length} fallback={<p>{text("picker_blank")}</p>}>
+        <Show when={page.rows.some(row => row.length > 1)} fallback={
+          <For each={page.rows}>{row => <p>{row[0]}</p>}</For>
+        }>
+          <table><tbody><For each={page.rows}>{row =>
+            <tr><For each={row}>{cell => <td>{cell}</td>}</For></tr>
+          }</For></tbody></table>
+        </Show>
+      </Show>
+    </div>}</Show>
+  </div>
+}
+
+export function PreviewContents(props: { content: FileContent; name: string; fail: () => void }) {
   const text = createUiText()
   const data = props.content
   if (data.kind === "error") return <p role="alert" class="p-5 text-sm text-muted-foreground">{text(data.reason)}</p>
   if (data.kind === "pdf") return <Pdf bytes={data.bytes} fail={props.fail} />
-  if (data.kind === "image") {
+  if (data.kind === "office") return <OfficePreview pages={data.pages} />
+  if ("blob" in data) {
     const src = URL.createObjectURL(data.blob)
     onCleanup(() => URL.revokeObjectURL(src))
+    if (data.kind === "video") return <video aria-label={props.name} controls playsinline preload="metadata"
+      style={{ width: "100%", "min-height": "0", flex: 1, background: "black" }} src={src} onError={props.fail} />
+    if (data.kind === "audio") return <audio aria-label={props.name} controls preload="metadata"
+      style={{ width: "90%", margin: "auto" }} src={src} onError={props.fail} />
     return <div class="grid min-h-0 flex-1 place-items-center overflow-auto bg-muted/40 p-3">
       <img class="max-h-full max-w-full object-contain" alt={props.name} src={src} onError={props.fail} />
     </div>
   }
+  if (data.kind === "word") return <article tabindex={0} class="min-h-0 flex-1 overflow-auto whitespace-pre-wrap p-4 text-sm leading-relaxed [overflow-wrap:anywhere]">{data.text}</article>
   return <pre tabindex={0} class="min-h-0 flex-1 overflow-auto whitespace-pre-wrap p-4 font-mono text-sm leading-relaxed [overflow-wrap:anywhere]">{data.text}</pre>
 }
 
@@ -116,7 +151,7 @@ export function FilePreview(props: { request: PreviewRequest; close: () => void 
     </div>
     <Show when={copy()}>{key => <span role="status" class="px-3 py-1 text-xs">{text(key())}</span>}</Show>
     <Show when={content()} keyed fallback={<p role="status" class="p-4 text-sm">{text("loading_4927a53b")}</p>}>
-      {result => <Contents name={name()} content={result} fail={fail} />}
+      {result => <PreviewContents name={name()} content={result} fail={fail} />}
     </Show>
   </section>
 }

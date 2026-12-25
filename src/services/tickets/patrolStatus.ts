@@ -27,10 +27,11 @@ interface SavedIncident extends SavedTimeline, Pick<PatrolReadTarget,
   blockedReason: string | null
   accountingPending: boolean
   pendingDiagnosticUsage?: typeof usageStates[number]
-  escalation: { reason: string; deliveries: number; queued: boolean; nextDelivery: number } | null
+  escalation: { reason: string; deliveries: number; queued: boolean; nextDelivery: number; source?: { cursor: number; revision: number } } | null
 }
 
 interface SavedCheckpoint {
+  cursor: number
   checkedRevision: number
   currentRevision: number
   lastCheck: number
@@ -124,6 +125,15 @@ function decodeIncident(value: unknown, target: PatrolReadTarget, bounds: CheckB
       || incident?.progress_sequence !== sequence || !reasonCode(entry.reason) || !counter(entry.deliveries)
       || typeof entry.queued !== "boolean" || (entry.queued && entry.deliveries === 0) || !timestamp(entry.next_delivery_ms)) return
     escalation = { reason: entry.reason, deliveries: entry.deliveries, queued: entry.queued, nextDelivery: entry.next_delivery_ms }
+    // Older Hosts omit both fields. Later checks and delivery attempts cannot
+    // identify the observation that first triggered this escalation.
+    if (entry.cursor !== undefined || entry.source_revision !== undefined) {
+      if (!nonNegativeInteger(entry.cursor) || entry.cursor < (timeline.opened?.cursor ?? sequence)
+        || entry.cursor > (timeline.resolution?.cursor ?? cursor)
+        || !nonNegativeInteger(entry.source_revision) || entry.source_revision < (timeline.opened?.revision ?? 0)
+        || entry.source_revision > bounds.revision) return
+      escalation.source = { cursor: entry.cursor, revision: entry.source_revision }
+    }
   }
 
   return {
@@ -158,7 +168,7 @@ function decode(value: unknown, target: PatrolReadTarget): PatrolStatusRead {
   })
   if (incident === undefined) return { status: "unknown" }
   return { status, checkpoint: {
-    checkedRevision: cp.source_revision, currentRevision: data.execution_facts_revision,
+    cursor: cp.cursor, checkedRevision: cp.source_revision, currentRevision: data.execution_facts_revision,
     lastCheck: cp.last_check_ms, nextCheck: cp.next_check_ms, incident,
   } }
 }

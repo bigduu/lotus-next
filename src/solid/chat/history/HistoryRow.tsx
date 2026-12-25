@@ -1,3 +1,4 @@
+import "./process-activity.css"
 import { Brain, ChevronRight, Info, Terminal } from "@lucide/solid"
 import type { ComponentProps, JSX } from "@solidjs/web"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, Match, omit, onSettled, Show, Switch } from "solid-js"
@@ -16,7 +17,7 @@ import type { SideChatSources } from "./SideChatSourceActions"
 import type { createMessageActions } from "../message-actions/createMessageActions"
 import { MessageActions, MessageEdit } from "../message-actions/MessageActions"
 import {
-  formatElapsedDuration, messageRuntimeNotice, renderItemKey, toolCallCount,
+  formatElapsedDuration, messageRuntimeNotice, messageText, renderItemKey, toolCallCount,
   type DisplayItem, type ProcessItem, type ProcessPart, type RenderItem, type TurnCollapseItem,
 } from "./historyProjection"
 import { extractProcessBrief } from "./processBrief"
@@ -229,7 +230,8 @@ function Process(props: RowActions & { item: ProcessItem; live?: boolean; deferD
     </>
   )
   return (
-    <div data-process-activity="" data-expansion-key={props.item.key} class="process-activity">
+    <div data-process-activity="" data-expansion-key={props.item.key} class="process-activity"
+      data-live-tools={props.live && count() ? "" : undefined}>
       <Show when={props.item.parts.length} fallback={
         <div data-process-status="" role="status" class="process-activity-toggle cursor-default rounded-sm text-xs">{summary()}</div>
       }>
@@ -313,6 +315,11 @@ function FoldedTurn(props: RowActions & { item: TurnCollapseItem }) {
     return () => cancelAnimationFrame(frame)
   })
   let trigger!: HTMLButtonElement
+  const title = createMemo(() => {
+    const row = props.item.items.findLast(item => item.kind === "msg" && item.m.role === "assistant"
+      && item.m.type === "text" && item.m.phase === "commentary" && !messageRuntimeNotice(item.m))
+    return row?.kind === "msg" ? extractProcessBrief(messageText(row.m)) : ""
+  })
   const detail = createMemo(() => {
     const { durationMs, totalTokens, toolCalls } = props.item
     const elapsed = durationMs === undefined ? null : formatElapsedDuration(durationMs, text)
@@ -325,10 +332,12 @@ function FoldedTurn(props: RowActions & { item: TurnCollapseItem }) {
   return (
     <div data-turn-collapse={props.item.key} data-expansion-key={props.item.key}>
       <button ref={(element) => { trigger = element }} type="button" data-turn-toggle="" aria-expanded={open() ? "true" : "false"} aria-controls={contentId}
-        aria-label={detail()} class="flex max-w-full cursor-pointer items-center gap-1.5 rounded-md px-3.5 py-1 text-xs text-muted-foreground hover:text-foreground"
+        aria-label={detail()} aria-description={title() || undefined}
+        class="flex max-w-full cursor-pointer items-center gap-1.5 rounded-md px-3.5 py-1 text-xs text-muted-foreground hover:text-foreground"
         onClick={() => props.disclosure.toggle(props.item.key)}>
+        <ChevronRight class={cn("process-activity-icon size-3.5", open() && "rotate-90")} aria-hidden="true" />
+        <Show when={title()}>{(brief) => <span class="truncate font-medium" title={brief()}>{brief()}</span>}</Show>
         <span class="min-w-0 text-start tabular-nums" data-turn-brief="">{detail()}</span>
-        <ChevronRight class={cn("size-3 shrink-0", open() && "rotate-90")} aria-hidden="true" />
       </button>
       <DisclosurePanel id={contentId} expanded={open()} trigger={() => trigger} class="turn-collapse-content">
         <Show when={hasOpened()}>
@@ -349,7 +358,9 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
   const user = () => props.item.m.role === "user" && !isDeliveredMessage(props.item.m)
   const rowLayout = () => {
     if (user() && target()) return userMessageLayout(Boolean(source()))
-    if (props.item.m.role === "assistant" && (props.live || props.messageActions)) return "reply-row min-w-0"
+    if (props.item.m.role === "assistant" && (props.live || props.messageActions)) {
+      return props.item.resultSources ? "reply-with-results min-w-0" : "reply-row min-w-0"
+    }
     return "min-w-0"
   }
   const editing = () => {
@@ -379,7 +390,6 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
     <div data-message-row={props.item.m.id} data-message-occurrence={key()} tabindex={-1} class="group min-w-0 rounded-lg">
       <Show when={editing()} fallback={
         <div class={rowLayout()}>
-          <Show when={user()}>{actions()}</Show>
           <div class="min-w-0 flex-1" data-side-chat-source={source() ? props.item.m.id : undefined}
             data-side-chat-occurrence={source() ? key() : undefined}>
             <Show when={runtimeNotice()} fallback={
@@ -445,7 +455,7 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
                 disclosure={props.disclosure} rowKey={key()} onPreviewImage={props.onPreviewImage} />
             </Loading>}
           </Show>
-          <Show when={!user()}>{actions()}</Show>
+          {actions()}
         </div>
       }>
         {(draft) => <MessageEdit controller={props.messageActions!} target={draft().target} />}

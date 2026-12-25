@@ -65,7 +65,7 @@ test("Supervisor explains its role and supports persistent renaming with retry a
   const supervisor = sidebar.getByRole("button", { name: "Supervisor", exact: true })
   await expect(supervisor).toHaveCount(1)
   await expect(supervisor).toBeVisible()
-  expect((await supervisor.boundingBox())!.y).toBeLessThan((await sidebar.getByRole("button", { name: "新建会话", exact: true }).boundingBox())!.y)
+  expect((await supervisor.boundingBox())!.y).toBeGreaterThan((await sidebar.getByPlaceholder("搜索会话").boundingBox())!.y)
   await expect(sidebar.getByText("置顶", { exact: true })).toHaveCount(1)
   await sidebar.getByPlaceholder("搜索会话").fill("找不到")
   await expect(supervisor).toBeVisible()

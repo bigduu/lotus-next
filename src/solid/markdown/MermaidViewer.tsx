@@ -15,7 +15,7 @@ export function MermaidViewer(props: { image: MermaidImage; text: MarkdownText; 
     <Dialog>
       <DialogTrigger class={props.triggerClass}>{props.text("mermaid_expand")}</DialogTrigger>
       <DialogContent
-        class="flex h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:h-[calc(100dvh-2rem)] sm:w-[calc(100vw-2rem)] sm:max-w-none"
+        class="inset-2 flex w-auto max-w-none translate-none flex-col gap-0 overflow-hidden p-0 sm:inset-4 sm:max-w-none"
         closeLabel={props.text("close_3fd47edc")}>
         <DiagramPanel image={props.image} text={props.text} />
       </DialogContent>
@@ -26,20 +26,19 @@ export function MermaidViewer(props: { image: MermaidImage; text: MarkdownText; 
 function DiagramPanel(props: { image: MermaidImage; text: MarkdownText }) {
   const [viewportSize, setViewportSize] = createSignal<Size>()
   const [naturalSize, setNaturalSize] = createSignal<Size>()
-  const [zoom, setZoom] = createSignal<number | "window">()
+  const [zoom, setZoom] = createSignal<number | "window">("window")
   const diagramSize = () => props.image.size ?? naturalSize()
-  const fit = (wholeDiagram: boolean) => {
+  const fit = () => {
     const bounds = viewportSize()
     const size = diagramSize()
     if (!bounds || !size) return 1
-    const fitWidth = Math.min(1, bounds.width / size.width)
-    return wholeDiagram ? Math.min(fitWidth, bounds.height / size.height) : fitWidth
+    return Math.min(1, bounds.width / size.width, bounds.height / size.height)
   }
   const scale = () => {
     const value = zoom()
-    return typeof value === "number" ? value : fit(value === "window")
+    return typeof value === "number" ? value : fit()
   }
-  const minScale = () => Math.min(0.25, fit(true))
+  const minScale = () => Math.min(0.25, fit())
   const scaledSize = () => {
     const size = diagramSize()
     return size && { width: size.width * scale(), height: size.height * scale() }

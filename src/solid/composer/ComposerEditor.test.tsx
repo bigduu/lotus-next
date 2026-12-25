@@ -52,7 +52,7 @@ function mount(overrides: Partial<EditorProps> = {}) {
     get input() { return input() },
     get editor() { return input().editor },
     focus: () => handle!.focus(),
-    dropFiles: (paths: string[]) => handle!.dropFiles(paths, { left: 10, top: 10 }),
+    insertFiles: (paths: string[]) => handle!.insertFiles(paths, { left: 10, top: 10 }),
     render: (updates: Partial<EditorProps>) => {
       const [, setCurrent] = scope()
       setCurrent((draft) => { Object.assign(draft, scopedProps(updates)) })
@@ -328,7 +328,7 @@ describe("Tiptap composer integration", () => {
     const view = mount({ value: "before after", mentionScope: "/workspace/" })
     view.editor.commands.selectAll()
     vi.spyOn(view.editor.view, "posAtCoords").mockReturnValue({ pos: 7, inside: 0 })
-    view.dropFiles(["/workspace/one.md", "/workspace/a & b.txt"])
+    view.insertFiles(["/workspace/one.md", "/workspace/a & b.txt"])
     expect(composerText(view.editor.state.doc)).toBe("before @one.md @a & b.txt after")
     expect(view.input.querySelectorAll('[data-type="mention"]')).toHaveLength(2)
     expect(view.props.onChange).toHaveBeenCalledOnce()
@@ -344,7 +344,7 @@ describe("Tiptap composer integration", () => {
     const view = mount({ value: "Read", mentionScope: scope })
     view.editor.commands.setTextSelection(5)
     vi.spyOn(view.editor.view, "posAtCoords").mockReturnValue(null)
-    view.dropFiles([path])
+    view.insertFiles([path])
     view.editor.commands.insertContent("now")
     expect(composerText(view.editor.state.doc)).toBe("Read @" + id + " now")
   })
