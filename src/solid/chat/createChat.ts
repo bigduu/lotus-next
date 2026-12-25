@@ -498,7 +498,7 @@ export function createChat(
   const operationSequenceRef = cell(0)
   const activeSendRef = cell<ActiveSendOperation | null>(null)
   // Per-pane, retained across navigation and ambiguous creation/message responses.
-  let quickAttempt: QuickTaskAttempt | undefined
+  let quickAttempt: (QuickTaskAttempt & { editableTarget?: string }) | undefined
   const [quickFeedback, setQuickFeedback] = createSignal<{ sessionId?: string; text: string; error?: boolean; created?: boolean; category?: string | null }>()
   let unconfirmedSend: {
     backend: string
@@ -2807,6 +2807,10 @@ export function createChat(
       let startedRunId: string | undefined
       let chatReceipt: ChatResponse | undefined
       let registeredStop: { readObservedRunId?: () => string | null } | undefined
+      let quickTarget: string | undefined
+      const allowQuickRevision = () => {
+        if (quickTarget && quickAttempt?.session) quickAttempt.editableTarget = quickTarget
+      }
       let repeatedAttempt = false
       let startError: string | undefined
       try {
@@ -2859,10 +2863,12 @@ export function createChat(
         if (opts?.quickTask) {
           const intent = opts.quickTask
           const signature = JSON.stringify([intent, request, opts.liveBootstrapResume])
+          quickTarget = JSON.stringify([intent, { ...request, message: undefined, images: undefined }, opts.liveBootstrapResume])
           const { freezeQuickTask, resolveQuickTask, readCreation, requireBackend, CreationRejected } = await import("@services/chat/quickTaskCreation")
           try {
             requireBackend(backend)
-            if (quickAttempt && (quickAttempt.signature !== signature || quickAttempt.backend !== backend)) {
+            if (quickAttempt && (quickAttempt.backend !== backend ||
+                (quickAttempt.signature !== signature && quickAttempt.editableTarget !== quickTarget))) {
               await readCreation(quickAttempt)
               throw new Error(uiText("quick_request_changed"))
             }
@@ -2876,6 +2882,11 @@ export function createChat(
             const { confirmQuickMode } = await import("./quickTaskMode")
             await confirmQuickMode(quickAttempt, request.thinking_mode === "ultra")
             requireBackend(backend)
+            if (quickAttempt.editableTarget) {
+              quickAttempt.signature = signature
+              quickAttempt.messageKey = newChatRequestId()
+              delete quickAttempt.editableTarget
+            }
             request.session_id = session.id
             delete request.thinking_mode
             delete request.root_orchestration_only
@@ -2903,6 +2914,7 @@ export function createChat(
           }
         }
         if (exceedsChatLimit(request)) {
+          allowQuickRevision()
           releaseSubmission()
           return { kind: "blocked", reason: "image_request_too_large" }
         }
@@ -2990,6 +3002,7 @@ export function createChat(
           })
         }
         if (imageRefused) {
+          if (imageRefused === "image_request_too_large") allowQuickRevision()
           unconfirmedSend = null
           return { kind: "blocked", reason: imageRefused }
         }
