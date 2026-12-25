@@ -1371,7 +1371,8 @@ export function Sidebar(props: Props) {
         class={cn(
           "sidebar-drawer z-50 flex flex-col bg-sidebar",
           props.mobile ? "fixed inset-y-0 left-0 w-[85%] max-w-[21rem]" : "w-[var(--sidebar-w)]",
-          sidebarHidden() && (props.mobile ? "invisible -translate-x-full" : "hidden"),
+          sidebarHidden() && (props.mobile ? "-left-full -translate-x-full" : "hidden"),
+          props.mobile && props.activeProjectWorkId && !props.open && "invisible",
         )}
       >
         <div class="sidebar-tools flex shrink-0 items-center px-3 py-2.5">
