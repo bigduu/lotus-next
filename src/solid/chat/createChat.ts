@@ -1,5 +1,6 @@
 import { hasSubmittedReply, queuedInputId, waitForQueuedOutcome } from "./queuedReply"
 import type { Classification, QuickTaskAttempt } from "@services/chat/quickTaskCreation"
+import { exceedsChatLimit } from "@/lib/chatImageAdmission"
 import { newChatRequestId } from "@services/chat/requestId"
 import { supportsContinuousUpstreamRetry, readUpstreamRetryCapability, isRetryRunId, type UpstreamRetrySelection, type UpstreamRetryFeedback } from "@services/chat/upstreamRetry"
 import type { PublicRunDiagnostic } from "@services/chat/runDiagnostic"
@@ -179,7 +180,7 @@ const toFailureMessage = (error: unknown): string | undefined => {
 export type SendSubmissionResult =
   | { kind: "accepted"; operationId: number; sessionId: string; navigated: boolean }
   | { kind: "unconfirmed"; operationId: number; rejectionCode?: SubmissionRejectionCode }
-  | { kind: "blocked"; reason?: "unconfirmed-request-changed" | "local_chat_unsupported_input" }
+  | { kind: "blocked"; reason?: "unconfirmed-request-changed" | "local_chat_unsupported_input" | "image_request_too_large" }
   | { kind: "busy" }
   | { kind: "ignored" }
 
@@ -2806,6 +2807,7 @@ export function createChat(
       let startedRunId: string | undefined
       let chatReceipt: ChatResponse | undefined
       let registeredStop: { readObservedRunId?: () => string | null } | undefined
+      let repeatedAttempt = false
       let startError: string | undefined
       try {
         // Client-side prompt enhancement (OS info + operational guidance + the
@@ -2900,18 +2902,22 @@ export function createChat(
             ...(opts?.liveBootstrapResume ? { live_bootstrap_resume: true } : {}),
           }
         }
+        if (exceedsChatLimit(request)) {
+          releaseSubmission()
+          return { kind: "blocked", reason: "image_request_too_large" }
+        }
         const navigationEpoch = operation.originNavigationEpoch
         const previous = unconfirmedSend
         // Compare wire content only after an ambiguous submission. Successful sends
         // serialize their attachments once in the transport.
-        const sameAttempt = previous !== null && previous.backend === backend && previous.navigationEpoch === navigationEpoch
+        repeatedAttempt = previous !== null && previous.backend === backend && previous.navigationEpoch === navigationEpoch
           && previous.local === local
           && JSON.stringify(previous.request) === JSON.stringify(request)
-        if (retryUnconfirmed !== undefined && (!sameAttempt || previous.operationId !== retryUnconfirmed)) {
+        if (retryUnconfirmed !== undefined && (!repeatedAttempt || previous?.operationId !== retryUnconfirmed)) {
           releaseSubmission()
           return { kind: "blocked", reason: "unconfirmed-request-changed" }
         }
-        const id = opts?.quickTask && quickAttempt ? quickAttempt.messageKey : sameAttempt ? previous.id : newChatRequestId()
+        const id = opts?.quickTask && quickAttempt ? quickAttempt.messageKey : repeatedAttempt && previous ? previous.id : newChatRequestId()
         noteSessionOperation(startSid, operation.id)
         clearSendFailure(startSid)
         unconfirmedSend = { backend, navigationEpoch, request, id, operationId: operation.id, local }
@@ -2954,8 +2960,11 @@ export function createChat(
       } catch (err) {
         if (opts?.quickTask) setQuickFeedback(undefined)
         console.error("[createChat] message submission was not acknowledged", err)
-        const imageRefused = startSid && submittedImages.length && isApiError(err) && err.status === 400
-          && getApiErrorCode(err) === "local_chat_unsupported_input"
+        const imageRefused = !repeatedAttempt && submittedImages.length && isApiError(err) && (
+          err.status === 413 ? "image_request_too_large"
+            : startSid && err.status === 400 && getApiErrorCode(err) === "local_chat_unsupported_input"
+              ? "local_chat_unsupported_input" : undefined
+        )
         const compatibilityConflict = observeSessionExecutionConflict(startSid, err)
         const rejectionCode = submissionRejectionCode(err)
         const conflict = !startSid && !opts?.projectId && !opts?.quickTask ? workspaceConflict(err, opts?.workspacePath) : undefined
@@ -2982,7 +2991,7 @@ export function createChat(
         }
         if (imageRefused) {
           unconfirmedSend = null
-          return { kind: "blocked", reason: "local_chat_unsupported_input" }
+          return { kind: "blocked", reason: imageRefused }
         }
         if (compatibilityConflict) return { kind: "blocked" }
         return { kind: "unconfirmed", operationId: operation.id, ...(rejectionCode ? { rejectionCode } : {}) }

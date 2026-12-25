@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, onSettled, untrack, type Accessor } from "solid-js"
 import { appStore } from "@shared/store/appStore/state"
+import { imageRoute } from "@/lib/chatImageAdmission"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
 import { getRuntimeModelIds, resolveAdmittedModelRef, resolveNewChatModelRef } from "@shared/types/providerConfig"
 import type { ProviderModelRef } from "@shared/types/providerModelRef"
@@ -124,6 +125,7 @@ export function createComposerModelControls(input: {
   return {
     root,
     thinking,
+    get imageRoute() { return imageRoute(providerStatus() === "ready" ? providerSnapshot() : null, activeModel()) },
     get modelGroups() { return modelGroups() },
     get model() { return activeModel()?.model || legacyModel() || "" },
     get modelProvider() { return activeModel()?.provider },

@@ -367,7 +367,23 @@ describe("createChat single-request acknowledgement", () => {
     expect(chat.streaming).toBeNull()
   })
 
+  it("keeps the original receipt unknown when the same request later hits a size limit", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const send = vi.mocked(agentClient.sendMessage)
+      .mockRejectedValueOnce(new NetworkRequestError())
+      .mockRejectedValueOnce(new ApiError("Too large", 413, "Failed", ""))
+    const { chat } = await mount(null)
+    await settleChat(async () => {
+      for (let attempt = 0; attempt < 2; attempt++)
+        expect((await chat.send("review", { images: [image] })).kind).toBe("unconfirmed")
+    })
+    expect(send.mock.calls[1][0].idempotencyKey).toBeTruthy()
+    expect(send.mock.calls[1][0].idempotencyKey).toBe(send.mock.calls[0][0].idempotencyKey)
+    expect(chat.sendFailure?.kind).toBe("submission-unconfirmed")
+  })
+
   it.each([
+    [413, "image_request_too_large", "blocked"],
     [400, "local_chat_unsupported_input", "blocked"],
     [400, "other_error", "unconfirmed"],
     [409, "local_chat_unsupported_input", "unconfirmed"],
