@@ -61,6 +61,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     "patrol_status_current_hint": "La vérification a porté sur la version actuelle du journal d’exécution (version {{checked}}).",
     "patrol_status_historical_hint": "La vérification a porté sur la version {{checked}} du journal d’exécution. La version actuelle est la {{current}}. Les informations ci-dessous datent de la vérification.",
     "patrol_status_heading": "État de la surveillance",
+    "patrol_checkpoint_cursor": "Position dans le journal {{cursor}}",
     "patrol_status_saved": "Point de contrôle enregistré",
     "patrol_status_stale": "Point de contrôle obsolète",
     "patrol_status_hint": "La surveillance indique les vérifications et la remise des messages dans la boîte de réception du Supervisor. Les données d’exécution et l’acceptation par le propriétaire sont consignées séparément.",
