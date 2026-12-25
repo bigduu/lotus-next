@@ -3,7 +3,7 @@ import { createEffect, createMemo, createSignal, createUniqueId, Errored, For, l
 import type { ImageRequestStatus } from "@services/chat/AgentService"
 import { importWithLocalPreloadRecovery } from "@/runtime/preloadErrorPolicy"
 import { canAnimateFeedback, motionTiming } from "@shared/theme/motion"
-import type { Attachment } from "@shared/store/appStore/slices/inputStateSlice"
+import type { Attachment, InputState } from "@shared/store/appStore/slices/inputStateSlice"
 import { recentReferences, type Reference } from "./files/references"
 import { watchFileDrops } from "@shared/services/FileOperationsService"
 import { appStore } from "@shared/store/appStore/state"
@@ -63,6 +63,7 @@ const composerLabels = {
 } as const
 
 type Chat = ReturnType<typeof createChat>
+export type ImageDraftHandoff = { source: string; key: string }
 type DraftIdentity = { key: string }
 type RecalledDraft = { text: string; revision: number }
 // Share the attachment height with the privacy summary in short windows.
@@ -99,6 +100,9 @@ export function ComposerPanel(props: {
   selectedWorktreePath: string | null
   worktreeRootRevision?: number
   draftEpoch: number
+  imageHandoff?: ImageDraftHandoff
+  onMoveImages?: (source: string, draft: InputState) => void
+  onReturnImages?: (handoff: ImageDraftHandoff, navigate: boolean) => void
   navigationVersion: () => number
   onOpenWorkspacePicker: () => void
   onOpenGoal: (sessionId: string) => void
@@ -137,7 +141,8 @@ export function ComposerPanel(props: {
   const compactToolbar = () => columnWidth() > 0 && columnWidth() < 600
   const [moreOpen, setMoreOpen] = createSignal(false)
   const [moreLayer, setMoreLayer] = createSignal<HTMLDivElement | undefined>(undefined, { ownedWrite: true })
-  const draftKey = () => props.chat.currentSessionId ?? ""
+  const handoff = () => props.chat.currentSessionId ? undefined : props.imageHandoff
+  const draftKey = () => props.chat.currentSessionId ?? handoff()?.key ?? ""
   const useToolsMenu = () => !draftKey() || compactToolbar()
   const prompt = createDraftPrompt()
   const projects = createStoreSelector(appStore, state => state.projects)
@@ -165,6 +170,11 @@ export function ComposerPanel(props: {
   )
   const focusEditor = () => {
     if (props.pageVisible !== false) surface.querySelector<HTMLElement>('[data-composer-editor][contenteditable="true"]')?.focus({ preventScroll: true })
+  }
+  const focusMovedDraft = (from: string) => {
+    requestAnimationFrame(() => {
+      if (surface.isConnected && draftKey() !== from && document.activeElement === document.body) focusEditor()
+    })
   }
   createEffect(draftKey, () => { setMoreOpen(false) })
   onSettled(() => {
@@ -230,12 +240,21 @@ export function ComposerPanel(props: {
   const [worktreeNotice, setWorktreeNotice] = createSignal<{ message: string; isCurrent: () => boolean } | null>(null)
   const queue = props.guidanceQueue
   const localText = () => props.chat.currentChat?.localTextChat === true || props.rootAuthority.localText
+  const [refused, setRefused] = createSignal<{ id: string; birth?: string }>()
+  const textOnly = () => {
+    const last = refused()
+    return Boolean(props.chat.currentSessionId && (localText() ||
+      last && props.chat.currentSessionId === last.id && props.chat.currentChat?.createdAtExact === last.birth))
+  }
   const queuedSend = () => !props.semantic && Boolean(queue.sessionId && (running() || queue.hasUnconfirmed))
   const awaitingInteraction = () => Boolean(props.chat.pendingQuestion || props.chat.pendingApproval)
   const incompatible = () => props.chat.executionCompatibility.blocked || isSessionExecutionBlocked(props.chat.currentSessionId)
   const interactionBlocked = () => awaitingInteraction() || incompatible()
   const [predict, setPredict] = createSignal(getDraftCompletionEnabled())
   const [submitting, setSubmitting] = createSignal(false)
+  createEffect(() => props.chat.currentSessionId && !submitting() && props.imageHandoff, entry => {
+    if (entry) props.onReturnImages?.(entry, false)
+  })
   let active = false
   // Match the text owner even when the sidebar opens a fresh task over a chat with images.
   const imageDraft = createMemo(() => inputs()[draftKey()]?.attachments)
@@ -261,13 +280,14 @@ export function ComposerPanel(props: {
       return () => animation.cancel()
     })
   }
+  const imageBlocked = () => textOnly() && Boolean(imageDraft()?.length)
   const hasDraft = () => Boolean(value().trim() || attachments().length)
   const unsaved = (key: string) => {
     const draft = inputs()[key]
     return Boolean(draft && (draft.content.trim() || draft.attachments.length
       || ownedRecall(key, draft.contentRevision)?.text.trim()))
   }
-  const transientDraft = createMemo(() => (!draftKey() || localText()) && unsaved(draftKey()) ? draftKey() : null)
+  const transientDraft = createMemo(() => (!props.chat.currentSessionId || textOnly()) && unsaved(draftKey()) ? draftKey() : null)
   protectTransientDrafts(transientDraft, unsaved)
   const showResume = () => !hasDraft() && !props.semantic && !queuedSend() && props.chat.canResumeInterrupted
   createEffect(attachments, (current) => { props.onAttachmentsChange?.(current) })
@@ -348,7 +368,7 @@ export function ComposerPanel(props: {
   const loopDraft = () => isSessionLoopCommand(value())
   const sendLabels = createMemo(() => queuedSend() && !sideChatCommand() && !loopDraft()
     ? composerLabels[queue.mode] : composerLabels.direct)
-  const submissionPending = () => submitting() || props.chat.submissionPending || queue.busy || commands.busy
+  const submissionPending = () => readingImages() || submitting() || props.chat.submissionPending || queue.busy || commands.busy
     || models.busy || (props.semantic && props.ingress.busy)
   let filePicker!: HTMLInputElement
   const focusSnapshots = new Map<string, { current: ComposerFocusSnapshot }>()
@@ -435,12 +455,19 @@ export function ComposerPanel(props: {
     return predictions.forSession(props.chat.currentSessionId, scope, props.chat.messages, session)
   })
 
+  const [imageRead, setImageRead] = createSignal<{ owner: DraftIdentity; done: Promise<void> }>()
+  const readingImages = () => imageRead()?.owner === draftIdentity()
   const addFiles = async (files: FileList | File[]) => {
     const identity = draftIdentity()
     const epoch = props.draftEpoch
     const images = Array.from(files).filter((file) => file.type.startsWith("image/"))
     if (!images.length) return
+    const previous = readingImages() ? imageRead()?.done : undefined
+    let finish!: () => void
+    const read = { owner: identity, done: new Promise<void>(resolve => { finish = resolve }) }
+    setImageRead(read)
     try {
+      await previous
       const converted = await Promise.all(images.map(fileToAttachment))
       if (draftIdentity() !== identity || (!identity.key && epoch !== props.draftEpoch)) return
       const additions = converted.map((preview, index) => {
@@ -454,6 +481,9 @@ export function ComposerPanel(props: {
       store.setAttachments(identity.key, [...store.getInputState(identity.key).attachments, ...additions])
     } catch (error) {
       console.error("[solid-composer] Could not attach image:", error)
+    } finally {
+      finish()
+      if (read === imageRead()) setImageRead(undefined)
     }
   }
   onSettled(() => {
@@ -466,6 +496,9 @@ export function ComposerPanel(props: {
   const send = async () => {
     const key = draftKey()
     const draft = appStore.getState().getInputState(key)
+    if (readingImages() || (draft.attachments.length && textOnly())) return
+    const birth = props.chat.currentChat?.createdAtExact
+    const newSession = !props.chat.currentSessionId
     const quick = !key && props.quick
     const intent = quick ? classification(quick.choice) : undefined
     if (quick && (!intent || !draft.content.trim() || !props.projectId || props.projectId !== quick.projectId ||
@@ -503,12 +536,12 @@ export function ComposerPanel(props: {
       workspacePath: props.workspacePath,
       images: payload,
       templatePrompt: key === "" ? peekPendingTemplatePrompt() : null,
-      permissionMode: key === "" ? newSessionPermissionStore.getState().mode : undefined,
-      rootOrchestrationOnly: key === ""
+      permissionMode: handoff() ? "default" as const : key === "" ? newSessionPermissionStore.getState().mode : undefined,
+      rootOrchestrationOnly: newSession
         ? (draft.thinkingMode !== undefined ? draft.thinkingMode === "ultra" : models.requestValue)
         : undefined,
-      thinkingMode: key === "" ? draft.thinkingMode : undefined,
-      reasoningSelection: key === "" ? draft.reasoningEffort : undefined,
+      thinkingMode: newSession ? draft.thinkingMode : undefined,
+      reasoningSelection: newSession ? (handoff() ? models.thinking.ordinaryValue : draft.reasoningEffort) : undefined,
     }
     try {
       const verdict = commands.handleSubmit(draft)
@@ -554,6 +587,7 @@ export function ComposerPanel(props: {
             (!origin.prepare && draftChanged)) return
         }
       }
+      if (readingImages() || (images.length && textOnly())) return
       if (origin.isCurrent()) props.onSubmitMessage?.()
       const finishDraftSubmission = suppressDraftSubmission(draft.contentRevision)
       const result = semantic && key
@@ -573,6 +607,10 @@ export function ComposerPanel(props: {
         ...(liveBootstrapResume ? { liveBootstrapResume: true } : {}),
       })
       finishDraftSubmission(result.kind !== "accepted" && result.kind !== "unconfirmed")
+      if (result.kind === "blocked" && "reason" in result && result.reason === "local_chat_unsupported_input") {
+        setRefused({ id: key, birth })
+        if (origin.isCurrent()) focusEditor()
+      }
       if (result.kind === "unconfirmed" && origin.isCurrent()) focusEditor()
       if (result.kind !== "accepted") return
       const preparedPath = origin.prepare ? submission.workspacePath ?? undefined : undefined
@@ -587,7 +625,7 @@ export function ComposerPanel(props: {
       const cleared = latest.setInputContentIfRevision(key, draft.contentRevision, "")
       const afterAck = latest.getInputState(key)
       if (result.navigated && key !== result.sessionId && (!cleared || afterAck.attachments.length)) {
-        latest.moveInputContentIfRevision(key, afterAck.contentRevision, result.sessionId)
+        latest.moveInputContentIfRevision(key, afterAck, result.sessionId)
       }
       if (quick) {
         const remaining = latest.getInputState(key)
@@ -765,6 +803,27 @@ export function ComposerPanel(props: {
       <Show when={commandNotice()?.key === draftKey()}><p role="alert" class="mx-2 mb-2 text-xs text-destructive">
         {commandNotice()?.message}
       </p></Show>
+      <Show when={imageBlocked() || handoff()}>
+        <div class="mx-2 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted p-2 text-sm">
+          <Show when={handoff()} fallback={<>
+            <span role="status" class="min-w-0 flex-1 basis-56">{text("local_image_limit")}</span>
+            <Button type="button" size="sm" disabled={submissionPending()} onClick={event => {
+              const source = draftKey()
+              const draft = inputs()[source]
+              if (draft && imageBlocked()) props.onMoveImages?.(source, draft)
+              if (event.detail === 0) focusMovedDraft(source)
+            }}>{text("local_image_move")}</Button>
+          </>}>{entry => <>
+            <span role="status" class="min-w-0 flex-1 basis-56">{text("local_image_review")}</span>
+            <Button type="button" size="sm" variant="outline" disabled={submissionPending()}
+              onClick={event => {
+                const current = entry()
+                props.onReturnImages?.(current, true)
+                if (event.detail === 0) focusMovedDraft(current.key)
+              }}>{text("local_image_return")}</Button>
+          </>}</Show>
+        </div>
+      </Show>
       <Show when={transientDraft() !== null}>
         <p role="status" class="mx-2 mb-1 text-xs text-muted-foreground">{text("draft_lost_on_reload")}</p>
       </Show>
@@ -818,7 +877,7 @@ export function ComposerPanel(props: {
       <Show when={picking() && pickerScope()} keyed>{scope =>
         <Loading fallback={<p role="status">{text("loading_4927a53b")}</p>}>
           <ReferencePicker workspace={mentionWorkspace()} recents={recent.read(scope.scope)}
-            session={{ session: scope.draft.key, birth: scope.birth, workspace: props.chat.currentChat?.config.workspacePath,
+            session={{ session: props.chat.currentSessionId ?? "", birth: scope.birth, workspace: props.chat.currentChat?.config.workspacePath,
               project: props.chat.currentChat?.config.projectId, supported: Boolean(props.previewSupported) }}
             onInsert={items => insertReferences(scope, items)}
             onImages={() => { closePicker(); filePicker.click() }}
@@ -836,7 +895,7 @@ export function ComposerPanel(props: {
         <Show when={attachments().length}>
           <div data-composer-attachments=""
             class="max-h-[clamp(5.25rem,calc(35dvh-2rem),16rem)] overflow-y-auto overscroll-contain scroll-py-1 px-2 py-1">
-            <Show when={!localText() && props.pageVisible !== false}>
+            <Show when={!textOnly() && props.pageVisible !== false}>
               <Errored fallback={() => <p role="alert" class="mb-1 text-xs text-muted-foreground">
                 {text("image_pixels_unchecked")} · {text("image_message_unchecked")}
               </p>}>
@@ -901,7 +960,7 @@ export function ComposerPanel(props: {
             data-composer-new-actions={!draftKey() ? "" : undefined}
             style={{ flex: !draftKey() ? "0 0 auto" : compactToolbar() ? "1 0 auto" : "1 1 auto" }}>
             <Show when={!draftKey()}>{toolsMenu()}</Show>
-            <Show when={props.chat.currentSessionId} keyed fallback={<NewSessionPermissionControl />}>
+            <Show when={props.chat.currentSessionId} keyed fallback={<Show when={!handoff()}><NewSessionPermissionControl /></Show>}>
               {(id) => <Show when={!localText()} fallback={
                 <span class="px-2 text-xs text-muted-foreground" title={text("local_chat_permissions_help")}>
                   {text("local_chat_permissions_fixed")}
@@ -964,7 +1023,7 @@ export function ComposerPanel(props: {
                 <Button size="icon" class="composer-touch composer-primary size-8 rounded-full" type="button"
                   aria-label={text(showResume() ? "resume_interrupted_chat" : sendLabels().action)}
                   title={showResume() ? text("resume_interrupted_chat") : undefined}
-                  disabled={!props.chat.booted || (showResume()
+                  disabled={!props.chat.booted || imageBlocked() || (showResume()
                     ? blocked()
                     : !hasDraft() || (!sideChatCommand() && submissionUnavailable()))}
                   onClick={() => {

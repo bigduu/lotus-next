@@ -21,7 +21,14 @@ async function openComposer(
     localStorage.setItem("lotus_ui_locale_v1", "en-US")
     localStorage.setItem("lotus_next_last_session", id)
   }, mainId)
-  const observation = await installArtifactRuntime(page, standaloneScenario)
+  const observation = await installArtifactRuntime(page, standaloneScenario, [], {
+    providerInstancesResponse: options?.local ? {
+      default_provider_instance_id: "fixture-provider",
+      instances: [{ id: "fixture-provider", type: "openai", label: "Fixture provider", enabled: true, config: { model: "fixture-model" } }],
+      defaults: { chat: { provider: "fixture-provider", model: "fixture-model", reasoning_effort: "high" } },
+      features: { provider_model_ref: true },
+    } : undefined,
+  })
   const sessions = [mainId, sideId].map((id, index) => ({
     id, title: index ? "Other composer draft" : "Composer editor acceptance", kind: "root", title_version: 1,
     root_session_id: id, parent_session_id: null, spawn_depth: 0, pinned: false,
@@ -769,6 +776,100 @@ test("duplicate images keep independent previews and restored drafts do not repl
   await expect(images).toHaveCount(7)
   await page.emulateMedia({ reducedMotion: "no-preference" })
   expect(await arrivals.jsonValue()).toHaveLength(5)
+})
+
+test("local image drafts move only on request and return without replacing New Session", async ({ page }) => {
+  const { editor, chats, observation } = await openComposer(page, [
+    { id: "earlier", role: "user", content: "Original history", created_at: at },
+  ], { local: true, selectRoot: true })
+  const picker = page.locator('input[type="file"][accept="image/*"]')
+  const add = (name: string) => picker.setInputFiles({ name, mimeType: "image/png", buffer: Buffer.from(pixel, "base64") })
+  const move = page.getByRole("button", { name: "Start a new chat with draft" })
+  const send = page.getByRole("button", { name: "Send message", exact: true })
+  const previews = page.locator("[data-composer-attachments] img")
+  await selectSession(page, "New Session")
+  await editor.fill("Unrelated draft")
+  await add("unrelated.png")
+  await expect(previews).toHaveAttribute("alt", "unrelated.png")
+  await selectSession(page, "Composer editor acceptance")
+  await editor.fill("Compare")
+  await add("picked.png")
+  await expect(move).toBeVisible()
+  await expect(send).toBeDisabled()
+  await editor.press("Enter")
+  await expectComposerText(editor, "Compare")
+  await page.getByRole("button", { name: "Remove image" }).click()
+  await expect(move).toBeHidden()
+  await expect(send).toBeEnabled()
+  for (const kind of ["paste", "drop"]) {
+    await editor.evaluate((element, { kind, pixel }) => {
+      const data = new DataTransfer()
+      const bytes = Uint8Array.from(atob(pixel), c => c.charCodeAt(0))
+      data.items.add(new File([bytes], kind + ".png", { type: "image/png" }))
+      const box = element.getBoundingClientRect()
+      element.dispatchEvent(kind === "paste"
+        ? new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data })
+        : new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data, clientX: box.x + 8, clientY: box.y + 8 }))
+    }, { kind, pixel })
+    await expect(page.getByAltText(kind + ".png")).toBeVisible()
+    await expect(move).toBeVisible()
+  }
+  await move.press("Enter")
+  const back = page.getByRole("button", { name: "Return with draft" })
+  await expect(back).toBeVisible()
+  await expect(editor).toBeFocused()
+  await expect(page.getByText("Draft ready for review · Not sent")).toBeVisible()
+  await expect(page.getByTestId("home-dashboard")).toHaveCount(0)
+  const column = page.locator("[data-composer-column]")
+  await column.evaluate(element => { element.style.maxWidth = "420px" })
+  await expect(column).toHaveAttribute("data-composer-compact", "true")
+  await column.getByRole("button", { name: "More", exact: true }).click()
+  await expect(page.getByRole("dialog", { name: "More", exact: true })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Templates", exact: true })).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(page.getByText("Original history", { exact: true })).toBeHidden()
+  await expectComposerText(editor, "Compare")
+  await editor.fill("Compare both")
+  await back.press("Enter")
+  await expect(move).toBeVisible()
+  await expect(editor).toBeFocused()
+  await expect(page.getByText("Original history", { exact: true })).toBeVisible()
+  await expectComposerText(editor, "Compare both")
+  await move.click()
+  await expect(back).toBeVisible()
+  await expect(send).toBeEnabled()
+  expect(chats).toEqual([])
+  await send.click()
+  await expect.poll(() => chats.length).toBe(1)
+  expect(chats[0].session_id).toBeUndefined()
+  expect(chats[0]).not.toHaveProperty("workspace_path")
+  expect(chats[0].message).toBe("Compare both")
+  expect(chats[0]).toMatchObject({ reasoning_effort: "high", execution: { reasoning_effort: "high" } })
+  expect(chats[0].images?.map(item => item.name)).toEqual(["paste.png", "drop.png"])
+  await expect(back).toBeHidden()
+  await selectSession(page, "New Session")
+  await expectComposerText(editor, "Unrelated draft")
+  await expect(previews).toHaveAttribute("alt", "unrelated.png")
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("a structured text-only rejection offers the same handoff and preserves the images", async ({ page }) => {
+  const { editor } = await openComposer(page)
+  let attempts = 0
+  await page.route("**/api/v1/chat", route => {
+    attempts++
+    return route.fulfill({ status: 400, json: { error: { code: "local_chat_unsupported_input", message: "Unsupported" } } })
+  })
+  await editor.fill("Look here")
+  await page.locator('input[type="file"]').setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: Buffer.from(pixel, "base64") })
+  await expect(page.getByAltText("photo.png")).toBeVisible()
+  await editor.press("Enter")
+  await expect(page.getByRole("button", { name: "Start a new chat with draft" })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Send message", exact: true })).toBeDisabled()
+  await editor.press("Enter")
+  await expectComposerText(editor, "Look here")
+  await expect(page.getByAltText("photo.png")).toBeVisible()
+  expect(attempts).toBe(1)
 })
 
 test("file picker and image paste retain the draft, remove safely, and submit the remaining attachment", async ({ page }) => {

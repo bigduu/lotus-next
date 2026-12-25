@@ -51,7 +51,9 @@ import type { MessageNotice } from "../chat/message-actions/createMessageActions
 import type { QuickEntry, TaskChoice } from "../chat/QuickTaskEntry"
 import { cn } from "@/lib/utils"
 import type { HomeActions } from "../chat/home/HomeDashboard"
-import { ComposerPanel } from "../chat/ComposerPanel"
+import { ComposerPanel, type ImageDraftHandoff } from "../chat/ComposerPanel"
+import { newChatRequestId } from "@services/chat/requestId"
+import type { InputState } from "@shared/store/appStore/slices/inputStateSlice"
 import { createGuidanceQueue } from "../chat/guidance/createGuidanceQueue"
 import { transcriptWorkWait } from "../chat/status/transcriptWorkWait"
 import { ConversationClearDialog } from "../chat/ConversationClearDialog"
@@ -365,6 +367,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   let navigationVersion = 0
   const openWorkspacePicker = () => setWorkspacePickerNavigation(navigationVersion)
   const currentSession = () => chat.currentSessionId
+  const [imageHandoff, setImageHandoff] = createSignal<ImageDraftHandoff>()
+  const reviewingImages = () => !currentSession() && imageHandoff()
   const viewingSession = () => {
     // An open transcript may still be reconciling after the run stops.
     if (settingsOpen() || chat.streamPhase !== null || chat.selectionHistoryPending) return null
@@ -392,7 +396,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const id = newSession()?.projectId
     return id ? projects()[id] : undefined
   }
-  const displayWorkspace = () => chat.currentChat?.config?.workspacePath ?? selectedWorktreePath()
+  const displayWorkspace = () => reviewingImages() ? null : chat.currentChat?.config?.workspacePath ?? selectedWorktreePath()
     ?? (!currentSession() ? draftProject()?.project_path ?? pickedWorkspace() : null)
   const remotePlacement = () => {
     const session = chat.currentChat
@@ -1674,7 +1678,35 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       && appStore.getState().getSessionNavigationRevision([session.id]) === revision)
   }
   const retainDraft = () => quickSupported && (hasNewChatText() || hasDraftImages() || Boolean(newSession()?.quick))
+  const returnImages = (entry: ImageDraftHandoff, navigate: boolean) => {
+    if (entry !== imageHandoff()) return
+    const store = appStore.getState()
+    const draft = store.getInputState(entry.key)
+    if ((draft.content || draft.attachments.length) && !store.moveInputContentIfRevision(entry.key, draft, entry.source)) return
+    if (draft.thinkingModeRevision !== undefined) store.clearInputThinkingModeIfRevision(entry.key, draft.thinkingModeRevision)
+    if (draft.reasoningEffort !== undefined) store.clearInputReasoningEffort(entry.key)
+    store.clearInputState(entry.key)
+    setImageHandoff(undefined)
+    if (navigate) void select(entry.source).catch(openError)
+  }
+  const moveImages = (source: string, draft: InputState) => {
+    const store = appStore.getState()
+    if (store.currentSessionId !== source || chat.submissionPending || imageHandoff() || !draft.attachments.length) return
+    const key = "__image_draft__" + newChatRequestId()
+    if (!store.moveInputContentIfRevision(source, draft, key)) return
+    const entry = { source, key }
+    setImageHandoff(entry)
+    navigationVersion += 1
+    setDraftEpoch(epoch => epoch + 1)
+    try {
+      openDraft()
+    } finally {
+      if (appStore.getState().currentSessionId) returnImages(entry, false)
+    }
+  }
   const beginNewDraft = () => {
+    const handoff = imageHandoff()
+    if (handoff && !chat.submissionPending) returnImages(handoff, false)
     setLedgerOpen(false)
     navigationVersion += 1
     setDiscussionId(null)
@@ -1752,7 +1784,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     get projects() { return projects() },
     get projectId() { return quickProject() },
     get choice() { return newSession()?.quick ?? { kind: "automatic" as const } },
-    get disabled() { return !chat.booted || chat.submissionPending || startingQuick() || quickBusy() },
+    get disabled() { return Boolean(reviewingImages()) || !chat.booted || chat.submissionPending || startingQuick() || quickBusy() },
     get membership() { return quickMembership() },
     onOpen: (id, project) => { void select(id, undefined, project).catch(openError) },
     onChange: chooseQuick,
@@ -2345,7 +2377,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               transition: environment.sideBySide() ? "--chat-environment-inset 200ms ease-out" : undefined,
             }}>
           <Show when={!showHome()} fallback={
-            <Show when={chat.booted}>
+            <Show when={chat.booted && !reviewingImages()} fallback={
+              <div class="flex flex-1 items-center justify-center text-sm text-muted-foreground">
+                <Show when={reviewingImages()}>{text("handoff_unsent")}</Show>
+              </div>
+            }>
               <Loading fallback={null}>
                 <HomeDashboard registerActions={setHomeActions} chats={chat.chats} hasDraft={hasNewChatText()}
                   pauseSuggestions={!chatPageVisible() || sidebarOpen() || paletteOpen() || projectsOpen() || !!visibleOnboardingStep() || hasDraftImages()}
@@ -2522,15 +2558,16 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             </div>
           )}</Show>
           <ComposerPanel previewSupported={props.ownerAccess && capabilities.includes("sessions.file_preview.v1")}
-            home={showHome() ? homeActions() : undefined} chat={chat} running={composerRunning()} guidanceQueue={guidanceQueue}
+            imageHandoff={imageHandoff()} onMoveImages={moveImages} onReturnImages={returnImages}
+            home={showHome() && !reviewingImages() ? homeActions() : undefined} chat={chat} running={composerRunning()} guidanceQueue={guidanceQueue}
             inputId="lotus-message-input" workspacePath={displayWorkspace()} worktreeRootRevision={worktreeRootRevision()}
             setupNeedsModel={!currentSession() && Boolean(needsModelSetup())}
-            projectId={!currentSession() ? newSession()?.projectId ?? null : null} onSelectProject={selectDraftProject}
-            quick={quickSupported && newSession()?.quick ? quick : undefined}
+            projectId={!currentSession() && !imageHandoff() ? newSession()?.projectId ?? null : null} onSelectProject={selectDraftProject}
+            quick={!imageHandoff() && quickSupported && newSession()?.quick ? quick : undefined}
             onQuickBusy={setQuickBusy} registerQuick={(send) => { submitQuick = send }}
             onOpenWorkspacePicker={openWorkspacePicker}
             pageVisible={chatPageVisible()}
-            selectedWorktreePath={selectedWorktreePath()} draftEpoch={draftEpoch()} navigationVersion={() => navigationVersion}
+            selectedWorktreePath={reviewingImages() ? null : selectedWorktreePath()} draftEpoch={draftEpoch()} navigationVersion={() => navigationVersion}
             rootAuthority={rootAuthority} ingress={ingress} semantic={composerUsesSemanticIngress()}
             draftRecoveryMode={supervisorWorkEnabled() || ingress.pending || ticketScope() ? "work" : !tickets.negotiated ? "unresolved" : "ordinary"}
             reference={ticketReference()} onClearReference={() => setWorkReference(null)} canSendIngress={tickets.canSendIngress}
