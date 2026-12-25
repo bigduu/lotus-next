@@ -46,7 +46,6 @@
 }
 .reply-with-results > :not([data-message-actions]) { flex-basis: 100%; }
 .reply-with-results > [data-message-actions] {
-  margin-inline: .4375rem 0;
   opacity: 1;
 }
 .reply-with-results > [data-message-actions] > div:empty { display: none; }

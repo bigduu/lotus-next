@@ -40,7 +40,7 @@ import {
 } from "@services/chat/backgroundShellObservation"
 import { confirmCheckpoint, type CheckpointPreview } from "@services/chat/checkpointRestore"
 import { apiClient, getBackendStorageScope } from "@services/api"
-import { getErrorMessage, isApiError } from "@services/api/errors"
+import { getApiErrorCode, getErrorMessage, isApiError } from "@services/api/errors"
 import { backgroundBashIds, hasSessionWorkWait, parseBackgroundBashLaunch } from "@/lib/sessionBackgroundTasks"
 import { transcriptWorkWait } from "./status/transcriptWorkWait"
 import { beginOrdinaryRetryFence, beginContinuousRetryFence, confirmContinuousRetryFence, confirmOrdinaryStartedWithoutRunId, discardUnsentContinuousRetryFence, restoreConfirmedUnstartedRetryFence, readContinuousRetryFence, readOrdinaryRetryFence } from "@/lib/continuousRetryFence"
@@ -179,7 +179,7 @@ const toFailureMessage = (error: unknown): string | undefined => {
 export type SendSubmissionResult =
   | { kind: "accepted"; operationId: number; sessionId: string; navigated: boolean }
   | { kind: "unconfirmed"; operationId: number; rejectionCode?: SubmissionRejectionCode }
-  | { kind: "blocked"; reason?: "unconfirmed-request-changed" }
+  | { kind: "blocked"; reason?: "unconfirmed-request-changed" | "local_chat_unsupported_input" }
   | { kind: "busy" }
   | { kind: "ignored" }
 
@@ -2954,6 +2954,8 @@ export function createChat(
       } catch (err) {
         if (opts?.quickTask) setQuickFeedback(undefined)
         console.error("[createChat] message submission was not acknowledged", err)
+        const imageRefused = startSid && submittedImages.length && isApiError(err) && err.status === 400
+          && getApiErrorCode(err) === "local_chat_unsupported_input"
         const compatibilityConflict = observeSessionExecutionConflict(startSid, err)
         const rejectionCode = submissionRejectionCode(err)
         const conflict = !startSid && !opts?.projectId && !opts?.quickTask ? workspaceConflict(err, opts?.workspacePath) : undefined
@@ -2967,7 +2969,7 @@ export function createChat(
             claimed.delete(startSid)
             return { ...current, claimed }
           })
-          if (!compatibilityConflict) publishSendFailure({
+          if (!imageRefused && !compatibilityConflict) publishSendFailure({
             kind: "submission-unconfirmed",
             operationId: operation.id,
             sessionId: startSid,
@@ -2977,6 +2979,10 @@ export function createChat(
               rootModeSelectionSubmitted: rejectionCode !== "session_project_running_conflict" && typeof opts?.rootOrchestrationOnly === "boolean",
             } : {}),
           })
+        }
+        if (imageRefused) {
+          unconfirmedSend = null
+          return { kind: "blocked", reason: "local_chat_unsupported_input" }
         }
         if (compatibilityConflict) return { kind: "blocked" }
         return { kind: "unconfirmed", operationId: operation.id, ...(rejectionCode ? { rejectionCode } : {}) }
