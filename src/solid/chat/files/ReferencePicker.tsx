@@ -60,6 +60,7 @@ export function ReferencePicker(props: {
   const [choosing, setChoosing] = createSignal(false)
   let disposed = false
   let search: HTMLInputElement | undefined
+  let backControl: HTMLButtonElement | undefined
   let results: HTMLDivElement | undefined
   onCleanup(() => { disposed = true })
   const quick = () => location().kind === "quick"
@@ -77,9 +78,26 @@ export function ReferencePicker(props: {
     setLimit(80)
     if (results) results.scrollTop = 0
   }
-  function navigate(to: Location) {
+  // Internal view changes can remove the focused button. Keep focus within the
+  // picker so Escape follows its Back behavior rather than dismissing the popover.
+  // Pointer navigation focuses a non-input control to avoid opening a soft keyboard.
+  function focusLocation(to: Location, keyboard: boolean) {
+    queueMicrotask(() => {
+      if (disposed || location() !== to || preview()) return
+      const target = keyboard || to.kind === "quick" ? search : backControl
+      if (target?.isConnected) target.focus({ preventScroll: true })
+    })
+  }
+  function navigate(to: Location, keyboard = false) {
     resetResults(); setQuery(""); setFilter("all"); setPreview(undefined); setListing(undefined); setFailed(false)
     setLocation(to)
+    focusLocation(to, keyboard)
+  }
+  function openPreview(file: Reference) {
+    setPreview(file)
+    queueMicrotask(() => {
+      if (!disposed && preview() === file && backControl?.isConnected) backControl.focus({ preventScroll: true })
+    })
   }
   createEffect(location, to => {
     const controller = new AbortController()
@@ -122,10 +140,11 @@ export function ReferencePicker(props: {
     setSelected(checked(file) ? selected().filter(item => item.path !== file.path) : [...selected(), file])
   }
   function back() {
-    if (preview()) setPreview(undefined)
-    else if (!quick()) navigate({ kind: "quick" })
+    if (preview()) {
+      setPreview(undefined)
+      focusLocation(location(), true)
+    } else if (!quick()) navigate({ kind: "quick" }, true)
     else props.close()
-    queueMicrotask(() => search?.focus({ preventScroll: true }))
   }
   const onSearchKey = (event: KeyboardEvent) => {
     if (event.isComposing || !quick() || !items().length) return
@@ -141,7 +160,7 @@ export function ReferencePicker(props: {
       results?.querySelectorAll("[data-picker-row]")[index]?.scrollIntoView({ block: "nearest" })
     }
   }
-  const folder = (path?: string) => navigate({ kind: "folder", path })
+  const folder = (path: string | undefined, keyboard: boolean) => navigate({ kind: "folder", path }, keyboard)
   const confirm = () => { if (selected().length) props.onInsert(selected()) }
   return <Popover placement="top" gutter={8} open={true} onOpenChange={open => { if (!open && !choosing()) props.close() }}>
     <PopoverAnchor style={{display:"block", width:"100%", height:"1px"}} />
@@ -149,7 +168,7 @@ export function ReferencePicker(props: {
       onCloseAutoFocus={event => event.preventDefault()}
       onEscapeKeyDown={event => { event.preventDefault(); back() }}>
       <div class="picker-bar">
-        <Show when={!quick() || preview()}><button type="button" aria-label={text("back_2d1d8c1e")} onClick={back}><ArrowLeft /></button></Show>
+        <Show when={!quick() || preview()}><button ref={el => { backControl = el }} type="button" aria-label={text("back_2d1d8c1e")} onClick={back}><ArrowLeft /></button></Show>
         <Show when={preview()} fallback={
           <label class="picker-search"><Search />
             <input ref={el => { search = el }} autofocus type="search" autocomplete="off"
@@ -163,9 +182,9 @@ export function ReferencePicker(props: {
       <Show when={preview()} keyed fallback={<>
         <Show when={!quick()} fallback={<div class="picker-label">{text(needle() ? "picker_results" : recent() ? "picker_recent" : "workspace_files_c0c1e416")}</div>}>
           <div class="picker-nav">
-            <button type="button" onClick={() => folder(props.workspace ?? undefined)}><FolderOpen />{text("picker_workspace")}</button>
-            <button type="button" onClick={() => folder()}>{text("picker_home")}</button>
-            <button type="button" disabled={!selected().length} onClick={() => navigate({kind:"selected"})}>{text("picker_chosen", { count: selected().length })}</button>
+            <button type="button" onClick={event => folder(props.workspace ?? undefined, event.detail === 0)}><FolderOpen />{text("picker_workspace")}</button>
+            <button type="button" onClick={event => folder(undefined, event.detail === 0)}>{text("picker_home")}</button>
+            <button type="button" disabled={!selected().length} onClick={event => navigate({kind:"selected"}, event.detail === 0)}>{text("picker_chosen", { count: selected().length })}</button>
             <select aria-label={text("picker_type")} value={filter()} onChange={e => { setFilter(e.currentTarget.value); resetResults() }}>
               <option value="all">{text("picker_all")}</option><option value="word">Word</option><option value="pdf">PDF</option>
               <option value="slides">PowerPoint</option><option value="excel">Excel</option><option value="image">{text("picker_pictures")}</option>
@@ -174,14 +193,14 @@ export function ReferencePicker(props: {
             </select>
           </div>
           <Show when={listing()?.current}>{path => <div class="picker-route">
-            <button type="button" disabled={!listing()?.parent} aria-label={text("picker_parent")} onClick={() => folder(listing()?.parent ?? undefined)}><ArrowLeft /></button>
+            <button type="button" disabled={!listing()?.parent} aria-label={text("picker_parent")} onClick={event => folder(listing()?.parent ?? undefined, event.detail === 0)}><ArrowLeft /></button>
             <span dir="ltr" title={path()}>{path()}</span>
           </div>}</Show>
         </Show>
         <div class="picker-results" ref={el => { results = el }}>
-          <Show when={failed()}><p role="alert">{text("picker_failure")} <button type="button" onClick={() => navigate({...location()})}>{text("retry_b8784c8d")}</button></p></Show>
+          <Show when={failed()}><p role="alert">{text("picker_failure")} <button type="button" onClick={event => navigate({...location()}, event.detail === 0)}>{text("retry_b8784c8d")}</button></p></Show>
           <Show when={!listing() && !failed()}><p role="status">{text("loading_4927a53b")}</p></Show>
-          <For each={folders().slice(0, limit())}>{item => <button type="button" class="picker-folder" onClick={() => folder(item.path)}>
+          <For each={folders().slice(0, limit())}>{item => <button type="button" class="picker-folder" onClick={event => folder(item.path, event.detail === 0)}>
             <Folder /><span>{item.name}</span><ChevronRight />
           </button>}</For>
           <For each={visibleFiles()}>{(file,i) => <>
@@ -199,7 +218,7 @@ export function ReferencePicker(props: {
                 <Show when={immediate() && active() === i()}><span aria-hidden="true" class="picker-hint">{text("picker_insert")} ↵</span></Show>
               </button>
               <button type="button" aria-label={text("picker_preview", {name:basename(file.path)})}
-                title={text("preview_13d61fea")} onClick={() => setPreview(file)}><Eye /></button>
+                title={text("preview_13d61fea")} onClick={() => openPreview(file)}><Eye /></button>
             </div>
           </>}</For>
           <Show when={items().length + folders().length > limit()}>
@@ -211,7 +230,7 @@ export function ReferencePicker(props: {
       <div class="picker-foot">
         <Show when={!preview()}>
           <Show when={quick()}>
-            <button type="button" onClick={() => folder(props.workspace ?? undefined)}><FolderOpen />{text("picker_browse")}</button>
+            <button type="button" onClick={event => folder(props.workspace ?? undefined, event.detail === 0)}><FolderOpen />{text("picker_browse")}</button>
             <button type="button" onClick={props.onImages}><ImagePlus />{text("add_images_9f0d4e46")}</button>
           </Show>
           <Show when={desktop}><button type="button" disabled={choosing()} onClick={() => void chooseLocal()}>{text("picker_local")}</button></Show>
