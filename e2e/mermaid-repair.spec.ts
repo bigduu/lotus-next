@@ -180,6 +180,9 @@ test("Mermaid opens a wide diagram, zooms and pans, and returns to the chat card
   await dialog.getByRole("button", { name: "关闭", exact: true }).click()
 
   await figures.last().getByRole("button", { name: "展开查看", exact: true }).click()
+  await expect(image).toBeInViewport({ ratio: 1 })
+  await expect.poll(fits).toBe(true)
+  await dialog.getByRole("button", { name: "原始大小", exact: true }).click()
   await expect(dialog.getByText("100%", { exact: true })).toBeVisible()
   await expect.poll(() => viewport.evaluate((node) => node.scrollHeight - node.clientHeight)).toBeGreaterThan(0)
   await info.attach("Expanded Mermaid diagram at actual size", {
