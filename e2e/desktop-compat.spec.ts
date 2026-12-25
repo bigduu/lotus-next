@@ -84,3 +84,46 @@ test("first-run setup shares both composer edges with the guide", async ({ page 
   const action = (await configure.boundingBox())!
   expect(action.x + action.width).toBeCloseTo(bounds.x + bounds.width, 0)
 })
+
+test("sidebar keyboard focus follows the active discussion and Ledger", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium")
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "en-US")
+  })
+  await installArtifactRuntime(page, standaloneScenario, [], {
+    sessionFeatures: ["agent_discussions_v1"], bootstrapCapabilities: ["ledger.todos.v1"],
+    bootstrapRequestState: "local_bypass",
+  })
+  const room = { group_id: "focus-room", title: "Focus", member: { id: "reader", name: "Lee", role: "" },
+    local_members: [], can_add_members: false }
+  await page.route("**/api/v1/discussions", route => route.fulfill({ json: [room] }))
+  await page.route("**/api/v1/discussions/focus-room**", route => route.fulfill({ json: {
+    ...room, members: [room.member], last_sequence: 0, messages: [],
+  } }))
+  await page.route("**/api/v1/ledger/**", route => route.fulfill({ json: { items: [], alerts: [], pending: 0 } }))
+  await page.goto(standaloneScenario.entryUrl)
+  const sidebar = page.locator("#sidebar-navigation")
+  await sidebar.locator('[data-discussion-row="focus-room"]').click()
+  await expect(page.locator("[data-discussion-channel]")).toBeVisible()
+  await omitModernStyles(page)
+  for (const label of ["Menu", "Open navigation"]) {
+    if (label === "Open navigation") {
+      await sidebar.getByRole("button", { name: /^Ledger/ }).click()
+      await expect(page.getByRole("heading", { name: "Ledger" })).toBeVisible()
+    }
+    const menu = page.getByRole("button", { name: label, exact: true })
+    await expect(menu).toBeHidden({ timeout: 1200 })
+    await sidebar.getByRole("button", { name: "Collapse sidebar" }).press("Enter")
+    await expect(menu).toBeFocused()
+    await menu.press("Enter")
+    await expect(sidebar).toBeFocused()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await menu.press("Enter")
+    await expect(sidebar).toBeFocused()
+    await page.keyboard.press("Escape")
+    await expect(menu).toBeFocused()
+    await page.setViewportSize({ width: 1200, height: 830 })
+    await expect(sidebar).toBeInViewport()
+  }
+})
