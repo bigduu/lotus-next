@@ -1,5 +1,6 @@
 import { hasSubmittedReply, queuedInputId, waitForQueuedOutcome } from "./queuedReply"
 import type { Classification, QuickTaskAttempt } from "@services/chat/quickTaskCreation"
+import type { FirstImageRequest } from "@services/chat/firstImageReceipt"
 import { newChatRequestId } from "@services/chat/requestId"
 import { supportsContinuousUpstreamRetry, readUpstreamRetryCapability, isRetryRunId, type UpstreamRetrySelection, type UpstreamRetryFeedback } from "@services/chat/upstreamRetry"
 import type { PublicRunDiagnostic } from "@services/chat/runDiagnostic"
@@ -117,7 +118,7 @@ export type SubmissionUnconfirmedFailure = {
   workspaceConflict?: { workspace: string; projectIds: string[] }
 }
 
-type SubmissionRejectionCode = "root_orchestration_incompatible_mode" | "root_orchestration_requires_root" | "session_project_running_conflict"
+type SubmissionRejectionCode = "first_chat_rejected" | "root_orchestration_incompatible_mode" | "root_orchestration_requires_root" | "session_project_running_conflict"
 
 // Older Hosts report a single owner. Neither that owner nor the newer
 // candidate list authorizes changing the destination of a submitted draft.
@@ -2736,6 +2737,7 @@ export function createChat(
         isOriginCurrent?: () => boolean
         /** Continue only the same unconfirmed wire request and identity. */
         retryUnconfirmedOperationId?: number
+        prepareFirstImage?: (request: FirstImageRequest) => Promise<boolean>
         /** This Root's initial execution opted into a negotiated live offer. */
         liveBootstrapResume?: boolean
       },
@@ -2912,6 +2914,12 @@ export function createChat(
           return { kind: "blocked", reason: "unconfirmed-request-changed" }
         }
         const id = opts?.quickTask && quickAttempt ? quickAttempt.messageKey : sameAttempt ? previous.id : newChatRequestId()
+        if (opts?.prepareFirstImage && !local && !request.session_id && submittedImages.length
+          && !/^\/(goal|loop)(?:\s|$)/i.test(body)
+          && !await opts.prepareFirstImage({ id, body: JSON.stringify(request) })) {
+          releaseSubmission()
+          return { kind: "blocked" }
+        }
         noteSessionOperation(startSid, operation.id)
         clearSendFailure(startSid)
         unconfirmedSend = { backend, navigationEpoch, request, id, operationId: operation.id, local }
@@ -2957,7 +2965,10 @@ export function createChat(
         const imageRefused = startSid && submittedImages.length && isApiError(err) && err.status === 400
           && getApiErrorCode(err) === "local_chat_unsupported_input"
         const compatibilityConflict = observeSessionExecutionConflict(startSid, err)
-        const rejectionCode = submissionRejectionCode(err)
+        const firstRejected = opts?.prepareFirstImage && isApiError(err) && (err.status === 413 ||
+          err.status >= 400 && err.status < 500 && ["first_chat_rejected", "first_chat_not_admitted",
+            "first_chat_invalid_input_id", "invalid_idempotency_key"].includes(getApiErrorCode(err) ?? ""))
+        const rejectionCode = firstRejected ? "first_chat_rejected" : submissionRejectionCode(err)
         const conflict = !startSid && !opts?.projectId && !opts?.quickTask ? workspaceConflict(err, opts?.workspacePath) : undefined
         releaseSubmission()
         if (retryUnconfirmed !== undefined && unconfirmedSend?.operationId !== operation.id)
@@ -2976,13 +2987,17 @@ export function createChat(
             ...(conflict ? { workspaceConflict: conflict } : { message: toFailureMessage(err) }),
             ...(rejectionCode ? {
               rejectionCode,
-              rootModeSelectionSubmitted: rejectionCode !== "session_project_running_conflict" && typeof opts?.rootOrchestrationOnly === "boolean",
+              rootModeSelectionSubmitted: rejectionCode !== "first_chat_rejected" && rejectionCode !== "session_project_running_conflict" && typeof opts?.rootOrchestrationOnly === "boolean",
             } : {}),
           })
         }
         if (imageRefused) {
           unconfirmedSend = null
           return { kind: "blocked", reason: "local_chat_unsupported_input" }
+        }
+        if (opts?.prepareFirstImage && (conflict || rejectionCode || compatibilityConflict)) {
+          unconfirmedSend = null
+          return { kind: "blocked" }
         }
         if (compatibilityConflict) return { kind: "blocked" }
         return { kind: "unconfirmed", operationId: operation.id, ...(rejectionCode ? { rejectionCode } : {}) }
@@ -3565,6 +3580,11 @@ export function createChat(
       if (feedback?.sessionId && currentChat()?.id === feedback.sessionId &&
         currentChat()?.category !== undefined && currentChat()?.category !== feedback.category) return undefined
       return feedback
+    },
+    resolveFirstImage(id: string) {
+      if (unconfirmedSend?.id !== id || unconfirmedSend.request.session_id) return
+      clearSendFailure(null, unconfirmedSend.operationId)
+      unconfirmedSend = null
     },
     takeCreatedTask() {
       if (activeSendRef.current || readSessionId() || !quickAttempt?.session || quickAttempt.backend !== getBackendStorageScope()) return

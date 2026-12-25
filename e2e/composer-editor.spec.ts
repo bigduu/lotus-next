@@ -1281,3 +1281,202 @@ test("Bodhi drops file references only inside the composer and sends the exact p
   expect(chats[0].images ?? []).toHaveLength(0)
   expect(observation.pageErrors).toEqual([])
 })
+
+const savedDraft = "Saved on this device for 24 hours."
+const saveDraft = "Save this draft locally for 24 hours"
+const restoreDraft = "Restore saved draft"
+
+async function attachDesktopImages(page: Page, names = ["second.png", "first.png"]) {
+  const input = page.locator('input[type="file"][accept="image/*"]')
+  await input.setInputFiles(names.map(name => ({ name, mimeType: "image/png", buffer: Buffer.from(pixel, "base64") })))
+  await expect(page.getByAltText(names.at(-1)!, { exact: true })).toBeVisible()
+}
+
+test("desktop draft reopens a handoff after window close, preserving image order and unrelated drafts", async ({ page, context }) => {
+  await installBodhiComposerHost(page)
+  const { editor, chats } = await openComposer(page, [], { local: true, selectRoot: true })
+  await editor.fill("Compare both")
+  await attachDesktopImages(page)
+  await page.getByRole("button", { name: saveDraft }).click()
+  await expect(page.getByText(savedDraft)).toBeVisible()
+  await page.getByRole("button", { name: "Start a new chat with draft" }).click()
+  await expect(page.getByRole("button", { name: "Return with draft" })).toBeVisible()
+  await editor.fill("Compare both in order")
+  await expect(page.getByText(savedDraft)).toBeVisible()
+  const second = await context.newPage()
+  await installBodhiComposerHost(second)
+  await openComposer(second, [], { local: true, selectRoot: true })
+  await expect(second.getByRole("button", { name: restoreDraft })).toHaveCount(0)
+  await page.close()
+  await second.reload()
+  await selectSession(second, "New Session")
+  const next = second.getByRole("textbox", { name: "Messages", exact: true }).first()
+  await next.fill("Unrelated")
+  await selectSession(second, "Composer editor acceptance")
+  await expectComposerText(next, "")
+  await second.getByRole("button", { name: restoreDraft }).click()
+  await expect(second.getByRole("button", { name: "Return with draft" })).toBeVisible()
+  await expectComposerText(next, "Compare both in order")
+  expect(await second.locator("[data-composer-attachments] img").evaluateAll(images => images.map(img => img.getAttribute("alt"))))
+    .toEqual(["second.png", "first.png"])
+  await second.getByRole("button", { name: "Delete local copy" }).click()
+  await expect(second.getByRole("button", { name: saveDraft })).toBeVisible()
+  await second.getByRole("button", { name: "Return with draft" }).click()
+  await selectSession(second, "New Session")
+  await expectComposerText(next, "Unrelated")
+  await second.reload()
+  await selectSession(second, "Composer editor acceptance")
+  await expect(second.getByRole("button", { name: restoreDraft })).toHaveCount(0)
+  expect(chats).toEqual([])
+})
+
+test("desktop draft checks the original lost first image receipt without replaying after restart", async ({ page }) => {
+  await installBodhiComposerHost(page)
+  const { editor, observation } = await openComposer(page, [{ id: "received", role: "user", content: "Original", created_at: at }])
+  const posts: Array<{ key?: string; body: string | null }> = []
+  await page.route("**/api/v1/chat", route => {
+    posts.push({ key: route.request().headers()["idempotency-key"], body: route.request().postData() })
+    return route.abort("failed")
+  })
+  const checks: typeof posts = []
+  await page.route("**/api/v1/chat/recover", route => {
+    checks.push({ key: route.request().headers()["idempotency-key"], body: route.request().postData() })
+    return checks.length === 1 ? route.fulfill({ status: 503, json: {} })
+      : route.fulfill({ json: { status: "committed", session_id: mainId, message_id: "received", ingress_seq: 1 } })
+  })
+  await selectSession(page, "New Session")
+  await editor.fill("Original")
+  await attachDesktopImages(page)
+  await page.getByRole("button", { name: saveDraft }).click()
+  await expect(page.getByText(savedDraft)).toBeVisible()
+  await editor.press("Enter")
+  const check = page.getByRole("button", { name: "Check delivery" })
+  await expect(check).toBeVisible()
+  await editor.press("Enter")
+  await page.reload()
+  await selectSession(page, "New Session")
+  await expect(check).toBeVisible()
+  await expectComposerText(editor, "")
+  expect(checks).toHaveLength(0)
+  await check.click()
+  await expect(page.getByText("Delivery is still unknown.", { exact: false })).toBeVisible()
+  await check.click()
+  await expect(page.getByText("Original", { exact: true })).toBeVisible()
+  expect(posts).toHaveLength(1)
+  expect(posts[0].key).toBeTruthy()
+  expect(checks).toEqual([posts[0], posts[0]])
+  await selectSession(page, "New Session")
+  await expect(check).toHaveCount(0)
+  await expect(page.getByRole("button", { name: restoreDraft })).toHaveCount(0)
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("desktop draft keeps edits made after submission and uses a fresh key only on explicit resubmit", async ({ page }) => {
+  await installBodhiComposerHost(page)
+  const { editor } = await openComposer(page)
+  const keys: string[] = []
+  await page.route("**/api/v1/chat", route => {
+    keys.push(route.request().headers()["idempotency-key"])
+    return keys.length === 1 ? route.abort("failed")
+      : route.fulfill({ status: 400, json: { error: { code: "first_chat_rejected", message: "Rejected image" } } })
+  })
+  const checks: ChatRequest[] = []
+  await page.route("**/api/v1/chat/recover", route => {
+    checks.push(route.request().postDataJSON())
+    return route.fulfill({ json: { status: "not_admitted" } })
+  })
+  await selectSession(page, "New Session")
+  await editor.fill("Original")
+  await attachDesktopImages(page)
+  await page.getByRole("button", { name: saveDraft }).click()
+  await expect(page.getByText(savedDraft)).toBeVisible()
+  await editor.press("Enter")
+  const check = page.getByRole("button", { name: "Check delivery" })
+  await expect(check).toBeVisible()
+  await editor.fill("Updated")
+  await page.getByRole("button", { name: "Remove image" }).first().click()
+  await check.click()
+  await expect(page.getByText("Message not received.", { exact: false })).toBeVisible()
+  await expect(page.getByText(savedDraft)).toBeVisible()
+  expect(checks[0].message).toBe("Original")
+  expect(checks[0].images?.map(image => image.name)).toEqual(["second.png", "first.png"])
+  expect(keys).toHaveLength(1)
+  await editor.press("Enter")
+  await expect.poll(() => keys.length).toBe(2)
+  expect(keys[0]).not.toBe(keys[1])
+  await expect(page.getByText(savedDraft)).toBeVisible()
+  await expect(check).toHaveCount(0)
+  await page.reload()
+  await selectSession(page, "New Session")
+  await page.getByRole("button", { name: restoreDraft }).click()
+  await expectComposerText(editor, "Updated")
+  await expect(page.locator("[data-composer-attachments] img")).toHaveAttribute("alt", "first.png")
+})
+
+test("desktop draft retains the live input on storage failure and forgets saved content after owner access changes", async ({ page }) => {
+  await installBodhiComposerHost(page)
+  const { editor, observation } = await openComposer(page, [], { local: true, selectRoot: true })
+  await editor.fill("private local")
+  await attachDesktopImages(page)
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === "drafts") {
+        IDBObjectStore.prototype.put = put
+        throw new DOMException("Full", "QuotaExceededError")
+      }
+      return put.apply(this, args)
+    }
+  })
+  await page.getByRole("button", { name: saveDraft }).click()
+  await expect(page.getByText("Local save failed.", { exact: false })).toBeVisible()
+  await expectComposerText(editor, "private local")
+  await page.getByRole("button", { name: "Retry save" }).click()
+  await expect(page.getByText(savedDraft)).toBeVisible()
+  const original = observation.bootstrapDocuments.at(-1) as { auth: Record<string, unknown> }
+  await page.route("**/api/v1/bootstrap", route => route.fulfill({ json: {
+    ...original, auth: { ...original.auth, request_state: "authenticated", policy: "credential_required", password_enabled: true },
+  } }))
+  await page.reload()
+  await selectSession(page, "Composer editor acceptance")
+  await expectComposerText(editor, "")
+  await expect(page.getByRole("button", { name: restoreDraft })).toHaveCount(0)
+  await page.unroute("**/api/v1/bootstrap")
+  await page.reload()
+  await selectSession(page, "Composer editor acceptance")
+  await editor.fill("new draft")
+  await expect(page.getByRole("button", { name: saveDraft })).toBeVisible()
+  await expect(page.getByRole("button", { name: restoreDraft })).toHaveCount(0)
+})
+
+test("desktop draft keeps image-only edits across a late acknowledgement", async ({ page }) => {
+  await installBodhiComposerHost(page)
+  const { editor } = await openComposer(page)
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  let received = false
+  await page.route("**/api/v1/chat", async route => {
+    received = true
+    await pending
+    return route.fulfill({ json: { session_id: mainId, message_id: "confirmed", status: "started" } })
+  })
+  await selectSession(page, "New Session")
+  await editor.fill("Compare")
+  await attachDesktopImages(page)
+  await page.getByRole("button", { name: saveDraft }).click()
+  await expect(page.getByText(savedDraft)).toBeVisible()
+  await editor.press("Enter")
+  await expect.poll(() => received).toBe(true)
+  await page.getByRole("button", { name: "Remove image" }).first().click()
+  await expect(page.locator("[data-composer-attachments] img")).toHaveAttribute("alt", "first.png")
+  release()
+  await expectComposerText(editor, "")
+  await selectSession(page, "New Session")
+  await expectComposerText(editor, "Compare")
+  await expect(page.getByText(savedDraft)).toBeVisible()
+  await page.reload()
+  await selectSession(page, "New Session")
+  await page.getByRole("button", { name: restoreDraft }).click()
+  await expectComposerText(editor, "Compare")
+  await expect(page.locator("[data-composer-attachments] img")).toHaveAttribute("alt", "first.png")
+})

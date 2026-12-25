@@ -38,6 +38,7 @@ export function createComposerDraftRecovery(
   birthToken: Accessor<string | undefined>,
   mode: Accessor<ComposerDraftMode>,
   originalDraftText?: (sessionId: string, revision: number) => string | undefined,
+  desktopOwns?: (sessionId: string) => boolean,
 ) {
   const admittedOrigin = createMemo(origin)
   const context = createMemo(() => {
@@ -90,7 +91,7 @@ export function createComposerDraftRecovery(
       if (!pending || !canSave()) return
       pending = false
       const state = appStore.getState().inputStates[id]
-      saveComposerDraft(scope, state && state.contentRevision !== submitted.get(id) ? recoverableText(state) : "")
+      saveComposerDraft(scope, !desktopOwns?.(id) && state && state.contentRevision !== submitted.get(id) ? recoverableText(state) : "")
     }
     const schedule = (delay = writeDelayMs) => {
       pending = true

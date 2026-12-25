@@ -1,0 +1,18 @@
+import { expect, it } from "vitest"
+import { draftLifetime, expireAttempt, validDesktopDraft } from "./desktopDrafts"
+
+const image = { id: "one", size: 1, name: "one.png", type: "image/png", base64: "YQ==" }
+const now = Date.now()
+const row = { scope: "owner", key: "", revision: "a", content: "", attachments: [image], updatedAt: now }
+
+it("bounds draft size, rejects missing image data and expires even a pending original request", () => {
+  expect(validDesktopDraft(row, now)).toBe(true)
+  expect(validDesktopDraft(row, now - 1)).toBe(false)
+  expect(validDesktopDraft(row, now + draftLifetime)).toBe(false)
+  expect(validDesktopDraft({ ...row, attachments: [{ ...image, base64: "" }] }, now)).toBe(false)
+  expect(validDesktopDraft({ ...row, attachments: Array(129).fill(image) }, now)).toBe(false)
+  const attempt = { id: crypto.randomUUID(), body: "{}", revision: "b", startedAt: now - draftLifetime }
+  expect(validDesktopDraft({ ...row, attempt }, now)).toBe(false)
+  expect(expireAttempt({ ...row, attempt }, now)).toEqual(row)
+  expect(expireAttempt({ ...row, revision: "b", attempt }, now)).toBeUndefined()
+})
