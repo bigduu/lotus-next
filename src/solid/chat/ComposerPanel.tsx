@@ -549,7 +549,7 @@ export function ComposerPanel(props: {
         ? (draft.thinkingMode !== undefined ? draft.thinkingMode === "ultra" : models.requestValue)
         : undefined,
       thinkingMode: newSession ? draft.thinkingMode : undefined,
-      reasoningSelection: newSession ? draft.reasoningEffort ?? (handoff() ? "auto" as const : undefined) : undefined,
+      reasoningSelection: newSession ? (handoff() ? models.thinking.ordinaryValue : draft.reasoningEffort) : undefined,
     }
     try {
       const workspace = handoff()?.workspace

@@ -10,8 +10,8 @@ import { createUiText } from "../shell/uiText"
 // The overflow menu and optional quote each take 1.75rem. Desktop adds copy
 // and fork, with a 0.125rem gap between adjacent controls.
 export const userMessageLayout = (canQuote: boolean) => cn("user-row grid min-w-0 items-end gap-1",
-  canQuote ? "user-can-quote grid-cols-[3.625rem_minmax(0,1fr)] md:grid-cols-[7.375rem_minmax(0,1fr)]"
-    : "grid-cols-[1.75rem_minmax(0,1fr)] md:grid-cols-[5.5rem_minmax(0,1fr)]")
+  canQuote ? "user-can-quote grid-cols-[minmax(0,1fr)_3.625rem] md:grid-cols-[minmax(0,1fr)_7.375rem]"
+    : "grid-cols-[minmax(0,1fr)_1.75rem] md:grid-cols-[minmax(0,1fr)_5.5rem]")
 
 function Images(props: { images?: MessageImage[]; onPreview: (src: string) => void }) {
   return <Show when={props.images?.length}>
