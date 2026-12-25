@@ -4,7 +4,8 @@ import type { ImageRequestStatus } from "@services/chat/AgentService"
 import { importWithLocalPreloadRecovery } from "@/runtime/preloadErrorPolicy"
 import { canAnimateFeedback, motionTiming } from "@shared/theme/motion"
 import type { Attachment, InputState } from "@shared/store/appStore/slices/inputStateSlice"
-import { recentReferences, type Reference } from "./files/references"
+import { checkAnalysisWorkspace, type AnalysisWorkspace } from "./files/analysisWorkspace"
+import { containsFilePath, recentReferences, type Reference } from "./files/references"
 import { watchFileDrops } from "@shared/services/FileOperationsService"
 import { appStore } from "@shared/store/appStore/state"
 import { newSessionPermissionStore } from "@shared/store/newSessionPermissionState"
@@ -63,12 +64,13 @@ const composerLabels = {
 } as const
 
 type Chat = ReturnType<typeof createChat>
-export type ImageDraftHandoff = { source: string; key: string }
+export type ImageDraftHandoff = { source: string; key: string; workspace?: AnalysisWorkspace }
 type DraftIdentity = { key: string }
 type RecalledDraft = { text: string; revision: number }
 // Share the attachment height with the privacy summary in short windows.
 const thumbnailLimit = "clamp(2.25rem, 25dvh - 2.75rem, 4rem)"
 const ImagePrivacy = lazy(() => importWithLocalPreloadRecovery(() => import("./ImagePrivacy")), { export: "ImagePrivacy" })
+const AnalysisDialog = lazy(() => importWithLocalPreloadRecovery(() => import("./files/AnalysisDialog")), { export: "AnalysisDialog" })
 const ReferencePicker = lazy(() => importWithLocalPreloadRecovery(() => import("./files/ReferencePicker")), { export: "ReferencePicker" })
 const ComposerEditor = lazy(() => import("../composer/ComposerEditor"), { export: "ComposerEditor" })
 
@@ -101,7 +103,7 @@ export function ComposerPanel(props: {
   worktreeRootRevision?: number
   draftEpoch: number
   imageHandoff?: ImageDraftHandoff
-  onMoveImages?: (source: string, draft: InputState) => void
+  onMoveImages?: (source: string, draft: InputState, restoredKey?: string, workspace?: AnalysisWorkspace) => void
   onReturnImages?: (handoff: ImageDraftHandoff, navigate: boolean) => void
   navigationVersion: () => number
   onOpenWorkspacePicker: () => void
@@ -375,7 +377,13 @@ export function ComposerPanel(props: {
     draft: draftIdentity(), scope: referenceScope(), epoch: props.draftEpoch,
     visible: props.pageVisible !== false, birth: props.chat.currentChat?.createdAtExact,
   }))
-  createEffect(pickerScope, () => { setPicking(false) })
+  const [analyzing, setAnalyzing] = createSignal(false)
+  const [keepAsText, setKeepAsText] = createSignal(false)
+  const hasPath = createMemo(() => containsFilePath(value()))
+  const allowAnalysis = () => !handoff() && !props.semantic && !props.quick && !props.reference && !!props.onMoveImages
+  createEffect(() => hasPath() && pickerScope(), () => { setKeepAsText(false) })
+  createEffect(pickerScope, () => { setPicking(false); setAnalyzing(false) })
+  const closeAnalysis = () => { setAnalyzing(false); queueMicrotask(focusEditor) }
   const closePicker = () => { setPicking(false); queueMicrotask(focusEditor) }
   const insertReferences = (scope: ReturnType<typeof pickerScope>, items: Reference[]) => {
     if (!input || !picking() || scope !== pickerScope()) return
@@ -437,7 +445,7 @@ export function ComposerPanel(props: {
     return () => { unsubscribe(); predictions.clear() }
   })
   const completion = createMemo(() => {
-    if (!predict()) return undefined
+    if (!predict() || hasPath() || value().includes("[File] ")) return undefined
     const session = props.chat.currentChat
     if (session?.historyWindow?.invalidated) {
       predictions.discard(session.id)
@@ -539,6 +547,17 @@ export function ComposerPanel(props: {
       reasoningSelection: newSession ? draft.reasoningEffort ?? (handoff() ? "auto" as const : undefined) : undefined,
     }
     try {
+      const workspace = handoff()?.workspace
+      if (workspace) {
+        const result = await checkAnalysisWorkspace(workspace)
+        const latest = appStore.getState().getInputState(key)
+        if (!origin.isCurrent() || workspace !== handoff()?.workspace || latest.contentRevision !== draft.contentRevision ||
+            latest.attachments !== submittedAttachments || blocked()) return
+        if (result.error || result.workspace?.path !== workspace.path || workspace.backend !== getBackendStorageScope()) {
+          setCommandNotice({ key, message: text(result.error ?? "analysis_changed") })
+          return
+        }
+      }
       const verdict = commands.handleSubmit(draft)
       if (verdict !== "pass") {
         if (await verdict !== "pass" || !origin.isCurrent() || blocked() ||
@@ -798,6 +817,31 @@ export function ComposerPanel(props: {
       <Show when={commandNotice()?.key === draftKey()}><p role="alert" class="mx-2 mb-2 text-xs text-destructive">
         {commandNotice()?.message}
       </p></Show>
+      <Show when={allowAnalysis() && hasPath() && !keepAsText()}>
+        <div class="mx-2 mb-1 flex flex-wrap items-center gap-x-3 text-xs">
+          <span class="text-muted-foreground">{text("analysis_hint")}</span>
+          <button type="button" class="py-1 font-medium text-primary hover:underline" disabled={submissionPending()}
+            onClick={() => setAnalyzing(true)}>{text("analysis_open")}</button>
+          <button type="button" class="py-1 text-muted-foreground hover:underline"
+            onClick={() => { setKeepAsText(true); focusEditor() }}>{text("analysis_keep")}</button>
+        </div>
+      </Show>
+      <Show when={allowAnalysis() && analyzing() && pickerScope()} keyed>{scope =>
+        <Loading fallback={<p role="status">{text("loading_4927a53b")}</p>}>
+          <AnalysisDialog provider={models.modelProvider} close={closeAnalysis} onInsert={snapshot => {
+            if (scope !== pickerScope() || submissionPending()) return
+            const store = appStore.getState()
+            const draft = store.getInputState(draftKey())
+            store.setInputContent(draftKey(), draft.content ? draft.content + "\n\n" + snapshot : snapshot)
+            closeAnalysis()
+          }} onPrepare={workspace => {
+            if (scope !== pickerScope() || submissionPending()) return
+            const source = draftKey()
+            props.onMoveImages?.(source, appStore.getState().getInputState(source), undefined, workspace)
+            closeAnalysis()
+          }} />
+        </Loading>}
+      </Show>
       <Show when={imageBlocked() || handoff()}>
         <div class="mx-2 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted p-2 text-sm">
           <Show when={handoff()} fallback={<>
@@ -808,7 +852,8 @@ export function ComposerPanel(props: {
               if (draft && imageBlocked()) props.onMoveImages?.(source, draft)
             }}>{text("local_image_move")}</Button>
           </>}>{entry => <>
-            <span role="status" class="min-w-0 flex-1 basis-56">{text("local_image_review")}</span>
+            <span role="status" class="min-w-0 flex-1 basis-56 break-words">{entry().workspace
+              ? text("analysis_review", { path: entry().workspace?.path, provider: models.modelProvider ?? text("not_set_2f5f1d6f") }) : text("local_image_review")}</span>
             <Button type="button" size="sm" variant="outline" disabled={submissionPending()}
               onClick={() => props.onReturnImages?.(entry(), true)}>{text("local_image_return")}</Button>
           </>}</Show>
@@ -870,6 +915,7 @@ export function ComposerPanel(props: {
             session={{ session: props.chat.currentSessionId ?? "", birth: scope.birth, workspace: props.chat.currentChat?.config.workspacePath,
               project: props.chat.currentChat?.config.projectId, supported: Boolean(props.previewSupported) }}
             onInsert={items => insertReferences(scope, items)}
+            onAnalyze={allowAnalysis() && !submissionPending() ? () => { setPicking(false); setAnalyzing(true) } : undefined}
             onImages={() => { closePicker(); filePicker.click() }}
             close={closePicker} />
         </Loading>}

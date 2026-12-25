@@ -14,7 +14,7 @@ type ChatRequest = { session_id?: string; message: string; images?: Array<{ base
 async function openComposer(
   page: Page,
   history: readonly unknown[] = [],
-  options?: { selectRoot?: boolean; otherHistory?: readonly unknown[]; scheduled?: boolean; createdAt?: string; local?: boolean },
+  options?: { selectRoot?: boolean; otherHistory?: readonly unknown[]; scheduled?: boolean; createdAt?: string; local?: boolean; folders?: boolean },
 ) {
   await page.addInitScript((id) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
@@ -43,7 +43,8 @@ async function openComposer(
     const path = url.pathname
     if (path === "/api/v1/sessions") {
       const visible = url.searchParams.get("kind") === "child" ? [] : sessions
-      return route.fulfill({ json: { sessions: visible, total: visible.length, limit: 200, offset: 0 } })
+      return route.fulfill({ json: { sessions: visible, total: visible.length, limit: 200, offset: 0,
+        features: options?.folders ? ["workspace_folder_picker"] : undefined } })
     }
     if (path === "/api/v1/workspace/files") {
       workspaceReads.push(request.postDataJSON())
@@ -1280,4 +1281,182 @@ test("Bodhi drops file references only inside the composer and sends the exact p
   await expect.poll(() => chats.map((request) => request.message)).toEqual([message])
   expect(chats[0].images ?? []).toHaveLength(0)
   expect(observation.pageErrors).toEqual([])
+})
+
+test("file analysis checks the extracted folder, preserves the draft on denial and rechecks at send", async ({ page }, info) => {
+  const checks: unknown[] = []
+  const { editor, chats, workspaceReads, observation } = await openComposer(page, [], { selectRoot: true, local: true, folders: true })
+  const question = "Review C:\\docs\\report.zip"
+  let status = 403
+  let tools = ["Read"]
+  await page.route("**/api/v1/bamboo/tools", route => route.fulfill({ json: { tools } }))
+  await page.route("**/api/v1/workspace/validate", route => {
+    checks.push(route.request().postDataJSON())
+    return route.fulfill({ status, json: status === 200 ? { path: "/host/extracted", is_valid: true } : { error: "unavailable" } })
+  })
+  await pasteText(editor, question)
+  const analyze = page.getByRole("button", { name: "Analyze files" })
+  await analyze.click()
+  const dialog = page.getByRole("dialog", { name: "Analyze files" })
+  await expect(dialog).toContainText("Tools run on")
+  await expect(dialog.getByRole("textbox")).toHaveValue("")
+  expect(checks).toEqual([])
+  expect(workspaceReads).toEqual([])
+  await dialog.getByRole("textbox").fill("/host/extracted")
+  const check = dialog.getByRole("button", { name: "Check folder and tools" })
+  await check.click()
+  await expect(dialog.getByRole("alert")).toContainText("Folder access denied")
+  await expectComposerText(page.locator("#lotus-message-input"), question)
+  status = 404
+  await check.click()
+  await expect(dialog.getByRole("alert")).toContainText("Folder not found")
+  tools = []
+  await check.click()
+  await expect(dialog.getByRole("alert")).toContainText("Cannot confirm the Read tool")
+  tools = ["Read"]
+  status = 200
+  await check.click()
+  await expect(dialog).toContainText("whole folder")
+  await expect(dialog).toContainText("/host/extracted")
+  await info.attach("Folder review", {body: await page.screenshot(), contentType: "image/png"})
+  await dialog.getByRole("button", { name: "Prepare tool chat" }).click()
+  const back = page.getByRole("button", { name: "Return with draft" })
+  await expect(back).toBeVisible()
+  await expectComposerText(editor, question)
+  await back.click()
+  await expectComposerText(editor, question)
+  await analyze.click()
+  await dialog.getByRole("textbox").fill("/host/extracted")
+  await check.click()
+  await dialog.getByRole("button", { name: "Prepare tool chat" }).click()
+  await expect(back).toBeVisible()
+  expect(chats).toEqual([])
+  status = 403
+  await editor.press("Enter")
+  await expect(page.getByRole("alert").filter({hasText: "Folder access denied"})).toBeVisible()
+  await expectComposerText(editor, question)
+  expect(chats).toEqual([])
+  status = 200
+  await editor.press("Enter")
+  await expect.poll(() => chats.length).toBe(1)
+  expect(chats[0]).toMatchObject({ message: question, workspace_path: "/host/extracted", permission_mode: "default" })
+  expect(chats[0].session_id).toBeUndefined()
+  expect(checks).toEqual(Array(6).fill({ path: "/host/extracted", scope: "workspace" }))
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("file analysis inserts only approved ZIP entries and plain text without sending or granting access", async ({ page }, info) => {
+  const calls: unknown[] = []
+  await page.exposeFunction("recordAnalysis", (data: unknown) => calls.push(data))
+  await page.addInitScript(port => {
+    const record = (window as unknown as { recordAnalysis: (data: unknown) => Promise<void> }).recordAnalysis
+    const paths = ["/private/x.zip", "/private/notes.txt"]
+    let denied = true
+    Object.assign(window, {
+      __BAMBOO_BACKEND_PORT__: port,
+      __TAURI_INTERNALS__: {
+        metadata: { currentWindow: { label: "main" } },
+        transformCallback() { return 1 },
+        async invoke(command: string, args: { path: string; entries: string[] }) {
+          if (command === "plugin:dialog|open") return paths.shift()
+          if (command === "read_picked_zip_text") {
+            await record(args)
+            if (denied) { denied = false; throw "preview_denied" }
+            if (!args.entries.length) return { entries: [{ name: "docs/a.txt", size: 5 }, { name: "b.txt", size: 8 }] }
+            return { entries: [{ name: "docs/a.txt", size: 5, text: "hello" }] }
+          }
+          if (command === "read_picked_file_preview") {
+            await record(args)
+            return { mime: "text/plain", base64: btoa("notes") }
+          }
+          return null
+        },
+      },
+      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
+    })
+  }, Number(new URL(standaloneScenario.origin).port))
+  const { editor, chats, workspaceReads, observation } = await openComposer(page, [], { selectRoot: true, local: true, folders: true })
+  const question = "Review /docs/x.zip"
+  await pasteText(editor, question)
+  const analyze = page.getByRole("button", {name:"Analyze files"})
+  await analyze.click()
+  const dialog = page.getByRole("dialog", {name:"Analyze files"})
+  const choose = dialog.getByRole("button", {name:"Choose text file or ZIP"})
+  const insert = dialog.getByRole("button", {name:"Insert text into draft"})
+  await choose.click()
+  const list = dialog.getByRole("button", {name:"List available text files"})
+  await expect(list).toBeVisible()
+  expect(calls).toEqual([])
+  await list.click()
+  await expect(dialog.getByRole("alert")).toContainText("File access denied")
+  await expectComposerText(page.locator("#lotus-message-input"), question)
+  await list.click()
+  await expect(insert).toBeDisabled()
+  await dialog.getByRole("checkbox", {name:/docs\/a.txt/}).check()
+  await info.attach("ZIP selection", {body: await page.screenshot(), contentType: "image/png"})
+  await insert.click()
+  const snapshot = question + '\n\n[File] "x.zip/docs/a.txt"\n```text\nhello\n```'
+  await expectComposerText(editor, snapshot)
+  await analyze.click()
+  await choose.click()
+  await insert.click()
+  await expectComposerText(editor, snapshot + '\n\n[File] "notes.txt"\n```text\nnotes\n```')
+  expect(calls).toEqual([{path:"/private/x.zip",entries:[]}, {path:"/private/x.zip",entries:[]},
+    {path:"/private/x.zip",entries:["docs/a.txt"]}, {path:"/private/notes.txt"}])
+  expect(chats).toEqual([])
+  expect(workspaceReads).toEqual([])
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("file analysis keeps pasted paths as text on a legacy host and checks no folder", async ({ page }) => {
+  const { editor, chats, workspaceReads } = await openComposer(page)
+  const probes: string[] = []
+  page.on("request", request => {
+    if (/\/(workspace\/(validate|browse-folder)|bamboo\/tools|file-preview)$/.test(request.url())) probes.push(request.url())
+  })
+  const question = "Discuss /host/private/records.txt"
+  await pasteText(editor, question)
+  const open = page.getByRole("button", { name: "Analyze files" })
+  await open.click()
+  const dialog = page.getByRole("dialog", { name: "Analyze files" })
+  await expect(dialog).toContainText("Update Bamboo")
+  await expect(dialog.getByRole("button", { name: "Choose text file or ZIP" })).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await page.getByRole("button", { name: "Keep as text" }).click()
+  await expect(open).toBeHidden()
+  await expectComposerText(editor, question)
+  expect(chats).toEqual([])
+  await editor.press("Enter")
+  await expect.poll(() => chats.length).toBe(1)
+  expect(chats[0]).toMatchObject({ message: question, session_id: mainId })
+  expect(chats[0]).not.toHaveProperty("workspace_path")
+  expect(chats[0]).not.toHaveProperty("permission_mode")
+  expect(workspaceReads).toEqual([])
+  expect(probes).toEqual([])
+})
+
+test("file analysis retains the image and question when a new chat reviews a selected folder", async ({ page }) => {
+  const { editor, chats } = await openComposer(page, [], { folders: true })
+  await selectSession(page, "New Session")
+  await page.route("**/api/v1/bamboo/tools", route => route.fulfill({ json: { tools: ["Read"] } }))
+  await page.route("**/api/v1/workspace/validate", route =>
+    route.fulfill({ json: { path: "/host/project", is_valid: true } }))
+  const question = "Review /host/project with this image"
+  await pasteText(editor, question)
+  await page.locator('input[type="file"][accept="image/*"]').setInputFiles({
+    name: "test.png", mimeType: "image/png", buffer: Buffer.from(pixel, "base64"),
+  })
+  const photo = page.locator("[data-composer-attachments] img")
+  await expect(photo).toBeVisible()
+  await page.getByRole("button", { name: "Analyze files" }).click()
+  const dialog = page.getByRole("dialog", { name: "Analyze files" })
+  await dialog.getByRole("textbox").fill("/host/project")
+  await dialog.getByRole("button", { name: "Check folder and tools" }).click()
+  await dialog.getByRole("button", { name: "Prepare tool chat" }).click()
+  await expect(photo).toHaveAttribute("alt", "test.png")
+  await expectComposerText(editor, question)
+  await page.getByRole("button", { name: "Return with draft" }).click()
+  await expectComposerText(editor, question)
+  await expect(photo).toHaveAttribute("alt", "test.png")
+  expect(chats).toEqual([])
 })

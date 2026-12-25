@@ -29,3 +29,7 @@ export function recentReferences() {
     },
   }
 }
+
+export function containsFilePath(value: string) {
+  return /[a-z]:[\\/][^/\s]|\\\\[^\\\s]+\\|(?:^|[\s@"'（(“：])~?\/[^/\s]+[/.][^\s]|\.zip\b/i.test(value)
+}

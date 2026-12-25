@@ -396,7 +396,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const id = newSession()?.projectId
     return id ? projects()[id] : undefined
   }
-  const displayWorkspace = () => reviewingImages() ? null : chat.currentChat?.config?.workspacePath ?? selectedWorktreePath()
+  const displayWorkspace = () => reviewingImages() ? imageHandoff()?.workspace?.path ?? null : chat.currentChat?.config?.workspacePath ?? selectedWorktreePath()
     ?? (!currentSession() ? draftProject()?.project_path ?? pickedWorkspace() : null)
   const remotePlacement = () => {
     const session = chat.currentChat
@@ -1687,14 +1687,14 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     if (draft.reasoningEffort !== undefined) store.clearInputReasoningEffort(entry.key)
     store.clearInputState(entry.key)
     setImageHandoff(undefined)
-    if (navigate) void select(entry.source).catch(openError)
+    if (navigate && entry.source) void select(entry.source).catch(openError)
   }
-  const moveImages = (source: string, draft: InputState) => {
+  const moveImages = (source: string, draft: InputState, restoredKey?: string, workspace?: ImageDraftHandoff["workspace"]) => {
     const store = appStore.getState()
-    if (store.currentSessionId !== source || chat.submissionPending || imageHandoff() || !draft.attachments.length) return
-    const key = "__image_draft__" + newChatRequestId()
-    if (!store.moveInputContentIfRevision(source, draft, key)) return
-    const entry = { source, key }
+    if ((store.currentSessionId ?? "") !== source || chat.submissionPending || imageHandoff() || (!workspace && !draft.attachments.length)) return
+    const key = restoredKey ?? "__image_draft__" + newChatRequestId()
+    if (store.inputStates[source] && !store.moveInputContentIfRevision(source, draft, key)) return
+    const entry = { source, key, workspace }
     setImageHandoff(entry)
     navigationVersion += 1
     setDraftEpoch(epoch => epoch + 1)
