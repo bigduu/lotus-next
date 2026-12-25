@@ -114,7 +114,6 @@ export function createLedger(
     seen.set(alertKey(a), Date.now())
     setAlerts((prev) => prev.filter((v) => alertKey(v) !== alertKey(a)))
   }
-  let targetAlert: Alert | undefined
   async function load(summary = false, target?: Alert, quiet = false) {
     if (disposed) return
     if (quiet && dirty()) summary = true
@@ -130,7 +129,6 @@ export function createLedger(
       if (summary) return
       setItems(snap.items)
       if (target) {
-        targetAlert = undefined
         const item = snap.items.find((x) => keyOf(x.record) === keyOf(target))
         if (item) reveal(item)
         else first()
@@ -149,7 +147,7 @@ export function createLedger(
   createEffect(
     () => props.open,
     (open) => {
-      if (!busy()) void load(!open, open ? targetAlert : undefined)
+      if (!busy()) void load(!open)
     },
   )
   onSettled(() => {
@@ -224,25 +222,26 @@ export function createLedger(
     guard(() => {
       pick()
       props.onOpen()
-      if (op === "view") {
-        dismiss(a)
-        targetAlert = a
-        if (props.open) void load(false, a)
-        return
-      }
+      // Keep the editor locked until the target has been reloaded. Otherwise a
+      // delayed response could replace a draft started after the action.
+      setBusy(true)
+      ++version
       void (async () => {
-        setBusy(true)
-        ++version
         try {
+          if (op === "view") {
+            dismiss(a)
+            await load(false, a)
+            return
+          }
           const updated = await ledgerApi.patch(a, op === "done" ? { status: "done" } : { snooze_at: a.at })
           dismiss(a)
-          setBusy(false)
           await load(false, a)
-          if (updated.synced) notify(text(op === "done" ? "ledger_done" : "ledger_synced"))
+          if (!disposed && updated.synced) notify(text(op === "done" ? "ledger_done" : "ledger_synced"))
         } catch (e) {
           await load(false, a)
-          setBusy(false)
           if (!disposed) setError(text(isApiError(e) && e.status === 409 ? "ledger_conflict" : "ledger_error"))
+        } finally {
+          if (!disposed) setBusy(false)
         }
       })()
     })

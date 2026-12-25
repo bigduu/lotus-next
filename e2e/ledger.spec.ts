@@ -81,6 +81,8 @@ test("snooze an alert from chat, then complete its global to-do", async ({ page 
     bootstrapCapabilities: ["ledger.todos.v1"],
     bootstrapRequestState: "local_bypass",
   })
+  const reloading = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
   let conflict = true
   const at = new Date(Date.now() - 1000).toISOString()
   const record = {
@@ -97,6 +99,10 @@ test("snooze an alert from chat, then complete its global to-do", async ({ page 
     const req = route.request()
     const url = new URL(req.url())
     if (req.method() === "GET") {
+      if (writes.length === 1 && !url.searchParams.has("summary")) {
+        reloading.resolve()
+        await resume.promise
+      }
       const items = url.searchParams.has("summary") ? [] : [{ record, body: "", synced: true }]
       const alerts = writes.length ? [] : [{ id: record.id, title: record.title, updated_at: record.updated_at, at, project_key: null }]
       return route.fulfill({ json: { items, pending: 0, alerts } })
@@ -120,6 +126,12 @@ test("snooze an alert from chat, then complete its global to-do", async ({ page 
   await page.getByRole("button", { name: "Remind in 10 min" }).click()
   await expect(page.getByText(/This to-do has changed/)).toBeVisible()
   await page.getByRole("button", { name: "Remind in 10 min" }).click()
+  await reloading.promise
+  try {
+    await expect(page.getByRole("button", { name: "New to-do", exact: true })).toBeDisabled()
+  } finally {
+    resume.resolve()
+  }
   await expect(page.getByLabel("To-do title", { exact: true })).toHaveValue(record.title)
   await expect(page.getByText("To-do reminder")).toHaveCount(0)
   await page.getByRole("button", { name: "Mark complete", exact: true }).click()
