@@ -172,6 +172,11 @@ export function ComposerPanel(props: {
   const focusEditor = () => {
     if (props.pageVisible !== false) surface.querySelector<HTMLElement>('[data-composer-editor][contenteditable="true"]')?.focus({ preventScroll: true })
   }
+  const focusMovedDraft = (from: string) => {
+    requestAnimationFrame(() => {
+      if (surface.isConnected && draftKey() !== from && document.activeElement === document.body) focusEditor()
+    })
+  }
   createEffect(draftKey, () => { setMoreOpen(false) })
   onSettled(() => {
     let resizeFrame: number | undefined
@@ -810,15 +815,20 @@ export function ComposerPanel(props: {
         <div class="mx-2 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted p-2 text-sm">
           <Show when={handoff()} fallback={<>
             <span role="status" class="min-w-0 flex-1 basis-56">{text("local_image_limit")}</span>
-            <Button type="button" size="sm" disabled={submissionPending()} onClick={() => {
+            <Button type="button" size="sm" disabled={submissionPending()} onClick={event => {
               const source = draftKey()
               const draft = inputs()[source]
               if (draft && imageBlocked()) props.onMoveImages?.(source, draft)
+              if (event.detail === 0) focusMovedDraft(source)
             }}>{text("local_image_move")}</Button>
           </>}>{entry => <>
             <span role="status" class="min-w-0 flex-1 basis-56">{text("local_image_review")}</span>
             <Button type="button" size="sm" variant="outline" disabled={submissionPending()}
-              onClick={() => props.onReturnImages?.(entry(), true)}>{text("local_image_return")}</Button>
+              onClick={event => {
+                const current = entry()
+                props.onReturnImages?.(current, true)
+                if (event.detail === 0) focusMovedDraft(current.key)
+              }}>{text("local_image_return")}</Button>
           </>}</Show>
         </div>
       </Show>

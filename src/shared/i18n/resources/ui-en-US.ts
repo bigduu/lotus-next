@@ -1298,6 +1298,7 @@ export const uiEnUs = {
   "template_session_review_prefill": "Help me review my recent session history. Summarize key decisions, outcomes, and areas that need follow-up.",
   "home_templates": "Templates",
   "home_history": "Resume chat",
+  "handoff_unsent": "Draft ready for review · Not sent",
   "local_image_limit": "This chat only accepts text. Move your draft and images to a new chat. Your history stays here.",
   "local_image_move": "Start a new chat with draft",
   "local_image_review": "Review your draft and model before sending. Your chat history stays in the original chat.",
