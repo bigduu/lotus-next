@@ -1327,6 +1327,7 @@ export const uiZhCn = {
   "analysis_tools": "无法确认 Read 工具是否可用。请检查 Bamboo 工具设置或粘贴文字。",
   "analysis_changed": "目标发生了变化，请带草稿返回并重新检查目录。",
   "analysis_failed": "无法核实目录权限。请检查主机连接后重试。",
+  "handoff_unsent": "草稿待核对 · 尚未发送",
   "local_image_limit": "当前会话只能发文字。把这次的文字和图片带到新会话，聊天记录留在这里。",
   "local_image_move": "带草稿新建会话",
   "local_image_review": "发送前请核对草稿和模型。聊天记录仍在原会话。",

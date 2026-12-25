@@ -1327,6 +1327,7 @@ export const uiEnUs = {
   "analysis_tools": "Cannot confirm the Read tool. Check Bamboo tool settings or paste the text.",
   "analysis_changed": "The destination changed. Return with your draft and check the folder again.",
   "analysis_failed": "Cannot verify this folder. Check the host connection and try again.",
+  "handoff_unsent": "Draft ready for review · Not sent",
   "local_image_limit": "This chat only accepts text. Move your draft and images to a new chat. Your history stays here.",
   "local_image_move": "Start a new chat with draft",
   "local_image_review": "Review your draft and model before sending. Your chat history stays in the original chat.",
