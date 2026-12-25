@@ -1298,6 +1298,7 @@ export const uiZhCn = {
   "template_session_review_prefill": "请帮我回顾最近的会话，总结关键决定、结果和需要跟进的事项。",
   "home_templates": "任务模板",
   "home_history": "继续会话",
+  "handoff_unsent": "草稿待核对 · 尚未发送",
   "local_image_limit": "当前会话只能发文字。把这次的文字和图片带到新会话，聊天记录留在这里。",
   "local_image_move": "带草稿新建会话",
   "local_image_review": "发送前请核对草稿和模型。聊天记录仍在原会话。",

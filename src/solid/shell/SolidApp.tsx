@@ -2377,12 +2377,16 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               transition: environment.sideBySide() ? "--chat-environment-inset 200ms ease-out" : undefined,
             }}>
           <Show when={!showHome()} fallback={
-            <Show when={chat.booted}>
+            <Show when={chat.booted && !reviewingImages()} fallback={
+              <div class="flex flex-1 items-center justify-center text-sm text-muted-foreground">
+                <Show when={reviewingImages()}>{text("handoff_unsent")}</Show>
+              </div>
+            }>
               <Loading fallback={null}>
                 <HomeDashboard registerActions={setHomeActions} chats={chat.chats} hasDraft={hasNewChatText()}
                   pauseSuggestions={!chatPageVisible() || sidebarOpen() || paletteOpen() || projectsOpen() || !!visibleOnboardingStep() || hasDraftImages()}
                   onOpenSession={(id) => { void select(id).catch(openError) }}
-                  onPickTemplate={(prefill) => { appStore.getState().setInputContent(imageHandoff()?.key ?? "", prefill); focusComposer() }} onDescribeTask={focusComposer} />
+                  onPickTemplate={(prefill) => { appStore.getState().setInputContent("", prefill); focusComposer() }} onDescribeTask={focusComposer} />
               </Loading>
             </Show>
           }>
@@ -2555,7 +2559,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           )}</Show>
           <ComposerPanel previewSupported={props.ownerAccess && capabilities.includes("sessions.file_preview.v1")}
             imageHandoff={imageHandoff()} onMoveImages={moveImages} onReturnImages={returnImages}
-            home={showHome() ? homeActions() : undefined} chat={chat} running={composerRunning()} guidanceQueue={guidanceQueue}
+            home={showHome() && !reviewingImages() ? homeActions() : undefined} chat={chat} running={composerRunning()} guidanceQueue={guidanceQueue}
             inputId="lotus-message-input" workspacePath={displayWorkspace()} worktreeRootRevision={worktreeRootRevision()}
             setupNeedsModel={!currentSession() && Boolean(needsModelSetup())}
             projectId={!currentSession() && !imageHandoff() ? newSession()?.projectId ?? null : null} onSelectProject={selectDraftProject}
