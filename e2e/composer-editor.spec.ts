@@ -1300,3 +1300,28 @@ test("Bodhi drops file references only inside the composer and sends the exact p
   expect(chats[0].images ?? []).toHaveLength(0)
   expect(observation.pageErrors).toEqual([])
 })
+
+test("a rejected image request keeps the draft and compresses only on request", async ({ page }) => {
+  const { editor, chats } = await openComposer(page)
+  const original = Buffer.concat([Buffer.from(pixel, "base64"), Buffer.alloc(4096)])
+  let attempts = 0
+  await page.route("**/api/v1/chat", route => {
+    if (attempts++ === 0) return route.fulfill({ status: 413, body: "too large" })
+    return route.fallback()
+  })
+  await editor.fill("Keep this question")
+  await page.locator('input[type="file"]').setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: original })
+  await expect(page.getByAltText("photo.png")).toBeVisible()
+  await editor.press("Enter")
+  const compress = page.getByRole("button", { name: /Compress JPEG/ })
+  await expect(compress).toBeVisible()
+  await expectComposerText(editor, "Keep this question")
+  await compress.click()
+  await expect(page.getByAltText("photo.jpg")).toBeVisible()
+  await page.getByRole("button", { name: "Restore originals" }).click()
+  await expect(page.getByAltText("photo.png")).toHaveAttribute("src", "data:image/png;base64," + original.toString("base64"))
+  expect(attempts).toBe(1)
+  await editor.press("Enter")
+  await expect.poll(() => chats.length).toBe(1)
+  expect(chats[0].images?.[0].base64).toBe(original.toString("base64"))
+})

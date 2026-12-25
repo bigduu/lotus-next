@@ -367,7 +367,23 @@ describe("createChat single-request acknowledgement", () => {
     expect(chat.streaming).toBeNull()
   })
 
+  it("keeps the original receipt unknown when the same request later hits a size limit", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const send = vi.mocked(agentClient.sendMessage)
+      .mockRejectedValueOnce(new NetworkRequestError())
+      .mockRejectedValueOnce(new ApiError("Too large", 413, "Failed", ""))
+    const { chat } = await mount(null)
+    await settleChat(async () => {
+      for (let attempt = 0; attempt < 2; attempt++)
+        expect((await chat.send("review", { images: [image] })).kind).toBe("unconfirmed")
+    })
+    expect(send.mock.calls[1][0].idempotencyKey).toBeTruthy()
+    expect(send.mock.calls[1][0].idempotencyKey).toBe(send.mock.calls[0][0].idempotencyKey)
+    expect(chat.sendFailure?.kind).toBe("submission-unconfirmed")
+  })
+
   it.each([
+    [413, "image_request_too_large", "blocked"],
     [400, "local_chat_unsupported_input", "blocked"],
     [400, "other_error", "unconfirmed"],
     [409, "local_chat_unsupported_input", "unconfirmed"],
@@ -899,6 +915,28 @@ describe("quick task creation and first message", () => {
     expect(chat.takeCreatedTask()).toEqual({ id: "a", project: "b" })
     expect(agentClient.sendMessage).not.toHaveBeenCalled()
     expect(create).toHaveBeenCalledTimes(1)
+  })
+
+  it("rechecks the same Quick task before submitting edited images after a definite size rejection", async () => {
+    const session = details("a", "*")
+    const create = vi.spyOn(agentClient, "createSession").mockResolvedValue({ session })
+    const lookup = vi.spyOn(apiClient, "getOnce").mockResolvedValue({ status: "succeeded", session })
+    vi.mocked(agentClient.getSession).mockResolvedValue({ session })
+    const send = vi.mocked(agentClient.sendMessage)
+      .mockRejectedValueOnce(new ApiError("Too large", 413, "Failed", ""))
+      .mockResolvedValueOnce(acknowledge("a"))
+    const { chat } = await mount(null)
+    const options = { projectId: "a", quickTask: { kind: "fixed", category: "*" } } as const
+    await settleChat(async () => {
+      await expect(chat.send("task", { ...options, images: [image] })).resolves.toMatchObject({ reason: "image_request_too_large" })
+      await expect(chat.send("edit", { ...options, projectId: "b" })).resolves.toMatchObject({ kind: "blocked" })
+      await expect(chat.send("edit", { ...options, images: [{ ...image, name: "copy.gif" }] })).resolves.toMatchObject({ kind: "accepted" })
+    })
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(lookup).toHaveBeenCalledTimes(2)
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(send.mock.calls[1][0]).toMatchObject({ session_id: "a", message: "edit", images: [{ name: "copy.gif" }] })
+    expect(send.mock.calls[1][0].idempotencyKey).not.toBe(send.mock.calls[0][0].idempotencyKey)
   })
 
   it("keeps message delivery distinct from creation when the chat response is lost", async () => {
