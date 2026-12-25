@@ -207,7 +207,7 @@ export function SidebarProjectDrag(props: SidebarProjectDragProps) {
       aria-label={input.label} title={input.label} data-sidebar-drag-handle={`${input.source.kind}:${input.source.id}`}
       data-sidebar-dragging={active() ? "true" : undefined}
       class={"shrink-0 rounded p-1 text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-        + (input.source.kind === "session" ? " md:opacity-40 md:group-hover/row:opacity-100 md:group-focus-within/row:opacity-100" : "")}
+        + (input.source.kind === "session" ? " session-action" : "")}
       style={{ "touch-action": "none", cursor: "grab", opacity: active() ? "0.6" : undefined }}
       onClick={(event) => { event.preventDefault(); event.stopPropagation() }}
       onDragStart={(event) => { event.preventDefault(); event.stopPropagation() }}>
