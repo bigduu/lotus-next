@@ -1864,7 +1864,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             requestAnimationFrame(() => document.getElementById("lotus-message-input")?.focus())
           }}
           chats={chat.chats} currentSessionId={ledgerOpen() || activeDiscussion() ? null : currentSession()}
-          viewingSessionId={activeDiscussion() ? null : viewingSession()}
+          viewingSessionId={ledgerOpen() || activeDiscussion() ? null : viewingSession()}
           discussions={supportsDiscussions() ? {
             bindings: sidebarDiscussions(), selected: discussionId(), onSelect: openDiscussion,
             actions: supportsManagement() ? discussionActions : undefined,
