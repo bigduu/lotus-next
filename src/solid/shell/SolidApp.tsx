@@ -51,6 +51,8 @@ import type { MessageNotice } from "../chat/message-actions/createMessageActions
 import type { QuickEntry, TaskChoice } from "../chat/QuickTaskEntry"
 import { cn } from "@/lib/utils"
 import type { HomeActions } from "../chat/home/HomeDashboard"
+import { createDesktopDrafts } from "../chat/createDesktopDrafts"
+import { useComposerDraftOrigin } from "../bootstrap/composerDraftOrigin"
 import { ComposerPanel, type ImageDraftHandoff } from "../chat/ComposerPanel"
 import { newChatRequestId } from "@services/chat/requestId"
 import type { InputState } from "@shared/store/appStore/slices/inputStateSlice"
@@ -367,6 +369,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   let navigationVersion = 0
   const openWorkspacePicker = () => setWorkspacePickerNavigation(navigationVersion)
   const currentSession = () => chat.currentSessionId
+  const desktopDrafts = createDesktopDrafts(useComposerDraftOrigin(), chat.resolveFirstImage)
   const [imageHandoff, setImageHandoff] = createSignal<ImageDraftHandoff>()
   const reviewingImages = () => !currentSession() && imageHandoff()
   const viewingSession = () => {
@@ -1683,6 +1686,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const store = appStore.getState()
     const draft = store.getInputState(entry.key)
     if ((draft.content || draft.attachments.length) && !store.moveInputContentIfRevision(entry.key, draft, entry.source)) return
+    desktopDrafts.move(entry.key, entry.source, draft)
     if (draft.thinkingModeRevision !== undefined) store.clearInputThinkingModeIfRevision(entry.key, draft.thinkingModeRevision)
     if (draft.reasoningEffort !== undefined) store.clearInputReasoningEffort(entry.key)
     store.clearInputState(entry.key)
@@ -1694,7 +1698,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     if ((store.currentSessionId ?? "") !== source || chat.submissionPending || imageHandoff() || (!workspace && !draft.attachments.length)) return
     const key = restoredKey ?? "__image_draft__" + newChatRequestId()
     if (store.inputStates[source] && !store.moveInputContentIfRevision(source, draft, key)) return
-    const entry = { source, key, workspace }
+    desktopDrafts.move(source, key, draft)
+    const birth = source ? rootAuthority.authority?.birthToken ?? chat.currentChat?.createdAtExact : undefined
+    const entry = { source, key, workspace, birth }
     setImageHandoff(entry)
     navigationVersion += 1
     setDraftEpoch(epoch => epoch + 1)
@@ -2561,6 +2567,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             </div>
           )}</Show>
           <ComposerPanel previewSupported={props.ownerAccess && capabilities.includes("sessions.file_preview.v1")}
+            desktopDrafts={desktopDrafts} onRecoveredMessage={(id, message) => { void select(id, message).catch(openError) }}
             imageHandoff={imageHandoff()} onMoveImages={moveImages} onReturnImages={returnImages}
             home={showHome() && !reviewingImages() ? homeActions() : undefined} chat={chat} running={composerRunning()} guidanceQueue={guidanceQueue}
             inputId="lotus-message-input" workspacePath={displayWorkspace()} worktreeRootRevision={worktreeRootRevision()}

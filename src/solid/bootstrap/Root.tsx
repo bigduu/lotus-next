@@ -18,6 +18,7 @@ import {
 import { Button } from "@/solid/ui/button"
 import { PasswordGate } from "./PasswordGate"
 import { discardComposerDrafts, discardDiscussionDrafts } from "@/lib/composer/recoverableDrafts"
+import { clearDesktopDrafts } from "@services/storage/desktopDrafts"
 import { ComposerDraftOriginContext } from "./composerDraftOrigin"
 
 const OwnerAccessContext = createContext(false)
@@ -86,6 +87,9 @@ function OwnerRoot(props: { renderApp: (ownerAccess: boolean) => JSX.Element }) 
   const [capabilities, setCapabilities] = createSignal<readonly string[]>([])
   const endDraftScope = () => {
     setDraftOrigin(null)
+    if (runtime.endpointSource === "tauri-sidecar" && !window.opener && window.top === window) {
+      void clearDesktopDrafts().catch(() => {})
+    }
     discardComposerDrafts()
     discardDiscussionDrafts()
   }

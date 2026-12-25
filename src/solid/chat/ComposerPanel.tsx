@@ -53,6 +53,8 @@ import { SessionFeatureStatus } from "./status/SessionFeatureStatus"
 import type { SessionFeaturePage, SessionFeatureTools } from "./status/sessionFeatures"
 import { transcriptWorkWait } from "./status/transcriptWorkWait"
 import { createLiveBootstrapRetry } from "./status/live-retry/createLiveBootstrapRetry"
+import { DesktopDraftNotice } from "./DesktopDraftNotice"
+import type { createDesktopDrafts } from "./createDesktopDrafts"
 import { useComposerDraftOrigin } from "../bootstrap/composerDraftOrigin"
 import { useBambooVersion } from "../bootstrap/Root"
 import { createComposerDraftRecovery, protectTransientDrafts, type ComposerDraftMode } from "./createComposerDraftRecovery"
@@ -65,7 +67,7 @@ const composerLabels = {
 } as const
 
 type Chat = ReturnType<typeof createChat>
-export type ImageDraftHandoff = { source: string; key: string; workspace?: AnalysisWorkspace }
+export type ImageDraftHandoff = { source: string; key: string; birth?: string; workspace?: AnalysisWorkspace }
 type DraftIdentity = { key: string }
 type RecalledDraft = { text: string; revision: number }
 // Share the attachment height with the privacy summary in short windows.
@@ -104,6 +106,8 @@ export function ComposerPanel(props: {
   worktreeRootRevision?: number
   draftEpoch: number
   imageHandoff?: ImageDraftHandoff
+  desktopDrafts?: ReturnType<typeof createDesktopDrafts>
+  onRecoveredMessage?: (session: string, message: string) => void
   onMoveImages?: (source: string, draft: InputState, restoredKey?: string, workspace?: AnalysisWorkspace) => void
   onReturnImages?: (handoff: ImageDraftHandoff, navigate: boolean) => void
   navigationVersion: () => number
@@ -164,12 +168,14 @@ export function ComposerPanel(props: {
     return saved?.revision === revision ? saved : undefined
   }
   const draftOrigin = useComposerDraftOrigin()
+  const desktop = props.desktopDrafts
   const draftRecovery = createComposerDraftRecovery(
     draftOrigin,
     () => props.chat.currentSessionId,
     () => props.rootAuthority.isRoot && !props.rootAuthority.unsafe ? props.rootAuthority.authority?.birthToken : undefined,
     () => props.reference ? "work" : props.draftRecoveryMode,
     (id, revision) => ownedRecall(id, revision)?.text,
+    id => desktop?.owns(id) ?? false,
   )
   const focusEditor = () => {
     if (props.pageVisible !== false) surface.querySelector<HTMLElement>('[data-composer-editor][contenteditable="true"]')?.focus({ preventScroll: true })
@@ -285,16 +291,62 @@ export function ComposerPanel(props: {
   }
   const imageBlocked = () => textOnly() && Boolean(imageDraft()?.length)
   const hasDraft = () => Boolean(value().trim() || attachments().length)
+  const desktopScope = () => {
+    if (props.draftRecoveryMode !== "ordinary" || props.semantic || props.reference || props.quick) return
+    const session = props.chat.currentSessionId
+    const birth = props.rootAuthority.authority?.birthToken ?? (localText() ? props.chat.currentChat?.createdAtExact : undefined)
+    return desktop?.scopeFor(handoff()?.source ?? session ?? "", handoff()?.birth ?? birth)
+  }
+  const desktopEntry = () => desktop?.get(desktopScope() ?? "")
+  const desktopBlocked = () => {
+    const entry = desktopEntry()
+    return desktop?.expired(desktopScope() ?? "") ||
+      entry && (entry.row.attempt || (!entry.input && !props.chat.currentSessionId && attachments().length))
+  }
+  createEffect(() => props.reference || props.draftRecoveryMode === "work" || props.quick ? draftKey() : null,
+    key => { if (key !== null) desktop?.detach(key) })
+  const canSave = () => Boolean(hasDraft() && (!props.chat.currentSessionId || textOnly() || attachments().length)
+    && !ownedRecall(draftKey(), inputs()[draftKey()]?.contentRevision ?? 0))
+  createEffect(() => {
+    const key = draftKey()
+    const input = inputs()[key]
+    const original = input && ownedRecall(key, input.contentRevision)
+    return { scope: desktopScope(), key, input: input && original ? { ...input, content: original.text } : input }
+  }, ({ scope, key, input }) => {
+    if (scope && input) desktop?.track(scope, key, input)
+  })
   const unsaved = (key: string) => {
     const draft = inputs()[key]
-    return Boolean(draft && (draft.content.trim() || draft.attachments.length
+    return Boolean(draft && !desktop?.saved(key, draft) && (draft.content.trim() || draft.attachments.length
       || ownedRecall(key, draft.contentRevision)?.text.trim()))
   }
-  const transientDraft = createMemo(() => (!props.chat.currentSessionId || textOnly()) && unsaved(draftKey()) ? draftKey() : null)
+  const transientDraft = createMemo(() => (!props.chat.currentSessionId || textOnly() || attachments().length) && unsaved(draftKey()) ? draftKey() : null)
   protectTransientDrafts(transientDraft, unsaved)
   const showResume = () => !hasDraft() && !props.semantic && !queuedSend() && props.chat.canResumeInterrupted
   createEffect(attachments, (current) => { props.onAttachmentsChange?.(current) })
   const [commandNotice, setCommandNotice] = createSignal<{ key: string; message: string } | null>(null)
+  const restoreDesktop = (target: string) => {
+    const scope = desktopScope()
+    const key = draftKey()
+    if (!scope || !desktop?.restore(scope, key)) return
+    if (key && target.match(/^__image_draft__[a-f0-9-]{36}$/i)) {
+      props.onMoveImages?.(key, appStore.getState().getInputState(key), target)
+    }
+    focusEditor()
+  }
+  const checkDesktop = async () => {
+    const scope = desktopScope()
+    const key = draftKey()
+    const visit = props.navigationVersion()
+    const result = scope && await desktop?.check(scope)
+    if (!result) return
+    const { receipt, id } = result
+    if (receipt.status !== "unknown") props.chat.resolveFirstImage(id)
+    if (desktopScope() !== scope || visit !== props.navigationVersion()) return
+    if (receipt.status === "committed") props.onRecoveredMessage?.(receipt.sessionId, receipt.messageId)
+    else setCommandNotice({ key, message: receipt.status === "unknown" ? text("desktop_still_unknown")
+      : receipt.status === "not_admitted" ? text("desktop_not_admitted") : receipt.message })
+  }
   const models = createComposerModelControls({
     chat: props.chat,
     draftKey,
@@ -510,7 +562,7 @@ export function ComposerPanel(props: {
   const send = async () => {
     const key = draftKey()
     const draft = appStore.getState().getInputState(key)
-    if (readingImages() || imageUnavailable() || (draft.attachments.length && textOnly())) return
+    if (readingImages() || Boolean(desktopBlocked()) || imageUnavailable() || (draft.attachments.length && textOnly())) return
     const birth = props.chat.currentChat?.createdAtExact
     const newSession = !props.chat.currentSessionId
     const quick = !key && props.quick
@@ -614,6 +666,8 @@ export function ComposerPanel(props: {
       }
       if (readingImages() || imageUnavailable() || (images.length && textOnly())) return
       if (origin.isCurrent()) props.onSubmitMessage?.()
+      const scope = desktopScope()
+      const saved = scope && desktop?.submission(scope, key, draft)
       const finishDraftSubmission = suppressDraftSubmission(draft.contentRevision)
       const result = semantic && key
         ? await props.ingress.send({
@@ -626,11 +680,13 @@ export function ComposerPanel(props: {
           }, () => origin.isCurrent() && props.semantic && props.canSendIngress)
         : useQueue ? await queue.send(draft.content, payload) : await props.chat.send(draft.content, {
         ...submission,
+        prepareFirstImage: newSession && images.length && saved ? saved.prepare : undefined,
         skillIds: selectedSkill ? [selectedSkill.id] : undefined,
         isOriginCurrent: origin.prepare || quick ? origin.isCurrent : undefined,
         ...(intent ? { quickTask: intent } : {}),
         ...(liveBootstrapResume ? { liveBootstrapResume: true } : {}),
       })
+      if (saved) saved.finish(result.kind === "accepted" ? "accepted" : result.kind === "unconfirmed" ? "unknown" : "rejected")
       finishDraftSubmission(result.kind !== "accepted" && result.kind !== "unconfirmed")
       if (result.kind === "blocked" && "reason" in result && result.reason === "local_chat_unsupported_input") {
         setRefused({ id: key, birth })
@@ -648,6 +704,8 @@ export function ComposerPanel(props: {
       if (reference && origin.isCurrent() && props.reference?.id === reference.id) props.onClearReference()
       if (selectedSkill) commands.clearSkill(selectedSkill)
       const latest = appStore.getState()
+      const current = latest.getInputState(key)
+      if (saved && images.length && (current.contentRevision !== draft.contentRevision || current.attachments !== submittedAttachments)) return
       if (images.length && latest.getInputState(key).attachments === submittedAttachments) latest.setAttachments(key, [])
       const cleared = latest.setInputContentIfRevision(key, draft.contentRevision, "")
       const afterAck = latest.getInputState(key)
@@ -880,6 +938,10 @@ export function ComposerPanel(props: {
       <Show when={transientDraft() !== null}>
         <p role="status" class="mx-2 mb-1 text-xs text-muted-foreground">{text("draft_lost_on_reload")}</p>
       </Show>
+      <Show when={desktopScope()}>{scope => <DesktopDraftNotice drafts={desktop!} scope={scope()} draftKey={draftKey()}
+        busy={submissionPending()} canSave={canSave() && !desktop?.unavailable()} occupied={hasDraft()} onRestore={restoreDesktop}
+        onCheck={() => { void checkDesktop() }} />}</Show>
+      <Show when={desktop?.unavailable() && canSave()}><p role="alert" class="mx-2 text-xs">{text("desktop_save_failed")}</p></Show>
       <div data-composer-status="">
         <Show when={props.registerProgress}>
           <div ref={element => { progressMount = element }} data-progress-mount="" />
@@ -1094,7 +1156,7 @@ export function ComposerPanel(props: {
                 <Button size="icon" class="composer-touch composer-primary size-8 rounded-full" type="button"
                   aria-label={text(showResume() ? "resume_interrupted_chat" : sendLabels().action)}
                   title={showResume() ? text("resume_interrupted_chat") : undefined}
-                  disabled={!props.chat.booted || imageBlocked() || imageUnavailable() || (showResume()
+                  disabled={!props.chat.booted || imageBlocked() || Boolean(desktopBlocked()) || imageUnavailable() || (showResume()
                     ? blocked()
                     : !hasDraft() || (!sideChatCommand() && submissionUnavailable()))}
                   onClick={() => {
