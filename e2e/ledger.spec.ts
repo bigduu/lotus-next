@@ -98,7 +98,7 @@ test("snooze an alert from chat, then complete its global to-do", async ({ page 
     const url = new URL(req.url())
     if (req.method() === "GET") {
       const items = url.searchParams.has("summary") ? [] : [{ record, body: "", synced: true }]
-      const alerts = writes.length ? [] : [{ id: record.id, title: record.title, updated_at: at, at, project_key: null }]
+      const alerts = writes.length ? [] : [{ id: record.id, title: record.title, updated_at: record.updated_at, at, project_key: null }]
       return route.fulfill({ json: { items, pending: 0, alerts } })
     }
     expect(req.method()).toBe("PATCH")
