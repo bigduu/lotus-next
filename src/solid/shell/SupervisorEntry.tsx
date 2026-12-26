@@ -1,4 +1,4 @@
-import { AlertCircle, CircleDot, MoreHorizontal, Pencil, RotateCcw } from "@lucide/solid"
+import { AlertCircle, CircleDot, FolderClosed, MessageSquare, MoreHorizontal, Pencil, RotateCcw } from "@lucide/solid"
 import { createSignal, createUniqueId, Errored, lazy, Loading, Show } from "solid-js"
 import type { ChatItem } from "@shared/types/chatMessages"
 import { cn } from "@/lib/utils"
@@ -118,8 +118,7 @@ export function SupervisorEntry(props: Props) {
 
   return <>
     <div class="mb-1">
-      <div class={cn("flex select-none items-center rounded-md", props.active && "bg-sidebar-accent")}
-        style={props.active ? { "box-shadow": "inset 3px 0 var(--sidebar-primary)" } : undefined}
+      <div class={cn("flex min-w-0 select-none items-center rounded-lg pe-1", props.active && "bg-(--nav-tint) text-(--nav-accent)")}
         onContextMenu={openContext} onKeyDown={(event) => {
           if (event.key === "ContextMenu" || event.shiftKey && event.key === "F10") openContext(event)
         }}>
@@ -127,8 +126,8 @@ export function SupervisorEntry(props: Props) {
           title={text("supervisor_entry_description")}
           aria-describedby={`${descriptionId} ${statusId}${failed() ? ` ${failureId}` : ""}`}
           aria-busy={props.busy ? "true" : undefined} disabled={props.disabled}
-          class={cn("min-w-0 flex-1 justify-start gap-2", props.unread && "font-semibold")} onClick={props.onSelect}>
-          <span class="flex size-4 shrink-0 items-center justify-center">
+          class={cn("min-w-0 flex-1 justify-start gap-2 ps-2.5 pe-1 text-[13px]", (props.unread || props.active) && "font-semibold")} onClick={props.onSelect}>
+          <span class="flex size-4 shrink-0 items-center justify-center text-(--nav-accent)">
             <Show when={props.running} fallback={<CircleDot class="size-4" aria-hidden="true" />}>
               <SessionRunningIndicator unconfirmed={props.activityUnconfirmed} />
             </Show>
@@ -148,7 +147,7 @@ export function SupervisorEntry(props: Props) {
         <span id={statusId} class="sr-only">{status()}</span>
         <Show when={failed()}><span id={failureId} class="sr-only">{text("session_last_run_failed_hint")}</span></Show>
         <Show when={props.chat}>
-          <Button type="button" variant="ghost" size="icon" class="mr-1 size-8 shrink-0 text-muted-foreground"
+          <Button type="button" variant="ghost" size="icon" class="size-7 text-muted-foreground pointer-coarse:size-9"
             aria-label={text("supervisor_rename")} title={text("supervisor_rename")} aria-haspopup="dialog"
             disabled={props.disabled} onClick={(event) => openRename(event.currentTarget)}>
             <Pencil class="size-3.5" aria-hidden="true" />
@@ -157,15 +156,15 @@ export function SupervisorEntry(props: Props) {
         <DropdownMenu modal={false} open={menuOpen()} onOpenChange={changeMenu} placement="bottom-end">
           <DropdownMenuTrigger ref={(node: HTMLButtonElement) => { menuTrigger = node }}
             aria-haspopup="menu" aria-label={text("session_actions_e6f6d875")} disabled={props.disabled}
-            class="mr-1 rounded p-1 text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
+            class="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-9">
             <MoreHorizontal class="size-4" aria-hidden="true" />
           </DropdownMenuTrigger>
           <DropdownMenuContent>
             <DropdownMenuItem disabled={!props.chat} onSelect={() => openRename(menuTrigger)}>
               <Pencil />{text("supervisor_rename")}
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => setSurface("sessions")}>{text("supervisor_sessions_manage")}</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => setSurface("scope")}>{text("supervisor_scope_title")}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setSurface("sessions")}><MessageSquare />{text("supervisor_sessions_manage")}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setSurface("scope")}><FolderClosed />{text("supervisor_scope_title")}</DropdownMenuItem>
             <DropdownMenuItem variant="destructive" disabled={!props.chat} onSelect={() => {
               const chat = props.chat
               if (chat) {
@@ -179,10 +178,10 @@ export function SupervisorEntry(props: Props) {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      <p id={descriptionId} class={props.active ? "px-3 pb-1 text-xs leading-5 text-muted-foreground" : "sr-only"}>{text("supervisor_entry_description")}</p>
+      <p id={descriptionId} class={props.active ? "px-2.5 pt-1 pb-1.5 text-xs leading-relaxed text-muted-foreground" : "sr-only"}>{text("supervisor_entry_description")}</p>
     </div>
     <Dialog open={surface() === "rename"} onOpenChange={(open) => { if (!open && !saving()) setSurface(null) }}>
-      <DialogContent dismissable={!saving()} class="pointer-events-auto! z-[60]"
+      <DialogContent dismissable={!saving()} class="pointer-events-auto! z-[60] rounded-xl p-5 sm:max-w-md"
         onOpenAutoFocus={(event: Event) => {
           event.preventDefault()
           nameInput?.focus()
@@ -194,17 +193,19 @@ export function SupervisorEntry(props: Props) {
           else focusMenu()
         }}>
         <form onSubmit={(event) => { event.preventDefault(); void save() }} class="grid gap-4">
-          <DialogHeader>
-            <DialogTitle>{text("supervisor_rename")}</DialogTitle>
+          <DialogHeader class="text-start">
+            <DialogTitle class="flex items-center gap-2 pe-6 text-base"><Pencil class="size-4 shrink-0 text-primary" aria-hidden="true" />{text("supervisor_rename")}</DialogTitle>
             <DialogDescription>{text("supervisor_rename_description")}</DialogDescription>
           </DialogHeader>
-          <label for={nameId} class="text-sm font-medium">{text("supervisor_name")}</label>
-          <Input id={nameId} ref={(node) => { nameInput = node }} value={draft()} disabled={saving()}
-            onInput={(event) => setDraft(event.currentTarget.value)} onFocus={(event) => event.currentTarget.select()} />
+          <div class="grid gap-1.5">
+            <label for={nameId} class="text-sm font-medium">{text("supervisor_name")}</label>
+            <Input id={nameId} ref={(node) => { nameInput = node }} value={draft()} disabled={saving()}
+              onInput={(event) => setDraft(event.currentTarget.value)} onFocus={(event) => event.currentTarget.select()} />
+          </div>
           <Show when={renameError()}>
             <p role="alert" class="text-sm text-destructive">{text("could_not_save_please_try_again_f42a1238")}</p>
           </Show>
-          <DialogFooter>
+          <DialogFooter class="flex-row justify-end">
             <Button type="button" variant="outline" disabled={saving()} onClick={() => setSurface(null)}>{text("cancel_2cd0f3be")}</Button>
             <Button type="submit" disabled={saving() || !draft().trim()}>{text("save_a3030bf8")}</Button>
           </DialogFooter>
