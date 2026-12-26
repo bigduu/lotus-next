@@ -1,4 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
+import ArrowLeft from "@lucide/solid/icons/arrow-left"
+import Target from "@lucide/solid/icons/target"
 import { executionLabels } from "@services/tickets/ticketWorkLabels"
 import { isApiError } from "@services/api"
 import { readObjectives, StaleObjectives, type ObjectivePage, type ObjectiveRow, type Selection } from "@services/tickets/objectives"
@@ -12,8 +14,8 @@ interface Props {
   onSelectWork?: (id: string) => void
 }
 
-const link = "rounded text-xs font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-const controls = "flex flex-wrap gap-x-4 gap-y-2"
+const link = "inline-flex min-h-8 items-center gap-1 rounded-lg bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+const controls = "flex flex-wrap gap-2"
 const headings = { global: "objectives_title", objective: "objectives_outcomes", focus: "objectives_dependencies" } as const
 
 const actions = {
@@ -132,11 +134,14 @@ function ObjectiveBrowser(props: BoundProps & { snapshot: SnapshotRef }) {
     return !!props.onSelectWork && !row.archived && work?.id === row.id && work.record_revision === row.record_revision && !work.archived
   }
 
-  return <section class="my-3 min-w-0 rounded-xl border border-border px-3 py-2 text-sm" data-testid="supervisor-objectives">
-    <header class="flex flex-wrap items-center justify-between gap-2">
-      <strong>{text(headings[current().view])}</strong>
+  return <section class="my-4 min-w-0 text-sm [overflow-wrap:anywhere]" data-testid="supervisor-objectives">
+    <header class="mb-2 flex flex-wrap items-center justify-between gap-2">
+      <h3 class="flex items-center gap-2 font-semibold"><Target aria-hidden="true" class="size-4 text-primary" />{text(headings[current().view])}</h3>
+      <Show when={page()}>{(response) =>
+        <span class="text-xs tabular-nums text-muted-foreground">{text("objectives_slots", { slots: response().data.occupied_slots })}</span>
+      }</Show>
       <Show when={path().length > 1}>
-        <button type="button" class={link} onClick={() => setPath((history) => history.slice(0, -1))}>{text("objectives_back")}</button>
+        <button type="button" class={link} onClick={() => setPath((history) => history.slice(0, -1))}><ArrowLeft aria-hidden="true" class="size-3.5" />{text("objectives_back")}</button>
       </Show>
     </header>
     <Show when={page()} fallback={
@@ -148,15 +153,14 @@ function ObjectiveBrowser(props: BoundProps & { snapshot: SnapshotRef }) {
         </Show>
       </p>
     }>{(response) => <>
-      <p class="mt-1 text-xs text-muted-foreground">{text("objectives_slots", { slots: response().data.occupied_slots })}</p>
       <Show when={!response().data.total}><p class="my-2 text-xs">{text("objectives_none")}</p></Show>
-      <ul class="divide-y divide-border">
+      <ul class="divide-y divide-border rounded-xl border bg-card px-3 empty:hidden">
         <For each={response().data.rows} keyed={(row) => row.id}>{(row) =>
-          <li class="min-w-0 space-y-1.5 py-3 [overflow-wrap:anywhere]">
+          <li class="min-w-0 space-y-2 py-3">
             <div class="flex flex-wrap items-baseline justify-between gap-x-2">
               <span class="min-w-0 font-medium">
                 <Show when={row().priority === "critical" || row().priority === "high"}>
-                  <span class="mr-1 text-xs text-primary">{text(row().priority === "critical" ? "task_priority_critical" : "task_priority_high")}</span>
+                  <span class="mr-1.5 rounded-md bg-muted px-1.5 py-0.5 text-xs">{text(row().priority === "critical" ? "task_priority_critical" : "task_priority_high")}</span>
                 </Show>
                 {row().title}
               </span>
@@ -167,11 +171,11 @@ function ObjectiveBrowser(props: BoundProps & { snapshot: SnapshotRef }) {
               </Show>
             </div>
             <Show when={row().outcomes > 1}>
-              <progress class="block h-1.5 w-full accent-primary" aria-label={row().title} value={row().completed_outcomes} max={row().outcomes} />
+              <progress class="block h-1.5 w-full appearance-none overflow-hidden rounded-full bg-muted [&::-webkit-progress-bar]:bg-transparent [&::-webkit-progress-value]:bg-[var(--workspace-accent,var(--primary))] [&::-moz-progress-bar]:bg-[var(--workspace-accent,var(--primary))]" aria-label={row().title} value={row().completed_outcomes} max={row().outcomes} />
             </Show>
-            <p class="text-xs">{text(guidance(row()))}</p>
-            <div class="space-y-1 text-xs text-muted-foreground">
-              <Show when={row().blocked}>{(reason) => <p>{reason()}</p>}</Show>
+            <p class="text-[13px] leading-5">{text(guidance(row()))}</p>
+            <div class="flex flex-wrap gap-x-3 gap-y-1 text-xs leading-5 text-muted-foreground empty:hidden">
+              <Show when={row().blocked}>{(reason) => <p class="w-full">{reason()}</p>}</Show>
               <Show when={row().open_questions > 0}><p>{text("ticket_question_count", { count: row().open_questions })}</p></Show>
               <Show when={row().open_approvals > 0}><p>{text("ticket_approval_count", { count: row().open_approvals })}</p></Show>
               <Show when={row().attempt}>{(attempt) => <>
@@ -179,7 +183,7 @@ function ObjectiveBrowser(props: BoundProps & { snapshot: SnapshotRef }) {
                 <Show when={attempt().process_stopped}><p>{text("work_execution_stopped")}</p></Show>
                 <p>{text("objectives_steps", { done: attempt().completed_steps, total: attempt().steps })}</p>
                 <Show when={attempt().session_id && attempt().run_id}>
-                  <p>{text("work_execution_worker_session")} · {attempt().session_id}</p>
+                  <p class="w-full">{text("work_execution_worker_session")} · {attempt().session_id}</p>
                 </Show>
               </>}</Show>
               <Show when={row().evidence}>{(evidence) => <>
@@ -190,7 +194,7 @@ function ObjectiveBrowser(props: BoundProps & { snapshot: SnapshotRef }) {
             </div>
             <Show when={row().opportunity}>{(suggestion) =>
               <Show when={suggestions().get(suggestion().id) === row().id}>
-                <div class="rounded-lg bg-muted px-2 py-1.5 text-xs">
+                <div class="rounded-lg bg-muted/60 p-2.5 text-xs leading-5">
                   <p>{text(ideas[suggestion().kind], { affected: suggestion().affected })}</p>
                   <div class={controls + " mt-1"}>
                     <Show when={row().id !== suggestion().work_id && current().view !== "focus"}>
@@ -218,7 +222,7 @@ function ObjectiveBrowser(props: BoundProps & { snapshot: SnapshotRef }) {
         }</For>
       </ul>
       <Show when={response().next_cursor}>{(cursor) =>
-        <button type="button" class={link + " w-full border-t border-border py-2"} onClick={() => visit({ ...current(), cursor: cursor() })}>
+        <button type="button" class={link + " mt-2 w-full justify-center py-2"} onClick={() => visit({ ...current(), cursor: cursor() })}>
           {text("objectives_more", { remaining: response().omitted_count })}
         </button>
       }</Show>
