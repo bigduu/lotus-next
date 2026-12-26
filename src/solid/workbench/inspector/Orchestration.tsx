@@ -271,10 +271,11 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
         <Show when={deadline()}>{(time) => <p class="text-muted-foreground">{text("org_deadline", { time: time() })}</p>}</Show>
       </>}</Show>
       </div>
-      <Show when={!wait() && data().last_wait?.timed_out}><p>{text("org_expired")}</p></Show>
       <For each={plans()} keyed={group => group.source}>{group => {
         const request = () => group().request
         const checked = () => dateText(group().receipt?.observed_at)
+        const expired = () => group().source !== "active" && group().receipt?.timed_out
+          && (group().source !== "last" || !wait())
         const environment = () => {
           const source = request().delivery_v3?.source
           return source?.provider === "gitlab" ? source.environment_id : undefined
@@ -295,12 +296,13 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
           <button type="button" disabled={!!refreshing()} class="py-1 text-primary hover:underline focus-visible:ring-2"
             onClick={() => void recheck(request())}>{text(refreshing() === token() ? "org_checking" : "org_recheck")}</button>
         }</Show>
-        <Show when={request().delivery_v3}>
-          <p class="text-muted-foreground">
-            {request().conditions[0]?.target === "unbound" ? text("org_awaiting_binding") : group().receipt?.timed_out ?
-              text("org_expired") : checked() ? text("org_observed", { time: checked() }) : ""}
-          </p>
+        <Show when={request().delivery_v3 && request().conditions[0]?.target === "unbound"}>
+          <p class="text-muted-foreground">{text("org_awaiting_binding")}</p>
         </Show>
+        <Show when={request().delivery_v3 && request().conditions[0]?.target !== "unbound" && !expired() && checked()}>
+          {time => <p class="text-muted-foreground">{text("org_observed", { time: time() })}</p>}
+        </Show>
+        <Show when={expired()}><p class="text-muted-foreground">{text("org_expired")}</p></Show>
         <ul class="space-y-1"><For each={request().conditions} keyed={(item) => item.kind + "/" + item.target}>{(item, index) => {
           const observed = () => group().source === "active" ? "pending" : group().observations[index()] ?? "unavailable"
           const proof = () => group().receipt?.evidence?.[index()]
