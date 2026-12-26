@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js"
-import { RefreshCw } from "@lucide/solid"
+import { Dynamic } from "@solidjs/web"
+import { ChevronRight, CircleAlert, FolderClosed, MessagesSquare, Plus, RefreshCw, ShieldAlert, ShieldCheck, Unlink, UserRound } from "@lucide/solid"
 import type { ManagedSessionSelection, ManagedSessionsResponse } from "@services/supervisorScope/managedSessions"
 import type { ScopeProblem } from "@services/supervisorScope/types"
 
@@ -63,7 +64,14 @@ function createPagingFocus(controller: Controller) {
   }
 }
 
-const statusKeys = { current_user: "supervisor_sessions_current_user_status", authorized: "supervisor_sessions_authorized", reconfirm: "supervisor_sessions_reconfirm", detached: "supervisor_sessions_detached", available: "supervisor_sessions_available", unavailable: "supervisor_sessions_unverified" } as const
+const sessionStatus = {
+  current_user: { label: "supervisor_sessions_current_user_status", icon: UserRound, tone: "bg-muted text-muted-foreground" },
+  authorized: { label: "supervisor_sessions_authorized", icon: ShieldCheck, tone: "bg-primary/10 text-primary" },
+  reconfirm: { label: "supervisor_sessions_reconfirm", icon: ShieldAlert, tone: "bg-amber-500/10 text-amber-800 dark:text-amber-300" },
+  detached: { label: "supervisor_sessions_detached", icon: Unlink, tone: "bg-muted text-muted-foreground" },
+  available: { label: "supervisor_sessions_available", icon: Plus, tone: "bg-primary/10 text-primary" },
+  unavailable: { label: "supervisor_sessions_unverified", icon: CircleAlert, tone: "bg-destructive/10 text-destructive" },
+} as const
 const problemKeys = { unsupported: "supervisor_sessions_unsupported", missing: "supervisor_sessions_missing", authentication: "supervisor_scope_access_required", forbidden: "supervisor_scope_forbidden",
   conflict: "supervisor_sessions_conflict", unavailable: "supervisor_sessions_unavailable", invalid: "supervisor_sessions_invalid", error: "supervisor_sessions_read_failed" } as const
 const problemTextKey = (problem: ScopeProblem) => problem.kind === "error" && problem.code === "project_unavailable"
@@ -100,13 +108,21 @@ function StateMessages(props: { controller: Controller }) {
 
 function SessionLabel(props: { row: Row }) {
   const text = createUiText()
+  const status = () => sessionStatus[props.row.status]
   const progress = () => props.row.summary?.is_running ? text("supervisor_sessions_running") : props.row.summary?.last_run_status
-  return <div class="min-w-0 flex-1 [overflow-wrap:anywhere]">
-    <p class="text-sm font-medium">{props.row.summary?.title || props.row.session_id}</p>
-    <p class="text-xs text-muted-foreground">{text(statusKeys[props.row.status])}{props.row.link?.kind ? ` · ${props.row.link.kind === "root" ? "Root" : "Child"}` : ""}
-      <Show when={props.row.summary?.worker}> · {text("session_worker_role")}</Show>
-      {progress() ? ` · ${text("supervisor_sessions_progress", { progress: progress() })}` : ""}</p>
-    <Show when={props.row.summary?.model}>{(model) => <p class="text-xs text-muted-foreground">{text("supervisor_sessions_model", { model: model() })}</p>}</Show>
+  return <div class="min-w-0 flex-[1_1_9rem] space-y-1 [overflow-wrap:anywhere]">
+    <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <span class={`inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs leading-4 ${status().tone}`}>
+        <Dynamic component={status().icon} class="size-3.5 shrink-0" aria-hidden="true" />{text(status().label)}
+      </span>
+      <p class="text-sm font-semibold">{props.row.summary?.title || props.row.session_id}</p>
+    </div>
+    <div class="flex flex-wrap gap-x-2 gap-y-0.5 text-xs leading-4 text-muted-foreground empty:hidden">
+      <Show when={props.row.link?.kind}>{(kind) => <span>{kind() === "root" ? "Root" : "Child"}</span>}</Show>
+      <Show when={props.row.summary?.worker}><span>{text("session_worker_role")}</span></Show>
+      <Show when={progress()}>{(value) => <span>{text("supervisor_sessions_progress", { progress: value() })}</span>}</Show>
+      <Show when={props.row.summary?.model}>{(model) => <span>{text("supervisor_sessions_model", { model: model() })}</span>}</Show>
+    </div>
   </div>
 }
 
@@ -144,7 +160,7 @@ export function SupervisorManagedSessionsDialog(props: {
   return <>
     <Dialog open={props.open} onOpenChange={(next) => { if (!view().submitting && !scopeOpen() && closingTimer === undefined) props.onOpenChange(next) }}>
       {/* The force-mounted Workbench can register above this portal in Kobalte's layer stack. */}
-      <DialogContent class={`z-[60] max-h-[90dvh] overflow-y-auto ${scopeOpen() ? "pointer-events-none!" : "pointer-events-auto!"}`}
+      <DialogContent class={`z-[60] max-h-[90dvh] grid-cols-1 gap-0 overflow-y-auto rounded-xl p-0 sm:max-w-xl ${scopeOpen() ? "pointer-events-none!" : "pointer-events-auto!"}`}
         dismissable={!view().submitting && !scopeOpen()}
         onOpenAutoFocus={(event: Event) => {
           const content = event.currentTarget
@@ -152,16 +168,18 @@ export function SupervisorManagedSessionsDialog(props: {
         }}
         onEscapeKeyDown={(event: KeyboardEvent) => { if (closingTimer !== undefined) event.preventDefault() }}
         onCloseAutoFocus={(event: Event) => { if (props.returnFocus) { event.preventDefault(); props.returnFocus() } }}>
-        <DialogHeader>
-          <DialogTitle>{text("supervisor_sessions_title")}</DialogTitle>
-          <DialogDescription>{text(controller.currentUser() ? "supervisor_sessions_current_user_description" : "supervisor_sessions_description")}</DialogDescription>
+        <DialogHeader class="border-b p-4 text-start sm:px-5">
+          <DialogTitle class="flex items-center gap-2 pe-6 text-base"><MessagesSquare class="size-4 text-primary" aria-hidden="true" />{text("supervisor_sessions_title")}</DialogTitle>
+          <DialogDescription class="text-[13px] leading-5">{text(controller.currentUser() ? "supervisor_sessions_current_user_description" : "supervisor_sessions_description")}</DialogDescription>
         </DialogHeader>
-        <div class="space-y-3" data-testid="supervisor-managed-sessions">
+        <div class="space-y-3 bg-muted/30 p-4 [overflow-wrap:anywhere] sm:px-5" data-testid="supervisor-managed-sessions">
           <StateMessages controller={controller} />
           <Show when={props.openFailed}><p role="alert" class="text-xs text-destructive">{text("supervisor_sessions_open_failed")}</p></Show>
-          <Button ref={(element) => { scopeTrigger = element }} variant="outline" size="sm" disabled={view().submitting}
+          <Button ref={(element) => { scopeTrigger = element }} variant="outline" size="sm" class="h-auto max-w-full whitespace-normal text-start text-[13px]" disabled={view().submitting}
             onClick={() => { controller.cancelReview(); setScopeOpen(true) }}>
+            <FolderClosed class="size-4 text-muted-foreground" aria-hidden="true" />
             {text(controller.currentUser() ? "supervisor_scope_current_user_title" : "supervisor_scope_title")}
+            <ChevronRight class="size-3.5 text-muted-foreground" aria-hidden="true" />
           </Button>
           <Show when={controller.currentUser()} fallback={
             <Show when={view().observation?.scope.allowed_projects.length === 0}><p class="text-xs text-muted-foreground">{text("supervisor_sessions_no_scope")}</p></Show>
@@ -170,7 +188,7 @@ export function SupervisorManagedSessionsDialog(props: {
             <Show when={view().observation && !controller.rows().length}>
               <p class="text-sm text-muted-foreground">{text(controller.currentUser() ? "supervisor_sessions_current_user_empty" : "supervisor_sessions_empty")}</p>
             </Show>
-            <ul class="space-y-2"><For each={controller.rows()} keyed={(row) => row.session_id}>{(row) => <li data-managed-session={row().session_id} class="flex items-center gap-3 py-2">
+            <ul class="divide-y rounded-xl border bg-card text-card-foreground empty:hidden"><For each={controller.rows()} keyed={(row) => row.session_id}>{(row) => <li data-managed-session={row().session_id} class="flex flex-wrap items-center gap-2 p-3 focus-within:bg-muted">
               <SessionLabel row={row()} />
               <Show when={!controller.currentUser()} fallback={
                 <Show when={props.onOpenSession}>
@@ -181,37 +199,38 @@ export function SupervisorManagedSessionsDialog(props: {
                     if (observation) void props.onOpenSession?.(row(), observation, controller.navigationGuard())
                   }}>{text("supervisor_sessions_open")}</Button>
                 </Show>
-              }><div class="flex shrink-0 flex-col gap-1">
+              }><div class="ms-auto flex max-w-full flex-col gap-1">
                 <Show when={!row().link?.authorized}>
-                  <Button size="sm" variant="outline" class="aria-disabled:opacity-50"
+                  <Button size="sm" variant="outline" class="h-auto whitespace-normal text-[13px] aria-disabled:opacity-50"
                     disabled={(!controller.canManage() || !row().canEnable || view().catalogError) && !keepRowFocus(view())}
                     aria-disabled={!controller.canManage() || !row().canEnable || view().catalogError ? "true" : undefined}
                     onClick={() => controller.reviewTarget(row().session_id, true)}>{text(row().status === "reconfirm" ? "supervisor_sessions_reconfirm_action" : "supervisor_sessions_attach")}</Button>
                 </Show>
-                <Show when={row().link?.enabled}><Button size="sm" variant="ghost" class="aria-disabled:opacity-50"
+                <Show when={row().link?.enabled}><Button size="sm" variant="ghost" class="h-auto whitespace-normal text-[13px] text-muted-foreground aria-disabled:opacity-50"
                   disabled={!controller.canManage() && !keepRowFocus(view())} aria-disabled={!controller.canManage() ? "true" : undefined}
                   onClick={() => controller.reviewTarget(row().session_id, false)}>{text("supervisor_sessions_detach")}</Button></Show>
               </div></Show>
             </li>}</For></ul>
             <Show when={view().nextOffset !== null || view().nextAfter !== null}>
               <Button ref={paging.more} size="sm" variant="outline"
-                aria-disabled={pagingBlocked(view()) ? "true" : undefined} class="aria-disabled:opacity-50"
+                aria-disabled={pagingBlocked(view()) ? "true" : undefined} class="w-full aria-disabled:opacity-50"
                 onClick={paging.loadMore}>{text("supervisor_sessions_more")}</Button>
             </Show>
-          </>}>{(intent) => <section class="space-y-3 py-3" data-testid="managed-session-review">
-            <p class="text-sm">{text(intent().enabled ? "supervisor_sessions_review_attach" : "supervisor_sessions_review_detach", { title: reviewed()?.summary?.title || intent().target_session_id })}</p>
-            <p class="text-xs text-muted-foreground">{text("supervisor_sessions_context_preserved")}</p>
-            <div class="flex gap-2"><Button variant="outline" disabled={view().submitting} onClick={controller.cancelReview}>{text("cancel_2cd0f3be")}</Button>
-              <Button disabled={!controller.canManage()} onClick={() => void controller.confirm()}>{text(view().submitting ? "supervisor_sessions_saving" : "supervisor_sessions_confirm")}</Button></div>
+          </>}>{(intent) => <section class="space-y-3 rounded-xl border bg-card p-4 text-card-foreground" data-testid="managed-session-review">
+            <p class="flex items-start gap-2 text-sm font-semibold"><ShieldAlert class="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+              {text(intent().enabled ? "supervisor_sessions_review_attach" : "supervisor_sessions_review_detach", { title: reviewed()?.summary?.title || intent().target_session_id })}</p>
+            <p class="text-[13px] leading-5 text-muted-foreground">{text("supervisor_sessions_context_preserved")}</p>
+            <div class="flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={view().submitting} onClick={controller.cancelReview}>{text("cancel_2cd0f3be")}</Button>
+              <Button class="h-auto max-w-full whitespace-normal" disabled={!controller.canManage()} onClick={() => void controller.confirm()}>{text(view().submitting ? "supervisor_sessions_saving" : "supervisor_sessions_confirm")}</Button></div>
           </section>}</Show>
         </div>
-        <DialogFooter>
+        <DialogFooter class="supervisor-access-footer flex-wrap items-center border-t px-4 py-3 sm:px-5">
           <div class="flex min-w-0 items-center gap-2">
             <RefreshStatus view={view()} />
-            <Button ref={paging.fallback} variant="outline" class="flex-1 aria-disabled:opacity-50 sm:flex-none"
+            <Button ref={paging.fallback} variant="ghost" class="text-[13px] aria-disabled:opacity-50"
               aria-disabled={refreshBlocked() ? "true" : undefined} onClick={() => {
                 if (!refreshBlocked()) void controller.refresh()
-              }}>{text("supervisor_scope_refresh")}</Button>
+              }}><RefreshCw aria-hidden="true" class={view().loading ? "motion-safe:animate-spin" : undefined} />{text("supervisor_scope_refresh")}</Button>
           </div>
           <Button variant="outline" disabled={view().submitting} onClick={() => props.onOpenChange(false)}>{text("supervisor_scope_close")}</Button>
         </DialogFooter>
@@ -258,38 +277,39 @@ export function SupervisorManagedSessionsPanel(props: {
   }
   return <section class="inspector-row py-3" data-testid="supervisor-managed-panel" aria-busy={view().loading ? "true" : "false"}>
     <div class="mb-2 flex items-center justify-between gap-2">
-      <h3 class="shrink-0 text-sm font-medium">{text("supervisor_sessions_title")}</h3>
+      <h3 class="flex shrink-0 items-center gap-2 text-sm font-semibold"><MessagesSquare class="size-4" aria-hidden="true" />{text("supervisor_sessions_title")}</h3>
       <div class="flex min-w-0 items-center gap-2">
         <RefreshStatus view={view()} />
-        <Button size="sm" variant="ghost" class="shrink-0 aria-disabled:opacity-50" aria-disabled={view().loading ? "true" : undefined}
+        <Button size="icon" variant="ghost" class="size-8 text-muted-foreground aria-disabled:opacity-50" aria-disabled={view().loading ? "true" : undefined}
           aria-label={text("supervisor_sessions_refresh")} onClick={() => { if (!view().loading) void controller.refresh() }}>
-          <RefreshCw />
+          <RefreshCw aria-hidden="true" class={view().loading ? "motion-safe:animate-spin" : undefined} />
         </Button>
       </div>
     </div>
-    <p class="mb-3 text-xs text-muted-foreground">{text(controller.currentUser() ? "supervisor_sessions_current_user_description" : "supervisor_sessions_panel_description")}</p>
+    <p class="mb-3 text-xs leading-relaxed text-muted-foreground">{text(controller.currentUser() ? "supervisor_sessions_current_user_description" : "supervisor_sessions_panel_description")}</p>
     <StateMessages controller={controller} />
     <Show when={openFailed()}><p role="alert" class="text-xs text-destructive">{text("supervisor_sessions_open_failed")}</p></Show>
     <Show when={view().observation && !rows().length}>
       <p class="mb-3 text-xs text-muted-foreground">{text(controller.currentUser() ? "supervisor_sessions_current_user_empty"
         : view().observation?.scope.allowed_projects.length ? "supervisor_sessions_none_attached" : "supervisor_sessions_no_scope")}</p>
     </Show>
-    <ul class="max-h-64 space-y-3 overflow-y-auto"><For each={rows()} keyed={(row) => row.session_id}>{(row) => <li class="flex items-center gap-2" data-managed-session={row().session_id}>
+    <ul class="max-h-64 divide-y overflow-y-auto rounded-xl border bg-card text-card-foreground empty:hidden"><For each={rows()} keyed={(row) => row.session_id}>{(row) => <li class="flex items-center gap-2 px-3 py-2.5 focus-within:bg-muted" data-managed-session={row().session_id}>
       <SessionLabel row={row()} />
-      <Button size="sm" variant="ghost" class="aria-disabled:opacity-50"
+      <Button size="sm" variant="ghost" class="gap-1 px-1.5 text-[13px] text-primary aria-disabled:opacity-50"
         disabled={openBlocked() && !keepRowFocus(view())} aria-disabled={openBlocked() ? "true" : undefined} onClick={() => {
         if (openBlocked()) return
         const observation = view().observation
         if (observation) void open(row(), observation)
-      }}>{text("supervisor_sessions_open")}</Button>
+      }}>{text("supervisor_sessions_open")}<ChevronRight class="size-3.5" aria-hidden="true" /></Button>
     </li>}</For></ul>
     <Show when={controller.currentUser() && view().nextAfter !== null}>
       <Button ref={paging.more} size="sm" variant="outline"
-        aria-disabled={pagingBlocked(view()) ? "true" : undefined} class="aria-disabled:opacity-50"
+        aria-disabled={pagingBlocked(view()) ? "true" : undefined} class="mt-2 w-full aria-disabled:opacity-50"
         onClick={paging.loadMore}>{text("supervisor_sessions_more")}</Button>
     </Show>
-    <Button ref={paging.fallback} variant="outline" size="sm" class="mt-3" onClick={() => setManaging(true)}>
+    <Button ref={paging.fallback} variant="secondary" size="sm" class="mt-2 h-auto w-full whitespace-normal text-[13px]" onClick={() => setManaging(true)}>
       {text(controller.currentUser() ? "supervisor_sessions_browse" : "supervisor_sessions_manage")}
+      <ChevronRight class="size-3.5" aria-hidden="true" />
     </Button>
     <Show when={managing()}><SupervisorManagedSessionsDialog open dependencies={props.dependencies} onOpenSession={open}
       opening={opening() !== null} openFailed={openFailed()} onOpenChange={(next) => { setManaging(next); if (!next) void controller.refresh() }}
