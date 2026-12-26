@@ -31,6 +31,7 @@ describe("publication reuses protected Dev admission", () => {
     const build = workflow.indexOf("      - name: Build and verify the final package tree")
     const pack = workflow.indexOf("      - name: Pack once without another lifecycle build")
     const checks = workflow.slice(build, pack)
+    expect(workflow).toContain("ref: ${{ needs.preflight.outputs.source_sha }}\n          fetch-depth: 0")
     expect(checks).toContain("npm run build")
     expect(checks).toContain("npm run artifact:verify")
     expect(workflow).not.toContain("npm run package:contents")

@@ -48,6 +48,11 @@ from protected `dev`. Its inputs identify the accepted feature PR, source SHA,
 approved version and formal tag. The workflow claims the tag and retains the
 package and publication receipts.
 
+The build checkout includes full Git history. Before sealing the dist inventory,
+the build writes `dist/release-notes-v1.json` with the package identity, source
+revision and up to 64 recent non-merge subjects since the previous reachable
+numeric Lotus tag. Bodhi can display those changes directly from the npm package.
+
 Before enabling publication, a repository administrator verifies the active
 tag ruleset for `refs/tags/lotus-next-v*` and sets `LOTUS_RELEASE_TAG_RULESET_ID`.
 Check that the include is exact, excludes are empty, updates and deletions are

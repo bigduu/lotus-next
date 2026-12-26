@@ -690,8 +690,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const yielding = () => (!!shareVisit() && !navigationOverride()) || (!!splitVisit() && splitVisit() === splitCandidate())
   const sidebarHidden = () => sidebarCollapsed() || focused() || yielding()
   const desktopSidebar = () => !mobileSidebar() && !sidebarHidden()
-  let sidebarLauncher: HTMLButtonElement | undefined
+  let chatLauncher: HTMLButtonElement | undefined
   let discussionLauncher: HTMLButtonElement | undefined
+  let ledgerLauncher: HTMLButtonElement | undefined
+  const sidebarLauncher = () => ledgerOpen() ? ledgerLauncher : activeDiscussion() ? discussionLauncher : chatLauncher
   let projectManagerLauncher: HTMLButtonElement | undefined
   const openProjects = (opener: HTMLButtonElement) => {
     projectManagerLauncher = opener
@@ -705,7 +707,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         return
       }
       const opener = !desktopSidebar() && projectManagerLauncher?.closest('[data-slot="sidebar"]')
-        ? sidebarLauncher : projectManagerLauncher
+        ? sidebarLauncher() : projectManagerLauncher
       restoreCommandFocus(opener?.isConnected ? opener : document.getElementById("lotus-message-input"))
     })
   }
@@ -745,8 +747,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   const dismissSidebar = () => {
     if (mobileSidebar() && sidebarOpen()) {
-      const launcher = activeDiscussion() ? discussionLauncher : sidebarLauncher
-      launcher?.focus({ preventScroll: true })
+      sidebarLauncher()?.focus({ preventScroll: true })
     }
     setSidebarOpen(false)
   }
@@ -760,7 +761,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     // inside it. Only desktop navigation and explicit shortcuts need a target.
     if (target === "sidebar-navigation" && mobileSidebar()) return
     requestAnimationFrame(() => {
-      if (chatPageVisible() && (desktopSidebar() || sidebarOpen())) {
+      const canFocus = target === "sidebar-navigation" ? !settingsOpen() && !projectWorkFull() : chatPageVisible()
+      if (canFocus && (desktopSidebar() || sidebarOpen())) {
         document.getElementById(target)?.focus({ preventScroll: true })
       }
     })
@@ -1077,7 +1079,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const element = trigger ?? document.activeElement
     const opener = element instanceof HTMLElement ? element : null
     settingsReturnFocus = mobileSidebar() && sidebarOpen()
-      ? () => (activeDiscussion() ? discussionLauncher : sidebarLauncher) ?? null
+      ? () => sidebarLauncher() ?? null
       : paletteOpen() ? paletteReturnFocus
         : captureWorkbenchFocusReturn(opener, workbench.key(), workbench.key, tabDrag.current?.getSourceId())
     setSidebarOpen(false)
@@ -1585,7 +1587,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     setProjectWork(null)
     requestAnimationFrame(() => {
       if (projectWork() || settingsOpen()) return
-      const target = !desktopSidebar() && opener?.closest('[data-slot="sidebar"]') ? sidebarLauncher ?? null : opener
+      const target = !desktopSidebar() && opener?.closest('[data-slot="sidebar"]') ? sidebarLauncher() ?? null : opener
       restoreCommandFocus(target)
     })
   }
@@ -1918,7 +1920,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           onClose={() => setSidebarOpen(false)} onDismiss={dismissSidebar}
           onToggleCollapse={() => {
             uiLayoutStore.getState().setSidebarCollapsed(true)
-            requestAnimationFrame(() => sidebarLauncher?.focus({ preventScroll: true }))
+            requestAnimationFrame(() => sidebarLauncher()?.focus({ preventScroll: true }))
           }}
           onSelect={select} onNewChat={newGlobalChat} onNewProjectChat={newChat}
           onOpenProjectManager={openProjects} onOpenProjectManagerChat={openProjectManagerChat}
@@ -2104,7 +2106,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 <DiscussionChannel binding={binding()} readerId={readerId} drafts={discussionDrafts} guestAccess={supportsDiscussionGuests()}
                   actions={supportsManagement() ? discussionActions : undefined}
                   membersRequested={memberRequest() === groupId} onMembersOpened={() => setMemberRequest(null)}
-                  multipleMentions={supportsMultipleDiscussionMentions()} sidebarCollapsed={sidebarCollapsed()}
+                  multipleMentions={supportsMultipleDiscussionMentions()} menu={!desktopSidebar()}
                   reading={tracksDiscussionRead() ? {
                     tracked: !!discussionUnread.status(binding()),
                     unread: discussionUnread.status(binding())?.unread ?? false,
@@ -2113,7 +2115,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                     onDisplayed: (visible, own) => discussionUnread.recordDisplayed(binding(), visible, own),
                     onMarkRead: (fetchedTail) => discussionUnread.markRead(binding(), fetchedTail),
                   } : undefined}
-                  onOpenSidebar={(button) => { discussionLauncher = button; openSidebar() }}
+                  menuRef={button => { discussionLauncher = button }} onOpenSidebar={() => focusSessionNavigation("sidebar-navigation")}
                   sendSignal={discussionSendController.signal}
                   ownsSendScope={() => discussionBindings().find(entry => entry.group_id === groupId)?.member.id === readerId}
                   onAddMember={() => setDiscussionSetup({ binding: binding() })}
@@ -2128,7 +2130,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         </Show>
         <Show when={ledgerEnabled() && chat.booted}>
           <Loading fallback={null}><LedgerPage open={ledgerOpen()} projects={projects()}
-            menu={mobileSidebar() || sidebarHidden()} onMenu={openSidebar} onPending={setLedgerPending}
+            menu={!desktopSidebar()} menuRef={button => { ledgerLauncher = button }}
+            onMenu={() => focusSessionNavigation("sidebar-navigation")} onPending={setLedgerPending}
             onOpen={showLedger} onClose={() => { navigationVersion += 1; setLedgerOpen(false) }}
             sessionTitle={id => chat.chats.find(c => c.id === id)?.title}
             onSession={async id => {
@@ -2180,7 +2183,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           </Show>
           <header role="banner" class={cn("flex min-h-14 min-w-0 shrink-0 items-center gap-1 px-2 py-2 md:min-h-[60px] md:px-4",
             focused() && "hidden", showHome() ? "text-muted-foreground" : "border-b")}>
-            <Button ref={(element) => { sidebarLauncher = element }} variant="ghost" size="icon" class={desktopSidebar() ? "hidden" : ""}
+            <Button ref={(element) => { chatLauncher = element }} variant="ghost" size="icon" class={desktopSidebar() ? "hidden" : ""}
               aria-label={text("menu_4ce4cafd")} title={text("menu_4ce4cafd")} aria-controls={mobileSidebar() ? "sidebar-panel" : undefined}
               aria-expanded={mobileSidebar() ? (sidebarOpen() ? "true" : "false") : undefined}
               onClick={() => focusSessionNavigation("sidebar-navigation")}>

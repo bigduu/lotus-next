@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url"
 import {
   ARTIFACT_MANIFEST_FILE,
   BOOTSTRAP_REQUIREMENTS_FILE,
+  RELEASE_NOTES_FILE,
   LOTUS_NEXT_PACKAGE_NAME,
   verifyArtifactManifest,
   verifyBootstrapRequirements,
@@ -42,6 +43,7 @@ const missing = [
   "dist/bundle-ownership.json",
   `dist/${ARTIFACT_MANIFEST_FILE}`,
   `dist/${BOOTSTRAP_REQUIREMENTS_FILE}`,
+  `dist/${RELEASE_NOTES_FILE}`,
 ].filter((file) => !paths.includes(file))
 
 if (!paths.some((file) => file.startsWith("dist/assets/"))) {
