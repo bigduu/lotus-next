@@ -159,6 +159,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     "assignment_health_escalation": "État de l’escalade",
     "patrol_status_escalation_queued": "En attente dans la boîte de réception du Supervisor",
     "patrol_status_escalation_unconfirmed": "Mise en file non confirmée",
+    "patrol_status_escalation_exhausted": "Nombre maximal de tentatives de remise atteint",
     "patrol_status_escalation_reason": "Motif de l’escalade",
     "patrol_status_escalation_attempts": "Tentatives de remise",
     "patrol_status_escalation_next": "Prochaine remise enregistrée",

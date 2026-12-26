@@ -371,6 +371,27 @@ it.each([
   expect(content("assignment-patrol")).not.toContain(label)
 })
 
+it("stops showing a future delivery at the Host limit and clears the warning after a receipt", () => {
+  const patrol = () => content("assignment-patrol")
+  const next = uiText("patrol_status_escalation_next")
+  const exhausted = "Delivery attempt limit reached"
+  const escalation = { reason: "persistent_anomaly", deliveries: 2, deliveryLimit: 2, queued: false, nextDelivery: now }
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint({ escalation: { ...escalation, deliveryLimit: 3 } }) } })
+  expect(patrol()).toContain(next)
+  expect(patrol()).not.toContain(exhausted)
+  update({ patrolStatus: { status: "stale", checkpoint: staleCheckpoint({ escalation }) } })
+  expect(patrol()).not.toContain(next)
+  expect(patrol()).toContain(exhausted)
+  expect(patrol()).toContain(uiText("patrol_status_escalation_unconfirmed"))
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint({ escalation: { ...escalation, queued: true } }) } })
+  expect(patrol()).toContain(uiText("patrol_status_escalation_queued"))
+  expect(patrol()).not.toContain(exhausted)
+  expect(patrol()).not.toContain(next)
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint({ escalation, phase: "resolved" }) } })
+  expect(patrol()).not.toContain(exhausted)
+  expect(patrol()).not.toContain(next)
+})
+
 it("keeps delivery history without scheduling a retry on a resolved incident", () => {
   const escalation = { reason: "uncertain", deliveries: 1, queued: false, nextDelivery: now }
   const patrol = () => content("assignment-patrol")
