@@ -182,6 +182,19 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
     Object.hasOwn(reasons, result) ? reasons[result as keyof typeof reasons] : "org_unavailable")
   const conditionTitle = (request: Until, item: Observation) =>
     conditionLabel(request, item.kind) + (request.delivery_v3 ? "" : " · " + label(data(), props.projectId, item))
+  const dateText = (time?: string) => {
+    const date = Date.parse(time ?? "")
+    return Number.isFinite(date) ? new Date(date).toLocaleString(locale(), { dateStyle: "short", timeStyle: "short" }) : ""
+  }
+  const deliveryEvent = (kind: string, result: string, receipt: Receipt | undefined, index: number) => {
+    if (result !== "satisfied" || receipt?.timed_out) return
+    const closed = kind === "issue_closed"
+    if (!closed && kind !== "pr_merged" && kind !== "change_merged") return
+    const proof = receipt?.evidence?.[index]
+    const at = closed ? proof?.closedAt : proof?.mergedAt
+    if (typeof at !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(at) || !Number.isFinite(Date.parse(at))) return
+    return { at, label: closed ? "org_closed_at" : "org_merged_at" } as const
+  }
   const handoff = createMemo(() => {
     if (status() === "untracked") return
     const lines: string[] = []
@@ -195,7 +208,10 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
         const detail = receipt?.evidence?.[index]?.detail ?? ""
         const reason = source !== "active" && Object.hasOwn(details, detail) ? text(details[detail as keyof typeof details]) : ""
         const check = result === "satisfied" ? "[x]" : "[ ]"
-        lines.push([check + " " + conditionTitle(request, item), resultLabel(result), reason].filter(Boolean).join(" · "))
+        // Keep the original instant and offset when sharing across time zones.
+        const event = deliveryEvent(item.kind, result, receipt, index)
+        const time = event && text(event.label, { time: event.at })
+        lines.push([check + " " + conditionTitle(request, item), resultLabel(result), reason, time].filter(Boolean).join(" · "))
       }
     }
     if (lines.length) return [text("org_responsible", { id: data().session_id }), statusLabel(), ...lines].join("\n")
@@ -258,10 +274,6 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
       <Show when={!wait() && data().last_wait?.timed_out}><p>{text("org_expired")}</p></Show>
       <For each={plans()} keyed={group => group.source}>{group => {
         const request = () => group().request
-        const dateText = (time?: string) => {
-          const date = Date.parse(time ?? "")
-          return Number.isFinite(date) ? new Date(date).toLocaleString(locale(), { dateStyle: "short", timeStyle: "short" }) : ""
-        }
         const checked = () => dateText(group().receipt?.observed_at)
         const environment = () => {
           const source = request().delivery_v3?.source
@@ -290,19 +302,10 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
           </p>
         </Show>
         <ul class="space-y-1"><For each={request().conditions} keyed={(item) => item.kind + "/" + item.target}>{(item, index) => {
-          const kind = () => item().kind
           const observed = () => group().source === "active" ? "pending" : group().observations[index()] ?? "unavailable"
           const proof = () => group().receipt?.evidence?.[index()]
           const detail = () => proof()?.detail ?? ""
-          const eventTime = createMemo(() => {
-            if (observed() !== "satisfied" || group().receipt?.timed_out) return
-            const closed = kind() === "issue_closed"
-            if (!closed && kind() !== "pr_merged" && kind() !== "change_merged") return
-            const at = closed ? proof()?.closedAt : proof()?.mergedAt
-            if (typeof at !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(at)) return
-            const time = dateText(at)
-            if (time) return { at, label: text(closed ? "org_closed_at" : "org_merged_at", { time }) }
-          })
+          const eventTime = createMemo(() => deliveryEvent(item().kind, observed(), group().receipt, index()))
           return <li class="flex flex-wrap justify-between gap-x-2 gap-y-0.5">
             <span>{conditionTitle(request(), item())}</span>
             <Show when={!data().scoped_actions_v2 && route(data(), props.projectId, item())}>{(link) =>
@@ -315,7 +318,7 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
             }</Show>
             <span class="text-muted-foreground">{resultLabel(observed())}</span>
             <Show when={eventTime()}>{event =>
-              <time datetime={event().at} class="w-full text-muted-foreground">{event().label}</time>
+              <time datetime={event().at} class="w-full text-muted-foreground">{text(event().label, { time: dateText(event().at) })}</time>
             }</Show>
             <Show when={Object.hasOwn(details, detail())}><span class="w-full text-muted-foreground">{text(details[detail() as keyof typeof details])}</span></Show>
           </li>
