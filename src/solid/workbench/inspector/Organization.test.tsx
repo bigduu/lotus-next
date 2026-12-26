@@ -185,7 +185,7 @@ it("keeps a timed-out delivery visible and leaves ordinary waits out of the hand
 
 it("shows only the event time for each satisfied condition and removes it on refresh", async () => {
   const item = delivery("reader")
-  const mergedAt = "2026-12-11T10:02:00Z"
+  const mergedAt = "2026-12-11T18:02:00.123+08:00"
   const closedAt = "2026-12-11T10:03:00Z"
   const receipt = { ...item.delivery!, observations: ["satisfied", "satisfied"], satisfied: true,
     observed_at: "2026-12-11T11:00:00Z",
@@ -203,13 +203,21 @@ it("shows only the event time for each satisfied condition and removes it on ref
   expect(times().map(node => node.dateTime)).toEqual([mergedAt, closedAt])
   expect(times()[0]?.textContent).toContain("Merged")
   expect(times()[1]?.textContent).toContain("Issue closed")
+  expect(handoff()?.value).toContain(`PR merge · 17 · Confirmed · Merged ${mergedAt}`)
+  expect(handoff()?.value).toContain(`Issue closed ${closedAt}`)
+  expect(handoff()?.value.split(mergedAt)).toHaveLength(2)
+  expect(handoff()?.value).not.toContain(receipt.observed_at)
   await changeLocale("zh-CN")
   await settle()
   expect(times()[0]?.textContent).toContain("合并于")
   expect(times()[1]?.textContent).toContain("关闭于")
+  expect(handoff()?.value).toContain(`合并于 ${mergedAt}`)
+  expect(handoff()?.value).toContain(`关闭于 ${closedAt}`)
   document.querySelector<HTMLButtonElement>("[data-orchestration] button")!.click()
   await settle()
   expect(times()).toHaveLength(0)
+  expect(handoff()?.value).not.toContain(mergedAt)
+  expect(handoff()?.value).not.toContain(closedAt)
 })
 
 it.each([undefined, "not-a-date", "1234"])("omits absent or invalid event time %s even with an observation time", async (mergedAt) => {
@@ -221,6 +229,8 @@ it.each([undefined, "not-a-date", "1234"])("omits absent or invalid event time %
   dispose = render(() => <Organization session={session("reader")} />, mount())
   await settle()
   expect(document.querySelectorAll("[data-orchestration] li time")).toHaveLength(0)
+  expect(handoff()?.value).not.toContain("Merged ")
+  expect(handoff()?.value).not.toContain("2026-12-11T11:00:00Z")
 })
 
 it("never displays late delivery details for another session or an older Host", async () => {
@@ -372,7 +382,8 @@ it("keeps the other PR on a shared task visible while one plan is active", async
   const item = delivery("reader")
   const request = { ...item.delivery!.request, delivery_task: "ship", delivery: true }
   const other = { ...request, conditions: [{ kind: "ci_passed", target: "18" }] }
-  const result = { ...item.delivery!, request }
+  const mergedAt = "2026-12-11T10:02:00Z"
+  const result = { ...item.delivery!, request, observations: ["satisfied", "satisfied"], evidence: { "1": { mergedAt } } }
   vi.mocked(orchestrationClient.read).mockResolvedValue({ ...item, delivery: result,
     delivery_targets: [result, { ...result, request: other, observations: ["revision_changed"] }],
     wait: { reason: "conditions", waited_on: ["17"], elapsed_seconds: 4, until: request } })
@@ -384,6 +395,7 @@ it("keeps the other PR on a shared task visible while one plan is active", async
   expect(area.querySelectorAll("li")).toHaveLength(3)
   expect(handoff()?.value).toContain("[ ] CI checks · 17 · Pending")
   expect(handoff()?.value).toContain("[ ] CI checks · 18 · Revision changed")
+  expect(handoff()?.value).not.toContain(mergedAt)
   expect(handoff()?.value).not.toContain("[x]")
 })
 

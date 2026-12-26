@@ -102,6 +102,8 @@ test(`manager Inspector opens the live Ticket with ${scoped ? "scoped actions in
     await expect(checklist).toHaveValue(/gitlab\.com.*MR !42[\s\S]*\[x\] 合并 MR · 已确认/)
     await expect(checklist).toHaveValue(/git\.example:8443\/git.*MR !42[\s\S]*\[ \] 合并 MR · 等待中/)
     await expect(checklist).not.toHaveValue(/example\/orchard|worker-index/)
+    expect(await checklist.inputValue()).toContain(`合并 MR · 已确认 · 合并于 ${mergedAt}`)
+    expect((await checklist.inputValue()).split(mergedAt)).toHaveLength(2)
     await info.attach("delivery-handoff", { body: await handoff.screenshot(), contentType: "image/png" })
     await handoff.locator("summary").click()
     const plan = orchestration.locator("[data-process-plan]")
