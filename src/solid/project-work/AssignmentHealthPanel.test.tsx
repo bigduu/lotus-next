@@ -155,6 +155,33 @@ it("rejects a late old-generation heartbeat while retaining its historical attem
   expect(metric(copy.heartbeat)?.textContent).toBe(copy.unknown)
 })
 
+it.each(["user", "dependency", "running_tool"] as const)("compares the %s allowance at the saved check with an exclusive deadline", (kind) => {
+  const localized = makeAssignmentHealthCopy(uiText)
+  const label = "Diagnostic allowance at last check"
+  const wait = { kind, issuedAt: now - 3000, allowanceUntil: now - 1000 }
+  const runtimeObservation = sample({ wait })
+  for (const [lastCheck, expected] of [
+    [wait.issuedAt - 1, localized.unknown], [wait.issuedAt, "Within the allowance"],
+    [wait.allowanceUntil - 1, "Within the allowance"], [wait.allowanceUntil, "Allowance elapsed"],
+    [wait.allowanceUntil + 1, "Allowance elapsed"],
+  ] as const) {
+    update({ copy: localized, runtimeObservation, patrolStatus: { status: "available",
+      checkpoint: { ...checkpoint(), incident: null, lastCheck } } })
+    expect(metric(label)?.textContent).toBe(expected)
+    expect(metric(localized.waitReason)?.textContent).toBe(localized[kind])
+    expect(metric(localized.diagnosticAllowance)?.querySelector("time")?.dateTime).toBe(new Date(wait.allowanceUntil).toISOString())
+  }
+  for (const patrolStatus of [{ status: "stale", checkpoint: staleCheckpoint({}) }, { status: "not_checked" }, { status: "busy" }] as const) {
+    update({ copy: localized, runtimeObservation, patrolStatus })
+    expect(metric(label)?.textContent).toBe(localized.unknown)
+  }
+  update({ copy: localized, runtimeObservation: sample({ wait, outcomeUnknown: true }),
+    patrolStatus: { status: "available", checkpoint: checkpoint() } })
+  expect(metric(label)?.textContent).toBe(localized.unknown)
+  update({ copy: localized, runtimeObservation: sample() })
+  expect(metric(label)).toBeUndefined()
+})
+
 it("renders heartbeat, progress, waiting and block reasons as independent facts", () => {
   update({ runtimeObservation: sample({
     startedAt: now - 10_000, heartbeatAt: now - 2000,
@@ -194,6 +221,10 @@ it.each([
   expect(localized.noNewProgress).not.toBe("No new progress confirmed")
   expect(localized.progress_observed).not.toBe("Effective progress observed")
   expect(metric(localized.waitReason)?.textContent).toBe(waiting)
+  expect(metric(localized.allowanceAtCheck)?.textContent).toBe(localized.unknown)
+  expect(localized.allowanceAtCheck).not.toBe("Diagnostic allowance at last check")
+  expect(localized.withinAllowance).not.toBe("Within the allowance")
+  expect(localized.allowanceElapsed).not.toBe("Allowance elapsed")
   expect(new Set([localized.user, localized.dependency, localized.running_tool]).size).toBe(3)
 
   update({ locale, copy: localized, patrolStatus: { status: "busy" } })
