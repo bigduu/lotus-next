@@ -123,6 +123,16 @@ export function AssignmentHealthPanel(props: AssignmentHealthPanelProps) {
       ? copy().progress_observed : copy().noNewProgress
   })
   const wait = () => runtime()?.wait
+  const allowanceAtCheck = createMemo(() => {
+    const recorded = wait()
+    const patrol = props.patrolStatus
+    if (!recorded || runtime()?.outcomeUnknown || patrol.status !== "available") return copy().unknown
+    // Both reads use the same assignment and snapshot. Compare Host times,
+    // independent of the viewer's clock and the incident's resolution.
+    const checked = patrol.checkpoint.lastCheck
+    if (checked < recorded.issuedAt) return copy().unknown
+    return checked < recorded.allowanceUntil ? copy().withinAllowance : copy().allowanceElapsed
+  })
   const format = createMemo(() => new Intl.DateTimeFormat(props.locale, { dateStyle: "medium", timeStyle: "long" }))
   const time = (value: string | null | undefined) => {
     const at = timestampMs(value)
@@ -172,7 +182,8 @@ export function AssignmentHealthPanel(props: AssignmentHealthPanelProps) {
             <Fact label={copy().blockReason}>{props.blockReason || copy().notRecorded}</Fact>
             <Show when={wait()}>{(value) => (
               <><Fact label={copy().waitIssued}>{runtimeTime(value().issuedAt)}</Fact>
-              <Fact label={copy().diagnosticAllowance}>{runtimeTime(value().allowanceUntil)}</Fact></>
+              <Fact label={copy().diagnosticAllowance}>{runtimeTime(value().allowanceUntil)}</Fact>
+              <Fact label={copy().allowanceAtCheck}>{allowanceAtCheck()}</Fact></>
             )}</Show>
           </dl>
           <Show when={runtime()?.outcomeUnknown}><p class="mt-3 text-xs">{copy().outcomeUnknown}</p></Show>
