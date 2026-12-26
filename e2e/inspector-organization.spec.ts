@@ -74,6 +74,11 @@ test(`manager Inspector opens the live Ticket with ${scoped ? "scoped actions in
       items: actions.map((a, i) => i === 2 && replaced ? { ...a, reference: "different" } : a) } : undefined,
     session_id: manager, created_at: at, ready: scoped ? [] : ["index"], blocked: [{ id: "review", reason: "dependency", waiting_on: ["migration"] }],
     delivery_status: "awaiting_evidence", next_action: scoped ? "await_event" : "advance_ready",
+    delivery: scoped ? undefined : {
+      request: { delivery: true, repository: "org/orchard", base: "dev", head: "a".repeat(40),
+        conditions: [{ kind: "pr_merged", target: "17" }] },
+      observations: ["pending"], satisfied: false, timed_out: true,
+    },
     delivery_targets: scoped ? ["gitlab.com", "git.example:8443/git"].map((instance, index) => ({
       request: { delivery_task: "ship", delivery: true, repository: "org/long-subgroup/mobile/orchard", base: "dev",
         head: "a".repeat(40), conditions: [{ kind: "review_passed", target: "42" }, { kind: "change_merged", target: "42" }],
@@ -94,6 +99,12 @@ test(`manager Inspector opens the live Ticket with ${scoped ? "scoped actions in
   await expect(orchestration).toContainText(scoped ? "CI 通过" : "CI checks")
   await expect(orchestration).toContainText("migration")
   await expect(orchestration).not.toContainText("b".repeat(24))
+  if (!scoped) {
+    const expired = orchestration.getByText("The wait timed out", { exact: true })
+    await expect(expired).toBeVisible()
+    await expect(orchestration.getByText(/org\/orchard/)).toBeVisible()
+    await info.attach("legacy-delivery-timeout", { body: await orchestration.screenshot(), contentType: "image/png" })
+  }
   if (scoped) {
     const handoff = orchestration.locator("[data-delivery-handoff]")
     await handoff.getByText("交接清单").click()
