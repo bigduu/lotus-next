@@ -268,7 +268,8 @@ async function holdAnswer(page: Page, outcome: "remaining" | "goal" | "selected"
   await input.press("Tab")
   await expect(submit).toBeFocused()
   const url = page.url()
-  await page.keyboard.press("Enter")
+  if (["uncertain", "goal", "last"].includes(outcome)) await page.keyboard.down("Enter")
+  else await page.keyboard.press("Enter")
   await expect.poll(() => decisions.length).toBe(1)
   expect(decisions[0]).toMatchObject({
     expected_seq: 10, expected_epoch: 1, target: { work_id: view.ticket.id, request_id: request.id,
@@ -289,7 +290,7 @@ for (const outcome of ["remaining", "goal", "last"] as const) {
     try {
       await expect(card).toBeFocused()
       await expect(card).toHaveAttribute("aria-busy", "true")
-      await page.keyboard.press("Enter")
+      if (outcome === "remaining") await page.keyboard.press("Enter")
       verify()
     } finally { release() }
     await expect(card).toHaveCount(0)
@@ -297,6 +298,12 @@ for (const outcome of ["remaining", "goal", "last"] as const) {
       : panel.getByTestId("ticket-request-next-A").getByRole("textbox")
     await expect(destination).toBeVisible()
     await expect(destination).toBeFocused()
+    if (outcome !== "remaining") {
+      await page.keyboard.down("Enter")
+      await page.keyboard.up("Enter")
+      await expect(destination).toBeFocused()
+      if (outcome === "last") await expect(toggle).toHaveAttribute("aria-expanded", "true")
+    }
     await page.keyboard.press("Tab")
     await expect(destination).not.toBeFocused()
     await page.keyboard.press("Shift+Tab")
@@ -397,6 +404,11 @@ for (const outcome of ["failed", "uncertain"] as const) {
       name: outcome === "failed" ? "回答" : "确认同一请求的发送结果", exact: true,
     })
     await expect(action).toBeFocused()
+    if (outcome === "uncertain") {
+      // Autorepeat from the original submission must not confirm the retry.
+      await page.keyboard.down("Enter")
+      await page.keyboard.up("Enter")
+    }
     await expect(input).toHaveValue("蓝色")
     await page.keyboard.press("Tab")
     await page.keyboard.press("Shift+Tab")

@@ -85,6 +85,12 @@ interface TimelineProps {
   onDownload: (hash: string, uri: string) => Promise<void>
 }
 
+// The next focus target can be a retry, another approval or the Goal link.
+// A held key from the previous decision must not activate it.
+function preventRepeatedEnter(event: KeyboardEvent) {
+  if (event.key === "Enter" && event.repeat) event.preventDefault()
+}
+
 function buildTimeline(state: TicketState, linkGoal: boolean) {
   const pending = new Map<string, PendingRequest[]>()
   for (const request of Object.values(state.requests)) {
@@ -171,7 +177,7 @@ export function WorkTimeline(props: TimelineProps) {
     <Show when={!props.selectedId && (goal() || timeline().groups.length)}>
       <div class="work-summary">
         <Show when={goal()} fallback={<h3>{text("supervisor_timeline_title")}</h3>}>{(item) =>
-          <button ref={element => { summary = element }} type="button" aria-label={text("objectives_open") + " · " + item().ticket.contract.title}
+          <button ref={element => { summary = element }} onKeyDown={preventRepeatedEnter} type="button" aria-label={text("objectives_open") + " · " + item().ticket.contract.title}
             onClick={() => props.onSelectWork?.(item().ticket.id)}>
             <span>{item().ticket.contract.title}</span><small>{goalStatus(item())}</small><ArrowUpRight class="size-4 shrink-0" aria-hidden="true" />
           </button>
@@ -220,7 +226,7 @@ function WorkRow(props: { row: Row; timeline: TimelineProps; holdFocus: HoldDeci
   const status = () => { locale(); return ticketWorkStatusLabel(props.row.view) }
   const openLabel = () => text("objectives_open") + " · " + ticket().contract.title
   const kinds = createMemo(() => [...new Set(requests().map(request => request.kind.kind))])
-  return <section data-testid={"ticket-work-" + ticket().id} class="work-row">
+  return <section data-testid={"ticket-work-" + ticket().id} class="work-row" onKeyDown={preventRepeatedEnter}>
     <Show when={!focused()} fallback={
       <div class="work-row-title" tabindex={-1}><span class="work-state">{status()}</span><strong>{ticket().contract.title}</strong></div>
     }>
