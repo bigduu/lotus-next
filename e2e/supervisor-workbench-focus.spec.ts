@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 import { objectivePage, readyTicketScopeV1, ticketSnapshot } from "../src/services/tickets/testFixtures.js"
+import type { ResponseCommand } from "../src/services/tickets/types.js"
 import { artifactFilesForModule, installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
 const id = "bamboo-default-supervisor"
@@ -16,14 +17,18 @@ const supervisor = {
   root_mode_transition_epoch: 0, root_mode_birth_token: "a".repeat(64),
 }
 
-async function install(page: Page, session: Omit<typeof supervisor, "parent_session_id"> & { parent_session_id: string | null }, objectives = false) {
+async function install(
+  page: Page,
+  session: Omit<typeof supervisor, "parent_session_id"> & { parent_session_id: string | null },
+  { objectives = false, tickets = ticketSnapshot() } = {},
+) {
   const ordinary = { ...supervisor, id: ordinaryId, title: ordinaryTitle, root_session_id: ordinaryId }
   await page.addInitScript((id) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_next_last_session", id)
   }, session.id)
   const observation = await installArtifactRuntime(page, standaloneScenario, [], { sessionId: session.id })
-  const { scope, views } = ticketSnapshot()
+  const { scope, views } = tickets
   if (objectives) {
     Object.assign(scope, readyTicketScopeV1())
     scope.capabilities!.objective_world_v1 = true
@@ -49,7 +54,10 @@ async function install(page: Page, session: Omit<typeof supervisor, "parent_sess
   await page.route("**/api/v1/tickets/search", (route) => route.fulfill({ json: {
     ...scope.overview, data: views.map(({ ticket }) => ({ id: ticket.id, kind: ticket.kind })),
   } }))
-  await page.route("**/api/v1/tickets/inspect", (route) => route.fulfill({ json: { ...scope.overview, data: views } }))
+  await page.route("**/api/v1/tickets/inspect", (route) => {
+    const ids: string[] = route.request().postDataJSON().ids
+    return route.fulfill({ json: { ...scope.overview, data: views.filter(({ ticket }) => ids.includes(ticket.id)) } })
+  })
   await page.route("**/api/v1/tickets/changes", (route) => route.fulfill({ json: { ...scope.overview, data: [] } }))
   return observation
 }
@@ -149,8 +157,70 @@ test("Work stays reachable if the floating Supervisor overview fails to load", a
   expect(observation.pageErrors).toEqual([])
 })
 
+test("Supervisor timeline keeps drafts while collapsing and answers or denies in place", async ({ page }) => {
+  const tickets = ticketSnapshot()
+  const { overview } = tickets.scope
+  const [question, approval] = tickets.views.map((view) => view.requests[0])
+  approval.kind = { kind: "approval", fingerprint: "write-report", action: {
+    kind: "file_write", target: "report.md", amount: null, data_hash: "a".repeat(64), permissions: ["Write"], risk: "替换现有报告",
+  } }
+  approval.prompt = "允许写入报告吗？"
+  overview.data.open_questions = 4
+  overview.data.open_approvals = 1
+  const observation = await install(page, supervisor, { tickets })
+  const decisions: ResponseCommand[] = []
+  await page.route("**/api/v1/tickets/requests/respond", (route) => {
+    const command = route.request().postDataJSON() as ResponseCommand
+    decisions.push(command)
+    const seq = ++overview.snapshot.seq
+    overview.snapshot.commit = "commit-" + seq
+    overview.index_seq = seq
+    if (command.decision.kind === "question") {
+      Object.assign(question, { status: "answered", answer: command.decision.answer, updated_seq: seq })
+      overview.data.open_questions--
+    } else {
+      Object.assign(approval, { status: "denied", updated_seq: seq })
+      overview.data.open_approvals--
+    }
+    return route.fulfill({ json: { operation_id: command.operation_id, committed_seq: seq } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  const status = page.getByTestId("ticket-work-status")
+  await expect(status).toContainText("5 张工单")
+  await status.click()
+  await page.getByRole("button", { name: "查看全部工单", exact: true }).click()
+  const panel = page.getByTestId("ticket-work-overview")
+  const a = panel.getByTestId("ticket-work-A")
+  const b = panel.getByTestId("ticket-work-B")
+  const toggle = a.locator("button[aria-expanded]").first()
+  const answer = a.getByRole("textbox", { name: "回答 报告A" })
+  await expect(toggle).toHaveAttribute("aria-expanded", "false")
+  await toggle.press("Enter")
+  await answer.fill("蓝色")
+  await toggle.press("Space")
+  await expect(answer).toBeHidden()
+  await b.locator("button[aria-expanded]").first().click()
+  await expect(b).toContainText("替换现有报告")
+  await expect(b).toContainText("report.md")
+  expect(decisions).toHaveLength(0)
+  await b.getByRole("button", { name: "拒绝", exact: true }).click()
+  await expect(panel.getByText("已处理和失效请求（1）", { exact: true })).toBeVisible()
+  await expect(b.getByRole("button", { name: "批准此动作" })).toHaveCount(0)
+  await toggle.click()
+  await expect(answer).toHaveValue("蓝色")
+  await a.getByRole("button", { name: "回答", exact: true }).click()
+  await expect(panel.getByText("已处理和失效请求（2）", { exact: true })).toBeVisible()
+  await expect(answer).toBeHidden()
+  await expect(panel.getByTestId("ticket-work-C")).toBeVisible()
+  expect(decisions).toMatchObject([
+    { expected_seq: 10, target: { work_id: "B", request_id: "q-B" }, decision: { kind: "approval", fingerprint: "write-report", approve: false } },
+    { expected_seq: 11, target: { work_id: "A", request_id: "q-A" }, decision: { kind: "question", answer: "蓝色" } },
+  ])
+  expect(observation.pageErrors).toEqual([])
+})
+
 test("Supervisor objective progress links to existing Work controls", async ({ page }, info) => {
-  const observation = await install(page, supervisor, true)
+  const observation = await install(page, supervisor, { objectives: true })
   const response = objectivePage()
   response.data.rows[0].attempt!.session_id = "worker-" + "a".repeat(96)
   response.data.rows.push({

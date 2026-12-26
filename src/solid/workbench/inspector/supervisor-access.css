@@ -1,0 +1,16 @@
+.supervisor-access [role="alert"] { color: var(--destructive); }
+.supervisor-projects label:has(:checked) { background: color-mix(in srgb, var(--primary) 5%, transparent); }
+.supervisor-projects label:has(:disabled) { cursor: default; }
+.supervisor-changes { grid-template-columns: auto minmax(0, 1fr); }
+.supervisor-confirm button {
+  height: auto;
+  max-width: 100%;
+  white-space: normal;
+}
+.supervisor-access-footer {
+  flex-direction: row;
+  justify-content: space-between;
+}
+@media (min-width: 40rem) {
+  .supervisor-identity { grid-template-columns: auto minmax(0, 1fr); }
+}

@@ -67,6 +67,8 @@ export function PatrolStatusSummary(props: { read: PatrolStatusRead; locale?: st
     const sample = checkpoint()
     const incident = sample?.incident
     const escalation = incident?.escalation
+    const pending = escalation && !escalation.queued && incident.phase !== "resolved"
+    const exhausted = pending && escalation.deliveryLimit !== undefined && escalation.deliveries >= escalation.deliveryLimit
     const assessment = incident?.diagnosis
     const recommendation = assessment && assessment.advice !== "observe" ? assessment.advice.escalate : null
     const reasonLabel = recommendation && escalationReasons.get(recommendation)
@@ -102,12 +104,13 @@ export function PatrolStatusSummary(props: { read: PatrolStatusRead; locale?: st
       ...(escalation ? [
         ["assignment_health_escalation", <>
           <span>{uiText(escalation.queued ? "patrol_status_escalation_queued" : "patrol_status_escalation_unconfirmed")}</span>
+          {exhausted && <span class="block text-xs">{uiText("patrol_status_escalation_exhausted")}</span>}
           {escalation.source && source(escalation.source)}
         </>],
         ["patrol_status_escalation_reason", escalationLabel ? uiText(escalationLabel) : <code>{escalation.reason}</code>],
         ["patrol_status_escalation_attempts", escalation.deliveries],
       ] as const : []),
-      ...(escalation && !escalation.queued && incident.phase !== "resolved" ? [["patrol_status_escalation_next", time(escalation.nextDelivery)]] as const : []),
+      ...(pending && !exhausted ? [["patrol_status_escalation_next", time(escalation.nextDelivery)]] as const : []),
       ...(incident?.phase === "resolved" ? [
         ["patrol_resolution_time", <>{time(incident.resolution?.at ?? null)}{incident.resolution && source(incident.resolution)}</>],
       ] as const : []),

@@ -26,6 +26,7 @@ let snapshot = ticketSnapshot()
 let loseAck = false
 const receipts = new Map<string, ResponseCommand>()
 function Harness(props: { owner: WorkOwner; reference: boolean }) {
+  const [selection, setSelection] = createSignal<string | null>(null)
   controller = createTicketWork({
     sessionId: () => props.owner.session, ownerAccess: () => props.owner.ownerAccess,
     authorityKey: () => props.owner.authorityKey, authorityBlocked: () => props.owner.authorityBlocked,
@@ -36,7 +37,8 @@ function Harness(props: { owner: WorkOwner; reference: boolean }) {
       onRefresh={() => void controller.refresh()} canInitialize={controller.canInitialize} initializing={controller.initializing}
       initializationError={controller.initializationError} onInitialize={() => void controller.initialize()} />
   }>
-    <TicketWorkPanel controller={controller} onReference={props.reference ? () => {} : undefined} />
+    <TicketWorkPanel controller={controller} onReference={props.reference ? () => {} : undefined}
+      selectedWorkId={selection()} onSelectWork={setSelection} onShowAll={() => setSelection(null)} />
   </Show>
 }
 function unmount() {
@@ -83,6 +85,73 @@ const mount = (session = "root", ownerAccess = true, authorityKey = "", authorit
     showReference = setReference
     dispose = render(() => <Harness owner={owner()} reference={reference()} />, container)
   })
+
+it("groups pending work first and scopes pending and history to the ticket opened from the timeline", async () => {
+  await changeLocale("zh-CN")
+  snapshot.views[1].ticket.generation += 1
+  snapshot.scope.overview.data.open_questions -= 1
+  await mount()
+  const request = container.querySelector('[data-testid="ticket-request-q-A"]')!
+  const work = container.querySelector('[data-testid="ticket-work-A"]')!
+  const input = request.querySelector("input")!
+  const pending = () => [...container.querySelectorAll("h3")].find((h) => h.textContent?.startsWith("待处理"))
+  const history = () => [...container.querySelectorAll("summary")].find((s) => s.textContent?.includes("已处理和失效请求"))
+  const select = (id: string) => settleWorkTest(() =>
+    container.querySelector<HTMLButtonElement>(`[data-testid="ticket-work-${id}"] button[aria-label*="报告${id}"]`)!.click())
+  const back = () => settleWorkTest(() => [...container.querySelectorAll("button")].find((b) => b.textContent === "所有工单")!.click())
+  expect(work.contains(request)).toBe(true)
+  expect(container.querySelector(".work-row")).toBe(work)
+  const toggle = work.querySelector<HTMLButtonElement>("button[aria-expanded]")!
+  expect(toggle.getAttribute("aria-expanded")).toBe("false")
+  expect(request.closest("[hidden]")).not.toBeNull()
+  await settleWorkTest(() => toggle.click())
+  expect(request.closest("[hidden]")).toBeNull()
+  await settleWorkTest(() => toggle.click())
+  expect(request.closest("[hidden]")).not.toBeNull()
+  expect(ticketClient.respond).not.toHaveBeenCalled()
+  expect(pending()?.textContent).toContain("4")
+  expect(history()?.textContent).toContain("1")
+  await select("B")
+  expect(pending()).toBeUndefined()
+  expect(history()?.textContent).toContain("1")
+  expect(request.closest("[hidden]")).not.toBeNull()
+  await back()
+  await select("A")
+  expect(pending()?.textContent).toContain("1")
+  expect(history()).toBeUndefined()
+  expect(request.closest("[hidden]")).toBeNull()
+  expect(container.querySelector("input")).toBe(input)
+})
+
+it("keeps simultaneous decisions on one row and moves a resolved ticket out of the pending stage", async () => {
+  await changeLocale("zh-CN")
+  const [work, goal, archived] = snapshot.views
+  goal.ticket.kind = "goal"
+  goal.requests = []
+  archived.ticket.archived = true
+  work.requests.push({ ...work.requests[0], id: "p-A", prompt: "写入？", kind: {
+    kind: "approval", fingerprint: "exact", action: {
+      kind: "write", target: "a.txt", amount: null, data_hash: "hash", permissions: ["Write"], risk: "overwrite",
+    },
+  } })
+  await mount()
+  expect(container.querySelector(".work-summary button")?.textContent).toContain(goal.ticket.contract.title)
+  expect(container.querySelector('[data-testid="ticket-work-C"]')).toBeNull()
+  const row = () => container.querySelector('[data-testid="ticket-work-A"]')!
+  const toggle = row().querySelector<HTMLButtonElement>("button[aria-expanded]")!
+  expect(toggle.textContent).toContain("待回答")
+  expect(toggle.textContent).toContain("待审批")
+  expect(row().closest('[data-stage="pending"]')).not.toBeNull()
+  await settleWorkTest(() => toggle.click())
+  expect(row().querySelectorAll("article")).toHaveLength(2)
+  await settleWorkTest(() => controller.refresh())
+  expect(toggle.getAttribute("aria-expanded")).toBe("true")
+  work.ticket.generation++
+  await settleWorkTest(() => controller.refresh())
+  expect(row().closest('[data-stage="blocked"]')).not.toBeNull()
+  expect(row().querySelector("article")).toBeNull()
+  expect(ticketClient.respond).not.toHaveBeenCalled()
+})
 
 it("requires the objective capability and clears the view when owner access is lost", async () => {
   snapshot.scope = readyTicketScopeV1()

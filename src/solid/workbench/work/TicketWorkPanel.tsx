@@ -1,35 +1,19 @@
+import "./supervisor-work.css"
+import ArrowLeft from "@lucide/solid/icons/arrow-left"
+import RefreshCw from "@lucide/solid/icons/refresh-cw"
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js"
 import { getErrorMessage } from "@services/api"
 import { ticketClient } from "@services/tickets/client"
 import { artifactDownloadName } from "@services/tickets/artifactDownload"
 import { effectiveStatus, type TicketState } from "@services/tickets/state"
-import type { IngressPreview, PendingIngressMessage, PendingRequest, ScopeBinding, WorkView } from "@services/tickets/types"
-import { executionLabels, ticketWorkStatusLabel, workExecutionRecord } from "@services/tickets/ticketWorkLabels"
-import { createUiLocale, createUiText } from "../../shell/uiText"
+import type { IngressPreview, PendingIngressMessage, PendingRequest, ScopeBinding } from "@services/tickets/types"
+import { createUiText } from "../../shell/uiText"
 import { WorkTokenLimitsSettings } from "./WorkTokenLimitsSettings"
 import type { TicketWorkController } from "./createTicketWork"
 
-import { SupervisorSubmission } from "./SupervisorSubmission"
+import { WorkTimeline } from "./WorkTimeline"
 import { ObjectiveOverview } from "./ObjectiveOverview"
 import { RequestCard } from "./RequestCard"
-
-function ExecutionRecord(props: { view: WorkView }) {
-  const text = createUiText()
-  const record = createMemo(() => workExecutionRecord(props.view))
-  const session = () => {
-    const value = record().assignment?.runtime?.session_id
-    return typeof value === "string" ? value.trim() : ""
-  }
-  return <dl class="my-2 text-xs text-muted-foreground">
-    <dt>{text(record().worker ? "work_execution_worker_session" : "work_execution_session")}</dt>
-    <dd class="break-all">{session() || text(record().included && !record().id ? "work_execution_none" : "work_execution_unconfirmed")}</dd>
-    <Show when={record().assignment}>{(assignment) => <>
-      <dt>{text("work_execution_record")}</dt>
-      <dd>{text(Object.hasOwn(executionLabels, assignment().state) ? executionLabels[assignment().state] : "work_execution_unknown")}</dd>
-    </>}</Show>
-    <Show when={record().assignment?.process_stopped === true}><dd>{text("work_execution_stopped")}</dd></Show>
-  </dl>
-}
 
 function IngressReview(props: { binding: ScopeBinding; oldest: PendingIngressMessage; controller: TicketWorkController }) {
   const text = createUiText()
@@ -113,7 +97,6 @@ export function TicketWorkPanel(props: TicketWorkPanelProps) {
 
 function WorkOverview(props: TicketWorkPanelProps & { state: TicketState }) {
   const text = createUiText()
-  const locale = createUiLocale()
   const [artifactError, setArtifactError] = createSignal<string | null>(null)
   const binding = () => props.state.current.scope.binding
   const scope = () => props.state.current.scope
@@ -125,14 +108,14 @@ function WorkOverview(props: TicketWorkPanelProps & { state: TicketState }) {
     const selectedTicket = id ? props.state.works[id]?.ticket : undefined
     return selectedTicket?.archived ? undefined : selectedTicket
   }
-  const open = createMemo(() => Object.values(props.state.requests).filter((request) => effectiveStatus(props.state, request) === "open"))
-  const history = createMemo(() => Object.values(props.state.requests).filter((request) => effectiveStatus(props.state, request) !== "open"))
-  const works = createMemo(() => Object.values(props.state.works).filter((view) => !view.ticket.archived))
+  const isHidden = (workId: string) => !!selected() && selected()?.id !== workId
+  const history = createMemo(() => Object.values(props.state.requests).filter((request) =>
+    !isHidden(request.work_id) && effectiveStatus(props.state, request) !== "open"))
   let active = true
   onSettled(() => () => { active = false })
 
-  const isHidden = (workId: string) => !!selected() && selected()?.id !== workId
-  const statusLabel = (view: WorkView) => { locale(); return ticketWorkStatusLabel(view) }
+  let panel!: HTMLElement
+  createEffect(() => selected()?.id, () => { panel.scrollTop = 0 })
 
   async function downloadArtifact(hash: string, uri: string) {
     try {
@@ -149,27 +132,28 @@ function WorkOverview(props: TicketWorkPanelProps & { state: TicketState }) {
     }
   }
 
-  return <section aria-label={text("ticket_work_overview_223a6f34")} data-testid="ticket-work-overview" tabindex={-1} class="w-full min-w-0 overflow-y-auto p-4 outline-none">
-    <Show when={selected() && props.onShowAll}>
-      <button type="button" onClick={() => props.onShowAll?.()} class="mb-3 text-xs text-muted-foreground underline">{text("supervisor_work_back")}</button>
-    </Show>
-    <div class="flex items-center justify-between gap-3">
-      <strong>{text("ticket_work_overview_223a6f34")}</strong>
-      <div class="flex flex-wrap justify-end gap-3">
+  return <section ref={(element) => { panel = element }} aria-label={text("ticket_work_overview_223a6f34")} data-testid="ticket-work-overview" tabindex={-1}
+    class="w-full min-w-0 overflow-y-auto bg-muted/30 p-4 outline-none [overflow-wrap:anywhere]">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <Show when={selected() && props.onShowAll} fallback={
+        <h2 class="text-base font-semibold">{text("ticket_work_overview_223a6f34")}</h2>
+      }>
+        <button type="button" onClick={() => props.onShowAll?.()} class="flex min-h-8 items-center gap-1 rounded text-sm font-medium hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+          <ArrowLeft class="size-4" aria-hidden="true" />{text("supervisor_work_back")}
+        </button>
+      </Show>
+      <div class="flex flex-wrap items-center justify-end gap-2 text-muted-foreground">
         <Show when={props.state.current.snapshot.authority_epoch} keyed>{(authorityEpoch) =>
           <WorkTokenLimitsSettings binding={binding()} authorityEpoch={authorityEpoch}
             works={Object.values(props.state.works).map((view) => view.ticket)}
             canEdit={props.controller.canConfigureTokenLimits} />
         }</Show>
-        <button type="button" class="text-xs underline" disabled={props.controller.refreshing} onClick={() => void props.controller.refresh()}>{text("refresh_aee88743")}</button>
+        <button type="button" class="flex size-8 items-center justify-center rounded-lg hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+          aria-label={text("refresh_aee88743")} title={text("refresh_aee88743")} disabled={props.controller.refreshing} onClick={() => void props.controller.refresh()}>
+          <RefreshCw class="size-4" aria-hidden="true" />
+        </button>
       </div>
     </div>
-    <p class="my-2 text-xs text-muted-foreground">{text("ticket_work_count", { count: overview().work_count })} · {text("ticket_question_count", { count: overview().open_questions })} · {text("ticket_approval_count", { count: overview().open_approvals })} · {text("ticket_acceptance_count", { count: overview().needs_acceptance })}</p>
-    <p class="my-2 text-xs text-muted-foreground">{text("supervisor_work_management_scope")}</p>
-    <Show when={!selected() && props.controller.connected && scope().readable === true
-      && scope().capabilities?.objective_world_v1 === true}>
-      <ObjectiveOverview state={props.state} onSelectWork={props.onSelectWork} refresh={props.controller.refresh} />
-    </Show>
     <Show when={!props.state.current.complete}><p role="status" class="text-sm text-muted-foreground">{text("ticket_only_some_work_is_shown_other_work_may_still__ee267ea7")}</p></Show>
     <Show when={!props.controller.connected}><p role="status" class="text-sm text-muted-foreground">{text("ticket_the_connection_is_not_confirmed_answers_and_a_aaac8c0d")}</p></Show>
     <Show when={!scope().mutation_enabled}><p role="status" class="text-sm text-muted-foreground">{text("supervisor_work_mutation_disabled")}</p></Show>
@@ -183,62 +167,24 @@ function WorkOverview(props: TicketWorkPanelProps & { state: TicketState }) {
         </Show>
       </div>
     </Show>
-    <Show when={props.state.current.complete && props.controller.connected && overview().ticket_count === 0 && works().length === 0}>
+    <Show when={props.state.current.complete && props.controller.connected && overview().ticket_count === 0 && !Object.values(props.state.works).some((view) => !view.ticket.archived)}>
       <p role="status" class="my-2 text-sm text-muted-foreground">{text("supervisor_work_empty")}</p>
     </Show>
     <Show when={props.controller.error}><p role="alert" class="my-2 text-sm text-destructive">{props.controller.error}</p></Show>
-    <div class="grid gap-3">
-      <For each={works()} keyed={(view) => view.ticket.id}>{(view) => (
-        <section data-testid={"ticket-work-" + view().ticket.id} hidden={isHidden(view().ticket.id)} class="min-w-0 py-3 text-sm">
-          <div class="flex justify-between gap-2"><strong class="min-w-0 break-words">{view().ticket.contract.title}</strong><span class="shrink-0 text-xs text-muted-foreground">{statusLabel(view())}</span></div>
-          <p class="mt-1 whitespace-pre-wrap break-words">{view().ticket.contract.objective}</p>
-          <ExecutionRecord view={view()} />
-          <Show when={view().ticket.blocked}><p class="mt-1 text-muted-foreground">{view().ticket.blocked?.reason}</p></Show>
-          <For each={view().submissions.filter((submission) => submission.id === view().ticket.accepted_submission || submission.id === view().ticket.current_submission)} keyed={(submission) => submission.id}>{(submission) =>
-            <div class="mt-2">
-              <p>{text(submission().stale ? "ticket_previous_submission_for_reference_only_8540a39f" : submission().id === view().ticket.accepted_submission ? "ticket_accepted_submission_a269d4af" : "ticket_submitted_awaiting_acceptance_14447588")}</p>
-              <p class="mt-1 text-xs text-muted-foreground">{text("supervisor_work_result_count", { count: submission().artifacts.length })}</p>
-              <div class="flex flex-wrap gap-2">
-                <For each={submission().artifacts} keyed={(artifact) => artifact.sha256}>{(artifact, index) =>
-                  <button type="button" class="underline" onClick={() => void downloadArtifact(artifact().sha256, artifact().uri)}>
-                    {text("ticket_artifact_label", { number: index() + 1 })}
-                  </button>
-                }</For>
-              </div>
-              <details class="mt-2 text-xs text-muted-foreground">
-                <summary class="cursor-pointer">{text("supervisor_work_submission_diagnostics")}</summary>
-                <p class="mt-1 break-all font-mono">{submission().id}</p>
-                <For each={submission().evidence} keyed={false}>{(line) => <p class="break-words">{line()}</p>}</For>
-              </details>
-            </div>
-          }</For>
-          <Show when={view().ticket.kind === "work" && !isHidden(view().ticket.id)}>
-            <SupervisorSubmission view={view()} controller={props.controller} />
-          </Show>
-          <details class="mt-2 text-xs text-muted-foreground">
-            <summary class="cursor-pointer">{text("supervisor_work_diagnostics")}</summary>
-            <p class="mt-1 break-all font-mono">{view().ticket.id}</p>
-          </details>
-        </section>
-      )}</For>
-    </div>
+    <WorkTimeline state={props.state} controller={props.controller} selectedId={selected()?.id}
+      onSelectWork={props.onSelectWork} onReference={props.onReference} onDownload={downloadArtifact} />
     <Show when={artifactError()}><p role="alert">{artifactError()}</p></Show>
-    <Show when={open().length > 0}>
-      <div class="mt-3 grid gap-3">
-        <For each={open()} keyed={(request) => request.id}>{(request) =>
-          <div hidden={isHidden(request().work_id)}>
-            <RequestCard controller={props.controller} state={props.state} request={request()} />
-            <Show when={props.onReference}><button type="button" class="mt-1 text-xs underline" onClick={() => props.onReference?.(request())}>{text("ticket_reference_this_request_in_the_message_box_b3e84d5b")}</button></Show>
-          </div>
-        }</For>
-      </div>
+    <Show when={!selected() && props.controller.connected && scope().readable === true
+      && scope().capabilities?.objective_world_v1 === true}>
+      <ObjectiveOverview state={props.state} onSelectWork={props.onSelectWork} refresh={props.controller.refresh} />
     </Show>
+    <p class="my-2 text-xs leading-relaxed text-muted-foreground">{text("supervisor_work_management_scope")}</p>
     <Show when={history().length > 0}>
       <details class="mt-3">
         <summary class="cursor-pointer text-xs">{text("ticket_history_label", { count: history().length })}</summary>
         <div class="mt-2 grid gap-3">
           <For each={history()} keyed={(request) => request.id}>{(request) =>
-            <div hidden={isHidden(request().work_id)}><RequestCard controller={props.controller} state={props.state} request={request()} /></div>
+            <RequestCard controller={props.controller} state={props.state} request={request()} />
           }</For>
         </div>
       </details>

@@ -9,7 +9,7 @@ vi.mock("@lucide/solid", () => {
   const Icon = (props: Pick<JSX.IntrinsicElements["svg"], "class" | "aria-hidden">) =>
     <svg class={props.class} aria-hidden={props["aria-hidden"]} />
   return { AlertCircle: Icon, CircleDot: Icon, LoaderCircle: Icon, MoreHorizontal: Icon, Pencil: Icon, RotateCcw: Icon,
-    X: Icon, Check: Icon, ChevronRight: Icon, Circle: Icon }
+    X: Icon, Check: Icon, ChevronRight: Icon, Circle: Icon, MessageSquare: Icon, FolderClosed: Icon }
 })
 
 // The browser suite exercises Kobalte's actual portal and keyboard handling.

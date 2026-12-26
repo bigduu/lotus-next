@@ -33,6 +33,11 @@ test("five real Worker questions E/B/D/A/C, exact approvals, references and brow
     }
     await openWork()
     const overview = page.getByTestId("ticket-work-overview")
+    const expandWork = async (id: string) => {
+      const toggle = overview.getByTestId("ticket-work-" + id).locator("button[aria-expanded]").first()
+      if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click()
+      await expect(toggle).toHaveAttribute("aria-expanded", "true")
+    }
     await expect(overview).toBeVisible()
     await expect(overview).toContainText("5 个待答问题")
     const initial = await api("/tickets/inspect", { ids: Object.values(fixture.works), sections: ["requests"], depth: 0, budget_bytes: 65536 })
@@ -41,6 +46,7 @@ test("five real Worker questions E/B/D/A/C, exact approvals, references and brow
 
     // The same ordinary composer carries an optional reference. Chatter must
     // leave every pending request open and cannot grant approval.
+    await expandWork(requests.E.work_id)
     const eCard = page.getByTestId("ticket-request-" + requests.E.id)
     await eCard.locator("..").getByRole("button", { name: "在普通输入中引用此请求" }).click()
     await expect(page.getByTestId("ticket-reference")).toBeVisible()
@@ -52,6 +58,7 @@ test("five real Worker questions E/B/D/A/C, exact approvals, references and brow
     await expect(overview).toContainText("5 个待答问题")
 
     for (const [index, id] of ["E", "B", "D", "A", "C"].entries()) {
+      await expandWork(requests[id].work_id)
       const card = page.getByTestId("ticket-request-" + requests[id].id)
       await card.getByRole("textbox").fill("答案 " + id)
       // Ordinary questions may hit a definite pre-commit CAS conflict while
@@ -91,8 +98,10 @@ test("five real Worker questions E/B/D/A/C, exact approvals, references and brow
     const a = fixture.approvals["批准A"], b = fixture.approvals["批准B"]
     const inspectApproval = await api("/tickets/inspect", { ids: [b.work_id], sections: ["requests"], depth: 0, budget_bytes: 65536 })
     const old = inspectApproval.data[0].requests[0] as PendingRequest
+    await expandWork(a.work_id)
     await page.getByTestId("ticket-request-" + a.request_id).getByRole("button", { name: "批准此动作" }).click()
     await expect(overview).toContainText("1 个待批准动作")
+    await expandWork(b.work_id)
     await expect(page.getByTestId("ticket-request-" + b.request_id)).toContainText("待处理")
     let scope = await api("/tickets/scope")
     await api("/tickets/update", { operation_id: "browser-change-B", binding: scope.binding,

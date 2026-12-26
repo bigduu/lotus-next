@@ -159,6 +159,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     "assignment_health_escalation": "升級狀態",
     "patrol_status_escalation_queued": "已排入 Supervisor 收件匣",
     "patrol_status_escalation_unconfirmed": "尚未確認是否已排入佇列",
+    "patrol_status_escalation_exhausted": "投遞次數已達上限",
     "patrol_status_escalation_reason": "升級原因",
     "patrol_status_escalation_attempts": "投遞次數",
     "patrol_status_escalation_next": "記錄的下次投遞時間",

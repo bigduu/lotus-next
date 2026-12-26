@@ -159,6 +159,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     "assignment_health_escalation": "エスカレーションの状態",
     "patrol_status_escalation_queued": "Supervisor の受信トレイに登録済み",
     "patrol_status_escalation_unconfirmed": "キューへの登録は未確認",
+    "patrol_status_escalation_exhausted": "配信試行回数が上限に達しました",
     "patrol_status_escalation_reason": "エスカレーションの理由",
     "patrol_status_escalation_attempts": "配信の試行回数",
     "patrol_status_escalation_next": "記録された次回の配信時刻",

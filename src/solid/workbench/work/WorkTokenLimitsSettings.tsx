@@ -1,4 +1,5 @@
 import { createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js"
+import Gauge from "@lucide/solid/icons/gauge"
 import { getErrorMessage, isApiError } from "@services/api"
 import type { ScopeBinding, Work } from "@services/tickets/types"
 import {
@@ -34,10 +35,10 @@ function BudgetUsage(props: { value: NonNullable<WorkTokenBudget["accounting"]> 
     return Number.isFinite(date.getTime())
       ? new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeZone: "UTC" }).format(date) : null
   }
-  return <section data-testid="work-token-budget-usage" class="space-y-2 text-sm">
+  return <section data-testid="work-token-budget-usage" class="space-y-3 rounded-xl border bg-muted/30 p-3 text-sm [overflow-wrap:anywhere]">
     <h3 class="font-medium">{text("work_token_usage_heading")}</h3>
     <Show when={day()}>{(date) => <p class="text-xs text-muted-foreground">{text("work_token_usage_day", { date: date() })}</p>}</Show>
-    <dl class="grid grid-cols-2 gap-2 sm:grid-cols-3">
+    <dl class="grid grid-cols-2 gap-3 tabular-nums sm:grid-cols-3 supervisor-budget">
       <div><dt>{text("work_token_usage_daily")}</dt><dd>{number().format(props.value.daily_charged)}</dd></div>
       <div><dt>{text("work_token_usage_total")}</dt><dd>{number().format(props.value.total_charged)}</dd></div>
       <div><dt>{text("work_token_usage_reserved")}</dt><dd>{number().format(props.value.reservations.total)}</dd></div>
@@ -236,7 +237,9 @@ export function WorkTokenLimitsSettings(props: SettingsProps) {
   const text = createUiText()
   const [open, setOpen] = createSignal(false)
   return <ResponsiveDialog open={open()} onOpenChange={setOpen}>
-    <ResponsiveDialogTrigger type="button" class="text-xs underline">{text("work_token_limits_title")}</ResponsiveDialogTrigger>
+    <ResponsiveDialogTrigger type="button" class="inline-flex min-h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">
+      <Gauge class="size-4 shrink-0" aria-hidden="true" />{text("work_token_limits_title")}
+    </ResponsiveDialogTrigger>
     <ResponsiveDialogContent tabIndex={-1} class="sm:max-w-xl">
       <div class="shrink-0 px-4 pt-3 pr-12 sm:px-5">
         <ResponsiveDialogTitle>{text("work_token_limits_title")}</ResponsiveDialogTitle>
