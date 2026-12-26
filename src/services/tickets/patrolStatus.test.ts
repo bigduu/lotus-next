@@ -69,6 +69,21 @@ describe("readPatrolStatus", () => {
     if ("checkpoint" in result) expect(result.checkpoint.incident).not.toHaveProperty("pendingDiagnosticUsage")
   })
 
+  it("reads the Host delivery limit separately from the saved retry timestamp", async () => {
+    const escalation = { ...incident.escalation, deliveries: 2, queued: false, delivery_limit: 2 }
+    post.mockResolvedValue({ ...wire, checkpoint: { ...checkpoint, incident: { ...incident, escalation } } })
+    expect(await read()).toMatchObject({ status: "available", checkpoint: { incident: {
+      escalation: { deliveries: 2, deliveryLimit: 2, queued: false, nextDelivery: 3000 },
+    } } })
+  })
+
+  it.each([0, -1, 1.5, 9, "2", null])("rejects an invalid delivery limit %j", async (delivery_limit) => {
+    post.mockResolvedValue({ ...wire, checkpoint: { ...checkpoint, incident: {
+      ...incident, escalation: { ...incident.escalation, delivery_limit },
+    } } })
+    expect(await read()).toEqual({ status: "unknown" })
+  })
+
   it.each(["available", "stale"])("keeps the original escalation source on a %s checkpoint", async (state) => {
     const queued = state === "available"
     const escalation = { ...incident.escalation, queued, cursor: 15, source_revision: 14 }

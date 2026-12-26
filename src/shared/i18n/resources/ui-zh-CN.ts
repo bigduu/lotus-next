@@ -653,6 +653,7 @@ export const uiZhCn = {
   "patrol_status_block_reason": "巡检阻塞原因",
   "patrol_status_escalation_queued": "已排入 Supervisor 收件箱",
   "patrol_status_escalation_unconfirmed": "排队投递未确认",
+  "patrol_status_escalation_exhausted": "投递次数已达上限",
   "patrol_status_escalation_reason": "升级原因",
   "patrol_status_escalation_attempts": "投递次数",
   "patrol_status_escalation_next": "记录的下次投递",

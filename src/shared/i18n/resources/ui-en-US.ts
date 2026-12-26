@@ -653,6 +653,7 @@ export const uiEnUs = {
   "patrol_status_block_reason": "Patrol blocker",
   "patrol_status_escalation_queued": "Queued in Supervisor Inbox",
   "patrol_status_escalation_unconfirmed": "Queue delivery unconfirmed",
+  "patrol_status_escalation_exhausted": "Delivery attempt limit reached",
   "patrol_status_escalation_reason": "Escalation reason",
   "patrol_status_escalation_attempts": "Delivery attempts",
   "patrol_status_escalation_next": "Saved next delivery",
