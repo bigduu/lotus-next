@@ -219,10 +219,10 @@ test("Supervisor timeline keeps drafts while collapsing and answers or denies in
   expect(observation.pageErrors).toEqual([])
 })
 
-async function holdAnswer(page: Page, outcome: "remaining" | "goal" | "last" | "failed" | "uncertain" = "remaining") {
+async function holdAnswer(page: Page, outcome: "remaining" | "goal" | "selected" | "last" | "failed" | "uncertain" = "remaining") {
   const tickets = ticketSnapshot()
   const { overview } = tickets.scope
-  const goal = outcome === "goal"
+  const goal = outcome === "goal" || outcome === "selected"
   const view = tickets.views[goal ? 1 : 0]
   const request = view.requests[0]
   if (goal) {
@@ -259,7 +259,8 @@ async function holdAnswer(page: Page, outcome: "remaining" | "goal" | "last" | "
   const panel = page.getByTestId("ticket-work-overview")
   const row = panel.getByTestId("ticket-work-" + view.ticket.id)
   const toggle = row.locator("button[aria-expanded]").first()
-  await toggle.press("Enter")
+  if (outcome === "selected") await row.getByRole("button", { name: /打开工单.*报告B/ }).click()
+  else await toggle.press("Enter")
   const card = row.getByTestId("ticket-request-" + request.id)
   const input = card.getByRole("textbox")
   const submit = card.getByRole("button", { name: "回答", exact: true })
@@ -321,6 +322,58 @@ for (const move of ["other Ticket", "collapse"] as const) {
     verify()
   })
 }
+
+test("inline keyboard decision follows the selected Goal into its rebuilt detail", async ({ page }) => {
+  const { release, card, row, verify } = await holdAnswer(page, "selected")
+  try { await expect(card).toBeFocused() } finally { release() }
+  await expect(card).toHaveCount(0)
+  await expect(row.locator(".work-row-title")).toBeFocused()
+  verify()
+})
+
+test("inline keyboard decision waits for a late canonical poll", async ({ page }) => {
+  const { release, panel, card, input, verify } = await holdAnswer(page)
+  let unblock!: () => void
+  const poll = new Promise<void>(resolve => { unblock = resolve })
+  let markStarted!: () => void
+  const started = new Promise<void>(resolve => { markStarted = resolve })
+  await page.route("**/api/v1/tickets/changes", async route => {
+    markStarted()
+    await poll
+    await route.fallback()
+  }, { times: 1 })
+  try {
+    await started
+    release()
+    await expect(input).toBeEnabled()
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+    await expect(card).toBeFocused()
+  } finally {
+    release()
+    unblock()
+  }
+  await expect(card).toHaveCount(0)
+  await expect(panel.getByTestId("ticket-request-next-A").getByRole("textbox")).toBeFocused()
+  verify()
+})
+
+test("inline keyboard decision leaves another Session in place", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "Desktop has a persistent Session list")
+  const { release, panel, card, decisions } = await holdAnswer(page)
+  const sent = page.waitForResponse("**/api/v1/tickets/requests/respond")
+  const other = page.locator("aside").getByRole("button", { name: ordinaryTitle, exact: true })
+  try {
+    await expect(card).toBeFocused()
+    await other.press("Enter")
+    await expect(page.getByRole("banner")).toContainText(ordinaryTitle)
+    await expect(panel).toBeHidden()
+    await other.focus()
+  } finally { release() }
+  await sent
+  await expect(other).toBeFocused()
+  await expect(panel).toBeHidden()
+  expect(decisions).toHaveLength(1)
+})
 
 test("inline keyboard decision cannot reopen a closed overview", async ({ page }) => {
   const { release, panel, card, verify } = await holdAnswer(page)

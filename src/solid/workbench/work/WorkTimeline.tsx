@@ -119,6 +119,7 @@ export function WorkTimeline(props: TimelineProps) {
   const goal = () => timeline().goal
   const locale = createUiLocale()
   let summary: HTMLButtonElement | undefined
+  let selectedGoal: HTMLDivElement | undefined
   let pendingFocus: AbortController | undefined
   onSettled(() => () => pendingFocus?.abort())
 
@@ -155,10 +156,14 @@ export function WorkTimeline(props: TimelineProps) {
       const remaining = cards()
       const next = card.isConnected ? card : remaining[Math.min(index, remaining.length - 1)]
       const control = next?.querySelector<HTMLElement>("input:enabled, button:enabled")
-      const target = source.isConnected && source.matches(":enabled") ? source
-        : goal()?.ticket.id === workId && !selected ? summary
-        : control ?? row.querySelector<HTMLElement>(".work-row-title")
-      target?.focus()
+      if (source.isConnected && source.matches(":enabled")) source.focus()
+      else if (goal()?.ticket.id === workId) {
+        if (selected) selectedGoal?.querySelector<HTMLElement>(".work-row-title")?.focus()
+        else summary?.focus()
+      } else {
+        const destination = control ?? row.querySelector<HTMLElement>(".work-row-title")
+        destination?.focus()
+      }
     })
   }
   const goalStatus = (item: WorkView) => { locale(); return ticketWorkStatusLabel(item) }
@@ -187,7 +192,9 @@ export function WorkTimeline(props: TimelineProps) {
       </div>
     </Show>
     <Show when={goal() && goal()?.ticket.id === props.selectedId ? goal() : null}>{item =>
-      <div class="mt-3"><WorkRow row={{ view: item(), requests: [] }} timeline={props} holdFocus={holdFocus} /></div>
+      <div ref={element => { selectedGoal = element }} class="mt-3">
+        <WorkRow row={{ view: item(), requests: [] }} timeline={props} holdFocus={holdFocus} />
+      </div>
     }</Show>
     <For each={timeline().rows} keyed={row => row.view.ticket.id}>{row =>
       <div class={props.selectedId ? "mt-3" : "work-stage"} data-stage={row().stage}

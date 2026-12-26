@@ -1,5 +1,5 @@
 import { RequestBadge } from "./RequestBadge"
-import { createMemo, Show } from "solid-js"
+import { createMemo, onSettled, Show } from "solid-js"
 import { effectiveStatus, type TicketState } from "@services/tickets/state"
 import type { Decision, PendingRequest } from "@services/tickets/types"
 import { createUiLocale, createUiText } from "../../shell/uiText"
@@ -33,10 +33,17 @@ export function RequestCard(props: {
   const disabled = () => !props.controller.canRespond || busy() || status() !== "open" || !!retry()
   const approval = createMemo(() => props.request.kind.kind === "approval" ? props.request.kind : null)
   let card!: HTMLElement
-  const respond = (decision: Decision) => {
+  // A successful POST can precede the poll that actually removes the card.
+  // Only a failed decision returns focus to a control in this card.
+  let onRemoval: (() => void) | undefined
+  onSettled(() => () => onRemoval?.())
+  const respond = async (decision: Decision) => {
     const request = props.request
     const restore = props.holdFocus?.(card, request)
-    return props.controller.respond(request, decision).finally(restore)
+    onRemoval = restore
+    const ok = await props.controller.respond(request, decision)
+    if (!ok) restore?.()
+    return ok
   }
   return <article ref={(element) => { card = element }} tabindex={props.inline ? -1 : undefined} aria-busy={busy() ? "true" : undefined}
     aria-label={props.inline ? props.request.prompt : undefined} data-testid={"ticket-request-" + props.request.id}
