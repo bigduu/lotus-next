@@ -159,6 +159,7 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     "assignment_health_escalation": "मामला आगे भेजने की स्थिति",
     "patrol_status_escalation_queued": "Supervisor के इनबॉक्स की कतार में जोड़ा गया",
     "patrol_status_escalation_unconfirmed": "कतार में जोड़े जाने की पुष्टि नहीं हुई",
+    "patrol_status_escalation_exhausted": "भेजने के प्रयासों की सीमा पूरी हो गई है",
     "patrol_status_escalation_reason": "मामला आगे भेजने का कारण",
     "patrol_status_escalation_attempts": "भेजने के प्रयास",
     "patrol_status_escalation_next": "भेजने का अगला दर्ज समय",

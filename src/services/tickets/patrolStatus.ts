@@ -27,7 +27,7 @@ interface SavedIncident extends SavedTimeline, Pick<PatrolReadTarget,
   blockedReason: string | null
   accountingPending: boolean
   pendingDiagnosticUsage?: typeof usageStates[number]
-  escalation: { reason: string; deliveries: number; queued: boolean; nextDelivery: number; source?: { cursor: number; revision: number } } | null
+  escalation: { reason: string; deliveries: number; deliveryLimit?: number; queued: boolean; nextDelivery: number; source?: { cursor: number; revision: number } } | null
 }
 
 interface SavedCheckpoint {
@@ -125,6 +125,10 @@ function decodeIncident(value: unknown, target: PatrolReadTarget, bounds: CheckB
       || incident?.progress_sequence !== sequence || !reasonCode(entry.reason) || !counter(entry.deliveries)
       || typeof entry.queued !== "boolean" || (entry.queued && entry.deliveries === 0) || !timestamp(entry.next_delivery_ms)) return
     escalation = { reason: entry.reason, deliveries: entry.deliveries, queued: entry.queued, nextDelivery: entry.next_delivery_ms }
+    if (entry.delivery_limit !== undefined) {
+      if (!counter(entry.delivery_limit) || entry.delivery_limit === 0) return
+      escalation.deliveryLimit = entry.delivery_limit
+    }
     // Older Hosts omit both fields. Later checks and delivery attempts cannot
     // identify the observation that first triggered this escalation.
     if (entry.cursor !== undefined || entry.source_revision !== undefined) {
