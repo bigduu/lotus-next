@@ -9,11 +9,6 @@ import type { TicketSnapshot } from "@services/tickets/types"
 
 import { settleWorkTest } from "./workTestHarness"
 
-vi.mock("@lucide/solid", () => {
-  const Icon = () => <svg aria-hidden="true" />
-  return { ChevronRight: Icon, CircleDot: Icon, FileText: Icon, MessageCircle: Icon }
-})
-
 // The Work browser spec exercises the actual controlled Popover, focus and
 // placement. This fixture isolates how the native overview presents data.
 vi.mock("../../ui/popover", () => {
@@ -132,4 +127,35 @@ it("keeps stale submissions and archived Work out of current output navigation",
   expect(panel.textContent).toContain("还没有交付成果")
   expect(panel.textContent).not.toContain("读取成果 1")
   expect(panel.textContent).not.toContain("private-path")
+})
+
+it("puts older open decisions before recent records and opens the right ticket without exposing the prompt", async () => {
+  const snapshot = ticketSnapshot()
+  for (const view of snapshot.views.slice(0, 4)) view.requests = []
+  const work = snapshot.views[4]
+  work.ticket.updated_seq = 1
+  const question = work.requests[0]
+  work.requests.push({ ...question, id: "approval", kind: { kind: "approval", fingerprint: "private", action: {
+    kind: "file_write", target: "private", amount: null, data_hash: "private", permissions: ["Write"], risk: "private",
+  } } })
+  Object.assign(snapshot.scope.overview.data, { open_questions: 1, open_approvals: 1 })
+  const { panel, onSelectWork } = await open(snapshot)
+  const first = panel.querySelector("button")!
+  expect(first.textContent).toContain("报告E")
+  expect(first.textContent).toContain("待回答")
+  expect(first.textContent).toContain("待审批")
+  expect(panel.textContent).not.toContain(question.prompt)
+  expect(panel.textContent).not.toContain("private")
+  await settleWorkTest(() => first.click())
+  expect(onSelectWork).toHaveBeenCalledExactlyOnceWith("E")
+})
+
+it("does not promote superseded questions as decisions", async () => {
+  const snapshot = ticketSnapshot()
+  snapshot.views[0].ticket.generation++
+  snapshot.scope.overview.data.open_questions--
+  const { panel } = await open(snapshot)
+  const row = [...panel.querySelectorAll("button")].find(button => button.textContent?.includes("报告A"))
+  expect(row?.textContent).toContain("报告A")
+  expect(row?.textContent).not.toContain("待回答")
 })

@@ -1,0 +1,14 @@
+.request-question {
+  background: var(--workspace-tint, var(--accent));
+  color: var(--workspace-accent, var(--primary));
+}
+.request-action {
+  background: var(--workspace-accent, var(--primary));
+  color: var(--workspace-accent-foreground, var(--primary-foreground));
+}
+.request-action:enabled:hover { opacity: 0.9; }
+.request-card > header { padding-inline-end: 2rem; }
+.request-card h4 { flex: 1 1 7rem; }
+.request-card input { flex: 1 1 8rem; }
+.request-details { grid-template-columns: fit-content(35%) minmax(0, 1fr); }
+.request-details dt { color: var(--muted-foreground); }

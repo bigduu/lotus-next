@@ -15,7 +15,11 @@ vi.mock("@kobalte/core/dialog", async () => {
   const entry = createRequire(import.meta.url).resolve("@kobalte/core/dialog")
   return vi.importActual(entry.replace(/\.jsx$/, ".js"))
 })
-vi.mock("@lucide/solid", () => ({ X: () => null, RefreshCw: () => null }))
+vi.mock("@lucide/solid", () => {
+  const Icon = () => null
+  return { X: Icon, RefreshCw: Icon, MessagesSquare: Icon, FolderClosed: Icon, ChevronRight: Icon, UserRound: Icon,
+    ShieldCheck: Icon, ShieldAlert: Icon, Unlink: Icon, Plus: Icon, CircleAlert: Icon, Minus: Icon }
+})
 
 const roots: Array<() => void> = []
 afterEach(() => { for (const dispose of roots.splice(0)) dispose(); document.body.replaceChildren() })

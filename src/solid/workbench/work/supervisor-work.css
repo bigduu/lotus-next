@@ -1,0 +1,24 @@
+.supervisor-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.supervisor-metrics > li + li { border-inline-start: 1px solid var(--border); }
+
+.supervisor-execution { grid-template-columns: fit-content(47%) minmax(0, 1fr); }
+.supervisor-ticket-heading { min-height: 1.75rem; }
+.supervisor-ticket-heading > span { max-width: 48%; }
+.supervisor-ticket-heading > button { inset: -0.25rem; }
+.supervisor-ticket-heading > button:hover { background: color-mix(in srgb, var(--primary) 5%, transparent); }
+
+.supervisor-progress {
+  appearance: none;
+  background: var(--muted);
+  color: var(--workspace-accent, var(--primary));
+}
+.supervisor-progress::-webkit-progress-bar { background: transparent; }
+.supervisor-progress::-webkit-progress-value { background: currentColor; }
+.supervisor-progress::-moz-progress-bar { background: currentColor; }
+
+.supervisor-budget dt { font-size: 0.75rem; color: var(--muted-foreground); }
+.supervisor-budget dd { font-weight: 500; }
