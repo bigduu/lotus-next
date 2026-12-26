@@ -1,7 +1,7 @@
 import { RequestBadge } from "./RequestBadge"
 import { createMemo, Show } from "solid-js"
 import { effectiveStatus, type TicketState } from "@services/tickets/state"
-import type { PendingRequest } from "@services/tickets/types"
+import type { Decision, PendingRequest } from "@services/tickets/types"
 import { createUiLocale, createUiText } from "../../shell/uiText"
 import type { TicketWorkController } from "./createTicketWork"
 
@@ -13,7 +13,15 @@ const requestLabels = {
 
 const primary = "min-h-9 rounded-lg request-action px-3 py-1.5 text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
 
-export function RequestCard(props: { controller: TicketWorkController; state: TicketState; request: PendingRequest; inline?: "compact" | "labeled" }) {
+export type HoldDecisionFocus = (card: HTMLElement, request: PendingRequest) => (() => void) | undefined
+
+export function RequestCard(props: {
+  controller: TicketWorkController
+  state: TicketState
+  request: PendingRequest
+  inline?: "compact" | "labeled"
+  holdFocus?: HoldDecisionFocus
+}) {
   const text = createUiText()
   const locale = createUiLocale()
   const answer = () => props.controller.answerDraft(props.request)
@@ -24,7 +32,15 @@ export function RequestCard(props: { controller: TicketWorkController; state: Ti
   const busy = () => props.controller.busy[props.request.id] === true
   const disabled = () => !props.controller.canRespond || busy() || status() !== "open" || !!retry()
   const approval = createMemo(() => props.request.kind.kind === "approval" ? props.request.kind : null)
-  return <article data-testid={"ticket-request-" + props.request.id} class="request-card min-w-0 space-y-2 rounded-xl border border-border bg-background p-3 text-sm [overflow-wrap:anywhere]">
+  let card!: HTMLElement
+  const respond = (decision: Decision) => {
+    const request = props.request
+    const restore = props.holdFocus?.(card, request)
+    return props.controller.respond(request, decision).finally(restore)
+  }
+  return <article ref={(element) => { card = element }} tabindex={props.inline ? -1 : undefined} aria-busy={busy() ? "true" : undefined}
+    aria-label={props.inline ? props.request.prompt : undefined} data-testid={"ticket-request-" + props.request.id}
+    class="request-card min-w-0 space-y-2 rounded-xl border border-border bg-background p-3 text-sm [overflow-wrap:anywhere]">
     <header class={props.inline === "compact" ? "sr-only" : "flex flex-wrap items-center gap-2"}>
       <Show when={status() === "open"} fallback={
         <span class="rounded-md bg-muted px-1.5 py-1 text-xs text-muted-foreground">{text(requestLabels[status()])}</span>
@@ -45,8 +61,8 @@ export function RequestCard(props: { controller: TicketWorkController; state: Ti
       </dl>
       <Show when={status() === "open"}>
         <div class="flex flex-wrap gap-2">
-          <button type="button" disabled={disabled()} class={primary} onClick={() => void props.controller.respond(props.request, { kind: "approval", fingerprint: detail().fingerprint, approve: true })}>{text("ticket_approve_this_action_5615724b")}</button>
-          <button type="button" disabled={disabled()} class="min-h-9 rounded-lg border border-border px-3 py-1.5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50" onClick={() => void props.controller.respond(props.request, { kind: "approval", fingerprint: detail().fingerprint, approve: false })}>{text("deny_136de7a8")}</button>
+          <button type="button" disabled={disabled()} class={primary} onClick={() => void respond({ kind: "approval", fingerprint: detail().fingerprint, approve: true })}>{text("ticket_approve_this_action_5615724b")}</button>
+          <button type="button" disabled={disabled()} class="min-h-9 rounded-lg border border-border px-3 py-1.5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50" onClick={() => void respond({ kind: "approval", fingerprint: detail().fingerprint, approve: false })}>{text("deny_136de7a8")}</button>
         </div>
       </Show>
     </>}</Show>
@@ -57,7 +73,7 @@ export function RequestCard(props: { controller: TicketWorkController; state: Ti
         const request = props.request
         const value = answer().trim()
         if (!value || disabled()) return
-        void props.controller.respond(request, { kind: "question", answer: value }).then((ok) => {
+        void respond({ kind: "question", answer: value }).then((ok) => {
           if (ok) props.controller.setAnswerDraft(request, "")
         })
       }}>
@@ -70,7 +86,7 @@ export function RequestCard(props: { controller: TicketWorkController; state: Ti
     <Show when={retry()}>{(command) =>
       <div class="mt-2 text-muted-foreground">
         <p>{text("ticket_the_previous_send_is_not_confirmed__e67f22cb")}</p>
-        <button type="button" disabled={!props.controller.canRespond || busy()} class="underline disabled:opacity-50" onClick={() => void props.controller.respond(props.request, command().decision)}>{text("ticket_confirm_the_outcome_of_this_request_26ab1d31")}</button>
+        <button type="button" disabled={!props.controller.canRespond || busy()} class="underline disabled:opacity-50" onClick={() => void respond(command().decision)}>{text("ticket_confirm_the_outcome_of_this_request_26ab1d31")}</button>
       </div>
     }</Show>
     <Show when={props.request.answer}><p class="mt-2 whitespace-pre-wrap text-muted-foreground">{text("ticket_saved__cfe6f505")}{props.request.answer}</p></Show>

@@ -1,14 +1,14 @@
 import ArrowUpRight from "@lucide/solid/icons/arrow-up-right"
 import ChevronRight from "@lucide/solid/icons/chevron-right"
 import MessageSquareQuote from "@lucide/solid/icons/message-square-quote"
-import { createMemo, createSignal, For, Show } from "solid-js"
+import { createMemo, createSignal, For, onSettled, Show } from "solid-js"
 import { effectiveStatus, type TicketState } from "@services/tickets/state"
 import { executionLabels, ticketWorkStatusLabel, workExecutionRecord } from "@services/tickets/ticketWorkLabels"
 import type { PendingRequest, WorkView } from "@services/tickets/types"
 import { createUiLocale, createUiText } from "../../shell/uiText"
 import type { TicketWorkController } from "./createTicketWork"
 import { RequestBadge } from "./RequestBadge"
-import { RequestCard } from "./RequestCard"
+import { RequestCard, type HoldDecisionFocus } from "./RequestCard"
 import { SupervisorSubmission } from "./SupervisorSubmission"
 
 function ExecutionRecord(props: { view: WorkView }) {
@@ -118,12 +118,55 @@ export function WorkTimeline(props: TimelineProps) {
   const counts = () => props.state.current.scope.overview.data
   const goal = () => timeline().goal
   const locale = createUiLocale()
+  let summary: HTMLButtonElement | undefined
+  let pendingFocus: AbortController | undefined
+  onSettled(() => () => pendingFocus?.abort())
+
+  const holdFocus: HoldDecisionFocus = (card, request) => {
+    const source = document.activeElement
+    const row = card.closest<HTMLElement>(".work-row")
+    if (!row || !(source instanceof HTMLElement) || !card.contains(source)) return
+
+    // The submitter is about to become disabled. Keep a focus stop inside
+    // the request while its exact receipt and the canonical refresh settle.
+    const workId = request.work_id
+    const selected = props.selectedId
+    const cards = () => Array.from(row.querySelectorAll<HTMLElement>(".work-inline .request-card"))
+    const index = cards().indexOf(card)
+    pendingFocus?.abort()
+    card.focus({ preventScroll: true })
+    const owner = new AbortController()
+    pendingFocus = owner
+    const cancel = () => owner.abort()
+    const options = { signal: owner.signal, capture: true }
+    document.addEventListener("focusin", cancel, options)
+    document.addEventListener("pointerdown", cancel, options)
+    document.addEventListener("visibilitychange", cancel, options)
+    window.addEventListener("blur", cancel, { signal: owner.signal })
+
+    // Reconcile only after the keyed rows and the Goal summary have rendered.
+    return () => requestAnimationFrame(() => {
+      if (owner.signal.aborted) return
+      cancel()
+      if (props.selectedId !== selected || document.visibilityState === "hidden") return
+      if (document.activeElement !== card && (card.isConnected || document.activeElement !== document.body)) return
+
+      // Keep a failed decision on its original control or its explicit retry.
+      const remaining = cards()
+      const next = card.isConnected ? card : remaining[Math.min(index, remaining.length - 1)]
+      const control = next?.querySelector<HTMLElement>("input:enabled, button:enabled")
+      const target = source.isConnected && source.matches(":enabled") ? source
+        : goal()?.ticket.id === workId && !selected ? summary
+        : control ?? row.querySelector<HTMLElement>(".work-row-title")
+      target?.focus()
+    })
+  }
   const goalStatus = (item: WorkView) => { locale(); return ticketWorkStatusLabel(item) }
   return <>
     <Show when={!props.selectedId && (goal() || timeline().groups.length)}>
       <div class="work-summary">
         <Show when={goal()} fallback={<h3>{text("supervisor_timeline_title")}</h3>}>{(item) =>
-          <button type="button" aria-label={text("objectives_open") + " · " + item().ticket.contract.title}
+          <button ref={element => { summary = element }} type="button" aria-label={text("objectives_open") + " · " + item().ticket.contract.title}
             onClick={() => props.onSelectWork?.(item().ticket.id)}>
             <span>{item().ticket.contract.title}</span><small>{goalStatus(item())}</small><ArrowUpRight class="size-4 shrink-0" aria-hidden="true" />
           </button>
@@ -144,7 +187,7 @@ export function WorkTimeline(props: TimelineProps) {
       </div>
     </Show>
     <Show when={goal() && goal()?.ticket.id === props.selectedId ? goal() : null}>{item =>
-      <div class="mt-3"><WorkRow row={{ view: item(), requests: [] }} timeline={props} /></div>
+      <div class="mt-3"><WorkRow row={{ view: item(), requests: [] }} timeline={props} holdFocus={holdFocus} /></div>
     }</Show>
     <For each={timeline().rows} keyed={row => row.view.ticket.id}>{row =>
       <div class={props.selectedId ? "mt-3" : "work-stage"} data-stage={row().stage}
@@ -153,13 +196,13 @@ export function WorkTimeline(props: TimelineProps) {
         <Show when={!props.selectedId && row().first}>
           <h3>{text(stages[row().stage])}<span>{row().count}</span></h3>
         </Show>
-        <WorkRow row={row()} timeline={props} />
+        <WorkRow row={row()} timeline={props} holdFocus={holdFocus} />
       </div>
     }</For>
   </>
 }
 
-function WorkRow(props: { row: Row; timeline: TimelineProps }) {
+function WorkRow(props: { row: Row; timeline: TimelineProps; holdFocus: HoldDecisionFocus }) {
   const text = createUiText()
   const locale = createUiLocale()
   const [expanded, setExpanded] = createSignal(false)
@@ -172,7 +215,7 @@ function WorkRow(props: { row: Row; timeline: TimelineProps }) {
   const kinds = createMemo(() => [...new Set(requests().map(request => request.kind.kind))])
   return <section data-testid={"ticket-work-" + ticket().id} class="work-row">
     <Show when={!focused()} fallback={
-      <div class="work-row-title"><span class="work-state">{status()}</span><strong>{ticket().contract.title}</strong></div>
+      <div class="work-row-title" tabindex={-1}><span class="work-state">{status()}</span><strong>{ticket().contract.title}</strong></div>
     }>
       <div class="work-heading">
         <button type="button" class="work-row-title" aria-expanded={expanded() ? "true" : "false"} onClick={() => setExpanded(value => !value)}>
@@ -198,7 +241,7 @@ function WorkRow(props: { row: Row; timeline: TimelineProps }) {
       </Show>
       <For each={requests()} keyed={request => request.id}>{request =>
         <div class="work-inline relative min-w-0">
-          <RequestCard controller={timeline.controller} state={timeline.state} request={request()}
+          <RequestCard holdFocus={props.holdFocus} controller={timeline.controller} state={timeline.state} request={request()}
             inline={focused() || requests().length > 1 || ticket().state !== "blocked" ? "labeled" : "compact"} />
           <Show when={timeline.onReference}>
             <button type="button" class="absolute right-2 top-2 flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"

@@ -155,6 +155,8 @@
   background: color-mix(in srgb, var(--stage) 26%, var(--background));
   color: color-mix(in srgb, var(--stage) 15%, var(--foreground));
 }
+.work-inline .request-card:focus-visible,
+div.work-row-title:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .work-inline .request-card {
   border: 0;
   border-radius: 0;
