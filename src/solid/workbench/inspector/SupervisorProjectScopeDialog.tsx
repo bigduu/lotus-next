@@ -1,3 +1,4 @@
+import "./supervisor-access.css"
 import { createMemo, createUniqueId, For, Show, untrack } from "solid-js"
 import { FolderClosed, Minus, Plus, RefreshCw, ShieldAlert, ShieldCheck } from "@lucide/solid"
 import type { ScopeErrorCode } from "@services/supervisorScope/types"
@@ -57,7 +58,7 @@ export function SupervisorProjectScopeDialog(props: {
         </DialogTitle>
         <DialogDescription class="text-[13px] leading-5">{text(currentUser() ? "supervisor_scope_current_user_description" : "supervisor_scope_description")}</DialogDescription>
       </DialogHeader>
-      <div class="space-y-3 bg-muted/30 p-4 text-[13px] leading-5 [overflow-wrap:anywhere] sm:px-5 [&_[role=alert]]:text-destructive" data-testid="supervisor-project-scope">
+      <div class="space-y-3 bg-muted/30 p-4 text-[13px] leading-5 [overflow-wrap:anywhere] sm:px-5 supervisor-access" data-testid="supervisor-project-scope">
         <Show when={view().reading}><p role="status" class="text-muted-foreground">{text("supervisor_scope_loading")}</p></Show>
         <Show when={problem()}><p role="alert">{problem()}</p></Show>
         <Show when={notice()}><p role={view().notice?.kind === "saved" ? "status" : "alert"} class="font-medium">{notice()}</p></Show>
@@ -78,12 +79,12 @@ export function SupervisorProjectScopeDialog(props: {
             <Show when={view().catalogError}><p role="alert">{text("supervisor_scope_catalog_error")}</p></Show>
             <Show when={view().review} fallback={<fieldset disabled={!state.canEdit()} class="min-w-0">
               <legend class="mb-2 font-semibold">{text("supervisor_scope_choose")}</legend>
-              <div class="divide-y rounded-xl border bg-card text-card-foreground">
+              <div class="supervisor-projects divide-y overflow-hidden rounded-xl border bg-card text-card-foreground">
                 <For each={ids()} fallback={<p class="p-3 text-muted-foreground">{text("supervisor_scope_no_projects")}</p>}>{(id, index) => {
                   const candidate = () => projects().get(id)
                   const selected = () => view().draft?.includes(id) ?? false
-                  return <label for={`${prefix}-${index()}`} class="flex cursor-pointer items-start gap-2.5 px-3 py-2.5 first:rounded-t-xl last:rounded-b-xl hover:bg-muted/60 has-checked:bg-primary/5 has-disabled:cursor-default">
-                    <input id={`${prefix}-${index()}`} type="checkbox" class="mt-0.5 size-4 shrink-0 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" checked={selected()}
+                  return <label for={`${prefix}-${index()}`} class="flex cursor-pointer items-start gap-2.5 px-3 py-2.5 hover:bg-muted/60">
+                    <input id={`${prefix}-${index()}`} type="checkbox" class="mt-0.5 size-4 shrink-0 accent-primary focus-visible:ring-2 focus-visible:ring-ring" checked={selected()}
                       disabled={!selected() && (candidate()?.status !== "active" || (view().draft?.length ?? 0) >= 64)}
                       onChange={(event) => state.edit(id, event.currentTarget.checked)} />
                     <span class="min-w-0">
@@ -94,7 +95,7 @@ export function SupervisorProjectScopeDialog(props: {
                 }}</For>
               </div>
             </fieldset>}>{(review) => <section data-testid="project-scope-review" class="space-y-2">
-              <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 rounded-xl border bg-card p-3 text-card-foreground">
+              <dl class="grid supervisor-changes gap-x-3 gap-y-2 rounded-xl border bg-card p-3 text-card-foreground">
                 <dt class="flex items-start gap-1.5 text-primary"><Plus class="mt-0.5 size-4 shrink-0" aria-hidden="true" />{text("supervisor_scope_added")}</dt>
                 <dd>{added().join(", ") || text("supervisor_scope_none")}</dd>
                 <dt class="flex items-start gap-1.5 text-destructive"><Minus class="mt-0.5 size-4 shrink-0" aria-hidden="true" />{text("supervisor_scope_removed")}</dt>
@@ -115,13 +116,13 @@ export function SupervisorProjectScopeDialog(props: {
               <p class="text-muted-foreground">{text("supervisor_scope_current_user_legacy_note")}</p>
             </section>
           </Show>
-          <dl class="grid gap-x-3 gap-y-1 rounded-lg bg-muted/80 p-3 text-xs leading-relaxed sm:grid-cols-[auto_minmax(0,1fr)]">
+          <dl class="grid gap-x-3 gap-y-1 rounded-lg bg-muted/80 p-3 text-xs leading-relaxed supervisor-identity">
             <dt class="text-muted-foreground">{text("supervisor_scope_identity_label")}</dt>
             <dd class="font-mono">{observed().supervisor.session_id} · {observed().supervisor.incarnation_id}</dd>
             <dt class="text-muted-foreground">{text("supervisor_scope_revision")}</dt><dd class="font-mono">{observed().state_revision}</dd>
           </dl>
           <Show when={!currentUser()}>
-            <div class="flex flex-wrap justify-end gap-2 [&_button]:h-auto [&_button]:max-w-full [&_button]:whitespace-normal">
+            <div class="flex flex-wrap justify-end gap-2 supervisor-confirm">
               <Show when={view().review} fallback={<Button disabled={!state.canEdit()} onClick={state.reviewDraft}>{text("supervisor_scope_preview")}</Button>}>
                 <Button variant="outline" disabled={view().submitting || view().reading} onClick={state.backToEdit}>{text("supervisor_scope_edit")}</Button>
                 <Button disabled={!state.canConfirm()} onClick={() => void state.confirm()}>{text(view().submitting ? "supervisor_scope_http_confirming" : "supervisor_scope_http_confirm")}</Button>
@@ -130,7 +131,7 @@ export function SupervisorProjectScopeDialog(props: {
           </Show>
         </>}</Show>
       </div>
-      <DialogFooter class="flex-row flex-wrap items-center justify-between border-t px-4 py-3 sm:justify-between sm:px-5">
+      <DialogFooter class="supervisor-access-footer flex-wrap items-center border-t px-4 py-3 sm:px-5">
         <Button variant="ghost" class="text-[13px]" disabled={view().reading || view().submitting} onClick={() => void state.refresh()}>
           <RefreshCw aria-hidden="true" class={view().reading ? "motion-safe:animate-spin" : undefined} />{text("supervisor_scope_refresh")}
         </Button>

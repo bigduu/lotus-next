@@ -38,7 +38,7 @@ function BudgetUsage(props: { value: NonNullable<WorkTokenBudget["accounting"]> 
   return <section data-testid="work-token-budget-usage" class="space-y-3 rounded-xl border bg-muted/30 p-3 text-sm [overflow-wrap:anywhere]">
     <h3 class="font-medium">{text("work_token_usage_heading")}</h3>
     <Show when={day()}>{(date) => <p class="text-xs text-muted-foreground">{text("work_token_usage_day", { date: date() })}</p>}</Show>
-    <dl class="grid grid-cols-2 gap-3 tabular-nums sm:grid-cols-3 [&_dt]:text-xs [&_dt]:text-muted-foreground [&_dd]:font-medium">
+    <dl class="grid grid-cols-2 gap-3 tabular-nums sm:grid-cols-3 supervisor-budget">
       <div><dt>{text("work_token_usage_daily")}</dt><dd>{number().format(props.value.daily_charged)}</dd></div>
       <div><dt>{text("work_token_usage_total")}</dt><dd>{number().format(props.value.total_charged)}</dd></div>
       <div><dt>{text("work_token_usage_reserved")}</dt><dd>{number().format(props.value.reservations.total)}</dd></div>

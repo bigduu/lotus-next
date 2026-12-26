@@ -14,7 +14,7 @@ interface Props {
   onSelectWork?: (id: string) => void
 }
 
-const link = "inline-flex min-h-8 items-center gap-1 rounded-lg bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+const link = "inline-flex min-h-8 items-center gap-1 rounded-lg bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 const controls = "flex flex-wrap gap-2"
 const headings = { global: "objectives_title", objective: "objectives_outcomes", focus: "objectives_dependencies" } as const
 
@@ -160,7 +160,7 @@ function ObjectiveBrowser(props: BoundProps & { snapshot: SnapshotRef }) {
             <div class="flex flex-wrap items-baseline justify-between gap-x-2">
               <span class="min-w-0 font-medium">
                 <Show when={row().priority === "critical" || row().priority === "high"}>
-                  <span class="mr-1.5 rounded-md bg-muted px-1.5 py-0.5 text-xs">{text(row().priority === "critical" ? "task_priority_critical" : "task_priority_high")}</span>
+                  <span class="mr-2 rounded-md bg-muted px-1.5 py-0.5 text-xs">{text(row().priority === "critical" ? "task_priority_critical" : "task_priority_high")}</span>
                 </Show>
                 {row().title}
               </span>
@@ -171,7 +171,7 @@ function ObjectiveBrowser(props: BoundProps & { snapshot: SnapshotRef }) {
               </Show>
             </div>
             <Show when={row().outcomes > 1}>
-              <progress class="block h-1.5 w-full appearance-none overflow-hidden rounded-full bg-muted [&::-webkit-progress-bar]:bg-transparent [&::-webkit-progress-value]:bg-[var(--workspace-accent,var(--primary))] [&::-moz-progress-bar]:bg-[var(--workspace-accent,var(--primary))]" aria-label={row().title} value={row().completed_outcomes} max={row().outcomes} />
+              <progress class="block h-1.5 w-full supervisor-progress overflow-hidden rounded-full" aria-label={row().title} value={row().completed_outcomes} max={row().outcomes} />
             </Show>
             <p class="text-[13px] leading-5">{text(guidance(row()))}</p>
             <div class="flex flex-wrap gap-x-3 gap-y-1 text-xs leading-5 text-muted-foreground empty:hidden">

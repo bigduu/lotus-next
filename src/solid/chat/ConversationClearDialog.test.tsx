@@ -14,7 +14,7 @@ import { ConversationClearDialogContent } from "./ConversationClearDialogContent
 
 vi.mock("@lucide/solid", () => {
   const Icon = () => <svg aria-hidden="true" />
-  const glyphs = ["AlertCircle", "AlertTriangle", "Check", "CircleDot", "Copy", "GitBranch", "GitMerge", "List",
+  const glyphs = ["AlertCircle", "AlertTriangle", "Check", "CircleDot", "Copy", "FolderClosed", "GitBranch", "GitMerge", "List",
     "MessageSquare", "MoreHorizontal", "Pencil", "Pin", "PinOff", "RotateCcw", "Sparkles", "Trash2", "X"]
   return Object.fromEntries(glyphs.map((name) => [name, Icon]))
 })

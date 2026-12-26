@@ -118,7 +118,7 @@ export function SupervisorEntry(props: Props) {
 
   return <>
     <div class="mb-1">
-      <div class={cn("flex min-w-0 select-none items-center rounded-lg pe-1", props.active && "bg-(--nav-tint) text-(--nav-accent)")}
+      <div class={cn("flex min-w-0 select-none items-center rounded-lg pr-1", props.active && "bg-(--nav-tint) text-(--nav-accent)")}
         onContextMenu={openContext} onKeyDown={(event) => {
           if (event.key === "ContextMenu" || event.shiftKey && event.key === "F10") openContext(event)
         }}>
@@ -126,7 +126,7 @@ export function SupervisorEntry(props: Props) {
           title={text("supervisor_entry_description")}
           aria-describedby={`${descriptionId} ${statusId}${failed() ? ` ${failureId}` : ""}`}
           aria-busy={props.busy ? "true" : undefined} disabled={props.disabled}
-          class={cn("min-w-0 flex-1 justify-start gap-2 ps-2.5 pe-1 text-[13px]", (props.unread || props.active) && "font-semibold")} onClick={props.onSelect}>
+          class={cn("min-w-0 flex-1 justify-start gap-2 pl-2 pr-1 text-[13px]", (props.unread || props.active) && "font-semibold")} onClick={props.onSelect}>
           <span class="flex size-4 shrink-0 items-center justify-center text-(--nav-accent)">
             <Show when={props.running} fallback={<CircleDot class="size-4" aria-hidden="true" />}>
               <SessionRunningIndicator unconfirmed={props.activityUnconfirmed} />
@@ -178,7 +178,7 @@ export function SupervisorEntry(props: Props) {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      <p id={descriptionId} class={props.active ? "px-2.5 pt-1 pb-1.5 text-xs leading-relaxed text-muted-foreground" : "sr-only"}>{text("supervisor_entry_description")}</p>
+      <p id={descriptionId} class={props.active ? "px-2.5 py-1 text-xs leading-relaxed text-muted-foreground" : "sr-only"}>{text("supervisor_entry_description")}</p>
     </div>
     <Dialog open={surface() === "rename"} onOpenChange={(open) => { if (!open && !saving()) setSurface(null) }}>
       <DialogContent dismissable={!saving()} class="pointer-events-auto! z-[60] rounded-xl p-5 sm:max-w-md"
@@ -205,7 +205,7 @@ export function SupervisorEntry(props: Props) {
           <Show when={renameError()}>
             <p role="alert" class="text-sm text-destructive">{text("could_not_save_please_try_again_f42a1238")}</p>
           </Show>
-          <DialogFooter class="flex-row justify-end">
+          <DialogFooter class="justify-end">
             <Button type="button" variant="outline" disabled={saving()} onClick={() => setSurface(null)}>{text("cancel_2cd0f3be")}</Button>
             <Button type="submit" disabled={saving() || !draft().trim()}>{text("save_a3030bf8")}</Button>
           </DialogFooter>

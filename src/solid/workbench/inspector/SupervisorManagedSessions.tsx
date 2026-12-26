@@ -188,7 +188,7 @@ export function SupervisorManagedSessionsDialog(props: {
             <Show when={view().observation && !controller.rows().length}>
               <p class="text-sm text-muted-foreground">{text(controller.currentUser() ? "supervisor_sessions_current_user_empty" : "supervisor_sessions_empty")}</p>
             </Show>
-            <ul class="divide-y rounded-xl border bg-card text-card-foreground empty:hidden"><For each={controller.rows()} keyed={(row) => row.session_id}>{(row) => <li data-managed-session={row().session_id} class="flex flex-wrap items-center gap-2 p-3 focus-within:bg-muted/40">
+            <ul class="divide-y rounded-xl border bg-card text-card-foreground empty:hidden"><For each={controller.rows()} keyed={(row) => row.session_id}>{(row) => <li data-managed-session={row().session_id} class="flex flex-wrap items-center gap-2 p-3 focus-within:bg-muted">
               <SessionLabel row={row()} />
               <Show when={!controller.currentUser()} fallback={
                 <Show when={props.onOpenSession}>
@@ -224,7 +224,7 @@ export function SupervisorManagedSessionsDialog(props: {
               <Button class="h-auto max-w-full whitespace-normal" disabled={!controller.canManage()} onClick={() => void controller.confirm()}>{text(view().submitting ? "supervisor_sessions_saving" : "supervisor_sessions_confirm")}</Button></div>
           </section>}</Show>
         </div>
-        <DialogFooter class="flex-row flex-wrap items-center justify-between border-t px-4 py-3 sm:justify-between sm:px-5">
+        <DialogFooter class="supervisor-access-footer flex-wrap items-center border-t px-4 py-3 sm:px-5">
           <div class="flex min-w-0 items-center gap-2">
             <RefreshStatus view={view()} />
             <Button ref={paging.fallback} variant="ghost" class="text-[13px] aria-disabled:opacity-50"
@@ -293,9 +293,9 @@ export function SupervisorManagedSessionsPanel(props: {
       <p class="mb-3 text-xs text-muted-foreground">{text(controller.currentUser() ? "supervisor_sessions_current_user_empty"
         : view().observation?.scope.allowed_projects.length ? "supervisor_sessions_none_attached" : "supervisor_sessions_no_scope")}</p>
     </Show>
-    <ul class="max-h-64 divide-y overflow-y-auto rounded-xl border bg-card text-card-foreground empty:hidden"><For each={rows()} keyed={(row) => row.session_id}>{(row) => <li class="flex items-center gap-2 px-3 py-2.5 focus-within:bg-muted/40" data-managed-session={row().session_id}>
+    <ul class="max-h-64 divide-y overflow-y-auto rounded-xl border bg-card text-card-foreground empty:hidden"><For each={rows()} keyed={(row) => row.session_id}>{(row) => <li class="flex items-center gap-2 px-3 py-2.5 focus-within:bg-muted" data-managed-session={row().session_id}>
       <SessionLabel row={row()} />
-      <Button size="sm" variant="ghost" class="gap-1 px-1.5 text-[13px] text-primary has-[>svg]:px-1.5 aria-disabled:opacity-50"
+      <Button size="sm" variant="ghost" class="gap-1 px-1.5 text-[13px] text-primary aria-disabled:opacity-50"
         disabled={openBlocked() && !keepRowFocus(view())} aria-disabled={openBlocked() ? "true" : undefined} onClick={() => {
         if (openBlocked()) return
         const observation = view().observation

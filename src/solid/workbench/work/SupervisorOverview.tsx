@@ -98,7 +98,7 @@ export function SupervisorOverview(props: {
         style={{ "max-height": "min(32rem, var(--kb-popper-content-available-height, calc(100dvh - 1.5rem)))", width: "min(22rem, calc(100vw - 1.5rem))" }}
         class="overflow-y-auto rounded-2xl p-2.5 shadow-lg [overflow-wrap:anywhere]"
         onCloseAutoFocus={(event) => { if (navigating) event.preventDefault() }}>
-        <div class="flex flex-wrap items-center gap-2 border-b px-2 pb-3 pt-1.5">
+        <div class="flex flex-wrap items-center gap-2 border-b px-2 pb-3 pt-1">
           <div class="min-w-0 flex-1">
             <strong class="flex items-center gap-2 text-sm"><CircleDot class="size-4 text-primary" aria-hidden="true" />Supervisor</strong>
             <p class="mt-1 text-xs text-muted-foreground">{text(status())}</p>
@@ -128,13 +128,13 @@ export function SupervisorOverview(props: {
           <Show when={row().firstRecent}><h2 class={heading}>{text("supervisor_overview_recent")}</h2></Show>
           <button type="button" class={rowStyle} onClick={() => select(row().view.ticket.id)}>
             <Show when={row().kinds} fallback={<CircleDot class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}>{(kinds) =>
-              <span class="flex max-w-[40%] shrink-0 flex-wrap gap-1 text-xs font-medium">
+              <span class="flex max-w-1/2 shrink-0 flex-wrap gap-1 text-xs font-medium">
                 <Show when={kinds().has("question")}><RequestBadge kind="question" /></Show>
                 <Show when={kinds().has("approval")}><RequestBadge kind="approval" /></Show>
               </span>
             }</Show>
             <span class="min-w-0 flex-1 truncate font-medium" title={row().view.ticket.contract.title}>{row().view.ticket.contract.title}</span>
-            <span class="max-w-[38%] text-right text-xs text-muted-foreground">{statusLabel(row().view)}</span>
+            <span class="max-w-1/2 text-right text-xs text-muted-foreground">{statusLabel(row().view)}</span>
           </button>
         </>}</For>
         <h2 class={heading + " border-t pt-3"}>{text("supervisor_overview_outputs")}</h2>
@@ -144,7 +144,7 @@ export function SupervisorOverview(props: {
           <button type="button" class={rowStyle} onClick={() => select(output().ticket.id)}>
             <FileText class="size-4 shrink-0 text-primary" aria-hidden="true" />
             <span class="min-w-0 flex-1 truncate" title={output().ticket.contract.title}>{output().ticket.contract.title}</span>
-            <span class="max-w-[45%] text-xs text-primary">{text("ticket_artifact_label", { number: output().number })}</span>
+            <span class="max-w-1/2 text-xs text-primary">{text("ticket_artifact_label", { number: output().number })}</span>
           </button>
         )}</For>
         <button type="button" onClick={() => select(null)}

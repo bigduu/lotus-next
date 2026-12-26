@@ -11,7 +11,7 @@ const requestLabels = {
   consumed: "ticket_authorization_used_c8eb44e4",
 } as const
 
-const primary = "min-h-9 rounded-lg bg-[var(--workspace-accent,var(--primary))] px-3 py-1.5 text-sm font-medium text-[color:var(--workspace-accent-foreground,var(--primary-foreground))] hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+const primary = "min-h-9 rounded-lg request-action px-3 py-1.5 text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
 
 export function RequestCard(props: { controller: TicketWorkController; state: TicketState; request: PendingRequest }) {
   const text = createUiText()
@@ -24,20 +24,20 @@ export function RequestCard(props: { controller: TicketWorkController; state: Ti
   const busy = () => props.controller.busy[props.request.id] === true
   const disabled = () => !props.controller.canRespond || busy() || status() !== "open" || !!retry()
   const approval = createMemo(() => props.request.kind.kind === "approval" ? props.request.kind : null)
-  return <article data-testid={"ticket-request-" + props.request.id} class="min-w-0 space-y-2.5 rounded-xl border border-border bg-background p-3 text-sm [overflow-wrap:anywhere]">
-    <header class="flex flex-wrap items-center gap-2 pe-8">
+  return <article data-testid={"ticket-request-" + props.request.id} class="request-card min-w-0 space-y-2 rounded-xl border border-border bg-background p-3 text-sm [overflow-wrap:anywhere]">
+    <header class="flex flex-wrap items-center gap-2">
       <Show when={status() === "open"} fallback={
         <span class="rounded-md bg-muted px-1.5 py-1 text-xs text-muted-foreground">{text(requestLabels[status()])}</span>
       }>
         <span class="sr-only">{text(requestLabels.open)} </span>
         <RequestBadge kind={props.request.kind.kind} />
       </Show>
-      <h4 class="min-w-0 flex-[1_1_7rem] font-semibold">{title()}</h4>
+      <h4 class="min-w-0 font-semibold">{title()}</h4>
     </header>
     <p class="whitespace-pre-wrap break-words">{props.request.prompt}</p>
 
     <Show when={approval()}>{(detail) => <>
-      <dl class="grid grid-cols-[fit-content(35%)_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg bg-muted/60 p-2.5 text-xs leading-relaxed [&>dt]:text-muted-foreground">
+      <dl class="grid request-details gap-x-3 gap-y-1 rounded-lg bg-muted/60 p-2.5 text-xs leading-relaxed">
         <dt>{text("ticket_action_be37d841")}</dt><dd>{detail().action.kind} → {detail().action.target}</dd>
         <Show when={detail().action.amount}><dt>{text("ticket_amount_ffc62430")}</dt><dd>{detail().action.amount}</dd></Show>
         <dt>{text("permission_978cbca6")}</dt><dd>{new Intl.ListFormat(locale()).format(detail().action.permissions) || text("ticket_no_additional_permissions_25c9693a")}</dd>
@@ -63,7 +63,7 @@ export function RequestCard(props: { controller: TicketWorkController; state: Ti
       }}>
         <input aria-label={text("ticket_answer_label", { title: title() })} placeholder={text("ticket_answer_f3f51264")}
           value={answer()} onInput={(event) => setAnswer(event.currentTarget.value)} disabled={disabled()}
-          class="min-h-9 min-w-0 flex-[1_1_8rem] rounded-lg border border-input bg-background px-2.5 py-1.5 placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50" />
+          class="min-h-9 min-w-0 rounded-lg border border-input bg-background px-2.5 py-1.5 placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50" />
         <button type="submit" disabled={disabled() || !answer().trim()} class={primary}>{text(busy() ? "sending_364970d8" : "ticket_answer_f3f51264")}</button>
       </form>
     </Show>

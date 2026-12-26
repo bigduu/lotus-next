@@ -1,3 +1,4 @@
+import "./supervisor-work.css"
 import ArrowLeft from "@lucide/solid/icons/arrow-left"
 import ChevronRight from "@lucide/solid/icons/chevron-right"
 import FileText from "@lucide/solid/icons/file-text"
@@ -26,7 +27,7 @@ function ExecutionRecord(props: { view: WorkView }) {
     const value = record().assignment?.runtime?.session_id
     return typeof value === "string" ? value.trim() : ""
   }
-  return <dl class="mt-1.5 grid grid-cols-[fit-content(47%)_minmax(0,1fr)] gap-x-2 gap-y-1 text-xs text-muted-foreground">
+  return <dl class="mt-1.5 grid supervisor-execution gap-x-2 gap-y-1 text-xs text-muted-foreground">
     <dt>{text(record().worker ? "work_execution_worker_session" : "work_execution_session")}</dt>
     <dd class="break-all">{session() || text(record().included && !record().id ? "work_execution_none" : "work_execution_unconfirmed")}</dd>
     <Show when={record().assignment}>{(assignment) => <>
@@ -167,7 +168,7 @@ function WorkOverview(props: TicketWorkPanelProps & { state: TicketState }) {
   }
 
   return <section ref={(element) => { panel = element }} aria-label={text("ticket_work_overview_223a6f34")} data-testid="ticket-work-overview" tabindex={-1}
-    class="w-full min-w-0 overflow-y-auto bg-muted/25 p-4 outline-none [overflow-wrap:anywhere]">
+    class="w-full min-w-0 overflow-y-auto bg-muted/30 p-4 outline-none [overflow-wrap:anywhere]">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <Show when={selected() && props.onShowAll} fallback={
         <h2 class="text-base font-semibold">{text("ticket_work_overview_223a6f34")}</h2>
@@ -189,7 +190,7 @@ function WorkOverview(props: TicketWorkPanelProps & { state: TicketState }) {
       </div>
     </div>
     <Show when={!selected()}>
-      <ul class="my-3 grid grid-cols-4 divide-x divide-border rounded-xl border border-border bg-background py-3 text-center">
+      <ul class="my-3 supervisor-metrics rounded-xl border border-border bg-background py-3 text-center">
         {metrics.map(([field, label, full]) =>
           <li class="min-w-0 px-1">
             <span class="sr-only">{text(full, { count: overview()[field] })}</span>
@@ -217,7 +218,7 @@ function WorkOverview(props: TicketWorkPanelProps & { state: TicketState }) {
     </Show>
     <Show when={props.controller.error}><p role="alert" class="my-2 text-sm text-destructive">{props.controller.error}</p></Show>
     <Show when={openCount() > 0}>
-      <h3 class="mb-2.5 mt-5 flex items-center gap-2 text-sm font-semibold">
+      <h3 class="mb-2 mt-5 flex items-center gap-2 text-sm font-semibold">
         <Inbox class="size-4 shrink-0" aria-hidden="true" />{text("ticket_pending_999a459c")}
         <span class="ms-auto text-xs font-normal tabular-nums text-muted-foreground">{openCount()}</span>
       </h3>
@@ -228,7 +229,7 @@ function WorkOverview(props: TicketWorkPanelProps & { state: TicketState }) {
           <div hidden={isHidden(request().work_id)} class="relative min-w-0">
             <RequestCard controller={props.controller} state={props.state} request={request()} />
             <Show when={props.onReference}>
-              <button type="button" class="absolute end-2 top-2 flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
+              <button type="button" class="absolute right-2 top-2 flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
                 title={text("ticket_reference_this_request_in_the_message_box_b3e84d5b")}
                 onClick={() => props.onReference?.(request())}>
                 <MessageSquareQuote class="size-4" aria-hidden="true" />
@@ -253,11 +254,11 @@ function WorkOverview(props: TicketWorkPanelProps & { state: TicketState }) {
     <div class="grid gap-2.5">
       <For each={works()} keyed={(view) => view.ticket.id}>{(view) => (
         <section data-testid={"ticket-work-" + view().ticket.id} hidden={isHidden(view().ticket.id)} class="min-w-0 rounded-xl border border-border bg-background p-3 text-sm">
-          <div class="relative flex min-h-7 items-center gap-2">
-            <span class="max-w-[48%] rounded-md bg-muted px-1.5 py-1 text-xs font-medium">{statusLabel(view())}</span>
+          <div class="relative flex supervisor-ticket-heading items-center gap-2">
+            <span class="rounded-md bg-muted px-1.5 py-1 text-xs font-medium">{statusLabel(view())}</span>
             <strong class="min-w-0 flex-1 font-semibold">{view().ticket.contract.title}</strong>
             <Show when={!selected() && props.onSelectWork}>
-              <button class="absolute -inset-1 rounded-lg hover:bg-primary/5 focus-visible:ring-2 focus-visible:ring-ring" type="button"
+              <button class="absolute rounded-lg focus-visible:ring-2 focus-visible:ring-ring" type="button"
                 aria-label={text("objectives_open") + " · " + view().ticket.contract.title} onClick={() => props.onSelectWork?.(view().ticket.id)} />
               <ChevronRight class="pointer-events-none size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             </Show>
