@@ -80,6 +80,7 @@ it("returns only this submission with a reason, even if artifact verification pr
   await mount()
   expect(document.body.textContent).toContain("Artifact verification")
   expect(accept()?.disabled).not.toBe(false)
+  await settle(() => document.querySelector<HTMLButtonElement>('[data-testid="ticket-work-A"] button[aria-expanded]')!.click())
   const area = document.querySelector("details textarea") as HTMLTextAreaElement
   const send = button("Return this submission")!
   expect(send.disabled).toBe(true)
@@ -88,6 +89,10 @@ it("returns only this submission with a reason, even if artifact verification pr
   expect(apiClient.postOnce).toHaveBeenCalledExactlyOnceWith("tickets/update", expect.objectContaining({
     operations: [{ op: "reject", work_id: "A", submission_id: "result", reason: "Attach evidence" }],
   }))
+  const sent = vi.mocked(apiClient.postOnce).mock.calls[0][1] as { operation_id: string }
+  const receipt = [...document.querySelectorAll('[role="status"]')].find(node => node.textContent?.includes(sent.operation_id))
+  expect(receipt?.textContent).toContain("Submission returned for rework.")
+  expect(receipt!.closest("[hidden]")).toBeNull()
 })
 
 it("keeps the original Supervisor decision and drops consent until receipt lookup and fresh confirmation", async () => {

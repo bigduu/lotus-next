@@ -13,7 +13,7 @@ const requestLabels = {
 
 const primary = "min-h-9 rounded-lg request-action px-3 py-1.5 text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
 
-export function RequestCard(props: { controller: TicketWorkController; state: TicketState; request: PendingRequest }) {
+export function RequestCard(props: { controller: TicketWorkController; state: TicketState; request: PendingRequest; inline?: "compact" | "labeled" }) {
   const text = createUiText()
   const locale = createUiLocale()
   const answer = () => props.controller.answerDraft(props.request)
@@ -25,14 +25,14 @@ export function RequestCard(props: { controller: TicketWorkController; state: Ti
   const disabled = () => !props.controller.canRespond || busy() || status() !== "open" || !!retry()
   const approval = createMemo(() => props.request.kind.kind === "approval" ? props.request.kind : null)
   return <article data-testid={"ticket-request-" + props.request.id} class="request-card min-w-0 space-y-2 rounded-xl border border-border bg-background p-3 text-sm [overflow-wrap:anywhere]">
-    <header class="flex flex-wrap items-center gap-2">
+    <header class={props.inline === "compact" ? "sr-only" : "flex flex-wrap items-center gap-2"}>
       <Show when={status() === "open"} fallback={
         <span class="rounded-md bg-muted px-1.5 py-1 text-xs text-muted-foreground">{text(requestLabels[status()])}</span>
       }>
         <span class="sr-only">{text(requestLabels.open)} </span>
         <RequestBadge kind={props.request.kind.kind} />
       </Show>
-      <h4 class="min-w-0 font-semibold">{title()}</h4>
+      <Show when={!props.inline}><h4 class="min-w-0 font-semibold">{title()}</h4></Show>
     </header>
     <p class="whitespace-pre-wrap break-words">{props.request.prompt}</p>
 
