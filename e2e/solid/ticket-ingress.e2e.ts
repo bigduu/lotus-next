@@ -83,6 +83,7 @@ test("Solid Supervisor references a Work question without answering it or recove
     await page.getByTestId("supervisor-overview").getByRole("button", { name: "查看全部工单", exact: true }).click()
     const overview = page.getByTestId("ticket-work-overview")
     await expect(overview).toContainText(work.ticket.contract.title)
+    await overview.getByTestId("ticket-work-" + work.ticket.id).locator("button[aria-expanded]").first().click()
     await overview.getByRole("button", { name: "在普通输入中引用此请求" }).click()
     await expect(page.getByTestId("ticket-reference")).toContainText(work.ticket.contract.title)
   }
