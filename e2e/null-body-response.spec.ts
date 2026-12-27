@@ -7,7 +7,11 @@ import { expect, test } from "@playwright/test"
 test("real HTTP null-body responses survive the transport without response reconstruction", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-chromium", "native Fetch regression")
   const modules = new Map<string, string>()
-  for (const name of ["transport", "errors"]) {
+  // This fixture serves unbundled modules. Include the browser transport's
+  // device adapter and expose its JSON import as Vite would in the app.
+  const requirements = await readFile(new URL("../src/services/bootstrap/bootstrapRequirements.json", import.meta.url), "utf8")
+  modules.set("/bootstrap/bootstrapRequirements.json", "export default " + requirements)
+  for (const name of ["transport", "errors", "pairedDevice"]) {
     const source = await readFile(fileURLToPath(new URL(`../src/services/api/${name}.ts`, import.meta.url)), "utf8")
     modules.set(`/${name}`, ts.transpileModule(source, {
       compilerOptions: { target: ts.ScriptTarget.ES2023, module: ts.ModuleKind.ESNext },
