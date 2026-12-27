@@ -1,6 +1,6 @@
 import { createRoot, createSignal, flush } from "solid-js"
 import { afterEach, expect, it, vi } from "vitest"
-import type { ChatItem } from "@shared/types/chatMessages"
+import type { ChatItem, Message } from "@shared/types/chatMessages"
 import { appStore } from "@shared/store/appStore/state"
 import type { ChildProgress } from "@shared/store/appStore/slices/executionStateSlice/types"
 import { actorSnapshotFixture, actorSnapshotV2Fixture } from "@/test/fixtures/actorSnapshot"
@@ -102,6 +102,71 @@ afterEach(() => {
   appStore.getState().clearChildProgress("root", "actor-0")
   fixture.refresh.mockReset()
   vi.useRealTimers()
+})
+
+function mountPagedHistory() {
+  return createRoot((dispose) => {
+    close.add(dispose)
+    fixture.state = () => ({ snapshot: null, error: null, gapReason: null })
+    const early = "2026-11-02T00:00:00Z"
+    const recent = "2026-11-02T02:00:00Z"
+    const chats = [
+      { ...chat("old"), createdAtExact: "2026-11-02T01:00:00Z" },
+      { ...chat("current"), createdAtExact: recent },
+    ]
+    const rows: Message[] = [
+      { id: "first", role: "user", content: "", createdAt: early },
+      { id: "second", role: "user", content: "", createdAt: early },
+      { id: "system", role: "system", content: "", createdAt: early },
+      { id: "recent", role: "user", content: "", createdAt: recent },
+    ]
+    const page = (startIndex: number) => {
+      const messages = rows.slice(startIndex)
+      return {
+        ...chat("root"), parentSessionId: null, messages,
+        historyWindow: { startIndex, messageIds: messages.map(row => row.id), beforeMessageId: startIndex ? "older" : null },
+      }
+    }
+    const [session, setSession] = createSignal<ChatItem>(page(2))
+    const { groups } = createInlineActorStatus({
+      session, chats: () => chats, active: () => true, history: () => [], live: () => [], messages: () => session().messages,
+    })
+    return { groups, setSession, page }
+  })
+}
+
+it("keeps unmatched historical children folded through earlier pages and refreshes", () => {
+  const { groups, setSession, page } = mountPagedHistory()
+  expect(Object.keys(groups().folded)).toEqual(["old"])
+  for (const start of [1, 0, 0]) {
+    setSession(page(start))
+    flush()
+    expect(Object.keys(groups().folded)).toEqual(["old"])
+    expect(Object.keys(groups().unplaced)).toEqual(["current"])
+  }
+  const replacement = page(0)
+  replacement.historyWindow.messageIds = ["first", "system", "replacement", "recent"]
+  replacement.messages[1] = { ...replacement.messages[1], id: "system" }
+  replacement.messages[2] = { ...replacement.messages[2], id: "replacement" }
+  setSession(replacement)
+  flush()
+  expect(Object.keys(groups().folded)).toEqual([])
+})
+
+it.each(["new birth", "session switch", "invalidation", "clear"])("resets the recent page after %s", (reason) => {
+  const { groups, setSession, page } = mountPagedHistory()
+  expect(Object.keys(groups().folded)).toEqual(["old"])
+  const next: ChatItem = page(2)
+  if (reason === "new birth") next.createdAt = 2
+  if (reason === "session switch") next.id = "other"
+  if (reason === "invalidation") next.historyWindow!.invalidated = true
+  if (reason === "clear") next.messages = []
+  setSession(next)
+  flush()
+  groups()
+  setSession(page(0))
+  flush()
+  expect(Object.keys(groups().folded)).toEqual([])
 })
 
 function mount(initial: ActorSubtreeSnapshot) {

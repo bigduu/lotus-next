@@ -889,3 +889,63 @@ test("pages finished unanchored subagents and opens the selected older transcrip
   expect(reads()).toBeGreaterThan(0)
   expect(state.observation.pageErrors).toEqual([])
 })
+
+test("loading earlier messages restores each configured subagent to its creating turn", async ({ page }) => {
+  // Two historical children have no creation records on either page.
+  const state = await fixture(page, actorSnapshotFixture(rootId, 5, cursor(1)))
+  state.finishRun()
+  const options = [
+    { role: "explorer", max_total_secs: 45 },
+    { model: "relay:custom-child", reasoning_effort: "max" },
+    { write_paths: ["src/sidebar.ts"] },
+  ]
+  const earlier = options.flatMap((optional, index) => {
+    const id = `delegate-${index}`
+    const args = { intent: "chat", message: `Assignment ${index}`, ...optional }
+    return [
+      user(`Request ${index}`),
+      { id, role: "assistant", content: "", created_at: at,
+        tool_calls: [{ id, function: { name: "SubAgent", arguments: JSON.stringify(args) } }] },
+      { id: `${id}-result`, role: "tool", tool_call_id: id, tool_success: true, created_at: at,
+        content: JSON.stringify({ actor_id: `actor-${index}`, observed_status: "running_in_background" }) },
+      { id: `answer-${index}`, role: "assistant", content: `Answer ${index}`, created_at: at },
+    ]
+  })
+  const recent = Array.from({ length: 100 }, (_, i) => ({ ...user(`Recent ${i}`), created_at: "2026-10-16T01:00:00Z" }))
+  state.rows[0].message_count = earlier.length + recent.length
+  await page.route(url => url.pathname === `/api/v1/history/${rootId}`, route => {
+    const older = new URL(route.request().url()).searchParams.get("before_message_id") === "older"
+    return route.fulfill({ json: {
+      session_id: rootId, total_message_count: state.rows[0].message_count, is_delta: false,
+      messages: older ? earlier : recent, history_start_index: older ? 0 : earlier.length,
+      next_before_message_id: older ? null : "older",
+    } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  const list = page.locator("[data-chat-body] [data-history-viewport]")
+  const load = list.getByRole("button", { name: "加载更早消息", exact: true })
+  await expect(list.getByText("Recent 99", { exact: true })).toBeVisible()
+  await list.hover({ position: { x: 40, y: 48 } })
+  await page.mouse.wheel(0, -100_000)
+  await expect(load).toBeInViewport()
+  await expect(list.locator("[data-cleared-subagents-brief]")).toHaveText("5 个历史子会话")
+  await load.click()
+  await expect(load).toHaveCount(0)
+  await list.hover({ position: { x: 40, y: 48 } })
+  await page.mouse.wheel(0, -100_000)
+  await expect(list.getByText("Request 0", { exact: true })).toBeInViewport()
+  await expect(list.locator("[data-subagent-id]")).toHaveCount(0)
+  for (const index of options.keys()) {
+    const turn = list.locator(`[data-turn-collapse$=":answer-${index}"]`)
+    await turn.locator("[data-turn-toggle]").click()
+    await expect(turn.locator("[data-subagent-id]")).toHaveCount(1)
+    await expect(turn.locator(`[data-subagent-id="actor-${index}"]`)).toBeVisible()
+  }
+  const retained = list.locator("[data-cleared-subagents]")
+  await expect(retained.locator("[data-cleared-subagents-brief]")).toHaveText("2 个历史子会话")
+  await retained.getByRole("button").click()
+  await expect(retained.locator("[data-subagent-id]")).toHaveCount(2)
+  await expect(retained.locator('[data-subagent-id="actor-3"]')).toBeVisible()
+  await expect(retained.locator('[data-subagent-id="actor-4"]')).toBeVisible()
+  expect(state.observation.pageErrors).toEqual([])
+})

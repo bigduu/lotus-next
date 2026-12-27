@@ -41,6 +41,13 @@ it.each([
   { target: "", role: "", reply_to: "", message: "bounded assignment" },
   { target: null, role: null, reply_to: null, message: "bounded assignment" },
   { intent: "chat", target: "", role: "explorer", reply_to: null, message: "bounded assignment" },
+  { message: "review", model: "configured:worker" },
+  { message: "review", role: "", model: "configured:worker", reasoning_effort: "max" },
+  { message: "review", role: "explorer", model: "", reasoning_effort: null },
+  { message: "review", model: null, reasoning_effort: "", write_paths: null, until: null },
+  { message: "edit", write_paths: ["src/lib.ts"] },
+  { message: "edit", max_total_secs: 1 },
+  { intent: "chat", message: "edit", model: "local:worker:1", reasoning_effort: "high", write_paths: ["src"], max_total_secs: 4_294_967_295 },
 ])("anchors compact creation at its matched actor_id result (%j)", (parameters) => {
   const view = groupSubAgents([{ key: "birth", messages: [compactCall("new", parameters), actorResult("new")] }], { child: { status: "completed" } })
   expect(Object.keys(view.byOrigin.get("birth") ?? {})).toEqual(["child"])
@@ -55,6 +62,22 @@ it.each([
   { message: "" }, { message: "   " },
   { prompt: "legacy without explicit create" },
   { message: "task", unknown: true },
+  { message: "task", until: {} },
+  { message: "task", until: "" },
+  { message: "task", role: "explorer", model: "configured:worker" },
+  { message: "task", model: "worker" },
+  { message: "task", model: " configured:worker" },
+  { message: "task", model: 1 },
+  { message: "task", reasoning_effort: "high" },
+  { message: "task", model: "configured:worker", reasoning_effort: "auto" },
+  { message: "task", write_paths: "src" },
+  { message: "task", write_paths: ["src", null] },
+  { message: "task", write_paths: [] },
+  { message: "task", max_total_secs: null },
+  { message: "task", max_total_secs: "60" },
+  { message: "task", max_total_secs: 0 },
+  { message: "task", max_total_secs: 1.5 },
+  { message: "task", max_total_secs: 4_294_967_296 },
   null, [], "invalid parameters",
 ])("does not infer compact creation from a non-create or malformed call (%j)", (parameters) => {
   const view = groupSubAgents([{ key: "not-birth", messages: [compactCall("other", parameters), actorResult("other")] }], { child: {} })
