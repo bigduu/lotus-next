@@ -458,18 +458,17 @@ test("pending and failed inventory reads do not claim the lists are empty", asyn
 })
 
 // Keep the same online node throughout. Only the owner diagnostic changes.
-for (const [locale, clusters, unknown, unbound, missing, busy, assigned] of [
-  ["en-US", "Clusters", "Unknown", "No roles mapped", "Missing tools", "At capacity", "Dispatched"],
-  ["zh-CN", "集群", "未知", "未绑定角色", "缺少工具", "容量已满", "已派发"],
-  ["zh-TW", "叢集", "未知", "未綁定角色", "缺少工具", "容量已滿", "已派送"],
-  ["fr-FR", "Clusters", "Inconnu", "Aucun rôle associé", "Outils manquants", "Capacité atteinte", "Envoyé"],
-  ["ja-JP", "クラスター", "不明", "ロール未設定", "不足しているツール", "空きなし", "送信済み"],
-  ["hi-IN", "क्लस्टर", "अज्ञात", "कोई भूमिका नहीं जुड़ी", "आवश्यक टूल उपलब्ध नहीं", "क्षमता पूरी है", "भेजा गया"],
+for (const [locale, settings, clusters, unknown, unbound, missing, busy, assigned] of [
+  ["en-US", "System Settings", "Clusters", "Unknown", "No roles mapped", "Missing tools", "At capacity", "Dispatched"],
+  ["zh-CN", "系统设置", "集群", "未知", "未绑定角色", "缺少工具", "容量已满", "已派发"],
+  ["zh-TW", "系統設定", "叢集", "未知", "未綁定角色", "缺少工具", "容量已滿", "已派送"],
+  ["fr-FR", "Paramètres système", "Clusters", "Inconnu", "Aucun rôle associé", "Outils manquants", "Capacité atteinte", "Envoyé"],
+  ["ja-JP", "システム設定", "クラスター", "不明", "ロール未設定", "不足しているツール", "空きなし", "送信済み"],
+  ["hi-IN", "सिस्टम सेटिंग", "क्लस्टर", "अज्ञात", "कोई भूमिका नहीं जुड़ी", "आवश्यक टूल उपलब्ध नहीं", "क्षमता पूरी है", "भेजा गया"],
 ]) {
   test("pool scheduling in " + locale, async ({ page, baseURL, isMobile }) => {
     const fixture = await installFixture(page, baseURL, locale)
     const zh = locale.startsWith("zh")
-    const settings = zh ? "系统设置" : "System Settings"
     const timestamp = "2026-05-02T12:00:00Z"
     const binding = { reviewer: "build-pool" }
     const attempt = { role: "reviewer", pool: "build-pool", observed_at: timestamp, eligible: 0, candidates: 1,
