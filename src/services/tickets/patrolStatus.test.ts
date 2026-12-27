@@ -69,6 +69,22 @@ describe("readPatrolStatus", () => {
     if ("checkpoint" in result) expect(result.checkpoint.incident).not.toHaveProperty("pendingDiagnosticUsage")
   })
 
+  it.each(["available", "stale"])("keeps saved diagnosis attempts and the current Host limit for %s status", async (state) => {
+    const current = state === "available"
+    post.mockResolvedValue({ ...wire, state, execution_facts_revision: current ? 19 : 21,
+      checkpoint: { ...checkpoint, execution_facts_match: current, incident: {
+        ...incident, attempts: 4, diagnostic_attempt_limit: 3,
+      } } })
+    expect(await read()).toMatchObject({ status: state, checkpoint: { incident: {
+      attempts: 4, diagnosticAttemptLimit: 3,
+    } } })
+  })
+
+  it.each([0, -1, 1.5, 9, "2", null])("rejects an invalid diagnostic limit %j", async (diagnostic_attempt_limit) => {
+    post.mockResolvedValue({ ...wire, checkpoint: { ...checkpoint, incident: { ...incident, diagnostic_attempt_limit } } })
+    expect(await read()).toEqual({ status: "unknown" })
+  })
+
   it("reads the Host delivery limit separately from the saved retry timestamp", async () => {
     const escalation = { ...incident.escalation, deliveries: 2, queued: false, delivery_limit: 2 }
     post.mockResolvedValue({ ...wire, checkpoint: { ...checkpoint, incident: { ...incident, escalation } } })

@@ -165,6 +165,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     "patrol_status_escalation_exhausted": "Nombre maximal de tentatives de remise atteint",
     "patrol_status_escalation_reason": "Motif de l’escalade",
     "patrol_status_escalation_attempts": "Tentatives de remise",
+    "patrol_attempts_with_limit": "{{count}} · limite actuelle de {{limit}}",
     "patrol_status_escalation_next": "Prochaine remise enregistrée",
     "patrol_status_block_reason": "Motif du blocage de la vérification",
     "session_metrics_empty_poll_rate": "Taux de lectures à vide",

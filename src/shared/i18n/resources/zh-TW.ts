@@ -165,6 +165,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     "patrol_status_escalation_exhausted": "投遞次數已達上限",
     "patrol_status_escalation_reason": "升級原因",
     "patrol_status_escalation_attempts": "投遞次數",
+    "patrol_attempts_with_limit": "{{count}} · 目前上限 {{limit}}",
     "patrol_status_escalation_next": "記錄的下次投遞時間",
     "patrol_status_block_reason": "巡檢受阻原因",
     "session_metrics_empty_poll_rate": "命令空輪詢占比",
