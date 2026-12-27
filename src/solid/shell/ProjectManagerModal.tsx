@@ -12,7 +12,7 @@ import { Input } from "../ui/input"
 import { managementBody, managementDialog, managementPane } from "../ui/management-dialog"
 import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogTitle } from "../ui/responsive-dialog"
 import { createStoreSelector } from "../state/createStoreSelector"
-import { HostFolderBrowseButton } from "../workspace/HostFolderBrowser"
+import { HostFolderBrowseButton } from "../workspace/HostFolderBrowseButton"
 import { createWorkspaceFolderSelection, isAbsoluteHostFolder } from "../workspace/workspaceFolderSelection"
 import { createUiText } from "./uiText"
 

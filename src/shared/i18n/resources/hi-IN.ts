@@ -642,6 +642,7 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     no_matching_options_e4a57cc0: "कोई विकल्प मेल नहीं खाता",
     project_actions_4bc7fa27: "“{{v0}}” प्रोजेक्ट की कार्रवाइयाँ",
     session_actions_e6f6d875: "बातचीत की कार्रवाइयाँ",
+    host_folder_load_failed: "फ़ोल्डर चुनने का विकल्प लोड नहीं हो सका।",
     retry_b8784c8d: "फिर कोशिश करें",
     save_a3030bf8: "सहेजें",
     saving_ff509c9b: "सहेजा जा रहा है…",

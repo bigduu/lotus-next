@@ -642,6 +642,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     no_matching_options_e4a57cc0: "一致する選択肢はありません",
     project_actions_4bc7fa27: "「{{v0}}」のプロジェクト操作",
     session_actions_e6f6d875: "会話の操作",
+    host_folder_load_failed: "フォルダー選択画面を読み込めませんでした。",
     retry_b8784c8d: "再試行",
     save_a3030bf8: "保存",
     saving_ff509c9b: "保存中…",

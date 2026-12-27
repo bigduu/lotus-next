@@ -1,7 +1,7 @@
 import { sidebarAction } from "./support/managementDialogs.js"
 import { expect, test, type Page } from "@playwright/test"
 import type { ProjectManifest } from "../src/services/project/types.js"
-import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+import { artifactFileForSource, installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 import { expectComposerText, revealComposerSettings } from "./support/composer.js"
 
 type FolderRequest = { path?: string; scope?: string }
@@ -108,6 +108,62 @@ async function browse(page: Page, root: string) {
   await expect(dialog.locator("[data-host-folder-path]")).toHaveText(root)
   return dialog
 }
+
+test("closing the picker while its code loads leaves the Host untouched", async ({ page }) => {
+  const asset = await artifactFileForSource("src/solid/workspace/HostFolderBrowser.tsx")
+  const state = await install(page, linux)
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  await page.route("**/" + asset, async route => {
+    await pending
+    await route.fallback()
+  })
+  await openDraftPicker(page)
+  await page.getByRole("button", { name: browseLabel, exact: true }).click()
+  const dialog = page.getByRole("dialog", { name: browseLabel, exact: true })
+  const loaded = page.waitForResponse("**/" + asset)
+  try {
+    await expect(dialog.getByRole("status")).toBeVisible()
+    await dialog.getByRole("button", { name: "关闭", exact: true }).click()
+    await expect(dialog).toBeHidden()
+  } finally {
+    release()
+  }
+  await (await loaded).finished()
+  expect(state.browses).toEqual([])
+  await browse(page, linux.root)
+  expect(state.browses).toHaveLength(1)
+})
+
+test("loads the folder picker on demand and retries a failed chunk without reloading", async ({ page }, info) => {
+  const [original, alternate] = await Promise.all([
+    artifactFileForSource("src/solid/workspace/HostFolderBrowser.tsx"),
+    artifactFileForSource("src/solid/workspace/HostFolderBrowser.tsx?folder-retry"),
+  ])
+  expect(original).not.toBe(alternate)
+  const requests: string[] = []
+  let navigations = 0
+  page.on("framenavigated", frame => { if (frame === page.mainFrame()) navigations++ })
+  page.on("request", (request) => {
+    const file = new URL(request.url()).pathname.slice(1)
+    if (file === original || file === alternate) requests.push(file)
+  })
+  const state = await install(page, linux)
+  await page.route("**/" + original, route => route.abort("failed"))
+  await openDraftPicker(page)
+  expect(requests).toEqual([])
+  await page.getByRole("button", { name: browseLabel, exact: true }).click()
+  const dialog = page.getByRole("dialog", { name: browseLabel, exact: true })
+  await expect(dialog.getByRole("alert")).toHaveText("文件夹选择器加载失败。")
+  expect(requests).toEqual([original])
+  expect(state.browses).toEqual([])
+  await info.attach("folder-picker-retry", { body: await dialog.screenshot(), contentType: "image/png" })
+  await dialog.getByRole("button", { name: "重试", exact: true }).click()
+  await expect(dialog.locator("[data-host-folder-path]")).toHaveText(linux.root)
+  expect(requests).toEqual([original, alternate])
+  expect(navigations).toBe(1)
+  expect(state.browses).toHaveLength(1)
+})
 
 for (const [host, fixture] of [["macOS", mac], ["Linux", linux], ["Windows", windows]] as const) {
   test("navigates the " + host + " Host from an empty draft picker and applies the path only on confirmation", async ({ page }) => {

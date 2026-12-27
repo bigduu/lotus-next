@@ -2202,6 +2202,7 @@ export const uiEnUs = {
   "built_in_browser_42d6809d": "Built-in browser",
   "starting_browser_30a20dd1": "Starting browser…",
   "connecting_to_browser_01a12061": "Connecting to browser…",
+  "host_folder_load_failed": "Could not load the folder picker.",
   "retry_b8784c8d": "Retry",
   "open_a_new_page_1da8769a": "Open a new page",
   "no_pages_open_yet_456d7ba7": "No pages open yet",

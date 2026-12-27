@@ -642,6 +642,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     no_matching_options_e4a57cc0: "Aucune option correspondante",
     project_actions_4bc7fa27: "Actions du projet « {{v0}} »",
     session_actions_e6f6d875: "Actions de la conversation",
+    host_folder_load_failed: "Impossible de charger le sélecteur de dossiers.",
     retry_b8784c8d: "Réessayer",
     save_a3030bf8: "Enregistrer",
     saving_ff509c9b: "Enregistrement…",

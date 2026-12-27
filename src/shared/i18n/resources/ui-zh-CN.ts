@@ -2200,6 +2200,7 @@ export const uiZhCn = {
   "built_in_browser_42d6809d": "内置浏览器",
   "starting_browser_30a20dd1": "正在启动浏览器…",
   "connecting_to_browser_01a12061": "正在连接浏览器…",
+  "host_folder_load_failed": "文件夹选择器加载失败。",
   "retry_b8784c8d": "重试",
   "open_a_new_page_1da8769a": "打开新网页",
   "no_pages_open_yet_456d7ba7": "还没有打开网页",
