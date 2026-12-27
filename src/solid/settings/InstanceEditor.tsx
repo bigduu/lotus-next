@@ -150,8 +150,8 @@ export function InstanceEditor(props: InstanceEditorProps) {
   const preset = createMemo(() => VENDOR_PRESETS.find((candidate) => candidate.id === presetId()))
   // A cleared vendor address falls back to that vendor, never to the
   // official host of a compatible wire protocol.
-  const effectiveDraft = () => !draft().baseUrl.trim() && preset()
-    ? { ...draft(), baseUrl: preset()!.base_url } : draft()
+  const effectiveDraft = (value = draft()) => !value.baseUrl.trim() && preset()
+    ? { ...value, baseUrl: preset()!.base_url } : value
   const hasStoredKey = () => props.instance?.config.api_key_configured === true
   const serviceOrigin = (value: Draft) => addressOrigin(value.baseUrl.trim() || defaultBase[value.type])
   const changedOrigin = () => hasStoredKey() && serviceOrigin(initial) !== serviceOrigin(effectiveDraft())
@@ -173,7 +173,7 @@ export function InstanceEditor(props: InstanceEditorProps) {
     setBaseUrlIssue(undefined)
     const next = { ...draft(), ...changes }
     // A replacement key may only travel to the destination it was entered for.
-    if (next.apiKey && (switching || serviceOrigin(next) !== serviceOrigin(effectiveDraft()) || next.type !== type())) {
+    if (next.apiKey && (switching || serviceOrigin(effectiveDraft(next)) !== serviceOrigin(effectiveDraft()) || next.type !== type())) {
       next.apiKey = ""
       setClearedOnChange(true)
     }

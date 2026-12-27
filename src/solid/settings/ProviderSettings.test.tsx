@@ -716,6 +716,28 @@ describe("Provider instance credential handling", () => {
     }), "manual")
   })
 
+  it("clears a replacement key when an empty URL restores a different preset host", async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined)
+    const container = await mount(() => <InstanceEditor instance={null} preset="deepseek" step="connection" onSave={onSave} onCancel={vi.fn()} />)
+    const address = container.querySelector<HTMLInputElement>('input[inputmode="url"]')!
+    const key = container.querySelector<HTMLInputElement>('input[aria-label="API Key"]')!
+    await changeInput(address, "https://api.openai.com/v1")
+    await changeInput(key, "fixture-original-key")
+    await changeInput(address, "")
+    expect(key.value).toBe("")
+    expect(container.querySelector(".conn-preview")?.textContent).toContain("https://api.deepseek.com/v1/models")
+    await changeInput(key, "fixture-vendor-key")
+    await changeInput(address, "https://api.deepseek.com/v1")
+    expect(key.value).toBe("fixture-vendor-key")
+    await click(container.querySelector('[data-provider-action="manual"]'))
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      config: expect.objectContaining({
+        base_url: "https://api.deepseek.com/v1",
+        credential_change: { action: "replace", value: "fixture-vendor-key" },
+      }),
+    }), "manual")
+  })
+
   it("requires a new key after changing the origin even during key replacement", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined)
     const container = await mount(() => <InstanceEditor instance={instance} step="connection" onSave={onSave} onCancel={vi.fn()} />)
