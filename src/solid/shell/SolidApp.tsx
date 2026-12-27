@@ -2184,7 +2184,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               <Minimize class="size-3.5" />{text("conversation_exit_focus")}
             </Button>
           </Show>
-          <header role="banner" class={cn("flex min-h-14 min-w-0 shrink-0 items-center gap-1 px-2 py-2 md:min-h-[60px] md:px-4",
+          <header role="banner" data-compact-header={compactHeader() ? "" : undefined}
+            class={cn("flex min-h-14 min-w-0 shrink-0 items-center gap-1 px-2 py-2 md:min-h-[60px] md:px-4",
             focused() && "hidden", showHome() ? "text-muted-foreground" : "border-b")}>
             <Button ref={(element) => { chatLauncher = element }} variant="ghost" size="icon" class={desktopSidebar() ? "hidden" : ""}
               aria-label={text("menu_4ce4cafd")} title={text("menu_4ce4cafd")} aria-controls={mobileSidebar() ? "sidebar-panel" : undefined}

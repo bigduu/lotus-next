@@ -1,3 +1,11 @@
+[data-compact-header]:has(> [data-session-feature-status]) {
+  gap: 0;
+  padding-inline: .25rem;
+}
+[data-compact-header]:has(> [data-session-feature-status]) > button {
+  width: 1.875rem;
+  padding-inline: .375rem;
+}
 [data-session-feature-status] {
   container: session-feature / inline-size;
   display: flex;

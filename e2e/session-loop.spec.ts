@@ -195,7 +195,10 @@ test("restores the Goal and Loop markers and updates them after confirmed contro
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_next_last_session", id)
   }, sessionId)
-  const observation = await installArtifactRuntime(page, standaloneScenario, [], loopServer)
+  const observation = await installArtifactRuntime(page, standaloneScenario, [], {
+    ...loopServer, sessionFeatures: ["session_side_chat"], sessionScheduleId: "schedule",
+    sessionWorkspacePath: "/tmp/Long workspace directory",
+  })
   await page.route(`**/api/v1/history/${sessionId}`, (route) => route.fulfill({ json: {
     session_id: sessionId, messages: [], gold_config: goldConfig, goal_state: goalState,
   } }))
@@ -242,6 +245,7 @@ test("restores the Goal and Loop markers and updates them after confirmed contro
   await expect(page.locator("#sidebar-panel")).toHaveCSS("width", "0px")
   await expect.poll(() => header.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
   await expect(goalMarker).toBeVisible()
+  await expect.poll(() => goalMarker.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
   await trigger.click()
   const popup = page.locator("[data-session-feature-panel]")
   await expect(popup.getByText(objective, { exact: true })).toBeVisible()
