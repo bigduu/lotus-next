@@ -464,8 +464,9 @@ test("an open Inspector restores the destination session's actor disclosure and 
   await expect(role).toBeVisible()
   const header = (await title.boundingBox())!
   const label = (await role.boundingBox())!
-  expect(Math.abs(header.y - label.y)).toBeLessThanOrEqual(1)
-  expect(header.x + header.width).toBeLessThanOrEqual(label.x + 1)
+  const inspector = (await page.locator("[data-inspector]").boundingBox())!
+  expect(header.y + header.height).toBeLessThanOrEqual(label.y + 1)
+  expect(label.x + label.width).toBeLessThanOrEqual(inspector.x + inspector.width + 1)
   const child = panel.locator('[data-actor-id="actor-0"]')
   await expect(disclosure).toHaveAttribute("aria-expanded", "false")
   await page.getByRole("button", { name: "Session B", exact: true }).click()

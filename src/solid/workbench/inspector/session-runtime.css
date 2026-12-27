@@ -1,0 +1,93 @@
+.runtime-strip,
+.runtime-details {
+  --track: color-mix(in oklab, var(--inspector-accent) 17%, var(--background));
+  font-size: .75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+}
+.runtime-strip {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1.12fr)) repeat(2, minmax(0, 1fr)) 1rem;
+  gap: .375rem;
+  align-items: end;
+  text-align: start;
+  padding: .875rem 0 1rem;
+  border-block-end: 1px solid var(--border);
+  line-height: 1.3;
+  cursor: pointer;
+}
+.runtime-strip strong {
+  display: block;
+  font-size: clamp(.875rem, 4.3cqi, 1.125rem);
+  color: var(--foreground);
+  margin-block-start: .375rem;
+  font-weight: 650;
+  letter-spacing: -.02em;
+}
+.runtime-strip span:nth-child(2) strong, .runtime-strip:hover strong, .runtime-strip:hover svg,
+.runtime-back:hover, .runtime-retry { color: var(--inspector-accent); }
+.runtime-strip svg { width: 1rem; align-self: center; }
+.runtime-retry { padding-block: .75rem; font-size: .75rem; }
+.runtime-strip:focus-visible, .runtime-back:focus-visible, .runtime-retry:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: .25rem;
+}
+.inspector-content:has(> .runtime-details) > :not(.runtime-details, [data-session-metrics]) { display: none; }
+.runtime-details { padding: .25rem .125rem 1rem; line-height: 1.55; }
+.runtime-back, .runtime-details h4, .runtime-legend, .runtime-overview span, .runtime-current {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+.runtime-back, .runtime-details h4 { color: var(--foreground); font-weight: 600; font-size: .9375rem; }
+.runtime-back { padding-block: .5rem; cursor: pointer; font-size: 1rem; }
+.runtime-back svg { width: 1.125rem; }
+.runtime-overview {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: .25rem;
+  margin-block: 1.625rem 1.25rem;
+}
+.runtime-overview svg, .runtime-current svg { width: .9375rem; height: .9375rem; flex-shrink: 0; }
+.runtime-overview strong { font-size: 1.875rem; font-weight: 600; letter-spacing: -.025em; line-height: 1.3; color: var(--foreground); }
+.runtime-phase { grid-area: 1 / 2 / 4; align-self: center; font-weight: 500; padding: .125rem .625rem; background: var(--muted); border-radius: 2rem; }
+.runtime-phase[data-phase=running], .runtime-current {
+  color: var(--inspector-accent);
+  background: color-mix(in oklab, var(--inspector-accent) 9%, var(--background));
+}
+.runtime-phase::before, .runtime-legend span::before, .runtime-details [data-live] th::after {
+  display: inline-block;
+  content: "";
+  background: currentColor;
+  width: .4rem;
+  height: .4rem;
+  border-radius: 50%;
+}
+.runtime-bar { height: .5rem; border-radius: 1rem; background: var(--track); overflow: hidden; }
+.runtime-bar span { display: block; height: 100%; background: var(--inspector-accent); }
+.runtime-legend, .runtime-details h4 { flex-wrap: wrap; justify-content: space-between; }
+.runtime-legend { margin-block: .625rem .875rem; }
+.runtime-legend span::before { margin-inline-end: .375rem; background: var(--inspector-accent); border-radius: .1rem; }
+.runtime-legend span + span::before { background: var(--track); }
+.runtime-legend b { color: var(--foreground); font-weight: 600; }
+.runtime-details h4 { border-block-start: 1px solid var(--border); padding-block: 1.25rem .5rem; margin-top: 1.125rem; }
+.runtime-details h4 span, .runtime-details thead { font-size: .75rem; font-weight: 400; color: var(--muted-foreground); }
+.runtime-details table { width: 100%; text-align: end; color: var(--foreground); font-size: .8125rem; }
+.runtime-details th, .runtime-details td { font-weight: inherit; padding: .55rem .25rem; }
+.runtime-details th:first-child { text-align: start; padding-inline-start: 0; }
+.runtime-details thead { border-block-end: 1px solid var(--border); }
+.runtime-details td:nth-child(2) { width: 45%; }
+.runtime-details td .runtime-bar { height: .375rem; background: var(--muted); }
+.runtime-details td .runtime-bar span { opacity: .45; border-radius: 1rem; }
+.runtime-details [data-live] { color: var(--inspector-accent); font-weight: 600; }
+.runtime-details [data-live] th::after { margin-inline-start: .5rem; }
+.runtime-details [data-live] .runtime-bar span { opacity: 1; }
+.runtime-current { padding: .75rem; border-radius: .625rem; margin-block-start: 1rem; }
+
+@container (max-width: 24rem) {
+  .runtime-strip { grid-template-columns: 1fr 1fr 1rem; row-gap: .75rem; }
+  .runtime-strip svg { grid-column: 3; grid-row: 1 / 3; }
+  .runtime-details td:nth-child(2) { width: 25%; }
+}
