@@ -7,6 +7,7 @@ import { ConfirmActionDialog } from "../../ui/confirm-action-dialog"
 import { Input } from "../../ui/input"
 import type { SaveSystemSection } from "./createSystemConfig"
 import { StatusLine, SystemSection, type SectionMessage } from "./SystemFields"
+import { DeviceCode } from "./DeviceCode"
 
 export function AccessPasswordSettings(props: { configReady: boolean; saveSection: SaveSystemSection; onChange: () => void }) {
   const text = createUiText()
@@ -126,6 +127,7 @@ export function AccessPasswordSettings(props: { configReady: boolean; saveSectio
           </div>
         </div>
       </form>
+      <Show when={status()?.password_enabled}><DeviceCode /></Show>
       <ConfirmActionDialog open={confirmDisable()} busy={busy() === "disable"} title={text("disable_access_password_eaa845c9")}
         description={text("access_password_clear_tailscale")} confirmLabel={text("disable_password_a9e26288")} error={disableError()}
         onClose={() => setConfirmDisable(false)} onConfirm={() => { void apply("disable") }} />

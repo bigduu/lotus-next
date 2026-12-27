@@ -6,6 +6,7 @@
  * one injected HTTP transport.
  */
 
+import { paired, pairingEnded, pairingOrigin, receiveDevice } from "./pairedDevice";
 import { ApiError } from "./errors";
 import type { HttpTransport } from "./transport";
 
@@ -190,6 +191,38 @@ export class ApiClient {
       this.createRequestInit(method, options, jsonBody),
     );
     return this.handleResponse<T>(response);
+  }
+
+  canPair(): boolean {
+    return !paired() && !pairingEnded() && !!pairingOrigin(this.baseUrl);
+  }
+
+  // Both operations consume a one-time value. Never follow a redirect, retry
+  // the POST or include response text in an exception or diagnostic.
+  async pairingCode(signal: AbortSignal): Promise<{ code: string; ttl: number } | null> {
+    const origin = pairingOrigin(this.baseUrl);
+    if (!origin || !this.canPair()) return null;
+    const response = await this.transport.requestOnce(origin + "/v2/pair/code", {
+      method: "POST", credentials: "include", cache: "no-store", redirect: "error", signal,
+    });
+    if (!response.ok) { await response.body?.cancel(); return null; }
+    const value = await response.json();
+    if (signal.aborted || typeof value?.code !== "string" || !/^\d{6}$/.test(value.code) ||
+        !Number.isSafeInteger(value.ttl) || value.ttl <= 0 || value.ttl > 120) return null;
+    return { code: value.code, ttl: value.ttl };
+  }
+
+  async pairDevice(code: string, signal: AbortSignal): Promise<boolean> {
+    const origin = pairingOrigin(this.baseUrl);
+    if (!origin || !this.canPair() || !/^\d{6}$/.test(code)) return false;
+    const response = await this.transport.requestOnce(origin + "/v2/pair", {
+      method: "POST", credentials: "omit", cache: "no-store", redirect: "error", signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code, label: "Lotus Next" }),
+    });
+    if (!response.ok) { await response.body?.cancel(); return false; }
+    const value: unknown = await response.json();
+    return !signal.aborted && receiveDevice(origin, value);
   }
 
   /** Guest calls are room-scoped and use the page origin without Host credentials. */

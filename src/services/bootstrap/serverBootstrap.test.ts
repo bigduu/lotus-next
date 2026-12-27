@@ -8,6 +8,7 @@ import {
 } from "../api/errors";
 
 const apiMock = vi.hoisted(() => ({
+  canPair: () => false,
   fetchRaw: vi.fn<(path: string, options?: RequestInit) => Promise<Response>>(),
   post: vi.fn<(path: string, data?: unknown, options?: RequestInit) => Promise<unknown>>(),
 }));
@@ -790,3 +791,29 @@ describe("admitted bootstrap access handoff", () => {
     expect(admitted).not.toHaveBeenCalled()
   })
 })
+
+describe("explicit HTTPS device admission", () => {
+  it("offers a code alongside the password before the first device exists", () => {
+    const doc = withAuth("credential_required", "unauthenticated", true, false);
+    expect(classifyServerBootstrapDocument(doc, undefined, "offer")).toEqual({
+      kind: "auth-required", pairing: "optional",
+    });
+    doc.capabilities = doc.capabilities.filter(c => c !== "auth.ws_device_hello.v1");
+    expect(classifyServerBootstrapDocument(doc, undefined, "offer")).toEqual({ kind: "auth-required" });
+  });
+
+  it("requires proof from the paired bootstrap even when the Host becomes open", () => {
+    const doc = withAuth("credential_required", "unauthenticated", false, true);
+    expect(classifyServerBootstrapDocument(doc, undefined, "offer")).toEqual({
+      kind: "auth-required", pairing: "required",
+    });
+    doc.auth.request_state = "authenticated";
+    expect(classifyServerBootstrapDocument(doc, undefined, "paired")).toEqual({ kind: "ready" });
+    for (const rejected of [exactFixture(), withAuth("credential_required", "local_bypass", true, true),
+      withAuth("credential_required", "unauthenticated", true, true)]) {
+      const admit = vi.fn();
+      expect(classifyServerBootstrapDocument(rejected, admit, "paired").kind).not.toBe("ready");
+      expect(admit).not.toHaveBeenCalled();
+    }
+  });
+});

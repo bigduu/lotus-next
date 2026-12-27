@@ -2,6 +2,7 @@ import { render, type JSX } from "@solidjs/web"
 import { flush } from "solid-js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { BootstrapOutcome, PasswordVerificationOutcome } from "@services/bootstrap/serverBootstrap"
+import { apiClient } from "@services/api"
 import { ServiceFactory } from "@services/common/ServiceFactory"
 import { SolidRoot, useOwnerAccess } from "./Root"
 
@@ -385,6 +386,46 @@ describe("Root canonical bootstrap composition", () => {
     pending.resolve({ kind: "ready" })
     await flushMicrotasks()
     expect(getSetupStatusMock).not.toHaveBeenCalled()
+  })
+})
+
+describe("Device admission", () => {
+  it("clears the password when switching modes and keeps rejected codes out of diagnostics", async () => {
+    bootstrapMocks.requestServerBootstrap.mockResolvedValue({ kind: "auth-required", pairing: "optional" })
+    const pair = vi.spyOn(apiClient, "pairDevice").mockRejectedValue(new Error("012345"))
+    const { container } = await mountRoot()
+    enterPassword(container, "password")
+    await clickButton(container, "配对当前页面")
+    const input = container.querySelector<HTMLInputElement>("#pair-code")!
+    expect(input.value).toBe("")
+    expect(input.autocomplete).toBe("one-time-code")
+    input.value = "012345"
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+    flush()
+    await clickButton(container, "验证并继续")
+    expect(pair).toHaveBeenCalledWith("012345", expect.any(AbortSignal))
+    expect(container.querySelector("[role=alert]")?.textContent).toContain("配对码不可用")
+    expect(container.textContent).not.toContain("012345")
+    expect(bootstrapMocks.verifyServerPassword).not.toHaveBeenCalled()
+    expect(getSetupStatusMock).not.toHaveBeenCalled()
+    pair.mockRestore()
+  })
+
+  it("offers only the code on a device-only Host and requires fresh admission", async () => {
+    bootstrapMocks.requestServerBootstrap.mockResolvedValueOnce({ kind: "auth-required", pairing: "required" })
+      .mockResolvedValueOnce({ kind: "auth-unsupported", mechanism: "device" })
+    const pair = vi.spyOn(apiClient, "pairDevice").mockResolvedValue(true)
+    const { container } = await mountRoot()
+    expect(container.querySelector("#access-password, form button[type=button]")).toBeNull()
+    const input = container.querySelector<HTMLInputElement>("#pair-code")!
+    input.value = "012345"
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+    flush()
+    await clickButton(container, "验证并继续")
+    expect(bootstrapMocks.requestServerBootstrap).toHaveBeenCalledTimes(2)
+    expect(getSetupStatusMock).not.toHaveBeenCalled()
+    expect(container.textContent).toContain("当前认证方式尚不受支持")
+    pair.mockRestore()
   })
 })
 

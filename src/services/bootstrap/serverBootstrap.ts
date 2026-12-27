@@ -1,3 +1,4 @@
+import { endPairing, paired, watchDevice } from "../api/pairedDevice";
 import { apiClient } from "../api";
 import {
   ApiError,
@@ -79,7 +80,7 @@ export type BootstrapOutcome =
       readonly reason: BootstrapIncompatibleReason;
       readonly status?: number;
     }
-  | { readonly kind: "auth-required" }
+  | { readonly kind: "auth-required"; readonly pairing?: "optional" | "required" }
   | { readonly kind: "auth-unsupported"; readonly mechanism: "device" }
   | { readonly kind: "repair" }
   | {
@@ -269,6 +270,7 @@ function rangeContains(minimum: number, maximum: number, supported: number): boo
 export function classifyServerBootstrapDocument(
   value: unknown,
   onReadyRequestState?: (state: BootstrapRequestState, serverVersion: string, capabilities: readonly string[]) => void,
+  mode: "cookie" | "offer" | "paired" = "cookie",
 ): BootstrapOutcome {
   const parsed = parseDocument(value);
   if (!parsed.ok) return { kind: "invalid", reason: parsed.reason };
@@ -332,8 +334,19 @@ export function classifyServerBootstrapDocument(
     return { kind: "ready" };
   };
   if (document.auth.policy === "repair_required") return { kind: "repair" };
+  const supportsDevice = capabilities.has(requirements.auth.device_auth_enabled.capability) &&
+    capabilities.has("auth.ws_device_hello.v1") &&
+    document.auth.pair_path === requirements.auth.device_auth_enabled.pair_path;
+  if (mode === "paired") {
+    return supportsDevice && document.auth.device_auth_enabled &&
+      document.auth.policy === "credential_required" && document.auth.request_state === "authenticated"
+      ? ready() : { kind: "auth-unsupported", mechanism: "device" };
+  }
   if (document.auth.request_state === "local_bypass") return ready();
   if (document.auth.policy === "open") return ready();
+  if (mode === "offer" && supportsDevice && document.auth.request_state === "unauthenticated") {
+    return { kind: "auth-required", pairing: document.auth.password_enabled ? "optional" : "required" };
+  }
   if (!document.auth.password_enabled) {
     return { kind: "auth-unsupported", mechanism: "device" };
   }
@@ -411,7 +424,33 @@ export async function requestServerBootstrap(
   }
 
   throwIfCancelled(signal);
-  return classifyServerBootstrapDocument(value, onReadyRequestState);
+  const mode = paired() ? "paired" : apiClient.canPair() ? "offer" : "cookie";
+  const outcome = classifyServerBootstrapDocument(value, onReadyRequestState, mode);
+  if (mode === "paired" && outcome.kind !== "ready") endPairing();
+  return outcome;
+}
+
+// Bamboo admits a socket at hello. Check the paired page independently
+// so revocation is also visible on an idle connection.
+export function monitorPairing() {
+  let checking: AbortController | undefined;
+  const stop = watchDevice(async () => {
+    if (!paired() || checking) return;
+    const controller = new AbortController();
+    checking = controller;
+    try {
+      const result = await requestServerBootstrap(controller.signal);
+      if (result.kind !== "ready" && result.kind !== "unavailable") endPairing();
+    } catch {
+      if (!controller.signal.aborted) endPairing();
+    } finally {
+      checking = undefined;
+    }
+  });
+  return () => {
+    stop();
+    checking?.abort();
+  };
 }
 
 function passwordFailure(error: unknown, signal: AbortSignal): PasswordVerificationOutcome {

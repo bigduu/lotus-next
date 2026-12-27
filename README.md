@@ -247,6 +247,18 @@ The source manifest uses `0.0.0`. For published versions and packaged consumers,
 
 ## Runtime and localization
 
+### Pair a browser
+
+1. Sign in with your password on Bamboo’s own HTTPS page. In **System Settings → System → Access**, choose **Create pairing code**. Only give the code to someone you trust with full access.
+2. On the other device, open the same HTTPS address directly in a fresh tab. Choose **Pair this page** and enter the six digits within two minutes. Each code works once.
+3. The tab uses one device credential for API calls and WebSocket reconnects. It keeps the key in memory. After a reload, pair again or sign in with the password. Local access and password cookies continue to work as before.
+
+Pairing requires a Host that advertises device bearer and WebSocket hello support. It is unavailable in embedded pages or with a separate backend origin. Reloading discards the local key but leaves the device record on Bamboo. An authenticated owner can list devices with `GET /v2/devices` and revoke one with `DELETE /v2/devices/{device_id}`. The device token has no two-minute timeout. It remains valid until revoked or rotated. Bamboo checks a new socket at connection time. The page also checks access on focus, on an API authentication failure and every 30 seconds while running. Offline or suspended tabs may detect revocation later.
+
+To test this flow, build Lotus, install Playwright Chromium and run `node scripts/paired-browser.mjs /absolute/path/to/bamboo` with OpenSSL on PATH. This starts a temporary loopback HTTPS server and waits for a real code to expire.
+
+### Runtime configuration
+
 For a separately hosted frontend, set `VITE_BACKEND_BASE_URL` to the Bamboo endpoint.
 [Runtime endpoint rules](src/runtime/runtimeConfig.ts) · [Available languages](src/shared/i18n/runtime.ts)
 

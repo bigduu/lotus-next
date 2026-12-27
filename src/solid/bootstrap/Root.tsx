@@ -7,7 +7,8 @@ import { uiLanguage, uiText } from "@shared/i18n/text"
 import { getBackendStorageScope } from "@services/api"
 import { resetSessionLayouts } from "@/lib/sessionLayoutStorage"
 import { getRuntimeConfig } from "@/runtime/runtimeConfig"
-import { verifyServerPassword } from "@/services/bootstrap/serverBootstrap"
+import { onPairingEnded, paired } from "@services/api/pairedDevice"
+import { monitorPairing, verifyServerPassword } from "@/services/bootstrap/serverBootstrap"
 import {
   createRootBootstrap,
   diagnosticCopy,
@@ -76,6 +77,7 @@ export function SolidRoot(props: { renderApp: (ownerAccess: boolean) => JSX.Elem
 function OwnerRoot(props: { renderApp: (ownerAccess: boolean) => JSX.Element }) {
   const runtime = getRuntimeConfig()
   const sidecarStartup = runtime.host.capabilities.sidecarBackend
+  const [disconnected, setDisconnected] = createSignal(false)
   const [view, setView] = createSignal<RootView>({ kind: "loading" })
   const [locale, setLocale] = createSignal(uiLanguage())
   const text: BootstrapText = (key) => {
@@ -113,17 +115,34 @@ function OwnerRoot(props: { renderApp: (ownerAccess: boolean) => JSX.Element }) 
     },
   })
 
+  let stopMonitor: (() => void) | undefined
   onSettled(() => {
+    const stop = onPairingEnded(() => {
+      stopMonitor?.()
+      bootstrap.cancel()
+      endDraftScope()
+      setDisconnected(true)
+    })
     const onLanguageChange = () => setLocale(uiLanguage())
     i18n.on("languageChanged", onLanguageChange)
     onLanguageChange()
-    bootstrap.start()
+    if (!disconnected()) bootstrap.start()
     return () => {
+      stop()
       bootstrap.cancel()
+      stopMonitor?.()
       i18n.off("languageChanged", onLanguageChange)
     }
   })
 
+  const verified = () => {
+    if (paired()) stopMonitor = monitorPairing()
+    bootstrap.start()
+  }
+  const pairing = () => {
+    const current = view()
+    return current.kind === "auth-required" ? current.pairing : undefined
+  }
   const setup = () => {
     const current = view()
     return current.kind === "setup" ? current : undefined
@@ -142,6 +161,12 @@ function OwnerRoot(props: { renderApp: (ownerAccess: boolean) => JSX.Element }) 
 
   return (
     <Switch>
+      <Match when={disconnected()}>
+        <div class="flex h-full flex-col items-center justify-center gap-4 p-6 text-center">
+          <p role="alert">{text("pair_disconnected")}</p>
+          <Button onClick={() => window.location.reload()}>{text("startup_reload")}</Button>
+        </div>
+      </Match>
       <Match when={view().kind === "loading"}>
         <div class="flex h-full items-center justify-center bg-background p-6">
           <div
@@ -181,7 +206,7 @@ function OwnerRoot(props: { renderApp: (ownerAccess: boolean) => JSX.Element }) 
         )}
       </Match>
       <Match when={view().kind === "auth-required"}>
-        <PasswordGate verifyPassword={verifyServerPassword} onVerified={bootstrap.start} text={text} />
+        <PasswordGate verifyPassword={verifyServerPassword} onVerified={verified} pairing={pairing()} text={text} />
       </Match>
       <Match when={app()} keyed>
         {(current) => (

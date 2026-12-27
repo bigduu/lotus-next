@@ -36,11 +36,8 @@ export interface RuntimeArtifactIdentity {
 
 /**
  * Authentication policy is deliberately separate from public build metadata.
- * This schema records only the currently implemented same-site-cookie boundary;
- * it does not claim remote/mobile device-token pairing support and never accepts
- * a token, password, or API key from Vite build variables. Secure device
- * credential provisioning/storage/rotation/revocation and authenticated WSS
- * hello negotiation belong to a future coordinated Lotus/Bamboo/Bodhi slice.
+ * Cookies are the initial transport default. Explicit HTTPS pairing is
+ * page-local and never writes device credentials into this public object.
  */
 export interface RuntimeAuthAccess {
   readonly source: "http-cookie";

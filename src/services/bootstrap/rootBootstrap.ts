@@ -84,7 +84,7 @@ export const diagnosticCopy = (
       return {
         title: text("unsupported_authentication_method_5c205826"),
         description:
-          text("this_deployment_accepts_only_device_credentials_this_lo_347b881c"),
+          text("pair_unsupported"),
       }
     case "repair":
       return {

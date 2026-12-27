@@ -1,3 +1,4 @@
+import { deviceRequest, deviceResponse } from "./pairedDevice";
 import {
   isRetryableHttpStatus,
   NetworkRequestError,
@@ -591,6 +592,9 @@ export class HttpTransport {
 /** The only production owner of the platform Fetch function. */
 export function createBrowserHttpTransport(): HttpTransport {
   return new HttpTransport({
-    fetchImplementation: (input, init) => globalThis.fetch(input, init),
+    fetchImplementation: async (input, init) => {
+      const request = deviceRequest(input, init);
+      return deviceResponse(await globalThis.fetch(input, request), request !== init);
+    },
   });
 }

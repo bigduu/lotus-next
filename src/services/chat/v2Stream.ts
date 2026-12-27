@@ -43,6 +43,7 @@ import type {
   AgentEventHandlers,
   ChangeEvent,
 } from "./AgentService";
+import { deviceHello, endPairing, onPairingEnded, paired, pairingEnded } from "../api/pairedDevice";
 import { getRuntimeConfig } from "@/runtime/runtimeConfig";
 import { debugLog, isApiV2MsgpackEnabled } from "@shared/utils/debugFlags";
 import { decode as msgpackDecode, encode as msgpackEncode } from "@msgpack/msgpack";
@@ -528,8 +529,8 @@ const sendOnSocket = (ws: WebSocket, payload: Record<string, unknown>): boolean 
       // negotiated encoding — the handshake has completed by the time we send.
       ws.send(isMsgpackActive(ws) ? msgpackEncode(payload) : JSON.stringify(payload));
       return true;
-    } catch (error) {
-      debugLog("[v2Stream]", "send.error", { payload, error });
+    } catch {
+      debugLog("[v2Stream]", "send.error", { type: payload.type });
     }
   }
   return false;
@@ -1295,8 +1296,15 @@ const handleFrame = (
   debugLog("[v2Stream]", "frame.unknown_channel", { ch });
 };
 
+onPairingEnded(() => {
+  intentionalClose = true;
+  connecting = false;
+  clearReconnectTimer();
+  teardownSocket();
+});
+
 const connect = (): void => {
-  if (!hasSubscriptions()) return;
+  if (pairingEnded() || !hasSubscriptions()) return;
   if (
     socket &&
     (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)
@@ -1342,7 +1350,12 @@ const connect = (): void => {
     connecting = false;
     const liveness = startAwaitingWelcome(ws);
     debugLog("[v2Stream]", "open.awaiting_welcome", {});
-    if (!sendOnSocket(ws, { type: "hello" })) {
+    const hello = deviceHello(url);
+    if (!hello) {
+      endPairing();
+      return;
+    }
+    if (!sendOnSocket(ws, hello)) {
       failSocketEpoch(liveness, "hello-send-failed");
     }
   };
@@ -1378,9 +1391,13 @@ const connect = (): void => {
     reportUnavailable();
   };
 
-  ws.onclose = () => {
+  ws.onclose = (event) => {
     // A late close from an old socket epoch must not affect its replacement.
     if (socket !== ws) return;
+    if (paired() && socketLiveness?.phase === "awaiting-welcome" && event?.wasClean) {
+      endPairing();
+      return;
+    }
     connecting = false;
     clearSocketLiveness(ws);
     debugLog("[v2Stream]", "close", { intentional: intentionalClose });

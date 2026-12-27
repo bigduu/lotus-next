@@ -8,9 +8,10 @@ import type {
   ChangeEvent,
 } from "./AgentService"
 
+let streamUrl = "ws://127.0.0.1:9562/v2/stream"
 vi.mock("@/runtime/runtimeConfig", () => ({
   getRuntimeConfig: () => ({
-    endpoints: { v2Stream: "ws://127.0.0.1:9562/v2/stream" },
+    endpoints: { v2Stream: streamUrl },
   }),
 }))
 
@@ -53,7 +54,7 @@ class MockWebSocket {
   onopen: (() => void) | null = null
   onmessage: ((event: MessageEvent) => void) | null = null
   onerror: (() => void) | null = null
-  onclose: (() => void) | null = null
+  onclose: ((event?: Partial<CloseEvent>) => void) | null = null
 
   constructor(url: string, protocols?: string | string[]) {
     this.url = url
@@ -159,6 +160,39 @@ describe("v2Stream shared WebSocket client", () => {
     __resetV2StreamForTests()
     vi.useRealTimers()
     vi.unstubAllGlobals()
+  })
+
+  it("repeats device hello after transport loss and stops after Host rejection", async () => {
+    vi.useFakeTimers()
+    vi.resetModules()
+    const original = streamUrl
+    const origin = "https://bamboo.example"
+    const top = Object.assign(new EventTarget(), { location: new URL(origin), isSecureContext: true })
+    vi.stubGlobal("window", Object.assign(top, { top }))
+    streamUrl = "wss://bamboo.example/v2/stream"
+    const device = await import("../api/pairedDevice")
+    const client = await import("./v2Stream")
+    try {
+      const device_id = "bamboo_0123456789ab"
+      const token = "bd1_" + "1".repeat(32)
+      expect(device.receiveDevice(origin, { device_id, device_token: token })).toBe(true)
+      client.subscribeFeed({ onChange: vi.fn() }, 0)
+      const hello = { type: "hello", device_id, token }
+      lastSocket().openReady()
+      expect(lastSocket().parsedSent()[0]).toEqual(hello)
+      lastSocket().drop()
+      vi.advanceTimersByTime(2000)
+      expect(sockets).toHaveLength(2)
+      lastSocket().openAwaitingWelcome()
+      expect(lastSocket().parsedSent()).toEqual([hello])
+      lastSocket().onclose?.({ wasClean: true })
+      expect(device.pairingEnded()).toBe(true)
+      vi.advanceTimersByTime(60_000)
+      expect(sockets).toHaveLength(2)
+    } finally {
+      streamUrl = original
+      client.__resetV2StreamForTests()
+    }
   })
 
   it("opens lazily but keeps physical and protocol readiness distinct", () => {
