@@ -1104,19 +1104,19 @@ test("production UI completes and rehydrates one real Bamboo chat round trip", a
     await expect(
       settings.getByRole("combobox", { name: "对话(必填)模型", exact: true }),
     ).toHaveValue("gpt-4o-mini");
-    const providerRow = page.locator("li").filter({ hasText: "Lotus real Bamboo E2E" });
+    const providerRow = page.locator("li.provider-connection").filter({ hasText: "Lotus real Bamboo E2E" });
     await expect(providerRow.getByText("Lotus real Bamboo E2E", { exact: true })).toBeVisible();
     await expect(providerRow.getByText("OpenAI", { exact: true })).toBeVisible();
     await expect(providerRow.getByRole("button", { name: "设为默认" })).toHaveCount(0);
     await expect(page.getByText("OpenAI · 默认", { exact: true })).toHaveCount(0);
     await providerRow.getByRole("button", { name: "编辑", exact: true }).click();
     const maskedApiKeyInput = page.getByLabel("API Key", { exact: true });
+    await expect(page.getByText("已配置，保留原密钥", { exact: true })).toBeVisible();
+    await expect(maskedApiKeyInput).toHaveCount(0);
+    await page.locator('[data-provider-action="replace"]').click();
     await expect(maskedApiKeyInput).toHaveValue("");
-    await expect(maskedApiKeyInput).toHaveAttribute(
-      "placeholder",
-      "已配置，留空保持不变",
-    );
-    await page.getByRole("button", { name: "取消", exact: true }).click();
+    await expect(maskedApiKeyInput).toHaveAttribute("type", "password");
+    await page.locator(".conn-actions").getByRole("button", { name: "取消", exact: true }).click();
     await closeSettings(settings);
     await expect(composer).toBeVisible();
 
@@ -1626,17 +1626,15 @@ test("production Provider add discovers models, accepts custom IDs, and repairs 
       .find((instance) => stringField(instance, "id") === createdId);
     return asRecord(created?.config);
   };
-  const saveModel = async (input: Locator, expectedModel: string) => {
+  const runtimeModels = page.getByTestId("runtime-models-editor");
+  const saveModel = async (expectedModel: string) => {
     const responsePromise = page.waitForResponse(
       (response) =>
         response.request().method() === "PUT" &&
         new URL(response.url()).pathname ===
           `${instancesPath}/${encodeURIComponent(createdId!)}`,
     );
-    await input
-      .locator("xpath=ancestor::li[1]")
-      .getByRole("button", { name: "保存", exact: true })
-      .click();
+    await runtimeModels.locator('[data-provider-action="models"]').click();
     expect((await responsePromise).ok()).toBe(true);
     await expect
       .poll(async () => stringField(await readCreatedConfig(), "model"))
@@ -1656,6 +1654,7 @@ test("production Provider add discovers models, accepts custom IDs, and repairs 
     await expect(settings).toBeVisible();
     await selectSettingsCategory(settings, "providers", "提供方");
     await page.getByRole("button", { name: "新增", exact: true }).click();
+    await page.locator('[data-provider-preset="custom"]').click();
 
     const providerType = page.getByRole("combobox", {
       name: "提供方类型",
@@ -1675,10 +1674,8 @@ test("production Provider add discovers models, accepts custom IDs, and repairs 
     await expect(selectContent).toHaveCount(0);
 
     await settings.getByLabel("名称", { exact: true }).fill(providerLabel);
+    await page.getByLabel("Base URL", { exact: true }).fill(providerBaseUrl);
     await page.getByLabel("API Key", { exact: true }).fill(apiKey);
-    await page
-      .getByLabel("Base URL(可选)", { exact: true })
-      .fill(providerBaseUrl);
 
     const createResponsePromise = page.waitForResponse(
       (response) =>
@@ -1696,7 +1693,7 @@ test("production Provider add discovers models, accepts custom IDs, and repairs 
         new URL(response.url()).pathname === fetchModelsPath,
     );
     await settings
-      .getByRole("button", { name: "保存", exact: true })
+      .getByRole("button", { name: "保存并获取模型", exact: true })
       .click();
 
     const createResponse = await createResponsePromise;
@@ -1714,40 +1711,36 @@ test("production Provider add discovers models, accepts custom IDs, and repairs 
       provider: createdId,
     });
     await expect(
-      page.getByText("实例已保存，并发现 1 个候选模型。请选择运行时模型并保存后使用。", {
+      page.getByText("实例已保存，并发现 1 个候选模型。勾选并保存后可用。", {
         exact: true,
       }),
     ).toBeVisible();
 
     expect(asRecord(created?.config)?.runtime_models).toEqual([]);
-    const runtimeModels = page.getByTestId("runtime-models-editor");
     await runtimeModels.getByRole("checkbox", { name: selectedModel, exact: true }).check();
-    let modelInput = page.getByRole("combobox", {
+    await runtimeModels.locator("summary").filter({ hasText: "此连接的默认模型" }).click();
+    const modelInput = runtimeModels.getByRole("combobox", {
       name: "默认模型(可选)",
     });
     await modelInput.click();
     await expect(
-      page.getByRole("option", { name: selectedModel, exact: true }),
+      runtimeModels.getByRole("listbox", { name: "默认模型(可选)", exact: true })
+        .getByRole("option", { name: selectedModel, exact: true }),
     ).toBeVisible();
     await modelInput.press("ArrowDown");
     await modelInput.press("Enter");
     await expect(modelInput).toHaveValue(selectedModel);
-    await saveModel(modelInput, selectedModel);
+    await saveModel(selectedModel);
     expect((await readCreatedConfig())?.runtime_models).toEqual([selectedModel]);
 
-    await page
-      .locator("li")
-      .filter({ hasText: providerLabel })
-      .getByRole("button", { name: "编辑", exact: true })
-      .click();
+    const createdRow = page.locator("li.provider-connection").filter({ hasText: providerLabel });
+    await createdRow.locator("[data-provider-models]").click();
+    await runtimeModels.getByRole("button", { name: "自定义 ID", exact: true }).click();
     await runtimeModels.getByRole("textbox", { name: "自定义模型 ID", exact: true }).fill(customModel);
     await runtimeModels.getByRole("button", { name: "添加模型", exact: true }).click();
-    modelInput = page.getByRole("combobox", {
-      name: "默认模型(可选)",
-    });
     await modelInput.fill(customModel);
     await expect(modelInput).toHaveValue(customModel);
-    await saveModel(modelInput, customModel);
+    await saveModel(customModel);
     expect((await readCreatedConfig())?.runtime_models).toEqual([selectedModel, customModel]);
     const storedConfig = await readCreatedConfig();
     expect(storedConfig?.api_key_configured).toBe(true);
@@ -1755,7 +1748,6 @@ test("production Provider add discovers models, accepts custom IDs, and repairs 
     expect(storedConfig).not.toHaveProperty("credential_change");
     expect(await page.locator("body").innerText()).not.toContain(apiKey);
 
-    const createdRow = page.locator("li").filter({ hasText: providerLabel });
     await expect(createdRow).toBeVisible();
     await expect(createdRow.getByRole("button", { name: "设为默认" })).toHaveCount(0);
     await expect(createdRow.getByText(/· 默认/)).toHaveCount(0);

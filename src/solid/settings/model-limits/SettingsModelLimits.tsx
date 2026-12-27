@@ -21,6 +21,9 @@ import { Button } from "../../ui/button"
 import { Input } from "../../ui/input"
 import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogDescription, ResponsiveDialogTitle } from "../../ui/responsive-dialog"
 import { Skeleton } from "../../ui/skeleton"
+import { watchProviderDraft } from "../../shell/settingsLeave"
+import { ModelReference, type ModelTarget } from "./ModelReference"
+import type { ModelLimitSuggestion } from "@/lib/settings/modelRates"
 import { EditableValueCombobox } from "./EditableValueCombobox"
 
 const tokenPreset = (tokens: number) => {
@@ -30,7 +33,12 @@ const tokenPreset = (tokens: number) => {
 const CONTEXT_PRESETS = [16_000, 32_000, 64_000, 128_000, 200_000, 256_000, 258_000, 400_000, 1_000_000, 2_000_000].map(tokenPreset)
 const OUTPUT_PRESETS = [4_000, 8_000, 16_000, 32_000, 64_000, 128_000].map(tokenPreset)
 
-export function SettingsModelLimits() {
+interface LimitsProps {
+  target?: ModelTarget
+  onDraft?: (dirty: boolean, busy: boolean) => void
+}
+
+export function SettingsModelLimits(props: LimitsProps = {}) {
   const text = createUiText()
   const [initial, setInitial] = createSignal<ModelLimitOverride[] | null>(null)
   const [loadError, setLoadError] = createSignal<string | null>(null)
@@ -64,15 +72,18 @@ export function SettingsModelLimits() {
         <Button size="sm" variant="secondary" onClick={() => void load()}>{text("retry_b8784c8d")}</Button>
       </section>
     </Show>
-  } keyed>{(overrides) => <ModelLimitEditor initial={overrides} />}</Show>
+  } keyed>{(overrides) => <ModelLimitEditor initial={overrides} target={props.target} onDraft={props.onDraft} />}</Show>
 }
 
-function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
+function ModelLimitEditor(props: LimitsProps & { initial: ModelLimitOverride[] }) {
   const text = createUiText()
   const availableModels = createStoreSelector(appStore, (state) => state.models)
   const providerSnapshot = createStoreSelector(providerStore, (state) => state.providerSnapshot ?? state.providerRepairSnapshot)
+  const discoveries = createStoreSelector(providerStore, (state) => state.discoveredModelsByProvider)
   const catalogModels = createStoreSelector(providerStore, (state) => state.catalog?.models)
-  const [usedRoutes, setUsedRoutes] = createSignal(getUsedModelRoutes())
+  // A shortcut from model selection must not pretend that the model was already used.
+  const routes = () => props.target ? [props.target] : getUsedModelRoutes()
+  const [usedRoutes, setUsedRoutes] = createSignal(routes())
   const [savedOverrides, setSavedOverrides] = createSignal(props.initial)
   const [savedRows, setSavedRows] = createSignal(buildLimitRows(props.initial, usedRoutes().map(({ model }) => model)))
   const [rows, setRows] = createSignal(savedRows())
@@ -83,6 +94,9 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
   const [windowLookupAttempt, setWindowLookupAttempt] = createSignal(0)
   const [unlimited, setUnlimited] = createSignal(props.initial.some((row) => row.unlimited_output === true))
   const [busy, setBusy] = createSignal(false)
+  const dirty = createMemo(() => JSON.stringify(rows()) !== JSON.stringify(savedRows()))
+  watchProviderDraft(() => dirty() || busy())
+  createEffect(() => [dirty(), busy()] as const, ([edited, saving]) => props.onDraft?.(edited, saving))
   const [message, setMessage] = createSignal<SectionMessage>(null)
   const [guideOpen, setGuideOpen] = createSignal(false)
   const [confirmReset, setConfirmReset] = createSignal(false)
@@ -91,7 +105,7 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
   const [conflict, setConflict] = createSignal(false)
   let refreshId = 0
   async function refresh(discard = false) {
-    if (busy() || (!discard && JSON.stringify(rows()) !== JSON.stringify(savedRows()))) return
+    if (busy() || (!discard && dirty())) return
     const id = ++refreshId
     const original = rows()
     try {
@@ -143,7 +157,7 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
     const targets = new Map<string, ModelLimitTarget>(used.map((entry) => [entry.model, entry]))
     for (const { model_pattern } of saved) {
       const model = model_pattern.trim()
-      if (model && !targets.has(model)) targets.set(model, { model })
+      if (!props.target && model && !targets.has(model)) targets.set(model, { model })
     }
     setEffectiveWindows(new Map())
     setWindowLookupFailed(false)
@@ -205,6 +219,26 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
   }
 
   let list!: HTMLUListElement
+  const isTarget = (row: { model_pattern: string }) =>
+    row.model_pattern.trim().toLowerCase() === props.target?.model.trim().toLowerCase()
+  const visibleRows = createMemo(() => props.target ? rows().filter(isTarget) : rows())
+
+  function applyLimit(model: string, entry: ModelLimitSuggestion) {
+    if (!entry.context || busy()) return
+    const existing = rows().find(row => row.model_pattern.trim().toLowerCase() === model.trim().toLowerCase())
+    const values = {
+      customized: true, max_context_tokens: formatTokenCount(entry.context),
+      max_output_tokens: entry.output ? formatTokenCount(entry.output) : existing?.max_output_tokens ?? null,
+    }
+    const id = existing?.id ?? nextModelLimitRowId()
+    if (existing) update(id, values)
+    else {
+      setRows(current => [...current, { id, model_pattern: model, ...values, isCustom: true, safety_margin: "" }])
+      setMessage(null)
+    }
+    requestAnimationFrame(() => list?.querySelector('[data-row="' + id + '"]')?.scrollIntoView({ block: "nearest" }))
+  }
+
   function add() {
     setRows((current) => [...current, {
       id: nextModelLimitRowId(), model_pattern: "", isCustom: true, customized: true,
@@ -236,7 +270,7 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
       const { data: persisted } = await settingsService.patchTypedSection<ModelLimitOverride[]>("model-limits", savedOverrides(), overrides)
       if (!active) return
       setConflict(false)
-      const discovered = getUsedModelRoutes()
+      const discovered = routes()
       setEffectiveWindows(new Map())
       setSavedOverrides(persisted)
       setUsedRoutes(discovered)
@@ -259,17 +293,28 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
 
   function save() {
     if (busy()) return
-    const result = validateLimitRows(rows(), unlimited())
-    if ("error" in result) setMessage({ kind: "error", text: result.error })
-    else void persist(result.overrides)
+    const result = validateLimitRows(visibleRows(), unlimited())
+    if ("error" in result) {
+      setMessage({ kind: "error", text: result.error })
+      return
+    }
+    if (!props.target) return void persist(result.overrides)
+    // Editing one model must not normalize hidden rows or drop newer Host fields.
+    const next = savedOverrides().slice()
+    const index = next.findIndex(isTarget)
+    if (index < 0) next.push(...result.overrides)
+    else next.splice(index, 1, ...result.overrides)
+    void persist(next)
   }
 
   return <section data-settings-model-limits="" class="space-y-3">
+    <ModelReference snapshot={providerSnapshot()} target={props.target} catalog={catalogModels()} discoveries={discoveries()}
+      models={modelOptions().map(option => option.value)} disabled={busy()} onApply={applyLimit} />
     <div class="limit-actions">
       <button class="settings-expand" type="button" aria-expanded={guideOpen() ? "true" : "false"} onClick={() => setGuideOpen(open => !open)}>
         {text("limits_guide")}
       </button>
-      <Button size="sm" variant="secondary" disabled={busy()} onClick={add}>
+      <Button size="sm" variant="secondary" hidden={!!props.target} disabled={busy()} onClick={add}>
         <Plus class="size-4" aria-hidden="true" />{text("add_model_e552c2ac")}
       </Button>
       <Show when={guideOpen()}>
@@ -299,7 +344,7 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
     </Show>
 
     <ul ref={(element) => { list = element }} class="model-capacities divide-y">
-      <For each={rows()} keyed={(row) => row.id}>{(row) => {
+      <For each={visibleRows()} keyed={(row) => row.id}>{(row) => {
         const model = () => row().model_pattern || text("new_model")
         const disabled = () => busy() || !row().customized
         const saved = () => savedRowsById().get(row().id)
@@ -317,7 +362,7 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
         const modelHintId = () => row().id + "-model-required"
         const effective = () => {
           const savedPattern = saved()?.model_pattern.trim()
-          return savedPattern === row().model_pattern.trim() ? effectiveWindows().get(savedPattern) : undefined
+          return savedPattern === row().model_pattern.trim() ? effectiveWindows().get(props.target?.model ?? savedPattern) : undefined
         }
         const effectiveContext = () => {
           const window = effective()
@@ -346,7 +391,7 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
           if (!effective()) return { variant: "secondary", label: "model_limits_saved_unverified" } as const
           return { variant: "success", label: "overridden_4ae1bfcb" } as const
         }
-        return <li class="limit-row" data-customized={row().customized ? "" : undefined}>
+        return <li class="limit-row" data-row={row().id} data-customized={row().customized ? "" : undefined}>
           <div class={row().isCustom ? "limit-row-heading limit-pattern" : "limit-row-heading"}>
             <div class="min-w-0 flex-1">
               <Show when={row().isCustom} fallback={
@@ -393,7 +438,7 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
                   })
                 }}>{text("customize_4eafa9e9")}</Button>
               </Show>
-              <Button size="icon" variant="ghost" class="size-8 text-muted-foreground hover:text-destructive"
+              <Button hidden={!!props.target} size="icon" variant="ghost" class="size-8 text-muted-foreground hover:text-destructive"
                 aria-label={text("remove_6135d415") + " · " + model()} title={text("remove_6135d415")}
                 disabled={busy()} onClick={() => remove(row())}><X aria-hidden="true" /></Button>
             </div>
@@ -437,18 +482,18 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
     </Show>
 
 
-    <div class="flex flex-wrap items-center justify-between gap-2">
+    <div class="model-limit-actions flex flex-wrap items-center justify-between gap-2">
       <Show when={message()}>{(notice) =>
         <p role={notice().kind === "error" ? "alert" : "status"} class={notice().kind === "error" ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>{notice().text}</p>
       }</Show>
-      <div class="ml-auto flex gap-2">
-        <Button size="sm" variant="secondary" disabled={busy()} onClick={() => { setResetError(null); setConfirmReset(true) }}>
+      <div class="ml-auto flex flex-wrap gap-2">
+        <Button size="sm" variant="secondary" hidden={!!props.target} disabled={busy()} onClick={() => { setResetError(null); setConfirmReset(true) }}>
           {text("reset_all_to_default_3b6c48ce")}
         </Button>
         <Show when={conflict()}>
           <Button size="sm" variant="secondary" disabled={busy()} onClick={() => void refresh(true)}>{text("settings_discard_reload")}</Button>
         </Show>
-        <Button size="sm" disabled={busy()} onClick={save}>{text(busy() ? "saving_ff509c9b" : "save_a3030bf8")}</Button>
+        <Button size="sm" disabled={busy() || (!!props.target && !dirty())} onClick={save}>{text(busy() ? "saving_ff509c9b" : "save_a3030bf8")}</Button>
       </div>
     </div>
 

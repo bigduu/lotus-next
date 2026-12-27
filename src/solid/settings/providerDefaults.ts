@@ -254,3 +254,20 @@ export async function saveDefaults(draft: DefaultsDraft, baseline: DefaultsDraft
     remainingIssues: findProviderSnapshotRelationIssues(refreshed),
   }
 }
+
+const probeErrors = {
+  authentication_failed: "model_probe_auth_failed",
+  model_unavailable: "model_probe_unavailable",
+  timed_out: "model_probe_timed_out",
+  request_failed: "model_probe_request_failed",
+} as const
+
+export async function probeProviderModel(chat: DraftRef, text: UiText) {
+  const response = await apiClient.post<{ status: "ready" | keyof typeof probeErrors }>(
+    "bamboo/settings/provider-instances/" + encodeURIComponent(chat.provider) + "/probe",
+    { model: chat.model.trim() },
+  )
+  if (response.status !== "ready") {
+    throw new Error(text(probeErrors[response.status] ?? "model_probe_request_failed"))
+  }
+}

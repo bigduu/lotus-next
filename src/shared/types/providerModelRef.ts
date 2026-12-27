@@ -12,6 +12,7 @@ export interface ModelCapabilities {
   supports_reasoning: boolean;
   supports_streaming?: boolean;
   max_context_tokens?: number;
+  max_input_tokens?: number;
   max_output_tokens?: number;
 }
 

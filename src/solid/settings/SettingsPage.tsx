@@ -80,7 +80,7 @@ const normalize = (value: string) => value.toLowerCase().replace(/[\s_-]+/g, "")
 
 const renderTab: Record<SettingsTab, (owner: boolean, onModelReady: (() => void) | undefined, choose: (tab: SettingsTab) => void) => JSX.Element> = {
   general: (owner, _onModelReady, choose) => <SettingsGeneral ownerAccess={owner} onProviders={() => choose("providers")} />,
-  providers: (_owner, onModelReady) => <SettingsProviders onModelReady={onModelReady} />,
+  providers: (_owner, onModelReady, choose) => <SettingsProviders onModelReady={onModelReady} onOpenLimits={() => choose("model-limits")} />,
   "model-limits": () => <SettingsModelLimits />,
   retry: () => <SettingsRetry />,
   mcp: () => <SettingsMcp />,
@@ -118,7 +118,7 @@ export function SettingsPage(props: {
     tabs: Array.from<Tab>(group.tabs).filter((tab) => canOpenSettingsTab(tab.id, props.ownerAccess)),
   })).filter((group) => group.tabs.length > 0))
   const visible = createMemo(() => authorized().map((group) => ({
-    ...group, tabs: group.tabs.filter((tab) => !gated(tab)),
+    ...group, tabs: group.tabs.filter((tab) => !gated(tab) && tab.id !== "model-limits"),
   })).filter((group) => group.tabs.length))
   const [folded, setFolded] = createSignal(foldedGroups())
   const allFolded = () => visible().every((group) => folded().has(group.label))
@@ -145,6 +145,7 @@ export function SettingsPage(props: {
     const names = [label(tab), text(group), text(`settings_hint_${tab.id}`), tab.id]
     if (tab.id === "general") names.push(text("accent_color"), text("bubble_colors"),
       text("chat_draft_completion"), text("experience_mode_94057abe"))
+    if (tab.id === "providers" || tab.id === "model-limits") names.push(text("provider_flow_catalog"))
     if (tab.id === "providers") names.push(text("default_model_1e2933c6"))
     return names.some((name) => normalize(name).includes(term))
       || settingsSearchTerms[tab.id].some((word) => normalize(word).includes(term))
@@ -275,7 +276,7 @@ export function SettingsPage(props: {
         <div class="settings-mobile-nav">
           <label for={categoryId} class="sr-only">{text("system_settings_68ea5dd4")}</label>
           <select id={categoryId} value={current().id} onChange={(event) => choose(event.currentTarget.value, event.currentTarget)} class="settings-select">
-            <Show when={gated(current())}><option value={current().id} disabled hidden>{label(current())}</option></Show>
+            <Show when={gated(current()) || current().id === "model-limits"}><option value={current().id} disabled hidden>{label(current())}</option></Show>
             <For each={visible()}>{(group) => <optgroup label={text(group.label)}>
               <For each={group.tabs}>{(tab) => <option value={tab.id}>{label(tab)}</option>}</For>
             </optgroup>}</For>
@@ -298,7 +299,7 @@ export function SettingsPage(props: {
             </summary>
             <div class="settings-nav-links">
               <For each={group.tabs}>{(tab) => (
-                <button type="button" aria-current={current().id === tab.id ? "page" : undefined} class="settings-nav-item"
+                <button type="button" aria-current={(current().id === "model-limits" && !normalized() ? "providers" : current().id) === tab.id ? "page" : undefined} class="settings-nav-item"
                   aria-label={action(tab)} aria-describedby={normalized() ? headingId + "-" + tab.id : undefined}
                   onClick={() => choose(tab.id)}>
                   <Dynamic component={tab.icon} class="size-4 shrink-0" aria-hidden="true" />
@@ -315,6 +316,12 @@ export function SettingsPage(props: {
         <SettingsTasks value={props.ownerAccess ? tasks : null}>
           <Show when={current()} keyed>{(tab) => <div role="region" aria-labelledby={headingId} class={`settings-panel${tab.id === "model-limits" || tab.id === "metrics" ? " settings-panel-wide" : ""}`}>
             <div class="settings-panel-heading">
+              <Show when={tab.id === "model-limits"}>
+                <button class="mb-3 flex min-h-8 items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+                  type="button" onClick={() => choose("providers")}>
+                  <ChevronRight class="size-4 rotate-180" />{text("provider_9e218722")}
+                </button>
+              </Show>
               <h2 ref={(node) => { if (tab.id === "jiandu") tasks.arrive("memory", node) }} id={headingId} tabindex={-1} class="settings-title">{label(tab)}</h2>
               <p class="settings-panel-hint">{tab.id === "system" && !props.ownerAccess ? text("settings_scope_device") : text(`settings_hint_${tab.id}`)}</p>
               <Show when={tab.id === "permissions"}><TaskLink task="access" /></Show>

@@ -110,27 +110,28 @@ async function openProviders(page: Page) {
 
 async function startCreate(providers: Locator, { baseUrl = providerBase, enabled = true } = {}) {
   await providers.getByRole("button", { name: "新增", exact: true }).click()
+  await providers.locator('[data-provider-preset="anthropic"]').click()
   await providers.getByLabel("名称", { exact: true }).fill(providerLabel)
-  await providers.getByLabel("API Key", { exact: true }).fill(providerKey)
   await providers.getByLabel("Base URL(可选)", { exact: true }).fill(baseUrl)
+  await providers.getByLabel("API Key", { exact: true }).fill(providerKey)
   if (!enabled) {
     await providers.getByRole("switch", { name: "启用该实例", exact: true }).click()
     await providers.getByRole("textbox", { name: "自定义模型 ID", exact: true }).fill(disabledRuntimeModel)
     await providers.getByRole("button", { name: "添加模型", exact: true }).click()
   }
-  await providers.getByRole("button", { name: "保存", exact: true }).click()
+  await providers.locator(enabled ? '[data-provider-action="discover"]' : '[data-provider-action="connection"]').click()
 }
 
 async function expectSavedDisabled(providers: Locator, fixture: Awaited<ReturnType<typeof installProviderFixture>>) {
   await expect(providers.getByRole("switch", { name: "启用该实例", exact: true })).toHaveAttribute("aria-checked", "false")
   const fetch = providers.getByRole("button", { name: "获取上游模型", exact: true })
-  await expect(fetch).toHaveAttribute("aria-busy", "false")
+  await expect(fetch).toHaveCount(0)
   expect(fixture.writes).toHaveLength(1)
   expect(fixture.writes[0]).toMatchObject({ enabled: false, config: { runtime_models: [disabledRuntimeModel] } })
   expect(fixture.discoveries).toEqual([])
   await expect(providers.getByRole("status").filter({ hasText: "实例已保存，当前已禁用。" })).toBeVisible()
   await expect(providers.getByRole("checkbox", { name: disabledRuntimeModel, exact: true })).toBeChecked()
-  await expect(fetch).toBeDisabled()
+  await expect(providers.locator('[data-provider-action="discover"]')).toHaveCount(0)
 }
 
 test("saving a disabled provider skips discovery and enabling allows a manual fetch", async ({ page }) => {
@@ -147,8 +148,8 @@ test("saving a disabled provider skips discovery and enabling allows a manual fe
   await expect(discover).toBeEnabled()
   expect(fixture.discoveries).toEqual([])
   await discover.click()
-  await expect(providers.getByText(/^未发现模型，可在编辑器/)).toBeVisible()
-  await expect(providers.getByRole("textbox", { name: "名称", exact: true })).toHaveValue(providerLabel)
+  await expect(providers.getByText(/^未发现模型/)).toBeVisible()
+  await expect(providers.getByRole("heading", { name: `编辑“${providerLabel}”`, exact: true })).toBeVisible()
   await expect(providers.getByRole("checkbox", { name: disabledRuntimeModel, exact: true })).toBeChecked()
   expect(fixture.discoveries).toEqual(["created-1"])
 })
@@ -177,7 +178,7 @@ test("recovers the exact committed provider after a lost acknowledgment without 
   const providers = await openProviders(page)
   await startCreate(providers)
   await expect(providers.getByText(/^实例已保存，但未发现模型。/)).toBeVisible()
-  await expect(providers.getByLabel("名称", { exact: true })).toHaveValue(providerLabel)
+  await expect(providers.getByRole("heading", { name: `编辑“${providerLabel}”`, exact: true })).toBeVisible()
   expect(fixture.writes).toHaveLength(1)
   expect(fixture.writes[0]!.enabled).toBe(true)
   expect(fixture.lookups).toEqual([fixture.writes[0]!.operation_id])
@@ -186,7 +187,7 @@ test("recovers the exact committed provider after a lost acknowledgment without 
   expect(fixture.observation.pageErrors).toEqual([])
 
   // An intentional new provider can share the first provider's label.
-  await providers.getByRole("button", { name: "取消", exact: true }).click()
+  await providers.locator(".provider-steps button").click()
   await startCreate(providers, { baseUrl: "https://other.example.test/v1" })
   await expect.poll(() => fixture.instances.filter(({ label }) => label === providerLabel).length).toBe(2)
   expect(fixture.writes[1]!.operation_id).not.toBe(fixture.writes[0]!.operation_id)
@@ -225,7 +226,9 @@ test("a refused write keeps the fields editable and a changed draft starts a new
   const base = providers.getByLabel("Base URL(可选)", { exact: true })
   await expect(base).toHaveValue(providerBase)
   await base.fill("https://changed.example.test/v1")
-  await providers.getByRole("button", { name: "保存", exact: true }).click()
+  await expect(providers.getByLabel("API Key", { exact: true })).toHaveValue("")
+  await providers.getByLabel("API Key", { exact: true }).fill(providerKey)
+  await providers.locator('[data-provider-action="discover"]').click()
   await expect(providers.getByText(/^实例已保存，但未发现模型。/)).toBeVisible()
   expect(fixture.writes).toHaveLength(2)
   expect(fixture.writes[1]!.operation_id).not.toBe(fixture.writes[0]!.operation_id)
@@ -274,6 +277,7 @@ for (const committed of [true, false]) {
     await older.getByRole("button", { name: "已核对列表", exact: true }).click()
     await expect(add).toBeVisible()
     await add.click()
+    await older.locator('[data-provider-preset="anthropic"]').click()
     await expect(older.getByLabel("API Key", { exact: true })).toHaveValue("")
     expect(fixture.writes).toHaveLength(1)
     expect(fixture.lookups).toEqual(capableLookups)
@@ -281,7 +285,7 @@ for (const committed of [true, false]) {
     if (committed) {
       await older.getByLabel("名称", { exact: true }).fill("Deliberate legacy provider")
       await older.getByLabel("API Key", { exact: true }).fill(providerKey)
-      await older.getByRole("button", { name: "保存", exact: true }).click()
+      await older.locator('[data-provider-action="discover"]').click()
       await expect(older.getByText(/^实例已保存，但未发现模型。/)).toBeVisible()
       expect(fixture.writes[1]).toMatchObject({ label: "Deliberate legacy provider" })
       expect(fixture.writes[1]!.operation_id).toBeUndefined()
@@ -296,7 +300,7 @@ for (const committed of [true, false]) {
     const restored = await openProviders(page)
     if (committed) {
       await expect(restored.getByText(/^实例已保存，但未发现模型。/)).toBeVisible()
-      await expect(restored.getByLabel("名称", { exact: true })).toHaveValue(providerLabel)
+      await expect(restored.getByRole("heading", { name: `编辑“${providerLabel}”`, exact: true })).toBeVisible()
     } else {
       await expect(restored.getByRole("button", { name: "重新填写原设置", exact: true })).toBeVisible()
     }
@@ -310,7 +314,7 @@ test("an older Bamboo requires a list review before allowing another create", as
   const providers = await openProviders(page)
   await startCreate(providers)
   await expect(providers.getByText(/^当前 Bamboo 无法确认这次保存。/)).toBeVisible()
-  const save = providers.getByRole("button", { name: "保存", exact: true })
+  const save = providers.locator('[data-provider-action="discover"]')
   await expect(save).toBeDisabled()
   await expect(providers.getByRole("button", { name: "重试原保存", exact: true })).toHaveCount(0)
   await providers.getByRole("button", { name: "重新加载", exact: true }).click()

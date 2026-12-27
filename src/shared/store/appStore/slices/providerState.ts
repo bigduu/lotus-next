@@ -171,6 +171,7 @@ export const providerStore = createStore<ProviderState>((set, get) => {
   const mutateAndRefresh = async (
     operation: "update" | "delete",
     mutation: () => Promise<unknown>,
+    changedConnection?: string,
   ): Promise<ProviderInstancesConfig> => {
     try {
       await mutation();
@@ -179,6 +180,26 @@ export const providerStore = createStore<ProviderState>((set, get) => {
       // error that could echo the submitted payload into UI state or logs.
       const baseUrlIssue = operation === "update" ? providerBaseUrlIssueFromResponse(error) : undefined;
       throw new ProviderInstanceMutationError(operation, baseUrlIssue, isApiError(error) && error.status === 409);
+    }
+    if (changedConnection) {
+      // A model ID may have different limits on a different endpoint or account.
+      // Retire in-flight reads before reloading the authoritative snapshot.
+      catalogLoadRevision += 1;
+      catalogLoadPromise = null;
+      discoveryGeneration += 1;
+      set(({ catalog, discoveredModelsByProvider }) => {
+        const remaining = { ...discoveredModelsByProvider };
+        delete remaining[changedConnection];
+        return {
+          isCatalogFetching: false,
+          discoveredModelsByProvider: remaining,
+          catalog: catalog && {
+            ...catalog,
+            providers: catalog.providers.filter((provider) => provider.id !== changedConnection),
+            models: catalog.models.filter((model) => model.reference.provider !== changedConnection),
+          },
+        };
+      });
     }
     return get().loadProviderInstances();
   };
@@ -301,11 +322,19 @@ export const providerStore = createStore<ProviderState>((set, get) => {
       return { instanceId: receipt.instance_id, present: receipt.present };
     },
 
-    updateProviderInstance: (instanceId, request) =>
-      mutateAndRefresh("update", () => settingsService.updateProviderInstance(instanceId, request)),
+    updateProviderInstance: (instanceId, request) => {
+      const config = request.config ?? {};
+      const reconnect = ["base_url", "credential_change", "api_key", "target_provider", "request_overrides"]
+        .some((key) => key in config);
+      return mutateAndRefresh(
+        "update",
+        () => settingsService.updateProviderInstance(instanceId, request),
+        reconnect ? instanceId : undefined,
+      );
+    },
 
     deleteProviderInstance: (instanceId) =>
-      mutateAndRefresh("delete", () => settingsService.deleteProviderInstance(instanceId)),
+      mutateAndRefresh("delete", () => settingsService.deleteProviderInstance(instanceId), instanceId),
 
     loadCatalog: () => {
       // StrictMode and provider-authority reloads can remount Settings content.
