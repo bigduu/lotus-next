@@ -40,18 +40,7 @@
 :is(.conversation-work, [data-composer-progress], .progress-preview) svg { width: .875rem; height: .875rem; flex: none; }
 :is(.conversation-work, .progress-preview) .work-state { max-width: 44%; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; }
 .conversation-work .work-label { margin: 0 -.375rem 0 .25rem; }
-[data-composer-status]:has([data-composer-progress]) {
-  container: composer-status / inline-size;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: .25rem;
-}
-[data-progress-mount] { min-width: 0; }
-[data-progress-mount]:has([data-composer-progress]) + [data-session-feature-status] {
-  margin: 0;
-  padding-inline: .375rem 0;
-}
+[data-progress-card]:not(:has([aria-expanded=true])) { background: transparent; }
 [data-progress-card], [data-progress-card] button, .progress-count {
   display: flex;
   align-items: center;
@@ -121,19 +110,17 @@
   .conversation-work .work-label { display: none; }
 }
 @container composer-status (max-width: 40rem) {
-  [data-session-feature-status] { flex: none; }
-  [data-session-feature-trigger] span > span { width: 0; }
-  [data-session-feature-trigger] span { gap: 0; }
+  [data-activity-mount]:has([data-live-activity], [data-stream-answer], [data-stream-attention]) + [data-progress-mount] .progress-title { display: none; }
 }
-@container composer-status (max-width: 28rem) {
-  [data-composer-progress]:has(section + section) .progress-title { display: none; }
+@container composer-status (max-width: 30rem) {
+  .progress-title, .progress-count > span { display: none; }
   .progress-heading { gap: .25rem; padding-inline: .25rem; }
+  .progress-count { word-spacing: -.15rem; }
+  .progress-toggle { width: 1.5rem; }
 }
 @container composer-status (max-width: 23rem) {
-  .progress-title, .progress-count > span { display: none; }
-  .progress-count { word-spacing: -.15rem; }
-  [data-session-feature-status] [data-session-feature-trigger] { gap: .25rem; padding-inline: .25rem; }
-  [data-session-feature-trigger] > svg { display: none; }
+  [data-progress-mount]:has([data-progress-card] + [data-progress-card]) .progress-symbol { display: none; }
+  [data-progress-mount]:has([data-progress-card] + [data-progress-card]) .progress-heading { padding-inline: .125rem; }
 }
 @container (max-width: 18rem) {
   .conversation-work .work-stats { display: none; }

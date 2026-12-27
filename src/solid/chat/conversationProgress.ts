@@ -14,7 +14,7 @@ type ProgressStatus = keyof typeof progressLabel
 type ProgressRow = { id: string; title: string; status: ProgressStatus }
 export type ConversationProgress = { total: number; completed: number; rows: ProgressRow[] }
 
-function taskStatus(status: string): ProgressStatus {
+export function taskStatus(status: string): ProgressStatus {
   switch (status) {
     case "in_progress": case "blocked": case "pending": case "skipped": return status
     default: return statusOf(status)

@@ -17,7 +17,7 @@ const session = (id: string) => ({
 
 async function prepare(page: Page, target: string, childApproval = false,
   compatibility?: { parentBlocked?: boolean; childBlocked?: boolean; parentQuestion?: boolean; rejectChildOnce?: "conflict" | "undelivered"
-    taskReview?: "success" | "conflict" },
+    taskReview?: "success" | "conflict"; followingRows?: number },
   beforeOpen?: () => Promise<void>) {
   let childBlocked = compatibility?.childBlocked === true
   let rejectChildOnce = compatibility?.rejectChildOnce
@@ -67,6 +67,19 @@ async function prepare(page: Page, target: string, childApproval = false,
       suggested_matchers: [{ id: "exact_resource", kind: "exact_resource" }],
     },
   })
+  if (compatibility?.followingRows) {
+    receiptHistory.push(
+      { id: "prompt", role: "user", content: "Run the command", created_at: at },
+      { id: "tool", role: "assistant", content: "", created_at: at, tool_calls: [
+        { id: requestId(), type: "function", function: { name: "Bash", arguments: JSON.stringify({ command: "echo fixture" }) } },
+      ] },
+      { id: "parked", role: "tool", tool_call_id: requestId(), created_at: at,
+        content: "awaiting_permission_approval", metadata: { permission_request: pending().permission_request } },
+      ...Array.from({ length: compatibility.followingRows }, (_, i) => ({
+        id: "after-" + i, role: i % 2 ? "assistant" : "user", created_at: at, content: "After approval " + i,
+      })),
+    )
+  }
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request()
     const path = new URL(request.url()).pathname
@@ -294,6 +307,56 @@ test("Supervisor shows the actual operation and decides the exact managed reques
   expect(observation.pageErrors).toEqual([])
 })
 
+test("an approval jump waits for the first visible history frame and respects a new focus", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 740 })
+  const fixture = await prepare(page, mainId, false, { followingRows: 6 })
+  const card = page.locator("[data-chat-body] [data-approval-presentation]")
+  const editor = page.getByRole("textbox", { name: "消息", exact: true })
+  await expect(card).toBeVisible()
+  await editor.fill("Keep this draft")
+  const jumpDuringLayout = (resumeEditing: boolean) => page.locator("[data-stream-attention]").evaluate(
+    async (button, resume) => {
+      if (!(button instanceof HTMLButtonElement)) throw new Error("Missing approval jump button")
+      const viewport = document.querySelector<HTMLElement>("[data-chat-body] [data-history-viewport]")!
+      const draft = document.querySelector<HTMLElement>('[data-composer-editor][contenteditable="true"]')!
+      // Reproduce the first layout pass without depending on the machine's frame rate.
+      viewport.style.visibility = "hidden"
+      button.focus()
+      button.click()
+      if (resume) draft.focus()
+      viewport.style.removeProperty("visibility")
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    }, resumeEditing)
+  await jumpDuringLayout(true)
+  await expect(editor).toBeFocused()
+  await jumpDuringLayout(false)
+  await expect(card).toBeFocused()
+  await expect(card).toBeInViewport({ ratio: 0.99 })
+  await expect(editor).toContainText("Keep this draft")
+  expect(fixture.decisions).toEqual([])
+  expect(fixture.observation.pageErrors).toEqual([])
+})
+
+for (const followingRows of [6, 80]) {
+  test(`locating an approval pauses follow across ${followingRows} later messages without sending a draft`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 740 })
+    const fixture = await prepare(page, mainId, false, { followingRows })
+    const draft = page.getByRole("textbox", { name: "消息", exact: true })
+    const viewport = page.locator("[data-chat-body] [data-history-viewport]")
+    const card = viewport.locator("[data-approval-presentation]")
+    await draft.fill("Keep this draft")
+    await expect(page.getByRole("button", { name: "发送消息", exact: true })).toBeDisabled()
+    await expect(viewport.getByText("After approval " + (followingRows - 1), { exact: true })).toBeInViewport()
+    await page.locator("[data-stream-attention]").press("Enter")
+    await expect(card).toBeFocused()
+    await expect(page.locator("[data-scroll-to-bottom-anchor] button")).toBeVisible()
+    await expect(card).toBeInViewport({ ratio: 0.99 })
+    await expect(draft).toContainText("Keep this draft")
+    expect(fixture.decisions).toEqual([])
+    expect(fixture.observation.pageErrors).toEqual([])
+  })
+}
+
 for (const target of [mainId, sideId]) {
   test(`shared typed approval in ${target === mainId ? "main" : "side"} chat ignores held Enter across requests`, async ({ page }, testInfo) => {
     test.skip(target === sideId && testInfo.project.name !== "desktop-chromium", "Additional session isolation")
@@ -303,6 +366,11 @@ for (const target of [mainId, sideId]) {
     const allow = card.getByRole("button", { name: "仅本次允许", exact: true })
     const allowForSession = card.getByRole("button", { name: "本会话临时允许此命令（跨工作目录）", exact: true })
     await expect(card).toContainText("Fixture approval 1")
+    const jump = page.locator("[data-composer-status] [data-stream-attention]")
+    await expect(jump).toHaveAccessibleName("查看审批请求")
+    await jump.click()
+    await expect(card).toBeFocused()
+    expect(fixture.decisions).toEqual([])
     await expect(page.getByRole("dialog")).toHaveCount(0)
     await expect(card.locator("textarea")).toHaveCount(0)
     await expect(card.getByRole("button")).toHaveCount(4)

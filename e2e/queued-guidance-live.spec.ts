@@ -193,7 +193,8 @@ test("queued guidance appears immediately and the live transcript hands off each
     .toEqual(initialRows.map(() => true))
 
   emit({ type: "tool_start", tool_call_id: "lookup", tool_name: "Read", arguments: {} })
-  await expect(transcript.locator("[data-process-toggle]")).toHaveCount(1)
+  await expect(page.locator("[data-activity-toggle]")).toHaveCount(1)
+  await expect(transcript.locator("[data-process-toggle]")).toHaveCount(0)
   await expect(rows).toHaveText([...initialRows, previousReply])
 
   const progressCounts = await observeMessageCount("assistant", previousReply)
@@ -215,7 +216,7 @@ test("queued guidance appears immediately and the live transcript hands off each
 
   const composer = page.getByRole("textbox", { name: "消息", exact: true })
   const timing = page.getByRole("combobox", { name: "发送时机" })
-  const queue = page.locator('details[aria-label="待发送队列"]')
+  const queue = page.locator("[data-guidance-queue]")
   const sendGuidance = async (mode: "after_run" | "after_round") => {
     await composer.fill(guidanceText)
     await timing.selectOption(mode)
@@ -228,7 +229,7 @@ test("queued guidance appears immediately and the live transcript hands off each
   const withdrawnRow = transcript.locator(`[data-queued-guidance="${withdrawn}"]`)
   await expect(withdrawnRow).toContainText("队列中 · 本次运行结束后发送")
   await expect(rows).toHaveText([...initialRows, previousReply, guidanceText])
-  await queue.locator("summary").click()
+  await page.locator("[data-composer-toolbar] [data-queue-toggle]").click()
   await queue.getByRole("button", { name: "撤回", exact: true }).click()
   await expect.poll(() => withdrawnId).toBe(withdrawn)
   await expect(withdrawnRow).toHaveCount(0)

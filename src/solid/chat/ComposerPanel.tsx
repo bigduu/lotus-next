@@ -49,7 +49,6 @@ import { ContextCompressionNotice } from "./compact/ContextCompressionNotice"
 import { ContextUsageRing } from "./compact/ContextUsageRing"
 import { ChatRunStatus } from "./status/ChatRunStatus"
 import { createSessionLoopStatus } from "./status/createSessionLoopStatus"
-import { SessionFeatureStatus } from "./status/SessionFeatureStatus"
 import type { SessionFeaturePage, SessionFeatureTools } from "./status/sessionFeatures"
 import { transcriptWorkWait } from "./status/transcriptWorkWait"
 import { createLiveBootstrapRetry } from "./status/live-retry/createLiveBootstrapRetry"
@@ -89,6 +88,8 @@ function ImageRouteStatus(props: { status: ImageRequestStatus }) {
   </p>
 }
 
+export type ComposerMounts = { activity: HTMLDivElement; progress: HTMLDivElement }
+
 export function ComposerPanel(props: {
   chat: Chat
   home?: HomeActions
@@ -115,7 +116,7 @@ export function ComposerPanel(props: {
   onOpenGoal: (sessionId: string) => void
   onOpenFeature?: (sessionId: string, page: SessionFeaturePage) => void
   registerFeatures?: (tools: SessionFeatureTools | undefined) => void
-  registerProgress?: (mount: HTMLDivElement | undefined) => void
+  registerProgress?: (mounts: ComposerMounts | undefined) => void
   onOpenUsage: (sessionId: string) => void
   onOpenWorkflowRuns: (sessionId: string) => void
   onOpenSideChat?: (intent?: SideChatIntent) => void
@@ -139,7 +140,8 @@ export function ComposerPanel(props: {
   const text = createUiText()
   const locale = createUiLocale()
   let column!: HTMLDivElement
-  let progressMount: HTMLDivElement | undefined
+  let progressMount!: HTMLDivElement
+  let activityMount!: HTMLDivElement
   let surface!: HTMLDivElement
   const [columnWidth, setColumnWidth] = createSignal(0)
   // A running turn also needs room for timing and Stop. Fold the delivery
@@ -418,7 +420,7 @@ export function ComposerPanel(props: {
     const register = props.registerFeatures
     const registerProgress = props.registerProgress
     register?.({ get sessionId() { return featureSessionId() }, loop: loopStatus, commands })
-    registerProgress?.(progressMount)
+    registerProgress?.({ activity: activityMount, progress: progressMount })
     return () => {
       register?.(undefined)
       registerProgress?.(undefined)
@@ -861,8 +863,10 @@ export function ComposerPanel(props: {
           onStop={() => { void liveRetry.stop() }}
           onRefresh={() => { if (!rootControlsBlocked()) void liveRetry.refresh() }} />
       </Show>
-      <Show when={!props.semantic}>
-        <GuidanceQueueControls sessionId={queue.sessionId} queue={queue} onPreview={props.onPreviewImage} />
+      <Show when={!props.semantic && queue.error}>
+        <div role="alert" class="mx-auto mb-1 w-[calc(100%-1.5rem)] max-w-full rounded-lg border border-destructive/40 px-3 py-2 text-xs text-destructive">
+          {queue.error}
+        </div>
       </Show>
       <Show when={props.semantic && props.reference}>
         {(reference) => <div class="mx-2 mb-2 flex items-center gap-2 text-xs" data-testid="ticket-reference">
@@ -942,24 +946,6 @@ export function ComposerPanel(props: {
         busy={submissionPending()} canSave={canSave() && !desktop?.unavailable()} occupied={hasDraft()} onRestore={restoreDesktop}
         onCheck={() => { void checkDesktop() }} />}</Show>
       <Show when={desktop?.unavailable() && canSave()}><p role="alert" class="mx-2 text-xs">{text("desktop_save_failed")}</p></Show>
-      <div data-composer-status="">
-        <Show when={props.registerProgress}>
-          <div ref={element => { progressMount = element }} data-progress-mount="" />
-        </Show>
-        <Show when={featureSessionId()} keyed>
-          {(id) => <SessionFeatureStatus goldConfig={props.chat.currentChat?.config?.goldConfig}
-            goalState={props.chat.currentChat?.config?.goalState} loop={loopStatus.snapshot}
-            onOpenLoop={() => props.onOpenFeature?.(id, "loop")}
-            onOpenGoal={() => props.onOpenGoal(id)} loopControlUnavailable={commands.loopControlUnavailable}
-            onLoopControl={(action) => {
-              const requiredState = action === "resume" ? "paused" : "scheduled"
-              if (featureSessionId() !== id || loopStatus.snapshot?.stale || loopStatus.snapshot?.loop?.state !== requiredState) return
-              void commands.controlLoop(id, action).then((confirmed) => {
-                if (!confirmed) loopStatus.recheck(id)
-              })
-            }} />}
-        </Show>
-      </div>
       <Show when={props.onOpenFeature && featureSessionId() && /^\/loop\s+$/i.test(value())}>
         <Button type="button" size="sm" variant="ghost" class="mb-1 text-xs text-muted-foreground"
           onClick={commands.openLoopSetup}><Repeat2 aria-hidden="true" />{text("plans_loop_setup")}</Button>
@@ -1000,6 +986,10 @@ export function ComposerPanel(props: {
             close={closePicker} />
         </Loading>}
       </Show>
+      <div data-composer-status="">
+        <div ref={element => { activityMount = element }} data-activity-mount="" />
+        <div ref={element => { progressMount = element }} data-progress-mount="" />
+      </div>
       <div ref={(element) => { surface = element }} data-composer-surface="" data-submitting={submitting() ? "" : undefined}
         class={cn("min-w-0 rounded-2xl border border-input bg-card p-1.5", draftKey() && "session-composer")}
         style={{ position: fileHover() ? "relative" : undefined }}>
@@ -1119,6 +1109,9 @@ export function ComposerPanel(props: {
             </Show>
             <Show when={draftKey()}>
               <Show when={compactToolbar()} fallback={secondaryControls()}>{toolsMenu()}</Show>
+            </Show>
+            <Show when={!props.semantic}>
+              <GuidanceQueueControls sessionId={queue.sessionId} queue={queue} onPreview={props.onPreviewImage} />
             </Show>
             <Show when={typeof props.chat.outputRate === "number"}>
               <span data-output-rate="" class="ml-auto max-w-full text-xs tabular-nums text-muted-foreground [overflow-wrap:anywhere]"

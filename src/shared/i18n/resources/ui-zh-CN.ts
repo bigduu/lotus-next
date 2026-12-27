@@ -2816,6 +2816,8 @@ export const uiZhCn = {
   "allow_once_390dd1fc": "仅本次允许",
   "deny_once_29b8bbf3": "仅本次拒绝",
   "action_approval_required_3bd71c54": "需要操作授权",
+  "stream_answering": "正在回复…",
+  "stream_follow_latest": "跟随最新",
   "jump_to_pending_question": "查看待回答的问题",
   "your_confirmation_is_needed_383ebd59": "需要你确认",
   "or_type_a_custom_response_ba17604e": "或输入自定义回答…",

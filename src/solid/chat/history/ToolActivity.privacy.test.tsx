@@ -1,14 +1,17 @@
 import { render, type JSX } from "@solidjs/web"
-import { createSignal, flush } from "solid-js"
+import { flush } from "solid-js"
 import { afterEach, expect, it, vi } from "vitest"
 import { mapHistoryMessagesToUi } from "@shared/store/appStore/slices/chatSessionSlice/messageMapping"
 import type { Message } from "@shared/types/chatMessages"
-import { ToolActivity } from "./ToolActivity"
+import { createHistoryDisclosure, ToolActivity } from "./ToolActivity"
+import { LiveActivity } from "./LiveActivity"
+
+vi.mock("@kobalte/core/popover", async () => (await import("../../test/compiledKobalte")).compiledKobalte("popover"))
 
 vi.mock("@lucide/solid", () => {
   const Icon = (props: Pick<JSX.IntrinsicElements["svg"], "class" | "aria-hidden">) =>
     <svg class={props.class} aria-hidden={props["aria-hidden"]} />
-  return { ChevronRight: Icon, Columns2: Icon, FileDiff: Icon, FileText: Icon, Globe: Icon, Image: Icon,
+  return { ChevronRight: Icon, ChevronUp: Icon, Columns2: Icon, FileDiff: Icon, FileText: Icon, Globe: Icon, Image: Icon,
     LoaderCircle: Icon, MessageSquare: Icon, Pencil: Icon, Rows3: Icon, Search: Icon, Terminal: Icon, Wrench: Icon, WrapText: Icon }
 })
 
@@ -171,13 +174,17 @@ function browserEvalMessages(
   ] as unknown as Message[]
 }
 
-function renderOpenTools(messages: Message[], presentation?: "process" | "preview") {
+function renderOpenTools(messages: Message[], presentation?: "process" | "activity") {
   const host = document.body.appendChild(document.createElement("div"))
   const cleanup = render(() => {
-    const [open, setOpen] = createSignal<ReadonlySet<string>>(new Set())
+    if (presentation === "activity") return <LiveActivity item={{
+      kind: "process", key: "fixture", active: true,
+      parts: [{ kind: "tools", items: messages, runningCallIds: new Set(["browser-call"]) }],
+    }} onPreviewImage={() => {}} />
+    const disclosure = createHistoryDisclosure()
     return <ToolActivity part={{ kind: "tools", items: messages }} groupKey="fixture"
-      preview={presentation === "preview"} expandedSingle={presentation === "process"}
-      disclosure={{ isOpen: (key) => open().has(key), toggle: (key) => setOpen((previous) => new Set([...previous, key])) }}
+      expandedSingle={presentation === "process"}
+      disclosure={disclosure}
       onPreviewImage={() => {}} />
   }, host)
   cleanups.push(() => { cleanup(); host.remove() })
@@ -187,20 +194,21 @@ function renderOpenTools(messages: Message[], presentation?: "process" | "previe
   return host
 }
 
-it.each(["process", "preview"] as const)("keeps browser inputs and approval receipts private in %s presentation", (presentation) => {
+it.each(["process", "activity"] as const)("keeps browser inputs and approval receipts private in %s presentation", (presentation) => {
   const messages = browserMessages({ action: "type", text: privateText, unexpected: { text: privateText } })
   const original = JSON.stringify(messages)
   const host = renderOpenTools(messages, presentation)
   expect(host.textContent).toContain("等待用户批准")
-  for (const value of [privateText, privateKey, privateResource, "permission_request"]) expect(host.textContent).not.toContain(value)
-  expect(host.querySelector("button, summary, details, [aria-expanded]")).toBeNull()
+  for (const value of [privateText, privateKey, privateResource, "permission_request"]) expect(host.outerHTML).not.toContain(value)
+  expect(host.querySelector("summary, details")).toBeNull()
   expect(JSON.stringify(messages)).toBe(original)
 })
 
-it("does not copy ordinary browser result bodies into a preview", () => {
-  const host = renderOpenTools(browserMessages({ action: "tabs" }, JSON.stringify({ value: privateEvalResult, url: privateEvalUrl })), "preview")
-  expect(host.textContent).not.toContain(privateEvalResult)
-  expect(host.textContent).not.toContain(privateEvalUrl)
+it("does not copy ordinary browser result bodies into live activity", () => {
+  const host = renderOpenTools(browserMessages({ action: "tabs" }, JSON.stringify({ value: privateEvalResult, url: privateEvalUrl })), "activity")
+  expect(host.querySelector("[data-process-current]")?.textContent).toContain("browser")
+  expect(host.outerHTML).not.toContain(privateEvalResult)
+  expect(host.outerHTML).not.toContain(privateEvalUrl)
   expect(host.querySelector("pre")).toBeNull()
 })
 
