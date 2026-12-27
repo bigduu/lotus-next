@@ -1,48 +1,28 @@
 import { ChartColumn } from "@lucide/solid"
-import { createEffect, createMemo, createSignal, Show } from "solid-js"
-import { metricsService, type SessionDetail } from "@services/metrics"
+import { createMemo, createSignal, Show } from "solid-js"
+import type { InspectorMetrics } from "./inspectorMetrics"
 import { formatDuration } from "@/lib/settings/metricsFormat"
 
 import { createUiLocale, createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
 import { InspectorRow } from "./UsageDetails"
 
-function executionDuration(rounds: SessionDetail["rounds"]): number | undefined {
-  const intervals = rounds.flatMap(({ started_at, completed_at }) => {
-    const start = Date.parse(started_at)
-    const end = Date.parse(completed_at ?? "")
-    return end > start ? [{ start, end }] : []
-  }).sort((a, b) => a.start - b.start)
-  if (intervals.length === 0) return undefined
-
-  // Nested evaluation rounds can overlap a parent round.
-  let duration = 0
-  let previousEnd = -Infinity
-  for (const { start, end } of intervals) {
-    duration += Math.max(0, end - Math.max(start, previousEnd))
-    previousEnd = Math.max(previousEnd, end)
-  }
-  return duration
-}
-
-export function SessionMetricsDetails(props: { sessionId: string; running: boolean }) {
+export function SessionMetricsDetails(props: { metrics: InspectorMetrics }) {
   const text = createUiText()
   const [expanded, setExpanded] = createSignal(false)
   return (
     <details class="inspector-row" onToggle={(event) => setExpanded(event.currentTarget.open)} data-session-metrics="">
       <summary class="cursor-pointer select-none text-xs font-medium text-muted-foreground"><ChartColumn class="size-4" aria-hidden="true" />{text("session_metrics_cumulative")}</summary>
-      <Show when={expanded() && props.sessionId} keyed>
-        {(id) => <SessionMetricsBody sessionId={id} running={props.running} />}
-      </Show>
+      <Show when={expanded()}><SessionMetricsBody metrics={props.metrics} /></Show>
     </details>
   )
 }
 
-function SessionMetricsBody(props: { sessionId: string; running: boolean }) {
+function SessionMetricsBody(props: { metrics: InspectorMetrics }) {
   const text = createUiText()
   const locale = createUiLocale()
   const format = createMemo(() => new Intl.NumberFormat(locale()))
-  const [detail, setDetail] = createSignal<SessionDetail | null>()
+  const { detail, active: duration, failed, refresh } = props.metrics
   const compact = createMemo(() => new Intl.NumberFormat(locale(), { notation: "compact", maximumFractionDigits: 1 }))
   const tokens = createMemo(() => {
     const counts = detail()?.session.total_token_usage
@@ -55,10 +35,6 @@ function SessionMetricsBody(props: { sessionId: string; running: boolean }) {
       share: total > 0 && input + output === total ? input / total : undefined,
     }
   })
-  const [failed, setFailed] = createSignal(false)
-  const [revision, setRevision] = createSignal(0)
-  const refresh = () => setRevision((value) => value + 1)
-  const duration = createMemo(() => executionDuration(detail()?.rounds ?? []))
   const percent = createMemo(() => new Intl.NumberFormat(locale(), { style: "percent", maximumFractionDigits: 1 }))
   const emptyPollRate = createMemo(() => {
     const usage = detail()?.command_poll_usage
@@ -75,23 +51,6 @@ function SessionMetricsBody(props: { sessionId: string; running: boolean }) {
       || usage.cache_read_input_tokens > usage.input_tokens
       || !Number.isSafeInteger(usage.measured_calls) || usage.measured_calls <= 0) return null
     return percent().format(usage.cache_read_input_tokens / usage.input_tokens)
-  })
-
-  createEffect(() => props.running, (running, previous) => {
-    if (!running && previous) refresh()
-  })
-  createEffect(revision, () => {
-    const controller = new AbortController()
-    const id = props.sessionId
-    setFailed(false)
-    void metricsService.getSessionDetail(id, controller.signal).then((result) => {
-      if (controller.signal.aborted) return
-      if (result && result.session.session_id !== id) throw new Error("Metrics response does not match the selected session")
-      setDetail(result)
-    }).catch(() => {
-      if (!controller.signal.aborted) setFailed(true)
-    })
-    return () => controller.abort()
   })
 
   return (
