@@ -187,6 +187,7 @@ const apiResponse = (
     return actorSnapshotFixture(session.id, 0)
   }
   if (method === "GET" && /^\/api\/v1\/sessions\/[^/]+\/guidance$/.test(pathnameWithSearch)) return { messages: [] }
+  if (method === "GET" && /^\/api\/v1\/metrics\/sessions\/[^/]+$/.test(pathnameWithSearch)) return null
   const statusRead = /^\/api\/v1\/sessions\/([^/]+)\/orchestration$/.exec(pathnameWithSearch)
   if (method === "GET" && statusRead) {
     return { session_id: decodeURIComponent(statusRead[1]), created_at: session.created_at,

@@ -5,7 +5,7 @@ const sessionId = "all-surface-session"
 const otherId = "unused-session"
 const createdAt = "2026-11-01T00:00:00Z"
 
-async function openSessionMetrics(page: Page) {
+async function openInspector(page: Page) {
   const launcher = page.getByRole("button", { name: "打开侧边面板", exact: true })
   const workbench = page.locator("#right-workbench")
   await expect(launcher.or(workbench).filter({ visible: true }).first()).toBeVisible()
@@ -16,6 +16,13 @@ async function openSessionMetrics(page: Page) {
   await expect(inspectorTab.or(entry).first()).toBeVisible()
   if (await inspectorTab.isVisible()) await inspectorTab.click()
   else await entry.click()
+  const inspector = workbench.locator("[data-inspector]")
+  await expect(inspector).toBeVisible()
+  return inspector
+}
+
+async function openSessionMetrics(page: Page) {
+  const workbench = await openInspector(page)
   const usage = workbench.locator("[data-session-metrics]")
   await expect(workbench.locator(".inspector-identity")).toHaveCSS("border-bottom-width", "1px")
   await expect(usage).toHaveCSS("border-top-width", "1px")
@@ -166,5 +173,89 @@ test("Inspector reads cumulative usage for the selected session across reloads",
     await expect(empty.getByText("1,234", { exact: true })).toHaveCount(0)
     expect(requested).toEqual([sessionId, sessionId, otherId])
   }
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("The live inspector shows runtime, tasks and reviewable files without an extra read per tick", async ({ page }, info) => {
+  const theme = info.project.name === "phone-chromium" ? "dark" : "light"
+  await page.emulateMedia({ colorScheme: theme })
+  await page.addInitScript(({ id, theme }) => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+    localStorage.setItem("lotus_next_last_session", id)
+    localStorage.setItem("copilot_ui_theme_v1", theme)
+  }, { id: sessionId, theme })
+  const stamp = (seconds: number) => new Date(Date.parse(createdAt) + seconds * 1000).toISOString()
+  await page.clock.setFixedTime(new Date(stamp(504)))
+  const session = {
+    id: sessionId, title: "首屏加载优化", kind: "root", root_session_id: sessionId,
+    created_at: createdAt, updated_at: stamp(446), last_activity_at: stamp(446),
+    workspace_path: "/workspace/lotus-next", model: "GPT-5.4", model_ref: { provider: "fixture-provider", model: "GPT-5.4" },
+    is_running: true, last_run_status: "running", activity: "running", permission_mode: "default", message_count: 5,
+    bypass_permissions: false, root_orchestration_only: false, thinking_mode: "standard",
+    root_mode_transition_epoch: 0, root_mode_birth_token: "a".repeat(64),
+    token_usage: { system_tokens: 4000, summary_tokens: 6000, window_tokens: 62000, total_tokens: 72000,
+      max_context_tokens: 200000, budget_limit: 200000, truncation_occurred: false, segments_removed: 0 },
+  }
+  const edit = (file: string, added: number, removed: number) => ({
+    id: file, role: "tool", tool_call_id: file, tool_success: true, created_at: stamp(400),
+    content: JSON.stringify({ operation: "Edit", file_path: `${session.workspace_path}/src/${file}`,
+      diff: { unified: "--- a/file\n+++ b/file\n@@ -1 +1 @@\n-fetchSessions()\n+loadSessions()", added_lines: added, removed_lines: removed } }),
+  })
+  const observation = await installArtifactRuntime(page, standaloneScenario, [
+    { id: "opening", role: "user", content: "请合并重复请求，保留手动刷新，再验证切换项目。", created_at: createdAt },
+    edit("sessionStore.ts", 18, 6), edit("Sidebar.tsx", 6, 12), edit("sessionStore.test.ts", 24, 0),
+    { id: "update", role: "assistant", content: "已合并重复请求。正在验证手动刷新和项目切换。", created_at: stamp(446) },
+  ])
+  await page.route("**/api/v1/sessions?*", route => {
+    const sessions = new URL(route.request().url()).searchParams.get("kind") === "child" ? [] : [session]
+    return route.fulfill({ json: { sessions, total: sessions.length, limit: 200, offset: 0 } })
+  })
+  await page.route(`**/api/v1/sessions/${sessionId}`, route => route.fulfill({ json: { session }, headers: { ETag: '"1"' } }))
+  const tasks = ["复现首屏加载延迟", "定位重复请求的来源", "合并会话列表请求", "验证刷新与项目切换", "整理优化前后的数据"]
+  await page.route(`**/api/v1/task/${sessionId}`, route => route.fulfill({ json: {
+    session_id: sessionId, items: tasks.map((description, i) => ({
+      id: String(i), description, status: i < 3 ? "completed" : i === 3 ? "in_progress" : "pending", depends_on: [],
+    })),
+  } }))
+  let reads = 0
+  await page.route(`**/api/v1/metrics/sessions/${sessionId}`, route => {
+    reads++
+    return route.fulfill({ json: {
+      session: {
+        session_id: sessionId, started_at: createdAt, completed_at: null, status: "running",
+        total_rounds: 6, tool_call_count: 18, total_token_usage: { prompt_tokens: 493000, completion_tokens: 18600, total_tokens: 511600 },
+      },
+      rounds: [[0, 18, 3], [250, 306, 4], [306, 342, 5], [342, 408, 3], [408, 446, 1], [446, 0, 2]]
+        .map(([start, stop, calls], i) => ({
+          round_id: String(i), session_id: sessionId, started_at: stamp(start), completed_at: stop ? stamp(stop) : null,
+          status: stop ? "success" : "running", tool_calls: Array.from({ length: calls }, (_, j) => ({ tool_call_id: `${i}-${j}` })),
+        })),
+    } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.getByRole("heading", { name: session.title, exact: true })).toBeVisible()
+  expect(reads).toBe(0)
+  const inspector = await openInspector(page)
+  await expect(inspector.getByText(tasks[3], { exact: true })).toBeVisible()
+  await expect(inspector.getByRole("button", { name: /Sidebar\.tsx/ })).toBeVisible()
+  const summary = inspector.getByRole("button", { name: /运行统计/ })
+  await expect(summary).toContainText("8分24秒")
+  await expect(summary).toContainText("4分32秒")
+  await expect(summary.getByText("6", { exact: true })).toBeVisible()
+  await expect(summary.getByText("18", { exact: true })).toBeVisible()
+  expect(await inspector.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await page.screenshot({ path: info.outputPath("inspector.png"), animations: "disabled" })
+  await summary.press("Enter")
+  await expect(inspector.getByText("3分52秒", { exact: true })).toBeVisible()
+  await expect(inspector.getByRole("rowheader")).toHaveCount(6)
+  await page.screenshot({ path: info.outputPath("runtime.png"), animations: "disabled" })
+  await page.clock.setFixedTime(new Date(stamp(506)))
+  await expect(inspector.getByText("8分26秒", { exact: true })).toBeVisible()
+  await expect(inspector.getByText("4分34秒", { exact: true })).toBeVisible()
+  expect(reads).toBe(1)
+  await inspector.getByRole("button", { name: /返回/ }).click()
+  await expect(summary).toBeFocused()
+  await expect(inspector.getByText(tasks[3], { exact: true })).toBeVisible()
   expect(observation.pageErrors).toEqual([])
 })
