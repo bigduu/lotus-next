@@ -387,13 +387,12 @@ type ResolvedFields = Partial<Record<typeof RESOLVED_FIELDS[keyof typeof RESOLVE
 export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady?: () => void }) {
   const text = createUiText()
   const tasks = useContext(SettingsTasks)
-  const openVision = tasks?.destination() === "vision"
+  const [routesOpen, setRoutesOpen] = createSignal(tasks?.destination() === "vision")
   const state = createStoreSelector(providerStore, (value) => value)
   const snapshot = createMemo(() => state().providerSnapshot ?? state().providerRepairSnapshot)
   const canManage = () => state().providerStatus === "ready" || state().providerStatus === "degraded"
   const [baseline, setBaseline] = createSignal(draftFromDefaults(undefined, false))
   const [draft, setDraft] = createSignal(draftFromDefaults(undefined, false))
-  let routes!: HTMLDetailsElement
   const [saving, setSaving] = createSignal(false)
   const [error, setError] = createSignal<string | null>(null)
   const [chatConflict, setChatConflict] = createSignal(false)
@@ -502,7 +501,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
       return
     }
     const invalid = validateDefaults(current, selected, state().providerRepairIssues, text)
-    if (invalid) { routes.open = true; setError(invalid); return }
+    if (invalid) { setRoutesOpen(true); setError(invalid); return }
 
     const verify = firstSetup()
     const sync = compatibilitySync()
@@ -582,6 +581,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
   const configuredCount = () => assigned().length + Object.keys(draft().subagentModels).length
   const hasAdvancedIssue = () => taskPurposes.some(({ key }) => hasRoleIssue(state().providerRepairIssues, key))
     || Object.keys(draft().subagentModels).some((name) => hasSubagentIssue(state().providerRepairIssues, name))
+  createEffect(hasAdvancedIssue, (requiresRepair) => { if (requiresRepair) setRoutesOpen(true) })
 
   return (
     <Show when={canManage()}>
@@ -604,7 +604,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
             {text("provider_routing_is_not_synchronized_with_chat_preferen_23f833cd")}
           </p>
         </Show>
-        <details ref={(element) => { routes = element }} open={openVision || hasAdvancedIssue()} class="preference-tasks">
+        <details class="preference-tasks" open={routesOpen()} onToggle={(event) => setRoutesOpen(event.currentTarget.open)}>
           <summary>
             <Split class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             {text("provider_by_task")}

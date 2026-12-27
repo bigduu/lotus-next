@@ -59,7 +59,8 @@ for (const initial of ["zh-CN", "en-US"]) {
       expect(await longLabel.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
     }
     await selectSettingsCategory(page, "providers", english ? "提供方" : "Provider")
-    await expect(page.getByText(english ? "默认模型偏好" : "Default model preferences", { exact: true })).toBeVisible()
+    await expect(page.getByRole("heading", { name: english ? "默认对话模型" : "Default chat model", exact: true })).toBeVisible()
+    await expect(page.locator("summary").filter({ hasText: english ? "按任务选择模型" : "Models by task" })).toBeVisible()
     await selectSettingsCategory(page, "system", english ? "系统" : "System")
     await page.getByRole("button", { name: english ? "清除本地缓存" : "Clear local storage", exact: true }).click()
     await expect(page.getByRole("heading", { name: english ? "清除本地缓存?" : "Clear local storage?", exact: true })).toBeVisible()

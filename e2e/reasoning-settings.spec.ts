@@ -140,3 +140,65 @@ test("Chat preferences save Ultra orchestration and keep the model effort on new
   })
   expect(observation.pageErrors).toEqual([])
 })
+
+test("a task override can be found by group or search and kept as a draft until saved", async ({ page }, testInfo) => {
+  await page.addInitScript(() => localStorage.setItem("bodhi_onboarded_v1", "1"))
+  const snapshot = {
+    ...providerSnapshot,
+    instances: providerSnapshot.instances.map((instance) => ({
+      ...instance,
+      config: { ...instance.config, runtime_models: ["fixture-model", "review-model"] },
+    })),
+    defaults: { ...providerSnapshot.defaults },
+  }
+  const observation = await installArtifactRuntime(page, standaloneScenario, [], { providerInstancesResponse: snapshot })
+  const writes: unknown[] = []
+  await page.route("**/api/v1/bamboo/config", (route) => {
+    if (route.request().method() === "POST") {
+      const patch = route.request().postDataJSON()
+      writes.push(patch)
+      Object.assign(snapshot.defaults, patch.defaults)
+    }
+    return route.fulfill({ json: {} })
+  })
+  await page.goto(standaloneScenario.entryUrl + "#settings/providers")
+  const settings = settingsSurface(page)
+  const tasks = settings.locator("details > summary").filter({ hasText: "按任务选择模型" })
+  const model = settings.getByRole("combobox", { name: "工单审查模型", exact: true })
+  await tasks.click()
+  await expect(model).toHaveCount(0)
+  await settings.getByRole("button", { name: "添加任务", exact: true }).click()
+  const chooser = page.getByRole("dialog", { name: "添加任务", exact: true })
+  const review = chooser.getByRole("button", { name: "工单审查", exact: true })
+  await expect(review).toBeHidden()
+  const group = chooser.locator("summary").filter({ hasText: "开发与审查" })
+  await group.click()
+  await expect(review).toBeVisible()
+  await group.click()
+  await chooser.getByRole("searchbox", { name: "搜索任务" }).fill("工单")
+  await review.click()
+  const editor = page.getByRole("dialog", { name: "工单审查", exact: true })
+  const add = editor.getByRole("button", { name: "添加任务", exact: true })
+  await expect(add).toBeDisabled()
+  await editor.getByRole("combobox", { name: "工单审查推理强度", exact: true }).click()
+  await page.getByRole("option", { name: "低", exact: true }).click()
+  await editor.getByRole("searchbox", { name: "搜索模型或提供方" }).fill("review")
+  await editor.getByRole("button", { name: "review-model · Fixture provider", exact: true }).click()
+  await editor.screenshot({ path: testInfo.outputPath("task-model.png") })
+  await add.click()
+  await expect(model).toHaveValue("review-model")
+  await tasks.click()
+  await expect(model).toBeHidden()
+  await tasks.click()
+  await expect(model).toHaveValue("review-model")
+  expect(writes).toEqual([])
+  await settings.getByRole("button", { name: "保存偏好", exact: true }).click()
+  await expect(settings.getByText("已保存", { exact: true })).toBeVisible()
+  expect(writes).toEqual([{
+    defaults: { work_review: { provider: "fixture-provider", model: "review-model", reasoning_effort: "low" } },
+  }])
+  await expect(model).toHaveValue("review-model")
+  await expect(settings.getByRole("combobox", { name: "工单审查推理强度", exact: true })).toHaveText("低")
+  expect(observation.pageErrors).toEqual([])
+  expect(observation.errorResponses).toEqual([])
+})
