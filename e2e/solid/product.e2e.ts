@@ -220,6 +220,8 @@ test("a dense remote header keeps its title and Workbench reachable without scro
   await expect(dag).toBeVisible();
   await expect.poll(() => title.evaluate((element) => element.getBoundingClientRect().width)).toBeGreaterThan(40);
   await expect(launcher).toBeInViewport({ ratio: 1 });
+  const follow = header.getByRole("switch", { name: "Follow latest", exact: true });
+  await expect(follow).toBeHidden();
   await resizeBeforeDelivery(1100);
   await dag.press("Enter");
   await expect(task).toBeVisible();
@@ -248,6 +250,8 @@ test("a dense remote header keeps its title and Workbench reachable without scro
   await releaseResize();
   await expect(task).toBeFocused();
   await workbench.getByRole("button", { name: "Collapse workbench", exact: true }).click();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(follow).toBeInViewport({ ratio: 1 });
   await page.getByRole("button", { name: "New Session", exact: true }).click();
   await expect(page.getByTestId("home-dashboard")).toBeVisible();
   await expect(launcher).toHaveCount(0);

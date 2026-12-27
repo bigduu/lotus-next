@@ -775,6 +775,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   let workbenchLauncher: HTMLButtonElement | undefined
   const compactHeader = () => environment.layoutWidth() < 512
+  const wideHeader = () => environment.layoutWidth() >= 820
   const headerWorkspace = () => environment.layoutWidth() >= 640 ? displayWorkspace() : null
   const agentsInMenu = () => compactHeader() || agentCount() > 0 || taskList().length > 0
   const prepareSubagentNavigation = () => {
@@ -2250,7 +2251,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 onOpenRun={(id, messageId) => { void select(id, messageId, undefined, scheduleId).catch(openError) }} />
             }</Show>
             <div ref={setFollowMount} class="shrink-0 empty:hidden" />
-            <Show when={currentSession() && environment.layoutWidth() >= 820 && !workbenchVisible() && !projectWork()}>
+            <Show when={currentSession() && wideHeader() && !workbenchVisible() && !projectWork()}>
               <Button size="sm" variant="ghost" class="gap-1.5 text-muted-foreground"
                 onClick={event => openHeaderWorkbench(event, () => openWorkbenchTab("results"))}>
                 <ChartColumn class="size-4" />{text("workbench_results")}
@@ -2447,7 +2448,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             <Loading fallback={<div class="min-h-0 flex-1" aria-busy="true" />}>
             <ChatViewport chat={chat} guidanceQueue={guidanceQueue} workspace={displayWorkspace()}
               activityMount={chatPageVisible() ? composerMounts()?.activity : undefined}
-              followMount={sessionFeatures()?.sessionId && !compactHeader() && !focused() ? followMount() : undefined}
+              followMount={sessionFeatures()?.sessionId && wideHeader() && !focused() ? followMount() : undefined}
               workSummary={actors => <Show when={session.id && chat.currentChat?.id === session.id &&
                 (hasWork() || actors.hasChildren())}>
                 <Loading fallback={null}>
