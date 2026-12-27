@@ -1,5 +1,5 @@
 import { ChartColumn, ChevronDown, RefreshCw } from "@lucide/solid"
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js"
 import type { ActorTreeData } from "@services/chat/actorTreeView"
 import { contributionKinds, getTeamOverview, type TeamOverviewData } from "@services/chat/teamOverview"
 import { createUiLocale, createUiText } from "../../shell/uiText"
@@ -44,10 +44,19 @@ function TeamDetails(props: Props) {
   const [report, setReport] = createSignal<{ scope: string; data: TeamOverviewData } | null>(null)
   const [loading, setLoading] = createSignal(true)
   const [revision, refresh] = createSignal(0)
+  // Compact navigation keeps the report mounted to preserve its scroll position.
+  // Follow the actual box so resizing the workbench also pauses or resumes reads.
+  const [hidden, setHidden] = createSignal(false)
+  let details!: HTMLDivElement
+  onSettled(() => {
+    const observer = new ResizeObserver(([entry]) => setHidden(entry.contentRect.width === 0))
+    observer.observe(details)
+    return () => observer.disconnect()
+  })
   // Tree status can change rapidly. Refresh costs separately from lifecycle events.
   const scope = createMemo(() => JSON.stringify(Object.values(props.topology.byId).map(n => [n.actorId, n.parentActorId])))
   const current = () => report()?.scope === scope() ? report()?.data : undefined
-  createEffect(() => [scope(), revision(), props.unconfirmed] as const, ([key, , paused]) => {
+  createEffect(() => [scope(), revision(), props.unconfirmed || hidden()] as const, ([key, , paused]) => {
     if (paused) return
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -64,7 +73,7 @@ function TeamDetails(props: Props) {
   })
 
   return (
-    <div class="min-h-0 overflow-y-auto overscroll-contain px-2.5 pb-2 text-xs tabular-nums"
+    <div ref={element => { details = element }} class="min-h-0 overflow-y-auto overscroll-contain px-2.5 pb-2 text-xs tabular-nums"
       aria-busy={loading() ? "true" : "false"}>
       <Show when={current()} fallback={<p role="status">{text("loading_4927a53b")}</p>}>{report => (
         <>
