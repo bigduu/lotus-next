@@ -8,6 +8,18 @@
 }
 
 .personal-bot-starters button:enabled { cursor: pointer; }
+.personal-followup-entry {
+  display: flex;
+  gap: .75rem;
+  align-items: center;
+  border-radius: 1rem;
+  cursor: pointer;
+  padding: .65rem 1rem;
+  text-align: start;
+  background: var(--workspace-tint, var(--accent));
+  color: var(--workspace-accent, var(--primary));
+}
+.personal-followup-entry:is(:hover, :focus-visible) { outline: 1px solid currentColor; }
 .personal-bot-starters button:enabled:is(:hover, :focus-visible) {
   border-color: color-mix(in oklab, var(--workspace-accent, var(--primary)) 40%, var(--border));
   background: var(--accent);
