@@ -1,5 +1,6 @@
 import { Orchestration } from "./Orchestration"
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
+import type { JSX } from "@solidjs/web"
 import type { ChatItem } from "@shared/types/chatMessages"
 import { appStore } from "@shared/store/appStore/state"
 import { isDefaultSupervisor } from "@/lib/supervisor"
@@ -130,7 +131,10 @@ function ProjectOrganization(props: OrganizationActions & { id: string, sessionI
   </div>
 }
 
-export function Organization(props: OrganizationActions & { session: ChatItem }) {
+export function Organization(props: OrganizationActions & {
+  session: ChatItem
+  header?: (role: string, activity?: string) => JSX.Element
+}) {
   const text = createUiText()
   const projects = createStoreSelector(appStore, (state) => state.projects)
   const project = createMemo(() => {
@@ -148,11 +152,18 @@ export function Organization(props: OrganizationActions & { session: ChatItem })
     return isDefaultSupervisor(props.session) && controller?.connected && !controller.error &&
       state?.current.complete && state.current.scope.binding.supervisor_session_id === props.session.id ? state : null
   })
-  return <section class="inspector-row space-y-2 py-3" aria-label={text("org_scope")} data-organization>
-    <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-      <h3 class="text-sm font-semibold">{text(role(props.session, Boolean(manager())))}</h3>
-      <Show when={activity(props.session)}>{(status) => <span class="text-xs text-muted-foreground">{text(status())}</span>}</Show>
-    </div>
+  const roleLabel = createMemo(() => text(role(props.session, Boolean(manager()))))
+  const activityLabel = createMemo(() => {
+    const status = activity(props.session)
+    return status ? text(status) : undefined
+  })
+  return <section class="inspector-row space-y-2" aria-label={text("org_scope")} data-organization>
+    {props.header ? props.header(roleLabel(), activityLabel()) : (
+      <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <h3 class="text-sm font-semibold">{roleLabel()}</h3>
+        <Show when={activityLabel()}>{(status) => <span class="text-xs text-muted-foreground">{status()}</span>}</Show>
+      </div>
+    )}
     <Show when={project()?.name}>{(name) => <p class="truncate text-xs text-muted-foreground">{name()}</p>}</Show>
     <Show when={props.session.kind === "child" && props.session.parentSessionId}>{(id) =>
       <p class="truncate text-xs text-muted-foreground" title={id()}>{text("org_parent")} · {id()}</p>

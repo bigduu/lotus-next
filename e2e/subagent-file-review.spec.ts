@@ -151,6 +151,8 @@ test("Root Review combines durable edits from a child and a nested child in the 
   await changes.click()
   await workbench.getByRole("tab", { name: "Inspector", exact: true }).click()
   await expect(inspector.getByText("2 files · 3 changes")).toBeVisible()
+  await expect(inspector.getByRole("button", { name: /shared\.txt/ })).toHaveCount(2)
+  await inspector.locator(".inspector-files summary").press("Enter")
   await expect(inspector.getByRole("button", { name: /shared\.txt/ })).toHaveCount(0)
   await inspector.locator(".inspector-files summary").press("Enter")
   await inspector.getByRole("button", { name: /shared\.txt/ }).filter({
@@ -170,8 +172,7 @@ test("Root Review combines durable edits from a child and a nested child in the 
   expect(childReads).not.toContain(otherWorker)
   await expect(inspector.locator("[data-inspector-session]")).toContainText("Other Root")
   await inspector.getByRole("button", { name: "Load missing subagent changes" }).click()
-  await expect(inspector.locator(".inspector-files")).not.toHaveAttribute("open")
-  await inspector.locator(".inspector-files summary").click()
+  await expect(inspector.locator(".inspector-files")).toHaveAttribute("open")
   await expect(inspector.getByText("other.txt", { exact: true })).toBeVisible()
   await expect(inspector.getByText(/shared\.txt/)).toHaveCount(0)
   await reviewEntry.click()
