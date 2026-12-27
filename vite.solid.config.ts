@@ -9,16 +9,17 @@ import {
 
 // Keep retries relative to the importing chunk, including when the frontend is
 // mounted under a subpath. Rolldown resolves its hash placeholders after this hook.
-function worktreeSelectorUrl(): Plugin {
-  const source = "./NewChatWorktreeControl.tsx"
+function retryUrl(directory: string, loader: string, feature: string): Plugin {
+  const source = "./" + feature + ".tsx"
+  const folder = "/src/solid/" + directory + "/"
   return {
-    name: "lotus-next-worktree-selector-url",
+    name: "lotus-next-retry-" + feature,
     apply: "build",
     renderChunk(code, chunk, _options, { chunks }) {
-      if (!chunk.moduleIds.some(id => id.endsWith("/src/solid/workspace/LazyNewChatWorktreeControl.tsx"))) return
+      if (!chunk.moduleIds.some(id => id.endsWith(folder + loader + ".tsx"))) return
       const target = chunk.dynamicImports.find(file =>
-        chunks[file]?.facadeModuleId?.endsWith("/src/solid/workspace/NewChatWorktreeControl.tsx"))
-      if (!target || !code.includes(source)) this.error("Missing dynamic worktree selector entry for retry")
+        chunks[file]?.facadeModuleId?.endsWith(folder + feature + ".tsx"))
+      if (!target || !code.includes(source)) this.error("Missing dynamic retry entry for " + feature)
       const relative = posix.relative(posix.dirname(chunk.fileName), target)
       return code.replaceAll(source, "./" + relative)
     },
@@ -56,7 +57,12 @@ export function configureSolidApplication(
     cacheDir: application ? undefined : "node_modules/.vite-solid-preview",
     worker: { format: "es" },
     optimizeDeps: { entries },
-    plugins: [solid(), worktreeSelectorUrl(), settingsCss(), tailwindcss(), assertSolidRuntime(), bundleOwnershipPlugin()],
+    plugins: [
+      solid(),
+      retryUrl("workspace", "LazyNewChatWorktreeControl", "NewChatWorktreeControl"),
+      retryUrl("workbench/browser", "LazyBrowserPaneView", "BrowserPane"),
+      settingsCss(), tailwindcss(), assertSolidRuntime(), bundleOwnershipPlugin(),
+    ],
     resolve: { alias: sourceAliases },
     server: {
       host: application ? true : "127.0.0.1",

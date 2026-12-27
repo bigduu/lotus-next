@@ -150,6 +150,8 @@ const deferredMarkdownPackages = /^(?:@shikijs\/[^/]+|shiki|mermaid|jspdf|html2c
 
 const forbiddenStartupModulePaths = Object.freeze([
   "src/solid/workspace/NewChatWorktreeControl.tsx?worktree-retry",
+  "src/solid/workbench/browser/createBrowserSession.ts",
+  "src/services/browser/BrowserService.ts",
   "src/services/tickets/projectBoard.ts",
   "src/components/app/ProjectWorkBoard.tsx",
   "src/components/app/BrowserPane.tsx",

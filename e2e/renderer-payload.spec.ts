@@ -31,6 +31,8 @@ for (const scenario of scenarios) {
       artifactFileForSource("src/solid/markdown/AssistantMarkdown.tsx"),
       artifactFileForSource("src/solid/markdown/highlight/highlightCode.ts"),
       artifactFileForSource("src/solid/markdown/renderMermaid.ts"),
+      artifactFilesForModule("src/solid/workbench/browser/createBrowserSession.ts"),
+      artifactFilesForModule("src/services/browser/BrowserService.ts"),
       artifactFilesForModule("src/solid/workbench/ReviewPane.tsx"),
       artifactFilesForModule("src/solid/shell/ProjectManagerModal.tsx"),
       artifactFilesForModule("src/solid/shell/WorkspacePicker.tsx"),

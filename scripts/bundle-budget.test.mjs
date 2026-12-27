@@ -251,6 +251,8 @@ describe("ordinary-chat production bundle budget", () => {
   })
 
   it.each([
+    "src/solid/workbench/browser/createBrowserSession.ts",
+    "src/services/browser/BrowserService.ts",
     "src/services/tickets/projectBoard.ts",
     "src/solid/project-work/ProjectWorkBoard.tsx",
     "src/solid/settings/SettingsPage.tsx",
