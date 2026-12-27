@@ -585,6 +585,7 @@ test("embedded base path owns entry, assets, lazy settings, and return navigatio
   await expect(surface.getByText("OpenAI · 默认", { exact: true })).toHaveCount(0)
 
   await surface.getByRole("button", { name: "新增", exact: true }).click()
+  await surface.locator('[data-provider-preset="anthropic"]').click()
   const providerType = surface.getByRole("combobox", { name: "提供方类型", exact: true })
   await providerType.click()
   const selectContent = surface.locator('[data-slot="select-content"]')

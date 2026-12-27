@@ -5,7 +5,7 @@ import { selectSettingsCategory } from "../support/settingsNavigation"
 
 const labelsByLocale = {
   "en-US": {
-    menu: "Menu", settings: "System Settings", general: "General", limits: "Context and replies",
+    menu: "Menu", settings: "System Settings", general: "General", provider: "Provider", limits: "Context & pricing", discard: "Discard changes",
     add: "Add model", pattern: "Model pattern", required: "Model pattern is required",
     context: "context window", margin: "safety margin (tokens)", marginHeading: "Safety margin (tokens)",
     save: "Save", saved: "Saved", draft: "Unsaved draft", overridden: "Overridden",
@@ -14,7 +14,7 @@ const labelsByLocale = {
     unverified: "Saved, window unverified", effective: "Effective window", current: "Current effective window",
   },
   "zh-CN": {
-    menu: "菜单", settings: "系统设置", general: "通用", limits: "对话与回复长度",
+    menu: "菜单", settings: "系统设置", general: "通用", provider: "提供方", limits: "上下文与价格", discard: "放弃更改",
     add: "新增模型", pattern: "模型匹配串", required: "模型匹配串不能为空",
     context: "对话容量", margin: "预留空间（Token）", marginHeading: "预留空间（Token）",
     save: "保存", saved: "已保存", draft: "未保存的草稿", overridden: "已覆盖",
@@ -90,7 +90,8 @@ for (const locale of ["en-US", "zh-CN"] as const) {
         if (isMobile) await page.getByRole("button", { name: labels.menu, exact: true }).click()
         await page.getByRole("button", { name: labels.settings, exact: true }).click()
       }
-      await selectSettingsCategory(settings, "model-limits", labels.limits)
+      await selectSettingsCategory(settings, "providers", labels.provider)
+      await settings.getByRole("button", { name: labels.limits, exact: true }).click()
     }
     await page.goto(entryUrl)
     await openLimits()
@@ -138,7 +139,8 @@ for (const locale of ["en-US", "zh-CN"] as const) {
     await expect(existing.getByText(labels.current + " 72K", { exact: true })).toBeVisible()
     await expect(existing.getByText(labels.configured, { exact: true })).toBeVisible()
     await selectSettingsCategory(settings, "general", labels.general)
-    await selectSettingsCategory(settings, "model-limits", labels.limits)
+    await page.getByRole("dialog").getByRole("button", { name: labels.discard, exact: true }).click()
+    await openLimits()
     await expect(panel.getByRole("listitem")).toHaveCount(1)
     await expect(editedContext).toHaveValue("96K")
     await expect(existing.getByText(labels.overridden, { exact: true })).toBeVisible()

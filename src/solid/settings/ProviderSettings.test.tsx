@@ -24,10 +24,6 @@ import { InstanceEditor } from "./InstanceEditor"
 // Use the actual provider editors, including the editable combobox. The
 // artifact browser suites exercise Kobalte's real portaled primitives.
 vi.mock("../ui/responsive-dialog", () => import("./test/ResponsiveDialog"))
-vi.mock("@lucide/solid", () => {
-  const Icon = () => <svg aria-hidden="true" />
-  return { Plug: Icon, MessageSquare: Icon, SlidersHorizontal: Icon, Check: Icon, ChevronDown: Icon, ChevronRight: Icon, Pencil: Icon, Plus: Icon, RefreshCw: Icon, Trash2: Icon }
-})
 vi.mock("../ui/switch", () => ({
   Switch: (props: {
     checked: boolean; disabled?: boolean; id?: string; "aria-label"?: string; onCheckedChange: (checked: boolean) => void;
@@ -276,7 +272,7 @@ describe("Provider Settings authority states", () => {
     expect(container.querySelector('button[aria-label="设为默认"]')).toBeNull()
     expect(container.textContent).not.toContain("打勾的是默认")
     expect(container.textContent).not.toContain("· 默认")
-    expect(container.textContent).toContain("默认模型偏好")
+    expect(container.textContent).toContain("默认对话模型")
   })
 
   it("keeps every repair path visible while degraded defaults remain runtime-ineligible", async () => {
@@ -360,9 +356,10 @@ describe("Provider add and model discovery", () => {
     await click(
       [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("新增")) ?? null,
     )
+    await click(container.querySelector('[data-provider-preset="anthropic"]'))
     const apiKey = container.querySelector<HTMLInputElement>('input[type="password"]')!
     await changeInput(apiKey, "submitted-secret")
-    await click([...container.querySelectorAll("button")].find((button) => button.textContent === "保存") ?? null)
+    await click(container.querySelector('[data-provider-action="discover"]'))
     await settle()
   }
 
@@ -375,7 +372,7 @@ describe("Provider add and model discovery", () => {
     const remote = { ...instance, config: { ...instance.config, base_url: "https://example.test/v1" } }
     await settle(() => providerStore.setState({ providerSnapshot: { ...snapshot(), instances: [remote] } }))
     expect(field(container, "名称").value).toBe("Local edit")
-    await click([...container.querySelectorAll("button")].find((button) => button.textContent === "保存") ?? null)
+    await click(container.querySelector('[data-provider-action="connection"]'))
     expect(updateProviderInstance).toHaveBeenCalledWith(instance.id, {
       base: { type: "openai", label: instance.label, config: {} }, label: "Local edit", config: {},
     })
@@ -393,13 +390,13 @@ describe("Provider add and model discovery", () => {
     const updateProviderInstance = vi.fn()
     setStore({ fetchCatalogModels, updateProviderInstance })
     const container = await mount(() => <SettingsProviders />)
-    await click(container.querySelector('button[aria-label="编辑"]'))
+    await click(container.querySelector('[data-provider-models]'))
     const editor = container.querySelector('[data-testid="runtime-models-editor"]')!
-    expect(field(container, "名称").value).toBe(instance.label)
-    await changeInput(field(container, "名称"), "Unsaved provider name")
+    await click(editor.querySelector('button[aria-controls$="-manual"]'))
     await changeInput(editor.querySelector<HTMLInputElement>('input[aria-label="自定义模型 ID"]')!, "custom/draft-model")
     await click([...editor.querySelectorAll("button")].find((button) => button.textContent === "添加模型") ?? null)
 
+    await click(editor.querySelector('button[aria-controls$="-upstream"]'))
     const fetchButton = editor.querySelector<HTMLButtonElement>('button[aria-label="获取上游模型"]')!
     await click(fetchButton)
     await click(fetchButton)
@@ -414,7 +411,7 @@ describe("Provider add and model discovery", () => {
     expect(editor.textContent).toContain("已发现 1 个候选模型")
     expect(editor.querySelector<HTMLInputElement>('input[aria-label="upstream-model"]')?.checked).toBe(false)
     expect(editor.querySelector<HTMLInputElement>('input[aria-label="custom/draft-model"]')?.checked).toBe(true)
-    expect(field(container, "名称").value).toBe("Unsaved provider name")
+    expect(container.textContent).toContain(instance.label)
     expect(providerStore.getState().providerSnapshot?.instances[0].config.runtime_models).toEqual(instance.config.runtime_models)
     expect(updateProviderInstance).not.toHaveBeenCalled()
   })
@@ -425,7 +422,7 @@ describe("Provider add and model discovery", () => {
       .mockResolvedValueOnce({ fetched: [{ provider: instance.id, models: [] }] })
     setStore({ fetchCatalogModels })
     const container = await mount(() => <SettingsProviders />)
-    await click(container.querySelector('button[aria-label="编辑"]'))
+    await click(container.querySelector('[data-provider-models]'))
     const editor = container.querySelector('[data-testid="runtime-models-editor"]')!
     const fetchButton = editor.querySelector<HTMLButtonElement>('button[aria-label="获取上游模型"]')!
 
@@ -499,7 +496,7 @@ describe("Provider add and model discovery", () => {
     await click(option ?? null)
     expect(modelInput.value).toBe("claude-discovered")
 
-    await click([...container.querySelectorAll("button")].find((button) => button.textContent === "保存") ?? null)
+    await click(container.querySelector('[data-provider-action="models"]'))
     await settle()
     expect(updateProviderInstance).toHaveBeenCalledWith(
       created.id,
@@ -558,14 +555,14 @@ describe("Provider add and model discovery", () => {
 
     expect(container.textContent).toContain("实例已保存。模型发现失败")
     expect(document.body.textContent).not.toContain(canary)
-    const modelInput = roleByName("combobox", "默认模型(可选)", container) as HTMLInputElement
-    await changeInput(modelInput, "vendor/custom-model")
-    await click([...container.querySelectorAll("button")].find((button) => button.textContent === "保存") ?? null)
+    expect(container.querySelector<HTMLButtonElement>('[data-provider-action="models"]')!.disabled).toBe(true)
     expect(updateProviderInstance).not.toHaveBeenCalled()
-    expect(container.textContent).toContain("请将默认模型加入运行时模型")
+    await click(container.querySelector('button[aria-controls$="-manual"]'))
     await changeInput(container.querySelector<HTMLInputElement>('input[aria-label="自定义模型 ID"]')!, " vendor/custom-model ")
     await click([...container.querySelectorAll("button")].find((button) => button.textContent === "添加模型") ?? null)
-    await click([...container.querySelectorAll("button")].find((button) => button.textContent === "保存") ?? null)
+    const modelInput = roleByName("combobox", "默认模型(可选)", container) as HTMLInputElement
+    await changeInput(modelInput, "vendor/custom-model")
+    await click(container.querySelector('[data-provider-action="models"]'))
     await settle()
 
     expect(updateProviderInstance).toHaveBeenCalledWith(
@@ -586,7 +583,7 @@ describe("Provider add and model discovery", () => {
     await submitNewProvider(container)
 
     expect(container.textContent).toContain("实例已保存，但未发现模型")
-    expect(roleByName("combobox", "默认模型(可选)", container)).toBeDefined()
+    expect(container.querySelector('button[aria-controls$="-manual"]')).not.toBeNull()
   })
 
   it("shows in-progress discovery after save before the targeted request settles", async () => {
@@ -644,7 +641,7 @@ describe("Provider add and model discovery", () => {
     const createdRow = [...container.querySelectorAll("li")].find((row) => row.textContent?.includes(created.label))
     await click(createdRow?.querySelector('button[aria-label="编辑"]') ?? null)
     expect(container.textContent).not.toContain("创建响应缺少有效实例 ID")
-    expect(roleByName("combobox", "默认模型(可选)", container)).toBeDefined()
+    expect(field(container, "名称").value).toBe(created.label)
   })
 })
 
@@ -690,9 +687,102 @@ describe("Provider instance credential handling", () => {
     expect(onSave).not.toHaveBeenCalled()
     expect(container.textContent).toContain("API Key 不能使用掩码")
   })
+
+  it("previews a preset without writing and keeps a cleared vendor base on the vendor's host", async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined)
+    const container = await mount(() => <InstanceEditor instance={null} preset="kimi" step="connection" onSave={onSave} onCancel={vi.fn()} />)
+    const address = container.querySelector<HTMLInputElement>('input[inputmode="url"]')!
+    const key = container.querySelector<HTMLInputElement>('input[aria-label="API Key"]')!
+    const preview = container.querySelector(".conn-preview")!
+    expect(address.value).toBe("https://api.moonshot.cn/v1")
+    expect(preview.textContent).toContain("https://api.moonshot.cn/v1/models")
+    expect(container.querySelector('[data-testid="runtime-models-editor"]')).toBeNull()
+    await changeInput(address, "https://api.moonshot.cn/v1?key=private-query")
+    expect(preview.textContent).not.toContain("private-query")
+    await changeInput(address, "https://api.moonshot.cn/v1/chat/completions")
+    await click([...container.querySelectorAll("button")].find((button) => button.textContent === "移除后缀")!)
+    expect(address.value).toBe("https://api.moonshot.cn/v1")
+    await changeInput(address, "")
+    await changeInput(key, "Bearer fixture-key")
+    await click(container.querySelector('[data-provider-action="manual"]'))
+    expect(onSave).not.toHaveBeenCalled()
+    await changeInput(key, "fixture-key")
+    await click(container.querySelector('[data-provider-action="manual"]'))
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      type: "openai", config: expect.objectContaining({
+        base_url: "https://api.moonshot.cn/v1", runtime_models: [],
+        credential_change: { action: "replace", value: "fixture-key" },
+      }),
+    }), "manual")
+  })
+
+  it("clears a replacement key when an empty URL restores a different preset host", async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined)
+    const container = await mount(() => <InstanceEditor instance={null} preset="deepseek" step="connection" onSave={onSave} onCancel={vi.fn()} />)
+    const address = container.querySelector<HTMLInputElement>('input[inputmode="url"]')!
+    const key = container.querySelector<HTMLInputElement>('input[aria-label="API Key"]')!
+    await changeInput(address, "https://api.openai.com/v1")
+    await changeInput(key, "fixture-original-key")
+    await changeInput(address, "")
+    expect(key.value).toBe("")
+    expect(container.querySelector(".conn-preview")?.textContent).toContain("https://api.deepseek.com/v1/models")
+    await changeInput(key, "fixture-vendor-key")
+    await changeInput(address, "https://api.deepseek.com/v1")
+    expect(key.value).toBe("fixture-vendor-key")
+    await click(container.querySelector('[data-provider-action="manual"]'))
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      config: expect.objectContaining({
+        base_url: "https://api.deepseek.com/v1",
+        credential_change: { action: "replace", value: "fixture-vendor-key" },
+      }),
+    }), "manual")
+  })
+
+  it("requires a new key after changing the origin even during key replacement", async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined)
+    const container = await mount(() => <InstanceEditor instance={instance} step="connection" onSave={onSave} onCancel={vi.fn()} />)
+    expect(container.querySelector('input[type="password"]')).toBeNull()
+    await click(container.querySelector('[data-provider-action="replace"]'))
+    const key = container.querySelector<HTMLInputElement>('input[type="password"]')!
+    await changeInput(key, "old-origin-key")
+    await changeInput(container.querySelector<HTMLInputElement>('input[inputmode="url"]')!, "https://gateway.example.com/v1")
+    expect(key.value).toBe("")
+    await click(container.querySelector('[data-provider-action="connection"]'))
+    expect(onSave).not.toHaveBeenCalled()
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("端口")
+    await changeInput(key, "new-origin-key")
+    await click(container.querySelector('[data-provider-action="connection"]'))
+    expect(onSave.mock.calls[0][0].edit.config).toEqual({
+      base_url: "https://gateway.example.com/v1", credential_change: { action: "replace", value: "new-origin-key" },
+    })
+  })
 })
 
 describe("Explicit runtime model selection", () => {
+  it("keeps model choices across a connection save and sends the credential exactly once", async () => {
+    const [step, setStep] = createSignal<"models" | "connection">("models")
+    const [current, setCurrent] = createSignal(instance)
+    const onSave = vi.fn(async (payload, intent) => {
+      setCurrent({ ...instance, config: { ...instance.config, runtime_models: payload.config.runtime_models } })
+      if (intent === "discover") setStep("models")
+    })
+    const container = await mount(() => <InstanceEditor instance={current()} step={step()} onStepChange={setStep}
+      onSave={onSave} onCancel={vi.fn()} />)
+    const model = () => container.querySelector<HTMLInputElement>('input[aria-label="new-review"]')!
+    await click(model())
+    expect(model().checked).toBe(false)
+    await click(container.querySelector('[data-provider-action="edit-connection"]'))
+    await click(container.querySelector('[data-provider-action="replace"]'))
+    await changeInput(container.querySelector<HTMLInputElement>('input[type="password"]')!, "rotated-key")
+    await click(container.querySelector('[data-provider-action="discover"]'))
+    expect(onSave.mock.calls[0][0].edit.config).toEqual({ credential_change: { action: "replace", value: "rotated-key" } })
+    expect(model().checked).toBe(false)
+    await click(container.querySelector('[data-provider-action="models"]'))
+    expect(onSave.mock.calls[1][0].edit.config).toEqual({
+      runtime_models: instance.config.runtime_models!.filter((model) => model !== "new-review"),
+    })
+  })
+
   it("shows unconfirmed Vision until explicitly set and preserves each model choice", async () => {
     const current: ProviderInstance = { ...instance, config: { ...instance.config, runtime_models: ["image", "text"] } }
     const onSave = vi.fn().mockResolvedValue(undefined)
@@ -917,6 +1007,22 @@ describe("Editable provider model combobox", () => {
 })
 
 describe("Provider defaults authoritative refresh", () => {
+  const addWorkReview = async (container: HTMLElement) => {
+    await click(container.querySelector("summary"))
+    await click([...container.querySelectorAll("button")].find((button) => button.textContent === "添加任务") ?? null)
+    const dialog = container.querySelector<HTMLElement>('[role="dialog"]')!
+    await changeInput(dialog.querySelector<HTMLInputElement>('input[type="search"]')!, "工单")
+    expect(dialog.querySelector('button[aria-label="规划"]')).toBeNull()
+    await click(dialog.querySelector('button[aria-label="工单审查"]'))
+    expect(dialog.textContent).toContain("只回退到已配置的快速模型")
+    const add = [...dialog.querySelectorAll("button")].find((button) => button.textContent === "添加任务")!
+    expect(add.disabled).toBe(true)
+    await changeInput(dialog.querySelector<HTMLInputElement>('input[type="search"]')!, "review")
+    await click(dialog.querySelector('button[aria-label="new-review · Primary OpenAI"]'))
+    expect(add.disabled).toBe(false)
+    await click(add)
+  }
+
   beforeEach(() => {
     vi.spyOn(settingsService, "getProviderInstances").mockImplementation(async () => {
       const state = providerStore.getState()
@@ -1079,6 +1185,8 @@ describe("Provider defaults authoritative refresh", () => {
   it("offers an optional Work review purpose with its own model and effort", async () => {
     setStore({})
     const container = await mount(() => <DefaultsEditor />)
+    expect(container.querySelector('[aria-label="工单审查提供方"]')).toBeNull()
+    await addWorkReview(container)
     expect(roleByName("combobox", "工单审查提供方", container)).toBeDefined()
     expect(roleByName("combobox", "工单审查模型", container)).toBeDefined()
     expect(roleByName("combobox", "工单审查推理强度", container)).toBeDefined()
@@ -1104,8 +1212,8 @@ describe("Provider defaults authoritative refresh", () => {
     vi.spyOn(apiClient, "get").mockResolvedValue({})
     const post = vi.spyOn(apiClient, "post").mockResolvedValue(undefined)
     const container = await mount(() => <DefaultsEditor />)
-    await chooseSelectOption("工单审查提供方", "Primary OpenAI")
-    await changeInput(roleByName("combobox", "工单审查模型", container) as HTMLInputElement, "new-review")
+    await addWorkReview(container)
+    expect((roleByName("combobox", "工单审查模型", container) as HTMLInputElement).value).toBe("new-review")
     await chooseSelectOption("工单审查推理强度", "关闭")
     await click([...container.querySelectorAll("button")].find((button) => button.textContent === "保存偏好") ?? null)
     await settle()
@@ -1138,7 +1246,26 @@ describe("Provider defaults authoritative refresh", () => {
     expect(container.querySelector(".text-emerald-500")?.textContent).toBe("已保存")
   })
 
-  it("shows chat first and groups all task-specific routes behind one disclosure", async () => {
+  it("offers admitted models across enabled providers and disambiguates shared model IDs", async () => {
+    const second = { ...instance, id: "second", label: "Gateway B" }
+    const disabled = { ...instance, id: "disabled", enabled: false, label: "Disabled" }
+    setStore({ providerSnapshot: { ...snapshot(), instances: [instance, second, disabled] } })
+    const container = await mount(() => <DefaultsEditor />)
+    const chat = roleByName("combobox", "对话(必填)模型", container) as HTMLInputElement
+    await settle(() => chat.focus())
+    const options = () => container.querySelectorAll('[role="option"]')
+    expect(options()).toHaveLength(14)
+    expect(container.querySelector('[aria-label="new-chat · Disabled"]')).toBeNull()
+    await changeInput(chat, "Gateway B")
+    expect(options()).toHaveLength(7)
+    await press(chat, "ArrowDown")
+    await press(chat, "Enter")
+    expect(chat.value).toBe("gpt-5.4")
+    expect(roleByName("combobox", "对话(必填)提供方", container).textContent).toBe("Gateway B")
+    expect(chat.getAttribute("aria-expanded")).toBe("false")
+  })
+
+  it("shows chat first, summarizes overrides and exposes only assigned task controls", async () => {
     setStore({})
 
     const container = await mount(() => <DefaultsEditor />)
@@ -1154,6 +1281,18 @@ describe("Provider defaults authoritative refresh", () => {
     expect(advanced?.textContent).toContain("用于标题生成、Mermaid 修复等轻量任务")
     expect(advanced?.textContent).toContain("视觉回退；未设置时依次回退到快速、对话模型")
     expect(roleByName("combobox", "对话(必填)推理强度", container)).toBeDefined()
+    expect(advanced?.querySelectorAll('[role="combobox"]')).toHaveLength(0)
+    expect(advanced?.querySelector("summary")?.textContent).toContain("未指定")
+    await settle(() => providerStore.setState({ providerSnapshot: {
+      ...snapshot(), defaults: {
+        ...snapshot().defaults!,
+        fast: { provider: instance.id, model: "gpt-5.6-luna" },
+        vision: { provider: instance.id, model: "gpt-5.6-sol" },
+        sub_agent: { provider: instance.id, model: "new-chat" },
+      },
+    } }))
+    expect(advanced?.querySelectorAll('[role="combobox"]')).toHaveLength(9)
+    expect(advanced?.querySelector("summary")?.textContent).toContain("已指定 3 项")
     expect(roleByName("combobox", "快速推理强度", container)).toBeDefined()
     expect(roleByName("combobox", "视觉推理强度", container)).toBeDefined()
     expect(roleByName("combobox", "子代理推理强度", container)).toBeDefined()

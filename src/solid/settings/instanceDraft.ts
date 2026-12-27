@@ -115,7 +115,7 @@ export function buildPayload(
   // instance-level max_tokens would be accepted but silently inert.
 
   // An omitted protocol keeps an existing pin. Only an explicit change back to legacy clears it.
-  if (type === "openai" && draft.openaiProtocol && draft.openaiProtocol !== initial.openaiProtocol) {
+  if (type === "openai" && draft.openaiProtocol && draft.openaiProtocol !== (isEdit ? initial.openaiProtocol : "legacy")) {
     config.openai_wire_protocol = draft.openaiProtocol
   }
   if (type === "openai" && draft.responsesOnlyModels !== initial.responsesOnlyModels) {

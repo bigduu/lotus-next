@@ -333,6 +333,45 @@ describe("provider instance authority", () => {
     expect(providerStore.getState().discoveredModelsByProvider.work).toEqual([discovered]);
   });
 
+  it.each([
+    { base_url: "https://replacement.example/v1" },
+    { credential_change: { action: "replace", value: "test-key" } },
+    { api_key: null },
+  ])("discards cached and late model limits after replacing a connection (%o)", async (config) => {
+    const old = {
+      reference: { provider: "work", model: "same-id" },
+      display_name: "Same ID",
+      provider_display_name: "Work",
+      capabilities: { supports_tools: true, supports_vision: false, supports_reasoning: true, max_context_tokens: 8192 },
+    };
+    const other = { ...old, reference: { ...old.reference, provider: "other" } };
+    const fresh = { ...old, capabilities: { ...old.capabilities, max_context_tokens: 65536 } };
+    const catalog = { providers: [], models: [old, other] };
+    providerStore.setState({ catalog, discoveredModelsByProvider: { work: [old], other: [other] } });
+    let finish!: () => void;
+    const delayed = new Promise<void>((resolve) => { finish = resolve; });
+    service.getProviderCatalog.mockReturnValueOnce(delayed.then(() => catalog))
+      .mockResolvedValue({ providers: [], models: [fresh, other] });
+    service.fetchCatalogModels.mockReturnValueOnce(delayed.then(() => ({
+      fetched: [{ provider: "work", models: [old] }],
+    })));
+    service.updateProviderInstance.mockResolvedValueOnce(undefined);
+    service.getProviderInstances.mockResolvedValueOnce(snapshot());
+    const store = providerStore.getState();
+    const pending = [store.loadCatalog(), store.fetchCatalogModels("work")];
+    await store.updateProviderInstance("work", { config });
+    const afterSave = providerStore.getState();
+    const reload = store.loadCatalog();
+    finish();
+    await Promise.all([...pending, reload]);
+
+    expect(afterSave.discoveredModelsByProvider).toEqual({ other: [other] });
+    expect(afterSave.catalog?.models).toEqual([other]);
+    expect(providerStore.getState().discoveredModelsByProvider).toEqual({ other: [other] });
+    expect(providerStore.getState().catalog?.models).toEqual([fresh, other]);
+    expect(providerStore.getState().isCatalogFetching).toBe(false);
+  });
+
   it("keeps a slow runtime catalog read independent from discovery candidates", async () => {
     let resolveCatalog!: (catalog: {
       providers: never[];

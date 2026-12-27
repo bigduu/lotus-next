@@ -14,11 +14,11 @@ const instances = [
 const labels = {
   "en-US": {
     settings: "System Settings", menu: "Menu", provider: "Provider", add: "Add", edit: "Edit", cancel: "Cancel",
-    addTitle: "Add provider", editTitle: `Edit “${existingName}”`, preset: /^Vendor preset /,
+    name: "Name", addTitle: "Add provider", editTitle: `Edit “${existingName}”`, preset: /^Vendor preset /,
   },
   "zh-CN": {
     settings: "系统设置", menu: "菜单", provider: "提供方", add: "新增", edit: "编辑", cancel: "取消",
-    addTitle: "新增提供方", editTitle: `编辑“${existingName}”`, preset: /^厂商预设 /,
+    name: "名称", addTitle: "新增提供方", editTitle: `编辑“${existingName}”`, preset: /^厂商预设 /,
   },
 } as const
 
@@ -57,6 +57,12 @@ for (const locale of ["en-US", "zh-CN"] as const) {
     ] as const) {
       await trigger.focus()
       await page.keyboard.press("Enter")
+      if (title === text.addTitle) {
+        await expect(settings.locator(".provider-steps h3")).toBeFocused()
+        await page.keyboard.press("Tab")
+        await expect(settings.locator('[data-provider-preset="custom"]')).toBeFocused()
+        await page.keyboard.press("Enter")
+      }
       const editor = settings.getByRole("region", { name: title, exact: true })
       const heading = editor.getByRole("heading", { name: title, exact: true })
       await expect(heading).toBeFocused()
@@ -64,9 +70,14 @@ for (const locale of ["en-US", "zh-CN"] as const) {
         body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",
       })
       await page.keyboard.press("Tab")
-      await expect(editor.getByRole("button", { name: text.preset })).toBeFocused()
+      const firstField = title === text.addTitle
+        ? editor.getByRole("button", { name: text.preset })
+        : editor.getByRole("textbox", { name: text.name, exact: true })
+      await expect(firstField).toBeFocused()
 
-      const cancel = editor.getByRole("button", { name: text.cancel, exact: true })
+      const cancel = title === text.addTitle
+        ? settings.locator(".provider-steps").getByRole("button", { name: text.provider, exact: true })
+        : editor.getByRole("button", { name: text.cancel, exact: true })
       await cancel.focus()
       await page.keyboard.press("Enter")
       await expect(editor).toHaveCount(0)
