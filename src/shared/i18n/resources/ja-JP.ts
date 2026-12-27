@@ -823,6 +823,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     system_prompt_b9068145: "システムプロンプト：{{v0}}",
     select_project_682279bf: "プロジェクトを選択",
     chat_worktree_control: "会話のワークスペース",
+    chat_worktree_control_load_failed: "会話のワークスペース選択画面を読み込めませんでした。",
     chat_worktree_mode: "作業場所",
     chat_worktree_current: "現在の作業場所",
     chat_worktree_project_default: "このプロジェクトでは新しい worktree が既定です。ここでの変更は今回の会話にのみ適用されます。",
