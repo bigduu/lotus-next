@@ -1,0 +1,144 @@
+.runtime-picker {
+  container: runtime / inline-size;
+  --model-accent: var(--provider-accent, var(--primary));
+  --model-tint: var(--provider-soft, color-mix(in srgb, var(--model-accent) 8%, var(--background)));
+  --model-line: color-mix(in srgb, var(--border) 74%, transparent);
+  --model-note: color-mix(in srgb, var(--muted-foreground) 75%, var(--foreground));
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+.runtime-layout {
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr) clamp(16.5rem, 35%, 19.25rem);
+  gap: clamp(1.5rem, 4.5cqi, 2.5rem);
+}
+.runtime-picker button:disabled { cursor: default; opacity: .5; }
+.runtime-picker svg { flex-shrink: 0; }
+.runtime-tabs { display: flex; gap: clamp(.75rem, 2.8cqi, 1.5rem); border-bottom: 1px solid var(--border); }
+.runtime-tabs button, .runtime-added, .runtime-chips button, .runtime-vision, .runtime-review {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+}
+.runtime-tabs button { min-height: 2.75rem; font-weight: 500; color: var(--muted-foreground); }
+.runtime-tabs button[aria-pressed] { position: relative; font-size: .9375rem; }
+.runtime-tabs button[aria-pressed=true] { color: var(--model-accent); font-weight: 600; }
+.runtime-tabs button[aria-pressed=true]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  border-radius: 1rem;
+  background: currentColor;
+}
+.runtime-tabs button:last-child { margin-inline-start: auto; color: var(--model-accent); font-size: .8125rem; }
+.runtime-tabs svg, .runtime-note svg, .runtime-notice svg, .runtime-remove svg, .runtime-added svg { width: 1rem; height: 1rem; }
+.runtime-tabs button:hover:not(:disabled), .runtime-bulk:hover:not(:disabled) { color: var(--foreground); }
+.runtime-idle, .runtime-note, .runtime-notice {
+  margin-block-start: .875rem;
+  display: flex;
+  gap: .5rem;
+  align-items: start;
+  color: var(--model-note);
+  font-size: .8125rem;
+  line-height: 1.6;
+}
+.runtime-empty button, .runtime-bulk { font-size: .8125rem; font-weight: 500; color: var(--model-accent); }
+.runtime-notice svg, .runtime-note svg { margin-block-start: .125rem; }
+.runtime-notice[data-tone=success] svg { color: var(--model-accent); }
+.runtime-notice:is([data-tone=error], [data-tone=warning]) {
+  padding: 1rem;
+  background: color-mix(in srgb, #f59e0b 10%, var(--background));
+  color: color-mix(in srgb, #d97706 54%, var(--foreground));
+  border-radius: .75rem;
+}
+.runtime-notice button { padding-block: .5rem .125rem; font-weight: 500; text-decoration: underline; text-underline-offset: .2rem; }
+.runtime-list, .runtime-selected { overflow-y: auto; scrollbar-width: thin; }
+.runtime-list { max-height: clamp(18rem, 55dvh, 35rem); }
+.runtime-option {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  min-height: 3.5rem;
+  padding: .625rem .5rem;
+  border-radius: .5rem;
+  cursor: pointer;
+  font-weight: 500;
+  position: relative;
+}
+.runtime-option + .runtime-option::before { content: ""; position: absolute; inset: 0 .5rem auto 2.25rem; border-top: 1px solid var(--model-line); }
+.runtime-option:hover { background: var(--card); }
+.runtime-option input { accent-color: var(--model-accent); }
+.runtime-option:has(:checked) { color: var(--model-accent); font-weight: 600; }
+.runtime-option:has(:disabled) { cursor: default; }
+.runtime-option small, .runtime-selected small { font-size: .75rem; font-weight: 400; color: var(--model-accent); }
+.runtime-selection {
+  min-width: 0;
+  padding: 1rem 1.125rem;
+  border: 1px solid var(--border);
+  border-radius: .9375rem;
+  box-shadow: 0 2px 4px color-mix(in srgb, var(--foreground) 4%, transparent);
+  background: var(--background);
+  scroll-margin-block: 1rem;
+}
+.runtime-count { padding-inline: .375rem; font-size: .75rem; line-height: 1.25rem; background: var(--model-tint); color: var(--model-accent); border-radius: .375rem; }
+.runtime-selected { max-height: clamp(10rem, 34dvh, 21rem); border-bottom: 1px solid var(--model-line); }
+.runtime-selected > div { border-top: 1px solid var(--model-line); }
+.runtime-remove { width: 1.5rem; height: 1.5rem; display: grid; place-items: center; flex-shrink: 0; color: var(--muted-foreground); border-radius: .375rem; }
+button.runtime-remove:hover { color: var(--foreground); background: var(--card); }
+.runtime-meta { display: flex; align-items: center; justify-content: space-between; gap: .25rem; flex-wrap: wrap; margin-top: .25rem; }
+.runtime-vision { flex-wrap: wrap; gap: .25rem; font-size: .75rem; color: var(--muted-foreground); }
+.runtime-vision select { max-width: 100%; min-height: 1.5rem; padding-inline: .25rem; color: var(--model-note); background: var(--card); border-radius: .375rem; }
+.runtime-vision svg, .runtime-chips svg { width: .875rem; height: .875rem; }
+.runtime-empty { display: grid; justify-items: center; color: var(--muted-foreground); padding: 2rem .5rem; text-align: center; gap: .5rem; }
+.runtime-empty svg { width: 1.5rem; height: 1.5rem; }
+.runtime-added { margin-top: .5rem; color: var(--model-accent); }
+.runtime-chips { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1.375rem; }
+.runtime-chips p { width: 100%; color: var(--muted-foreground); font-size: .8125rem; }
+.runtime-chips button { max-width: 100%; padding: .5rem .625rem; font: .75rem/1.4 var(--font-mono, monospace); background: var(--card); border-radius: .5rem; }
+.runtime-chips button[aria-pressed=true], .runtime-chips button:hover { background: var(--model-tint); color: var(--model-accent); }
+.runtime-note { padding: .875rem 1rem; margin-top: 1.375rem; background: var(--card); border-radius: .75rem; }
+.runtime-review { display: none; }
+
+.runtime-picker :is(.runtime-review, .runtime-manual) button[data-slot="button"].bg-primary {
+  background: var(--model-accent);
+  color: var(--primary-foreground);
+}
+.runtime-picker :is(.runtime-review, .runtime-manual) button[data-slot="button"].bg-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--model-accent) 92%, var(--foreground));
+}
+
+@container runtime (width < 41rem) {
+  .runtime-layout { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
+  .runtime-list { max-height: none; }
+  /* The shortcut follows the source list until the review panel reaches the viewport. */
+  .runtime-review {
+    display: flex;
+    justify-content: space-between;
+    position: sticky;
+    z-index: 1;
+    bottom: 0;
+    padding-block: .625rem max(.625rem, env(safe-area-inset-bottom));
+    margin-top: .5rem;
+    background: var(--background);
+    border-top: 1px solid var(--border);
+  }
+  .runtime-option, .runtime-chips button { scroll-margin-block-end: 4rem; }
+  .runtime-selection { padding: .875rem 1rem; }
+  .runtime-vision select { min-height: 2rem; }
+  .runtime-remove { width: 2rem; height: 2rem; }
+}
+@container runtime (width < 26rem) {
+  .runtime-tabs button[aria-pressed] { font-size: .875rem; }
+  .runtime-tabs button:last-child { min-width: 2rem; justify-content: center; }
+  .runtime-tabs button:last-child span { display: none; }
+  .runtime-option { gap: .5rem; padding-inline: .25rem; }
+  .runtime-option + .runtime-option::before { inset-inline-start: 1.75rem; }
+  .runtime-bulk { max-width: 30%; }
+}
+
+@media (pointer: coarse) {
+  .runtime-picker :is(.runtime-bulk, .runtime-remove, .runtime-vision select, .runtime-notice button, .runtime-chips button) { min-height: 2.5rem; }
+  .runtime-picker .runtime-remove { min-width: 2.5rem; }
+}
