@@ -889,3 +889,128 @@ test("pages finished unanchored subagents and opens the selected older transcrip
   expect(reads()).toBeGreaterThan(0)
   expect(state.observation.pageErrors).toEqual([])
 })
+
+test("loading earlier messages restores each configured subagent to its creating turn", async ({ page }) => {
+  // Two historical children have no creation records on either page.
+  const state = await fixture(page, actorSnapshotFixture(rootId, 5, cursor(1)))
+  state.finishRun()
+  const options = [
+    { role: "explorer", max_total_secs: 45 },
+    { model: "relay:custom-child", reasoning_effort: "max" },
+    { write_paths: ["src/sidebar.ts"] },
+  ]
+  const earlier = options.flatMap((optional, index) => {
+    const id = `delegate-${index}`
+    const args = { intent: "chat", message: `Assignment ${index}`, ...optional }
+    return [
+      user(`Request ${index}`),
+      { id, role: "assistant", content: "", created_at: at,
+        tool_calls: [{ id, function: { name: "SubAgent", arguments: JSON.stringify(args) } }] },
+      { id: `${id}-result`, role: "tool", tool_call_id: id, tool_success: true, created_at: at,
+        content: JSON.stringify({ actor_id: `actor-${index}`, observed_status: "running_in_background" }) },
+      { id: `answer-${index}`, role: "assistant", content: `Answer ${index}`, created_at: at },
+    ]
+  })
+  const recent = Array.from({ length: 100 }, (_, i) => ({ ...user(`Recent ${i}`), created_at: "2026-10-16T01:00:00Z" }))
+  state.rows[0].message_count = earlier.length + recent.length
+  await page.route(url => url.pathname === `/api/v1/history/${rootId}`, route => {
+    const older = new URL(route.request().url()).searchParams.get("before_message_id") === "older"
+    return route.fulfill({ json: {
+      session_id: rootId, total_message_count: state.rows[0].message_count, is_delta: false,
+      messages: older ? earlier : recent, history_start_index: older ? 0 : earlier.length,
+      next_before_message_id: older ? null : "older",
+    } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  const list = page.locator("[data-chat-body] [data-history-viewport]")
+  const load = list.getByRole("button", { name: "加载更早消息", exact: true })
+  await expect(list.getByText("Recent 99", { exact: true })).toBeVisible()
+  await list.hover({ position: { x: 40, y: 48 } })
+  await page.mouse.wheel(0, -100_000)
+  await expect(load).toBeInViewport()
+  await expect(list.locator("[data-cleared-subagents-brief]")).toHaveText("5 个历史子会话")
+  await load.click()
+  await expect(load).toHaveCount(0)
+  await list.hover({ position: { x: 40, y: 48 } })
+  await page.mouse.wheel(0, -100_000)
+  await expect(list.getByText("Request 0", { exact: true })).toBeInViewport()
+  await expect(list.locator("[data-subagent-id]")).toHaveCount(0)
+  for (const index of options.keys()) {
+    const turn = list.locator(`[data-turn-collapse$=":answer-${index}"]`)
+    await turn.locator("[data-turn-toggle]").click()
+    await expect(turn.locator("[data-subagent-id]")).toHaveCount(1)
+    await expect(turn.locator(`[data-subagent-id="actor-${index}"]`)).toBeVisible()
+  }
+  const retained = list.locator("[data-cleared-subagents]")
+  await expect(retained.locator("[data-cleared-subagents-brief]")).toHaveText("2 个历史子会话")
+  await retained.getByRole("button").click()
+  await expect(retained.locator("[data-subagent-id]")).toHaveCount(2)
+  await expect(retained.locator('[data-subagent-id="actor-3"]')).toBeVisible()
+  await expect(retained.locator('[data-subagent-id="actor-4"]')).toBeVisible()
+  await list.locator('[data-turn-collapse$=":answer-1"] [data-subagent-id="actor-1"] button').click()
+  await expect(page.locator("[data-subagent-transcript-pane]")).toContainText("Transcript for actor-1")
+  expect(state.observation.pageErrors).toEqual([])
+})
+
+test("a child approval stays with its selected transcript across split and compact layouts", async ({ page }, info) => {
+  const state = await fixture(page)
+  const names = ["首屏加载优化", "请求去重", "回归测试", "缓存检查"]
+  for (const [index, name] of names.entries()) {
+    state.rows[index].title = name
+    state.snapshot.nodes[index].title = name
+  }
+  const child = state.snapshot.nodes[2]
+  Object.assign(child, { logical_state: "active", placement_class: "local", parent_actor_id: "actor-0", depth: 2 })
+  child.activation!.status = "running"
+  Object.assign(state.rows[2], { parent_session_id: "actor-0", spawn_depth: 2 })
+  const responses: unknown[] = []
+  await page.route("**/api/v1/child-approval/actor-1", route => {
+    responses.push(route.request().postDataJSON())
+    return route.fulfill({ json: { delivered: true } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  await expect.poll(() => state.channels.has("agent." + rootId)).toBe(true)
+  state.emit({ type: "child_approval_requested", child_session_id: "actor-1", request_id: "check",
+    tool_name: "Bash", permission: "execute_command", resource: "npm run test:e2e" })
+  await expect(page.locator("[data-chat-body] [data-approval-presentation]")).toContainText("npm run test:e2e")
+  await page.getByRole("button", { name: "查看子代理树", exact: true }).click()
+  const panel = page.locator("#right-workbench")
+  const pane = panel.locator("[data-subagents-pane]")
+  const tree = pane.getByRole("tree")
+  const detail = pane.locator("[data-subagents-detail]")
+  if (info.project.name === "desktop-chromium") await panel.getByRole("button", { name: "最大化工作面板" }).click()
+  await pane.locator("[data-search-toggle]").click()
+  await pane.locator("[data-subagents-search]").fill("回归")
+  const row = tree.getByRole("treeitem", { name: /回归测试/ })
+  await expect(row).toHaveAttribute("aria-level", "3")
+  await expect(row).toContainText("待授权")
+  await expect(tree.getByRole("treeitem", { name: /缓存检查/ })).toHaveCount(0)
+  expect(state.requests.some(url => /sessions\/actor-\d+\/history/.test(url))).toBe(false)
+  await pane.locator("[data-search-toggle]").click()
+  await tree.locator('[data-actor-id="actor-0"] [data-actor-toggle]').click()
+  await row.click()
+  const card = detail.locator("[data-subagent-approval]")
+  await expect(detail).toContainText("Transcript for actor-1")
+  await expect(card).toContainText("npm run test:e2e")
+  await expect(detail.locator("[data-child-summary]")).toHaveText("待授权")
+  if (info.project.name === "desktop-chromium") {
+    await expect(tree).toBeVisible()
+    await expect(row).toHaveAttribute("aria-selected", "true")
+    expect((await tree.boundingBox())!.x + (await tree.boundingBox())!.width).toBeLessThanOrEqual((await detail.boundingBox())!.x)
+  } else if (info.project.name === "phone-chromium") await expect(tree).toBeHidden()
+  expect(await pane.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  await info.attach("Subagent approval", { body: await panel.screenshot({ animations: "disabled" }), contentType: "image/png" })
+  await detail.getByRole("button", { name: "下一个子代理" }).click()
+  await expect(detail).toContainText("Transcript for actor-2")
+  await expect(card).toHaveCount(0)
+  await detail.getByRole("button", { name: "上一个子代理" }).click()
+  await card.getByRole("button", { name: "批准", exact: true }).click()
+  await expect.poll(() => responses).toEqual([{ request_id: "check", approved: true }])
+  await expect(page.locator("[data-approval-presentation]")).toHaveCount(0)
+  await detail.locator("[data-return-to-tree]").click()
+  await expect(tree).toBeFocused()
+  await pane.locator("[data-subagents-filter=completed]").click()
+  await expect(row).toHaveCount(0)
+  await expect(tree.getByRole("treeitem", { name: /请求去重/ })).toBeVisible()
+  expect(state.observation.pageErrors).toEqual([])
+})

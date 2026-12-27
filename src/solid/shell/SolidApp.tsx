@@ -76,7 +76,7 @@ import { sessionGoal } from "../chat/status/goalStatusLabel"
 import type { SessionFeaturePage, SessionFeatureTools } from "../chat/status/sessionFeatures"
 import { conversationTicket } from "../workbench/work/conversationTicket"
 import type { PendingRequest } from "@services/tickets/types"
-import { createRunInteractionTimeline, createTaskPermissionReview } from "../chat/RunInteractions"
+import { childApprovalEntry, createRunInteractionTimeline, createTaskPermissionReview } from "../chat/RunInteractions"
 import { SessionVersionMigrationGate } from "../chat/status/version-migration/SessionVersionMigrationAction"
 import { createStoreSelector } from "../state/createStoreSelector"
 import type { SettingsTab } from "./settingsSections"
@@ -415,6 +415,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     return placement?.host && placement.kind !== "local" ? placement : null
   }
   const runTimeline = createRunInteractionTimeline({ chat, workspace: displayWorkspace })
+  const workbenchApproval = createMemo(() => chat.currentChat?.id === currentSession()
+    ? childApprovalEntry(chat, text) : undefined)
   const readingAnchors = new Map<string, HistoryReadingAnchor>()
   const sessionView = createMemo(() => ({ id: currentSession() }), {
     equals: (previous, next) => previous?.id === next.id,
@@ -2108,7 +2110,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 incomplete={subagentChanges().loading || subagentChanges().unavailable || subagentChanges().truncated}
                 historyStatus={historyStatus()} status={subagentFileStatus()} />}
               subagents={<SubagentsPane rootId={rootId()} descendantCount={descendants()}
-                active={subagentsActive()}
+                active={subagentsActive()} approval={workbenchApproval()}
                 selection={workbenchState().subagents} readingAnchors={childView().anchors} expandedChildren={childView().expanded}
                 theme={theme().themeMode} onOpenLink={openLink} onPreviewImage={openImagePreview}
                 onSelectChild={selectWorkbenchActor}

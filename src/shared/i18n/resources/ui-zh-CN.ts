@@ -1,5 +1,16 @@
 // Application-owned UI copy.
 export const uiZhCn = {
+  "subagent_previous": "上一个子代理",
+  "subagent_next": "下一个子代理",
+  "subagent_overview": "团队概览",
+  "subagent_all": "全部",
+  "subagent_choose": "选择一个子代理",
+  "subagent_open_messages": "查看消息",
+  "subagent_root": "主代理",
+  "subagent_count": "子代理 · {{count}}",
+  "subagent_attention": "需处理",
+  "subagent_pending_approval": "待授权",
+  "subagent_messages": "消息记录",
   "model_rates_imported": "本地导入",
   "model_rates_import": "将上方链接另存为 JSON 文件，在这里导入。文件只在本机读取。",
   "model_rates_invalid": "无法读取模型目录，请选用不超过 32 MB 的 models.dev JSON 文件。",

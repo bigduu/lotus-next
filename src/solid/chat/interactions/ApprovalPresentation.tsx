@@ -39,10 +39,10 @@ export function ApprovalPresentation(props: {
       </Show>
       {props.children}
       <Show when={props.actions.length > 0}>
-        <div class="flex flex-wrap items-center gap-2">
+        <div data-approval-actions="" class="flex flex-wrap items-center gap-2">
           <For each={props.actions} keyed={(action: ApprovalAction) => action.id}>
             {(action) => (
-              <Button type="button" size="sm" variant="secondary"
+              <Button type="button" size="sm" variant="secondary" data-approval-action={action().id}
                 class="h-auto justify-start whitespace-normal py-2 text-left"
                 disabled={props.disabled}
                 onClick={() => action().onSelect()}>

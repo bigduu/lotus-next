@@ -14,6 +14,11 @@ import type { RenderItem } from "../history/historyProjection"
 
 const REFRESH_NOTICE_DELAY_MS = 750
 
+type RecentHistoryBoundary = {
+  at: string | null
+  anchor?: { sessionId: string; birth: string | number; startIndex: number; firstId: string }
+}
+
 function subAgentToolGroups(items: readonly RenderItem[]) {
   return items.flatMap((item) => {
     if (item.kind !== "process") return []
@@ -69,7 +74,24 @@ export function createInlineActorStatus(options: {
   })
   const historyOrigins = createMemo(() => indexSubAgentOrigins(subAgentToolGroups(options.history())))
   const origins = createMemo(() => collectSubAgentOrigins(subAgentToolGroups(options.live()), historyOrigins()))
-  const firstMessageAt = createMemo(() => options.messages().find((message) => message.role !== "system")?.createdAt ?? null)
+  const recentBoundary = createMemo<RecentHistoryBoundary>((previous) => {
+    const session = options.session()
+    const window = session?.historyWindow
+    const messages = options.messages()
+    const firstAt = () => messages.find((message) => message.role !== "system")?.createdAt ?? null
+    if (!session || !window || window.invalidated || !window.messageIds[0] || !messages.length) return { at: firstAt() }
+    const birth = session.createdAtExact ?? session.createdAt
+    // Older pages can reveal a creation call without making unmatched children recent.
+    // Check the raw occurrence since one history message can render as several rows.
+    if (previous?.anchor) {
+      const anchor = previous.anchor
+      if (anchor.sessionId === session.id && anchor.birth === birth
+        && window.messageIds[anchor.startIndex - window.startIndex] === anchor.firstId) return previous
+    }
+    const at = firstAt()
+    return at ? { at, anchor: { sessionId: session.id, birth, startIndex: window.startIndex, firstId: window.messageIds[0] } } : { at }
+  })
+  const firstMessageAt = createMemo(() => recentBoundary().at)
   const groups = createMemo(() => {
     renderProbe.count("subagent.place")
     return placeSubAgents(origins(), view().agents, firstMessageAt())

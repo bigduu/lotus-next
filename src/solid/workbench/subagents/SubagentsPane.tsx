@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
-import { Check, ChevronDown, ChevronLeft, RefreshCw, Search } from "@lucide/solid"
+import { Dynamic } from "@solidjs/web"
+import { AudioLines, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, ListTree, Monitor, RefreshCw, Search, X } from "@lucide/solid"
 
 import { cn } from "@/lib/utils"
 import type { WorkbenchSubagents } from "@/lib/workbenchState"
@@ -14,7 +15,10 @@ import { Popover, PopoverContent, PopoverTrigger } from "../../ui/popover"
 
 import { ActorSnapshotNotice } from "./ActorSnapshotNotice"
 import { TeamOverview } from "./TeamOverview"
-import { ActorTree, type UpdateExpansion } from "./ActorTree"
+import { ActorAvatar } from "./ActorAvatar"
+import { subagentList, type SubagentFilter } from "./subagentList"
+import "./subagents.css"
+import { ActorTree, ActorStatus, actorPlacement, createActorOrder, type UpdateExpansion } from "./ActorTree"
 import { actorLifecycleLabel, actorTitle } from "./actorLabels"
 import { createActorSnapshot } from "./createActorSnapshot"
 import { SubagentTranscriptPane, type SubagentTranscriptPaneProps } from "./SubagentTranscriptPane"
@@ -37,6 +41,7 @@ function parentPath(node: ActorTreeNode, topology: ActorTreeData, text: Text) {
 
 function SubagentPicker(props: {
   child: ActorTreeNode
+  approvalId?: string
   topology: ActorTreeData
   onSelect: (id: string) => void
 }) {
@@ -50,8 +55,8 @@ function SubagentPicker(props: {
       if (next) setQuery("")
       setOpen(next)
     }}>
-      <PopoverTrigger as={Button} variant="outline" size="sm" class="min-w-0 shrink" aria-label={text("switch_subagent")}>
-        <span class="truncate">{actorTitle(props.child, text)}</span>
+      <PopoverTrigger as={Button} variant="ghost" size="sm" class="subagent-switch min-w-0 shrink gap-1" aria-label={text("switch_subagent")}>
+        <span class="truncate text-lg font-semibold" title={actorTitle(props.child, text)}>{actorTitle(props.child, text)}</span>
         <ChevronDown />
       </PopoverTrigger>
       <PopoverContent aria-label={text("switch_subagent")}
@@ -72,11 +77,12 @@ function SubagentPicker(props: {
             <For each={children()} keyed={(node) => node.actorId}>{(node) => {
               const title = () => actorTitle(node(), text)
               const path = () => parentPath(node(), props.topology, text)
-              const status = () => actorLifecycleLabel(node(), text)
+              const status = () => node().actorId === props.approvalId ? text("subagent_pending_approval") : actorLifecycleLabel(node(), text)
               return (
                 <CommandItem value={node().actorId} keywords={[title(), path(), status()]}
                   class="gap-2 rounded-lg px-2.5 py-1.5"
                   onSelect={() => { props.onSelect(node().actorId); setOpen(false) }}>
+                  <ActorAvatar id={node().actorId} class="size-8" />
                   <span class="min-w-0 flex-1 wrap-anywhere">
                     <span class="block text-sm font-medium">{title()}</span>
                     <span class="block text-xs text-muted-foreground">{status()} · {path()}</span>
@@ -94,7 +100,7 @@ function SubagentPicker(props: {
   )
 }
 
-export interface SubagentsPaneProps extends Pick<SubagentTranscriptPaneProps, "theme" | "onOpenLink" | "onPreviewImage"> {
+export interface SubagentsPaneProps extends Pick<SubagentTranscriptPaneProps, "theme" | "onOpenLink" | "onPreviewImage" | "approval"> {
   rootId: string | null
   active: boolean
   descendantCount: number | null
@@ -176,84 +182,207 @@ export function SubagentsPane(props: SubagentsPaneProps) {
     if (tree.rootActorId === props.rootId && tree.byId[id]?.parentActorId) props.onSelectChild(id)
   }
 
+  const approvalId = () => statusReady() ? props.approval?.childId : undefined
+  const order = createActorOrder(topology, approvalId)
+  const [query, setQuery] = createSignal("")
+  const [searching, setSearching] = createSignal(false)
+  const [filter, setFilter] = createSignal<SubagentFilter>("all")
+  const [collapsed, setCollapsed] = createSignal(new Set<string>())
+  const list = createMemo(() => subagentList(order.ordered(), query(), filter(), approvalId()))
+  const matches = () => list().matches
+  const index = createMemo(() => matches().findIndex(node => node.actorId === child()?.actorId))
+  const previous = () => matches()[index() - 1]
+  const next = () => matches()[index() + 1]
+  const suggested = () => matches().find(node => node.actorId === approvalId()) ?? matches()[0]
+  const searchExpansion = createMemo(() => new Set(Object.keys(list().tree.childrenById).filter(id => !collapsed().has(id))))
+  const expansion = () => !list().narrowed ? { ids: expandedIds(), update: props.onExpandedChange } : {
+    ids: searchExpansion(),
+    update: (change: UpdateExpansion) => {
+      const ids = change(searchExpansion())
+      if (ids !== searchExpansion()) setCollapsed(new Set(Object.keys(list().tree.childrenById).filter(id => !ids.has(id))))
+    },
+  }
+  const reset = () => { setQuery(""); setSearching(false); setFilter("all") }
+  createEffect(() => props.rootId, reset)
+  createEffect(() => [query(), filter()], () => { setCollapsed(new Set<string>()) })
+  const readFromList = (id: string) => {
+    if (id === props.rootId) {
+      if (reading()) props.onShowTree()
+      return
+    }
+    nextFocus = "messages"
+    selectChild(id)
+  }
+  const navigate = (id: string) => {
+    if (list().narrowed && !matches().some(node => node.actorId === id)) reset()
+    selectChild(id)
+  }
+  const filters = [
+    { value: "all", label: "subagent_all", icon: ListTree, tone: "text-foreground" },
+    { value: "running", label: "running_1f0eb99b", icon: AudioLines, tone: "text-primary" },
+    { value: "attention", label: "subagent_attention", icon: CircleAlert, tone: "text-amber-700 dark:text-amber-300" },
+    { value: "completed", label: "completed_f28461bb", icon: CircleCheck, tone: "text-muted-foreground" },
+  ] as const
+  const hasChildren = () => (snapshot()?.nodes.length ?? 0) > 1
+  const toggleSearch = () => {
+    if (searching()) setQuery("")
+    setSearching(!searching())
+    if (focusFrame !== undefined) cancelAnimationFrame(focusFrame)
+    focusFrame = requestAnimationFrame(() => {
+      focusFrame = undefined
+      if (props.active) pane?.querySelector<HTMLElement>(searching()
+        ? "[data-subagents-search]" : "[data-search-toggle]")?.focus()
+    })
+  }
   return (
     <Show when={props.rootId} fallback={
       <p class="p-4 text-sm text-muted-foreground">{text("select_a_root_session_to_load_agent_structure_abe1ec98")}</p>
     }>
-      <section ref={(element) => { pane = element }} class="flex min-h-0 min-w-0 flex-1 flex-col" data-subagents-pane=""
-        aria-busy={loading() ? "true" : "false"}>
-        <Show when={reading() && child()}>{(selected) => (
-          <div class="shrink-0 space-y-1 px-3 py-2">
-            <div class="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
-              <Button size="sm" variant="ghost" data-return-to-tree="" onClick={() => {
-                nextFocus = "tree"
-                props.onShowTree()
-              }}>
-                <ChevronLeft />{text("return_to_subagent_tree")}
+      <section ref={(element) => { pane = element }} class="flex min-h-0 min-w-0 flex-1 overflow-hidden"
+        data-subagents-pane="" data-reading={reading() ? "" : undefined} aria-busy={loading() ? "true" : "false"}>
+        <div data-subagents-list="" class="@container">
+          <div class="flex shrink-0 items-center gap-1 px-3 pt-2">
+            <Show when={searching() && hasChildren()} fallback={
+              <div class="flex min-w-0 flex-1 items-center gap-2">
+                <h2 class="truncate text-base font-semibold">{text("subagent_workbench_tab")}</h2>
+                <Show when={snapshot()}>{confirmed =>
+                  <span class="rounded-md bg-muted px-1.5 text-xs tabular-nums text-muted-foreground">{confirmed().nodes.length - 1}</span>
+                }</Show>
+              </div>
+            }>
+              <input type="search" data-subagents-search="" value={query()} aria-label={text("search_subagents")}
+                placeholder={text("search_subagents")} onInput={event => setQuery(event.currentTarget.value)}
+                onKeyDown={event => {
+                  if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); toggleSearch() }
+                }}
+                class="h-8 min-w-0 flex-1 rounded-lg border bg-background px-2 text-sm focus-visible:ring-2 focus-visible:ring-ring" />
+            </Show>
+            <Show when={!reading()}>{notice()}</Show>
+            <Show when={hasChildren()}>
+              <Button size="icon" variant="ghost" class="size-8 text-muted-foreground" data-search-toggle=""
+                aria-label={text(searching() ? "close_3fd47edc" : "search_subagents")}
+                aria-expanded={searching() ? "true" : "false"} onClick={toggleSearch}>
+                <Show when={searching()} fallback={<Search />}><X /></Show>
               </Button>
-              <div class="flex min-w-0 max-w-full items-center gap-1">
-                <SubagentPicker child={selected()} topology={topology()} onSelect={selectChild} />
-                {notice()}
-              </div>
-            </div>
-            <p class="max-h-16 overflow-y-auto px-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
-              {parentPath(selected(), topology(), text)} / {actorTitle(selected(), text)}
-            </p>
+            </Show>
+            <Show when={showRefresh()}>
+              <Button size="icon" variant="ghost" class="size-8 text-muted-foreground" disabled={loading() || !props.active}
+                onClick={() => void refresh()} aria-label={text("refresh_agent_structure_277bb85d")}><RefreshCw /></Button>
+            </Show>
           </div>
-        )}</Show>
-        <div hidden={reading()} class={cn("min-h-0 min-w-0 flex-1 flex-col", reading() ? "hidden" : "flex")}>
-          <Show when={showRefresh() || state().gapReason}>
-            <div class="flex shrink-0 items-center gap-2 px-3 py-2">
-              <Show when={snapshot()}>{confirmed => (
-                <p class="text-sm text-muted-foreground">{confirmed().nodes.length === 1
-                  ? text("no_subagents_in_session") : text("select_a_subagent_to_load_its_message_history_d73b4879")}</p>
-              )}</Show>
-              <div class="ml-auto flex shrink-0 items-center gap-1">
-                <Show when={!reading()}>{notice()}</Show>
-                <Show when={showRefresh()}>
-                  <Button size="icon" variant="ghost" disabled={loading() || !props.active} onClick={() => void refresh()}
-                    aria-label={text("refresh_agent_structure_277bb85d")}>
-                    <RefreshCw />
-                  </Button>
-                </Show>
-              </div>
+          <Show when={hasChildren()}>
+            <div role="group" aria-label={text("task_view_status")} class="mx-2 flex items-center justify-between gap-0.5 border-b py-2">
+              <For each={filters}>{item => {
+                const label = () => text(item.label) + " " + list().counts[item.value]
+                return (
+                  <button type="button" title={label()} aria-label={label()} data-subagents-filter={item.value}
+                    aria-pressed={filter() === item.value ? "true" : "false"}
+                    onClick={() => setFilter(filter() === item.value ? "all" : item.value)}
+                    class={cn("flex h-7 min-w-0 items-center gap-1 rounded-lg px-1.5 text-xs tabular-nums hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
+                      item.tone, filter() === item.value && "font-semibold")}>
+                    <Dynamic component={item.icon} class="size-3.5 shrink-0" aria-hidden="true" />
+                    <span class="subagent-filter-label truncate">{text(item.label)}</span>
+                    <span>{list().counts[item.value]}</span>
+                  </button>
+                )
+              }}</For>
             </div>
           </Show>
-          <Show when={props.active && !reading() && (snapshot()?.nodes.length ?? 0) > 1 && props.rootId} keyed>
-            {(_rootId) => <TeamOverview unconfirmed={!statusReady()} topology={topology()} onSelect={(id) => {
+          <Show when={snapshot()}>
+            <p data-subagents-hint={hasChildren() ? "" : undefined} class="px-4 pt-2 text-xs text-muted-foreground">
+              {hasChildren() ? text("select_a_subagent_to_load_its_message_history_d73b4879") : text("no_subagents_in_session")}
+            </p>
+          </Show>
+          <ActorTree topology={list().tree} selectedActorId={child()?.actorId ?? props.rootId}
+            workbench={{ running: order.running(), approvalId: approvalId(), filtered: list().narrowed }} unconfirmed={!motionReady()}
+            fillHeight revealSelected={!reading()} externalHeading expansion={expansion()} onSelectActor={readFromList}
+            error={snapshot() ? null : state().error} onRetry={() => void refresh()} retryable={state().retryable}
+            class="mx-2 flex-1" />
+          <Show when={hasChildren() && !matches().length}>
+            <p role="status" class="p-4 text-center text-sm text-muted-foreground">{text("no_matching_subagents")}</p>
+          </Show>
+          <Show when={props.active && hasChildren() && props.rootId} keyed>
+            {(_id) => <TeamOverview approvalId={approvalId()} unconfirmed={!statusReady()} topology={topology()} onSelect={(id) => {
               nextFocus = "messages"
-              selectChild(id)
+              navigate(id)
             }} />}
           </Show>
-          <ActorTree topology={topology()} selectedActorId={child()?.actorId ?? props.rootId}
-            unconfirmed={!motionReady()}
-            fillHeight revealSelected={!reading()}
-            expansion={{ ids: expandedIds(), update: props.onExpandedChange }}
-            onSelectActor={(id) => {
-              if (id === props.rootId) return
-              nextFocus = "messages"
-              selectChild(id)
-            }}
-            error={snapshot() ? null : state().error} onRetry={() => void refresh()} retryable={state().retryable}
-            class="flex-1" />
         </div>
-        <Show when={transcriptId()} keyed>{(actorId) => (
-          <SubagentTranscriptPane
-            sessionId={actorId}
-            child={child()!}
-            node={snapshot()?.nodes.find(item => item.actor_id === actorId)}
-            expandedChildren={props.expandedChildren}
-            unconfirmed={!statusReady()}
-            readingAnchor={props.readingAnchors.get(actorId)}
-            onReadingAnchor={(anchor) => {
-              if (anchor) props.readingAnchors.set(actorId, anchor)
-              else props.readingAnchors.delete(actorId)
-            }}
-            theme={props.theme}
-            onOpenLink={props.onOpenLink}
-            onPreviewImage={props.onPreviewImage}
-          />
-        )}</Show>
+        <div data-subagents-detail="" data-default={!reading() ? "" : undefined}>
+          <Show when={reading() && child()} fallback={
+            <div data-subagents-overview="" class="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 py-6">
+              <Show when={snapshot()}>
+                <h2 class="text-xl font-semibold">{text("subagent_overview")}</h2>
+                <p class="mt-2 text-sm text-muted-foreground">{text("subagent_count", { count: matches().length })}</p>
+                <Show when={suggested()}><h3 class="mt-6 text-sm font-medium">{text("subagent_choose")}</h3></Show>
+                <Show when={suggested()}>{node => (
+                  <div class="mt-3 flex min-w-0 flex-wrap items-center gap-3 rounded-2xl border bg-background p-4">
+                    <ActorAvatar id={node().actorId} class="size-12" />
+                    <div class="min-w-0 flex-1">
+                      <p class="truncate text-xs text-muted-foreground">{parentPath(node(), topology(), text)}</p>
+                      <h3 class="truncate text-base font-semibold" title={actorTitle(node(), text)}>{actorTitle(node(), text)}</h3>
+                    </div>
+                    <ActorStatus node={node()} pill pending={approvalId() === node().actorId} unconfirmed={!statusReady()} />
+                    <div class="flex w-full items-center justify-between gap-2 border-t pt-3">
+                      <span class="truncate text-xs text-muted-foreground">{actorPlacement(node(), text)}</span>
+                      <Button size="sm" onClick={() => readFromList(node().actorId)}>{text("subagent_open_messages")}<ChevronRight /></Button>
+                    </div>
+                  </div>
+                )}</Show>
+              </Show>
+            </div>
+          }>{selected => (
+            <header class="shrink-0 space-y-2 px-3 pt-2 pb-3">
+              <div class="flex min-w-0 items-center gap-1 text-muted-foreground">
+                <Button size="sm" variant="ghost" class="gap-0.5 text-xs"
+                  aria-label={text("return_to_subagent_tree")} data-return-to-tree="" onClick={() => {
+                    nextFocus = "tree"
+                    props.onShowTree()
+                  }}>
+                  <ChevronLeft />{text("return_to_subagent_tree")}
+                </Button>
+                <span class="min-w-0 flex-1 truncate text-xs" title={parentPath(selected(), topology(), text)}>
+                  {parentPath(selected(), topology(), text)}
+                </span>
+                {notice()}
+                <Button size="icon" variant="ghost" class="size-8" aria-label={text("subagent_previous")}
+                  disabled={!previous()} onClick={() => navigate(previous().actorId)}><ChevronLeft /></Button>
+                <Button size="icon" variant="ghost" class="size-8" aria-label={text("subagent_next")}
+                  disabled={!next()} onClick={() => navigate(next().actorId)}><ChevronRight /></Button>
+              </div>
+              <div class="flex min-w-0 items-center gap-3">
+                <ActorAvatar id={selected().actorId} class="size-12" />
+                <div class="min-w-0 flex-1">
+                  <div class="subagent-heading flex min-w-0 items-center gap-1.5">
+                    <SubagentPicker child={selected()} approvalId={approvalId()} topology={topology()} onSelect={navigate} />
+                    <ActorStatus node={selected()} pending={selected().actorId === approvalId()} unconfirmed={!statusReady()} pill />
+                  </div>
+                  <span class="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <Monitor class="size-3.5 shrink-0" /><span class="truncate">{actorPlacement(selected(), text)}</span>
+                  </span>
+                </div>
+              </div>
+            </header>
+          )}</Show>
+          <Show when={transcriptId()} keyed>{(actorId) => (
+            <SubagentTranscriptPane
+              sessionId={actorId}
+              approval={props.approval}
+              child={child()!}
+              node={snapshot()?.nodes.find(item => item.actor_id === actorId)}
+              expandedChildren={props.expandedChildren}
+              unconfirmed={!statusReady()}
+              readingAnchor={props.readingAnchors.get(actorId)}
+              onReadingAnchor={(anchor) => {
+                if (anchor) props.readingAnchors.set(actorId, anchor)
+                else props.readingAnchors.delete(actorId)
+              }}
+              theme={props.theme}
+              onOpenLink={props.onOpenLink}
+              onPreviewImage={props.onPreviewImage}
+            />
+          )}</Show>
+        </div>
       </section>
     </Show>
   )

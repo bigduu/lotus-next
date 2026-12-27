@@ -559,6 +559,7 @@ test("child side chat follows automatic corrections and pauses only for upward r
 
 test("team usage joins live members only and opens their conversation", async ({ page }, info) => {
   test.skip(info.project.name === "tablet-chromium", "desktop and phone acceptance")
+  await page.clock.install()
   const { observation } = await prepare(page, sessions, "actor-0")
   const source = actorSnapshotFixture(rootId, 2)
   source.nodes[1].title = "Review pagination"
@@ -596,6 +597,12 @@ test("team usage joins live members only and opens their conversation", async ({
   await info.attach("Team overview", { body: await panel.screenshot(), contentType: "image/png" })
   await overview.getByRole("button", { name: "Review pagination" }).click()
   await expect(panel.locator("[data-subagent-transcript-pane]")).toContainText("isolated selected child answer")
+  await expect(overview).toBeHidden()
+  await page.clock.fastForward(31_000)
+  expect(reads).toBe(1)
+  await panel.locator("[data-return-to-tree]").click()
+  await expect(overview.getByRole("button", { name: /^团队用量与贡献/ })).toHaveAttribute("aria-expanded", "true")
+  await expect.poll(() => reads).toBe(2)
   expect(observation.pageErrors).toEqual([])
 })
 
