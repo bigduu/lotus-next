@@ -58,6 +58,7 @@ for (const locale of ["en-US", "zh-CN"] as const) {
     await selectSettingsCategory(settings, "providers", text.provider)
     await settings.getByRole("button", { name: text.add, exact: true }).click()
 
+    await settings.locator('[data-provider-preset="anthropic"]').click()
     const preset = settings.getByRole("button", { name: new RegExp("^" + text.preset + " ") })
     const name = settings.getByRole("textbox", { name: text.name, exact: true })
     const providerType = settings.getByRole("combobox", { name: text.type, exact: true })
