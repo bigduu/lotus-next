@@ -6,13 +6,17 @@ import { changeLocale } from "@shared/i18n/runtime"
 import { appStore } from "@shared/store/appStore/state"
 import { mapHistoryMessagesToUi } from "@shared/store/appStore/slices/chatSessionSlice/messageMapping"
 import type { AssistantToolCallMessage, AssistantToolResultMessage, Message } from "@shared/types/chatMessages"
+import type { ProcessItem } from "./historyProjection"
 import { RenderHistoryRow } from "./HistoryRow"
-import { ToolActivity } from "./ToolActivity"
+import { createHistoryDisclosure, ToolActivity } from "./ToolActivity"
+import { LiveActivity } from "./LiveActivity"
+
+vi.mock("@kobalte/core/popover", async () => (await import("../../test/compiledKobalte")).compiledKobalte("popover"))
 
 vi.mock("@lucide/solid", () => {
   const Icon = (props: Pick<JSX.IntrinsicElements["svg"], "class" | "aria-hidden">) =>
     <svg class={props.class} aria-hidden={props["aria-hidden"]} />
-  return { Brain: Icon, ChevronRight: Icon, Columns2: Icon, FileDiff: Icon, FileText: Icon, Globe: Icon, Image: Icon,
+  return { Brain: Icon, ChevronUp: Icon, ChevronRight: Icon, Columns2: Icon, FileDiff: Icon, FileText: Icon, Globe: Icon, Image: Icon,
     LoaderCircle: Icon, MessageSquare: Icon, Pencil: Icon, Rows3: Icon, Search: Icon, Terminal: Icon, Wrench: Icon, WrapText: Icon }
 })
 
@@ -33,26 +37,21 @@ const itemToggles = (host: HTMLElement) => [...host.querySelectorAll<HTMLElement
 const details = (host: HTMLElement) => host.querySelector("[data-tool-call-entry-detail]")
 const click = (element: HTMLElement) => { element.click(); flush() }
 
-function mount(messages: Message[], options: { process?: boolean; preview?: boolean; single?: boolean; running?: string[] } = {}) {
+function mount(messages: Message[], options: { process?: boolean; activity?: boolean; single?: boolean; running?: string[] } = {}) {
   const host = document.body.appendChild(document.createElement("div"))
   const [snapshot, setSnapshot] = createSignal({ messages, running: options.running })
-  const [open, setOpen] = createSignal<ReadonlySet<string>>(new Set())
-  const disclosure = {
-    isOpen: (key: string) => open().has(key),
-    toggle: (key: string) => setOpen((previous) => {
-      const next = new Set(previous)
-      if (!next.delete(key)) next.add(key)
-      return next
-    }),
-  }
+  const disclosure = createHistoryDisclosure()
   const onPreviewImage = vi.fn()
   const part = () => ({ kind: "tools" as const, items: snapshot().messages,
     runningCallIds: snapshot().running ? new Set(snapshot().running) : undefined })
-  const stop = render(() => options.process
-    ? <RenderHistoryRow item={{ kind: "process", key: "test-process", active: !!snapshot().running, parts: [part()] }} disclosure={disclosure}
-        theme="light" onOpenLink={() => {}} onPreviewImage={onPreviewImage} />
-    : <ToolActivity part={part()} groupKey="group" preview={options.preview} expandedSingle={options.single}
-        disclosure={disclosure} onPreviewImage={onPreviewImage} />, host)
+  const item = () => ({ kind: "process" as const, key: "test-process", active: !!snapshot().running, parts: [part()] })
+  const stop = render(() => {
+    if (options.activity) return <LiveActivity item={item()} onPreviewImage={onPreviewImage} />
+    if (options.process) return <RenderHistoryRow item={item()} disclosure={disclosure}
+      theme="light" onOpenLink={() => {}} onPreviewImage={onPreviewImage} />
+    return <ToolActivity part={part()} groupKey="group" expandedSingle={options.single}
+      disclosure={disclosure} onPreviewImage={onPreviewImage} />
+  }, host)
   cleanup.push(() => { stop(); host.remove() })
   flush()
   return { host, onPreviewImage,
@@ -167,21 +166,99 @@ it("keeps only allowed ViewImage results and rejects unrelated browser images", 
   expect(browser.host.querySelector("img")).toBeNull()
 })
 
-it("previews the current running call without adding disclosure or leaking ordinary result bodies", () => {
+it("keeps one activity button through concurrent starts and completions", () => {
   const bash = call("bash", "Bash", { command: "npm run test:run" })
-  const view = mount([call("old"), bash], { preview: true, running: ["bash"] })
-  const preview = view.host.querySelector("[data-tool-call-preview]")!
-  expect(preview.textContent).toContain("运行命令")
-  expect(preview.textContent).toContain("npm run test:run")
-  expect(preview.textContent).toContain("运行中…")
-  expect(view.host.querySelector("button, summary, details, [aria-expanded], pre")).toBeNull()
-  view.update(read(), ["read"])
-  expect(view.host.querySelector("[data-tool-call-preview]")).toBe(preview)
-  expect(preview.textContent).toContain("读取文件")
-  expect(preview.textContent).toContain("tmp/example.ts")
-  expect(preview.textContent).not.toContain("done")
+  const view = mount([...read(), bash], { activity: true, running: ["read", "bash"] })
+  const button = view.host.querySelector<HTMLButtonElement>("[data-activity-toggle]")!
+  expect(button.textContent).toContain("运行命令")
+  expect(button.textContent).toContain("npm run test:run")
+  expect(button.textContent).toContain("正在运行 2 个工具")
+  expect(button.textContent).toContain("2 次工具调用")
+  expect(view.host.querySelector("pre, summary, details")).toBeNull()
+  view.update([...read(), bash], ["read"])
+  expect(view.host.querySelector("[data-activity-toggle]")).toBe(button)
+  expect(button.textContent).toContain("读取文件")
+  expect(button.textContent).toContain("tmp/example.ts")
+  expect(button.outerHTML).not.toContain("done")
+  expect(button.textContent).not.toContain("正在运行 2 个工具")
   view.update(read(), [])
-  expect(preview.textContent).not.toContain("运行中…")
+  expect(button.querySelector("[data-process-current]")).toBeNull()
+  expect(button.textContent).toContain("1 次工具调用")
+})
+
+it("offers no empty disclosure while waiting, then keeps active reasoning inspectable outside the transcript", () => {
+  const host = document.body.appendChild(document.createElement("div"))
+  const [item, setItem] = createSignal<ProcessItem>({ kind: "process", key: "live", active: true, thinking: true, parts: [] })
+  const stop = render(() => <LiveActivity item={item()} onPreviewImage={() => {}} />, host)
+  cleanup.push(() => { stop(); host.remove() })
+  flush()
+  const line = host.querySelector("[data-live-activity]")!
+  expect(line.querySelector('[role="status"] [data-process-shimmer]')?.textContent).toBe("思考中…")
+  expect(line.querySelector("button")).toBeNull()
+  setItem({ ...item(), thinking: false, status: "Waiting for input" })
+  flush()
+  expect(line.querySelector('[role="status"]')?.textContent).toBe("Waiting for input")
+  expect(line.querySelector("[data-process-shimmer], button")).toBeNull()
+  setItem({ ...item(), thinking: true, status: null, parts: [{ kind: "reasoning", text: "Prior sentence. Latest thought." }] })
+  flush()
+  expect(line.querySelector("button [data-process-shimmer]")?.textContent).toBe("Latest thought.")
+})
+
+it("inspects reasoning and live results independently of history and returns focus on Escape", async () => {
+  const host = document.body.appendChild(document.createElement("div"))
+  const [item, setItem] = createSignal<ProcessItem>({ kind: "process", key: "live", active: true, thinking: true,
+    parts: [{ kind: "reasoning", text: "Full reasoning. Latest thought." }] })
+  const disclosure = createHistoryDisclosure()
+  const stop = render(() => <>
+    <RenderHistoryRow live item={item()} disclosure={disclosure} theme="light" onPreviewImage={() => {}} onOpenLink={() => {}} />
+    <LiveActivity item={item()} onPreviewImage={() => {}} />
+  </>, host)
+  cleanup.push(() => { stop(); host.remove() })
+  flush()
+  const history = host.querySelector<HTMLButtonElement>("[data-process-toggle]")!
+  const trigger = host.querySelector<HTMLButtonElement>("[data-activity-toggle]")!
+  trigger.focus()
+  click(trigger)
+  await vi.waitFor(() => {
+    flush()
+    expect(document.querySelector("[data-activity-preview] [data-reasoning-toggle]")).not.toBeNull()
+  })
+  const popup = document.querySelector<HTMLElement>("[data-activity-preview]")!
+  expect(trigger.getAttribute("aria-expanded")).toBe("true")
+  expect(trigger.getAttribute("aria-controls")).toBe(popup.id)
+  const reasoning = popup.querySelector<HTMLButtonElement>("[data-reasoning-toggle]")!
+  expect(document.activeElement).toBe(reasoning)
+  click(reasoning)
+  expect(popup.querySelector('[role="region"]')?.textContent).toContain("Full reasoning.")
+  expect(host.querySelector("[data-reasoning-toggle]")?.getAttribute("aria-expanded")).toBe("false")
+  setItem({ ...item(), thinking: false, parts: [...item().parts,
+    { kind: "tools", items: [...read(), call("bash", "Bash")], runningCallIds: new Set(["bash"]) }] })
+  flush()
+  expect(document.querySelector("[data-activity-preview]")).toBe(popup)
+  expect(popup.querySelector("[data-expansion-key]")).toBeNull()
+  expect(history.textContent).toContain("2 次工具调用")
+  click(itemToggles(popup)[0])
+  expect(details(popup)?.querySelector("pre")?.textContent).toBe("done")
+  expect(history.getAttribute("aria-expanded")).toBe("false")
+  const tools = { kind: "tools" as const, items: [...read(), call("bash", "Bash"), result("bash", "ok", "Bash")] }
+  setItem({ ...item(), thinking: true, parts: [item().parts[0], tools, { kind: "reasoning", text: "Reviewing results." }] })
+  flush()
+  expect(trigger.querySelector("[data-process-shimmer]")?.textContent).toBe("Reviewing results.")
+  expect(details(popup)?.querySelector("pre")?.textContent).toBe("done")
+  setItem({ ...item(), thinking: false, parts: [...item().parts,
+    { kind: "tools", items: [call("final", "Read", { file_path: "/tmp/final.ts" })], runningCallIds: new Set(["final"]) }] })
+  flush()
+  expect(trigger.querySelector("[data-process-current]")?.textContent).toContain("final.ts")
+  expect(details(popup)?.querySelector("pre")?.textContent).toBe("done")
+  expect(reasoning.getAttribute("aria-expanded")).toBe("true")
+  reasoning.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
+  await vi.waitFor(() => {
+    flush()
+    expect(document.activeElement).toBe(trigger)
+    expect(trigger.getAttribute("aria-expanded")).toBe("false")
+  })
+  click(history)
+  expect(itemToggles(host)[0].getAttribute("aria-expanded")).toBe("false")
 })
 
 it.each([["Task", "委派任务"], ["Plan", "更新计划"], ["Edit", "编辑文件"], ["Write", "编辑文件"]])(
@@ -219,12 +296,12 @@ it("shows a real compact file diff with its basename and full path instead of ra
   expect(view.host.textContent).not.toContain('"unified"')
 })
 
-it.each([false, true])("updates the background shell badge without exposing environment fields (preview=%s)", (preview) => {
-  const bashId = `test-background-${preview}`
+it("updates the background shell badge without exposing environment fields", () => {
+  const bashId = "test-background"
   const previous = appStore.getState().backgroundBash
   cleanup.push(() => appStore.setState({ backgroundBash: previous }))
   const view = mount([call("bash", "Bash"), result("bash", JSON.stringify({ bash_id: bashId, command: "npm run test:run",
-    status: "running", environment: { private: "hidden environment" } }), "Bash")], { preview, single: true })
+    status: "running", environment: { private: "hidden environment" } }), "Bash")], { single: true })
   expect(view.host.textContent).toContain("后台运行中…")
   expect(view.host.textContent).not.toContain("hidden environment")
   appStore.getState().setBashCompleted(bashId, "completed", 0)
@@ -240,15 +317,15 @@ it("confirms live delivery only after a canonical receipt and preserves long ins
   const output = "result".repeat(400) + "RESULT_END"
   const entry = call("q", "SubAgent", { action: "send_message", interrupt_running: true, message, note })
   const receipt = (status: string) => result("q", JSON.stringify({ status }), "SubAgent")
-  const preview = mount([entry], { preview: true, running: ["q"] })
-  expect(preview.host.textContent).toContain("插话")
-  expect(preview.host.textContent).toContain("等待确认")
-  expect(preview.host.textContent).not.toContain("已送达")
-  preview.update([entry, receipt("message_queued")])
-  expect(preview.host.textContent).toContain("队列中")
-  expect(preview.host.textContent).not.toContain("已送达")
-  preview.update([entry, receipt("message_delivered_live")])
-  expect(preview.host.textContent).toContain("已送达，已通知当前会话")
+  const activity = mount([entry], { activity: true, running: ["q"] })
+  expect(activity.host.textContent).toContain("插话")
+  expect(activity.host.textContent).toContain("等待确认")
+  expect(activity.host.textContent).not.toContain("已送达")
+  activity.update([entry, receipt("message_queued")], ["q"])
+  expect(activity.host.textContent).toContain("队列中")
+  expect(activity.host.textContent).not.toContain("已送达")
+  activity.update([entry, receipt("message_delivered_live")], ["q"])
+  expect(activity.host.textContent).toContain("已送达，已通知当前会话")
 
   const inspect = mount([entry, receipt("message_queued")])
   const toggle = itemToggles(inspect.host)[0]

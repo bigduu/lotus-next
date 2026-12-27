@@ -181,7 +181,7 @@ test("sends a natural loop prompt unchanged after confirming support in an idle 
 
 test("restores the Goal and Loop markers and updates them after confirmed controls", async ({ page }, testInfo) => {
   const sessionId = "all-surface-session"
-  const objective = "验证会话状态"
+  const objective = "检查两个合并请求，确认复现步骤并记录测试结果。\n" + "unbroken".repeat(30)
   const at = "2026-11-19T00:00:00Z"
   const completedGoal = {
     objective, status: "complete", continuation_count: 0, eval_history: [], created_at: at, updated_at: at,
@@ -195,9 +195,19 @@ test("restores the Goal and Loop markers and updates them after confirmed contro
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_next_last_session", id)
   }, sessionId)
-  const observation = await installArtifactRuntime(page, standaloneScenario, [], loopServer)
+  const observation = await installArtifactRuntime(page, standaloneScenario, [], {
+    ...loopServer, sessionFeatures: ["session_side_chat"], sessionScheduleId: "schedule",
+    sessionWorkspacePath: "/tmp/Long workspace directory",
+  })
   await page.route(`**/api/v1/history/${sessionId}`, (route) => route.fulfill({ json: {
     session_id: sessionId, messages: [], gold_config: goldConfig, goal_state: goalState,
+  } }))
+  await page.route(`**/api/v1/task/${sessionId}`, route => route.fulfill({ json: {
+    session_id: sessionId, version: 1, items: [
+      { id: "read", description: "检查合并请求", status: "completed", notes: "", depends_on: [] },
+      { id: "build", description: "复现问题", status: "in_progress", notes: "", depends_on: ["read"] },
+      { id: "report", description: "记录测试结果", status: "pending", notes: "", depends_on: ["build"] },
+    ],
   } }))
   await page.route("**/api/v1/chat", (route) => {
     const { message } = route.request().postDataJSON() as { message: string }
@@ -218,13 +228,37 @@ test("restores the Goal and Loop markers and updates them after confirmed contro
   })
 
   await page.goto(standaloneScenario.entryUrl)
-  const goalMarker = page.locator("[data-session-goal-status]")
-  const loopMarker = page.locator("[data-session-loop-status]")
-  await expect(goalMarker).toHaveText("目标 · 已完成")
+  const header = page.getByRole("banner")
+  const trigger = header.locator("[data-session-feature-trigger]")
+  const goalMarker = header.locator("[data-session-goal-status]")
+  const loopMarker = header.locator("[data-session-loop-status]")
+  await expect(goalMarker).toHaveText("已完成")
   await expect(loopMarker).toHaveText("循环 · 已安排")
+  await expect(trigger).toHaveAccessibleName(/目标 · 已完成.*循环 · 已安排/)
+  await expect(page.locator("[data-composer-status] [data-session-feature-trigger]")).toHaveCount(0)
   const screenshot = testInfo.outputPath("session-goal-loop-status.png")
   await page.screenshot({ path: screenshot, animations: "disabled" })
   await testInfo.attach("Goal and Loop in the session", { path: screenshot, contentType: "image/png" })
+
+  const size = page.viewportSize()!
+  await page.setViewportSize({ width: 320, height: 640 })
+  await expect(page.locator("#sidebar-panel")).toHaveCSS("width", "0px")
+  await expect.poll(() => header.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+  await expect(goalMarker).toBeVisible()
+  await expect.poll(() => goalMarker.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+  await trigger.click()
+  const popup = page.locator("[data-session-feature-panel]")
+  await expect(popup.getByText(objective, { exact: true })).toBeVisible()
+  await expect(popup.getByRole("progressbar")).toHaveAttribute("value", "1")
+  await expect(popup.getByRole("progressbar")).toHaveAttribute("max", "3")
+  await expect(popup.getByRole("listitem")).toHaveText(["检查合并请求完成", "复现问题进行中", "记录测试结果待开始"])
+  await expect(popup.getByText("目标 · 已完成")).toBeVisible()
+  expect(await popup.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+  const banner = (await header.boundingBox())!
+  expect((await popup.boundingBox())!.y).toBeGreaterThanOrEqual(banner.y + banner.height)
+  await popup.getByRole("button", { name: "关闭", exact: true }).click()
+  await expect(popup).toHaveCount(0)
+  await page.setViewportSize(size)
 
   const input = page.getByRole("textbox", { name: "消息", exact: true })
   async function submit(command: string) {
@@ -233,17 +267,17 @@ test("restores the Goal and Loop markers and updates them after confirmed contro
     await expectComposerText(input, "")
   }
   await submit("/goal off")
-  await expect(goalMarker).toHaveText("目标 · 已暂停")
+  await expect(goalMarker).toHaveText("已暂停")
   await submit("/loop stop")
   await expect(loopMarker).toHaveText("循环 · 已停止")
   await page.getByRole("button", { name: "关闭", exact: true }).click()
   await expect(loopMarker).toHaveText("循环 · 已停止")
 
   await page.reload()
-  await expect(goalMarker).toHaveText("目标 · 已暂停")
+  await expect(goalMarker).toHaveText("已暂停")
   await expect(loopMarker).toHaveText("循环 · 已停止")
   await submit("/goal on")
-  await expect(goalMarker).toHaveText("目标 · 已开启")
+  await expect(goalMarker).toHaveText("已开启")
   await submit("/goal clear")
   await expect(goalMarker).toHaveCount(0)
   await expect(loopMarker).toBeVisible()
@@ -267,7 +301,7 @@ test("shows Goal without probing for Loop on an older Bamboo", async ({ page }) 
   })
 
   await page.goto(standaloneScenario.entryUrl)
-  await expect(page.locator("[data-session-goal-status]")).toHaveText("目标 · 已开启")
+  await expect(page.locator("[data-session-goal-status]")).toHaveText("已开启")
   await expect(page.locator("[data-session-loop-status]")).toHaveCount(0)
   expect(loopReads).toEqual([])
   expect(observation.errorResponses).toEqual([])
@@ -326,7 +360,7 @@ test("keeps the Loop status on refresh and manages it in a floating panel", asyn
   const trigger = page.locator("[data-session-feature-trigger]")
   const panel = page.locator("[data-session-feature-panel]")
   const resume = panel.getByRole("button", { name: "恢复循环", exact: true })
-  await expect(page.locator("[data-session-goal-status]")).toHaveText("目标 · 已开启")
+  await expect(page.locator("[data-session-goal-status]")).toHaveText("已开启")
   await expect(marker).toHaveText("循环 · 已暂停")
   await expect(panel).toHaveCount(0)
   const surface = await page.locator("[data-composer-surface]").boundingBox()

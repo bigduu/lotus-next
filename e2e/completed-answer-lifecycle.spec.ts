@@ -1178,8 +1178,8 @@ test("completed answers remain outside folded tool activity after compression an
     }
     f.emit({ type: "tool_start", tool_call_id: `tool-${index + 1}`, tool_name: "Read",
       arguments: { file_path: "/synthetic/example.txt" } })
-    await expect(activities).toHaveCount(index + 1)
-    await expect(process.last().locator("[data-process-toggle]")).toHaveAttribute("aria-expanded", "false")
+    await expect(activities).toHaveCount(index)
+    await expect(page.locator("[data-activity-toggle]")).toHaveAttribute("aria-expanded", "false")
     f.emit({ type: "tool_complete", tool_call_id: `tool-${index + 1}`, result: { success: true, result: "Synthetic tool result" } })
     f.emit({ type: "token", content: answers[index] })
     await expectAnswers(page, answers.slice(0, index + 1))

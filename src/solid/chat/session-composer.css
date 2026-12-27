@@ -29,3 +29,5 @@
   }
   .session-composer [data-composer-toolbar] { padding-inline-end: 0; }
 }
+
+[data-composer-compact=true] .queue-label { display: none; }

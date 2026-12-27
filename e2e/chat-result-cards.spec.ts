@@ -111,6 +111,7 @@ test("reply cards keep their own destinations, original activity and chat draft"
   await expect(panel.locator("details[open] summary")).toContainText("a/app.tsx")
   await close.click()
   await expect(panel).toBeHidden()
+  await page.locator("[data-session-feature-trigger]").click()
   await page.locator('[data-result="goal"]').click()
   await expect(panel.locator(".inspector-goal summary")).toBeFocused()
   await expect(panel.locator("[data-inspector]")).toContainText("Keep the layout usable")
@@ -147,6 +148,7 @@ test("a pending goal card keeps the dock available and respects resumed typing",
   const goal = page.locator('[data-result="goal"]')
   const heading = panel.locator(".inspector-goal summary")
   try {
+    await page.locator("[data-session-feature-trigger]").click()
     await goal.click()
     await expect.poll(() => requested).toBe(true)
     await expect(panel.getByRole("button", { name: "Collapse workbench" })).toBeVisible()
@@ -160,6 +162,7 @@ test("a pending goal card keeps the dock available and respects resumed typing",
   await page.keyboard.type(" here")
   await expect(editor).toBeFocused()
   await expect(editor).toContainText("Keep writing here")
+  await page.locator("[data-session-feature-trigger]").click()
   await goal.click()
   await expect(heading).toBeFocused()
   expect(observation.pageErrors).toEqual([])

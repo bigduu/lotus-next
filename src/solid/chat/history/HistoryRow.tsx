@@ -1,9 +1,8 @@
 import "./process-activity.css"
 import { Brain, ChevronRight, Info, Terminal } from "@lucide/solid"
 import type { ComponentProps, JSX } from "@solidjs/web"
-import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, Match, omit, onSettled, Show, Switch } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, Match, omit, Show, Switch } from "solid-js"
 
-import { motionTiming } from "@shared/theme/motion"
 import { cn } from "@/lib/utils"
 import { agentClient } from "@services/chat/AgentService"
 import { validBackgroundCommandIdentity } from "@services/chat/backgroundCommand"
@@ -111,166 +110,111 @@ function Reasoning(props: { part: ReasoningPart; rowKey: string; disclosure: His
   )
 }
 
-type ToolPreview = { id: string; part: ToolPart }
-
-function hasCall(part: ToolPart, id: string) {
-  return part.items.some((message) => "type" in message && message.type === "tool_call"
-    && message.toolCalls.some((call) => call.toolCallId === id))
+export function createProcessSummary(props: { item: ProcessItem }) {
+  const text = createUiText()
+  const count = createMemo(() => toolCallCount([props.item]))
+  const thinking = () => props.item.active && props.item.thinking
+  const label = () => text(thinking() ? "thinking_64088d8c" : "process_activity")
+  const toolCountLabel = () => count() > 0 ? text("process_tool_count", { count: count() }) : ""
+  const runningPart = createMemo(() => props.item.parts.findLast((part): part is ToolPart =>
+    part.kind === "tools" && !!part.runningCallIds?.size))
+  const concurrency = createMemo(() => {
+    if (!props.item.active || !runningPart()) return ""
+    const running = props.item.parts.reduce((total, part) =>
+      total + (part.kind === "tools" ? part.runningCallIds?.size ?? 0 : 0), 0)
+    return running > 1 ? text("concurrent_tools_running", { v0: running }) : ""
+  })
+  const brief = createMemo(() => {
+    if (concurrency()) return concurrency()
+    const latest = props.item.parts.findLast(part => part.kind === "reasoning")
+    const reasoning = extractProcessBrief(latest?.text)
+    const status = runningPart() ? undefined : props.item.status ?? undefined
+    if (thinking() && !reasoning && !status?.trim()) return label()
+    const progress = extractProcessBrief(status) || toolCountLabel()
+    return props.item.active && !props.item.thinking ? progress || reasoning || label() : reasoning || progress || label()
+  })
+  return { count, thinking, label, toolCountLabel, runningPart, concurrency, brief }
 }
 
-function canAnimateProcess() {
-  return !document.hidden && document.body.dataset.vdiSafe !== "true" && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+export function ProcessBrief(props: { summary: ReturnType<typeof createProcessSummary> }) {
+  const { thinking, brief, toolCountLabel } = props.summary
+  return <>
+    <Show when={thinking()}><span class="thinking-orbit" aria-hidden="true" /></Show>
+    <span data-process-brief="" data-process-shimmer={thinking() ? "" : undefined}
+      class={cn("process-activity-brief", thinking() && "process-activity-shimmer")}>{brief()}</span>
+    <Show when={toolCountLabel() && brief() !== toolCountLabel()}>
+      <span class="process-activity-count">{toolCountLabel()}</span>
+    </Show>
+  </>
 }
 
-function ToolHandoff(props: { onFinish: () => void; children: ComponentProps<"div">["children"] }) {
-  let element!: HTMLDivElement
-  onSettled(() => {
-    if (!canAnimateProcess() || typeof element.animate !== "function") {
-      props.onFinish()
-      return
-    }
-    const height = `${element.getBoundingClientRect().height}px`
-    const animation = element.animate([
-      { height, opacity: 1, transform: "translateY(0) scale(1)", offset: 0 },
-      { height, opacity: 1, transform: "translateY(0) scale(1)", offset: 0.35 },
-      { height: "0px", opacity: 0, transform: "translateY(-12px) scale(0.98)" },
-    ], { ...motionTiming(element, "--motion-normal"), fill: "forwards" })
-    void animation.finished.then(props.onFinish, () => {})
-    return () => animation.cancel()
-  })
-  return <div ref={(node) => { element = node }} data-process-handoff="" aria-hidden="true"
-    style={{ overflow: "hidden", "transform-origin": "top left" }}>{props.children}</div>
-}
-
-function ProcessPreview(props: RowActions & { item: ProcessItem; open: boolean }) {
-  const current = createMemo<ToolPreview | undefined>(() => {
-    if (props.open || !props.item.active) return undefined
-    const part = props.item.parts.findLast((entry): entry is ToolPart => entry.kind === "tools" && !!entry.runningCallIds?.size)
-    const id = part && [...part.runningCallIds ?? []].at(-1)
-    return part && id ? { id, part } : undefined
-  })
-  const [leaving, setLeaving] = createSignal<ToolPreview>()
-  let previous: ToolPreview | undefined
-  createEffect(() => [current(), props.open] as const, ([preview, open]) => {
-    const old = previous
-    previous = preview
-    if (open || !canAnimateProcess()) setLeaving(undefined)
-    else if (old && old.id !== preview?.id) {
-      const part = props.item.parts.findLast((entry): entry is ToolPart => entry.kind === "tools" && hasCall(entry, old.id))
-      setLeaving({ id: old.id, part: part ?? old.part })
-    }
-  })
+export function ProcessDetails(props: Pick<RowActions, "disclosure" | "onPreviewImage"> & {
+  item: ProcessItem
+  visible: boolean
+  single: boolean
+  inline?: boolean
+}) {
   return (
-    <div class="-mx-3.5">
-      <Show when={leaving()} keyed>{(entry) => (
-        <ToolHandoff onFinish={() => setLeaving((latest) => latest === entry ? undefined : latest)}>
-          <ToolActivity part={entry.part} groupKey={props.item.key} preview previewCallId={entry.id}
-            disclosure={props.disclosure} onPreviewImage={props.onPreviewImage} />
-        </ToolHandoff>
-      )}</Show>
-      <Show when={current()}>{(entry) => {
-        let element!: HTMLDivElement
-        const currentId = createMemo(() => entry().id)
-        createEffect(currentId, () => {
-          if (!canAnimateProcess() || typeof element.animate !== "function") return
-          const animation = element.animate([
-            { opacity: 0, transform: "translateY(4px)" },
-            { opacity: 1, transform: "translateY(0)" },
-          ], motionTiming(element, "--motion-fast"))
-          return () => animation.cancel()
-        })
+    <div class="-mx-3.5 flex flex-col gap-2">
+      <For each={props.item.parts} keyed={false}>{(part, index) => {
+        const reasoning = () => {
+          const value = part()
+          return value.kind === "reasoning" ? value : undefined
+        }
+        const toolDetails = () => {
+          const value = part()
+          return value.kind === "tools" ? value : undefined
+        }
         return (
-          <div ref={(node) => { element = node }} data-process-current="">
-            <ToolActivity part={entry().part} groupKey={props.item.key} active preview previewCallId={entry().id}
-              disclosure={props.disclosure} onPreviewImage={props.onPreviewImage} />
-          </div>
+          <Switch>
+            <Match when={reasoning()}>{(thought) => (
+              <Reasoning part={thought()} visible={props.visible} rowKey={`${props.item.key}:reasoning:${index}`} disclosure={props.disclosure} />
+            )}</Match>
+            <Match when={toolDetails()}>{(tools) => (
+              <div data-expansion-key={props.inline ? `tools-${tools().items[0]?.id}` : undefined}>
+                <ToolActivity part={tools()} groupKey={`${props.item.key}:tools:${index}`}
+                  expandedSingle={props.single} active={props.item.active}
+                  disclosure={props.disclosure} onPreviewImage={props.onPreviewImage} />
+              </div>
+            )}</Match>
+          </Switch>
         )
-      }}</Show>
+      }}</For>
     </div>
   )
 }
 
 function Process(props: RowActions & { item: ProcessItem; live?: boolean; deferDetails?: boolean }) {
-  const text = createUiText()
   const contentId = createUniqueId()
   const open = () => props.disclosure.isOpen(props.item.key)
   const showDetails = createMemo<boolean>((mounted) => mounted || !props.deferDetails || open())
   let trigger!: HTMLButtonElement
-  const count = createMemo(() => toolCallCount([props.item]))
-  const label = () => text(props.item.active && props.item.thinking ? "thinking_64088d8c" : "process_activity")
-  const toolCountLabel = () => count() > 0 ? text("process_tool_count", { count: count() }) : ""
-  const newestReasoning = () => props.item.parts.findLast((part) => part.kind === "reasoning") as ReasoningPart | undefined
-  const newestTool = () => props.item.parts.findLast((part) => part.kind === "tools" && !!part.runningCallIds?.size) as ToolPart | undefined
-  const brief = createMemo(() => {
-    if (props.item.active) {
-      const running = props.item.parts.reduce((total, part) =>
-        total + (part.kind === "tools" ? part.runningCallIds?.size ?? 0 : 0), 0)
-      if (running > 1) return text("concurrent_tools_running", { v0: running })
-    }
-    const reasoning = extractProcessBrief(newestReasoning()?.text)
-    const status = newestTool() ? undefined : props.item.status ?? undefined
-    if (props.item.active && props.item.thinking && !reasoning && !status?.trim()) return label()
-    const progress = extractProcessBrief(status) || toolCountLabel()
-    return props.item.active && !props.item.thinking ? progress || reasoning || label() : reasoning || progress || label()
-  })
-  const summary = () => (
-    <>
-      <Show when={props.item.parts.length}>
-        <ChevronRight class="process-activity-icon size-3.5" aria-hidden="true" />
-        <Show when={brief() !== label()}><span class="process-activity-label">{label()}</span></Show>
-      </Show>
-      <Show when={props.item.active && (props.item.thinking || newestTool())}>
-        <span class={props.item.thinking ? "thinking-orbit" : "activity-pulse text-primary"} aria-hidden="true" />
-      </Show>
-      <span data-process-brief="" data-process-shimmer={props.item.active && props.item.thinking ? "" : undefined}
-        class={cn("process-activity-brief", props.item.active && props.item.thinking && "process-activity-shimmer")}>{brief()}</span>
-      <Show when={toolCountLabel() && brief() !== toolCountLabel()}>
-        <span class="process-activity-count">{toolCountLabel()}</span>
-      </Show>
-    </>
-  )
+  const summary = createProcessSummary(props)
+  const { count, label } = summary
   return (
     <div data-process-activity="" data-expansion-key={props.item.key} class="process-activity"
       data-live-tools={props.live && count() ? "" : undefined}>
       <Show when={props.item.parts.length} fallback={
-        <div data-process-status="" role="status" class="process-activity-toggle cursor-default rounded-sm text-xs">{summary()}</div>
+        <div data-process-status="" role="status" class="process-activity-toggle cursor-default rounded-sm text-xs">
+          <ProcessBrief summary={summary} />
+        </div>
       }>
         <button ref={(element) => { trigger = element }} type="button" data-process-toggle="" aria-label={label()} aria-expanded={open() ? "true" : "false"}
           aria-controls={contentId} class="process-activity-toggle rounded-sm text-xs"
           onClick={() => props.disclosure.toggle(props.item.key)}>
-          {summary()}
+          <ChevronRight class="process-activity-icon size-3.5" aria-hidden="true" />
+          <Show when={summary.brief() !== label()}><span class="process-activity-label">{label()}</span></Show>
+          <Show when={props.item.active && summary.runningPart()}>
+            <span class="activity-pulse text-primary" aria-hidden="true" />
+          </Show>
+          <ProcessBrief summary={summary} />
         </button>
-        <Show when={props.live}><ProcessPreview {...props} open={open()} /></Show>
         <DisclosurePanel id={contentId} data-process-content="" role="region" aria-label={label()} expanded={open()} trigger={() => trigger}
           class="process-activity-content">
           <Show when={showDetails()}>
             <div class="process-activity-content-body">
-              <div class="-mx-3.5 flex flex-col gap-2">
-                <For each={props.item.parts} keyed={false}>{(part, index) => {
-                  const reasoning = () => {
-                    const value = part()
-                    return value.kind === "reasoning" ? value : undefined
-                  }
-                  const toolDetails = () => {
-                    const value = part()
-                    return value.kind === "tools" ? value : undefined
-                  }
-                  return (
-                    <Switch>
-                      <Match when={reasoning()}>{(thought) => (
-                        <Reasoning part={thought()} visible={open() && props.turnExpanded !== false} rowKey={`${props.item.key}:reasoning:${index}`} disclosure={props.disclosure} />
-                      )}</Match>
-                      <Match when={toolDetails()}>{(tools) => (
-                        <div data-expansion-key={`tools-${tools().items[0]?.id}`}>
-                          <ToolActivity part={tools()} groupKey={`${props.item.key}:tools:${index}`}
-                            expandedSingle={count() === 1} active={props.item.active}
-                            disclosure={props.disclosure} onPreviewImage={props.onPreviewImage} />
-                        </div>
-                      )}</Match>
-                    </Switch>
-                  )
-                }}</For>
-              </div>
+              <ProcessDetails inline item={props.item} visible={open() && props.turnExpanded !== false} single={count() === 1}
+                disclosure={props.disclosure} onPreviewImage={props.onPreviewImage} />
             </div>
           </Show>
         </DisclosurePanel>

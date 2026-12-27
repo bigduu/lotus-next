@@ -328,7 +328,7 @@ export function createRunInteractionTimeline(options: InteractionOwner): Accesso
     const answer = untrack(() => chat.answerQuestion)
     const retry = untrack(() => chat.retryQuestion)
     return {
-      key, afterMessageId: null,
+      key, afterMessageId: null, attention: "question",
       render: () => <Show when={clarificationKey() === key && clarification()}>{current => (
         <ClarificationCard question={current()} chat={chat} text={text}
           answer={choice => { void answer(choice) }} retry={() => { void retry() }} />
@@ -367,7 +367,7 @@ export function createRunInteractionTimeline(options: InteractionOwner): Accesso
             ? latest : null
         }
         cards.set(key, {
-          key, afterMessageId: anchors.get(key) ?? null,
+          key, afterMessageId: anchors.get(key) ?? null, attention: "approval",
           render: () => <Show when={question()}>{(current) => (
             <PermissionCard question={current()} workspace={options.workspace()} chat={chat} text={text}
               answer={(choice) => { void answer(choice) }} retry={() => { void retry() }} />
@@ -381,7 +381,7 @@ export function createRunInteractionTimeline(options: InteractionOwner): Accesso
     if (approval && !chat.approvalCompatibility.blocked) {
       const key = JSON.stringify(["child-approval", approval.childSessionId, approval.requestId])
       cards.set(key, {
-        key, afterMessageId: null,
+        key, afterMessageId: null, attention: "approval",
         render: () => <Show when={chat.pendingApproval === approval && !chat.approvalCompatibility.blocked}>
           <ChildApprovalCard request={approval} chat={chat} text={text} />
         </Show>,
@@ -409,17 +409,6 @@ export function RunInteractions(props: { chat: Chat }) {
         <p class="px-3 pt-2 text-sm font-medium">{text("subagent_approval_request_4321e83b")}</p>
         <SessionCompatibilityNotice state={props.chat.approvalCompatibility} />
       </section>
-    </Show>
-    <Show when={pending()?.interaction_kind === "clarification"}>
-      <div role="status" class="chat-column flex shrink-0 justify-center">
-        <Button type="button" size="sm" variant="outline" onClick={event => {
-          const card = event.currentTarget.closest("[data-chat-layout]")?.querySelector<HTMLElement>("[data-clarification]")
-          card?.focus({ preventScroll: true })
-          card?.scrollIntoView({ block: "center", behavior: "instant" })
-        }}>
-          {text("jump_to_pending_question")}
-        </Button>
-      </div>
     </Show>
     <Show when={needsStandaloneError()}>
       <div role="alert" class="mx-4 mb-3 flex items-center gap-3 rounded-lg border p-3 text-sm">

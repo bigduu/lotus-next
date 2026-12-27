@@ -14,12 +14,26 @@ import { createStoreSelector } from "../../state/createStoreSelector"
 import { Badge } from "../../ui/badge"
 import { FileReviewContext } from "./fileReviewContext"
 import type { ProcessPart } from "./historyProjection"
-import { approvalStatus, buildEntries, cleanParams, presentTool, prettyResult, type Entry } from "./toolPresentation"
+import { buildEntries, cleanParams, presentTool, prettyResult, type Entry } from "./toolPresentation"
 
 const DiffBody = lazy(() => import("../../workbench/ReviewPane"), { export: "DiffBody" })
 
 type ToolPart = Extract<ProcessPart, { kind: "tools" }>
 export type HistoryDisclosure = { isOpen: (key: string) => boolean; toggle: (key: string) => void }
+
+export function createHistoryDisclosure() {
+  const [keys, setKeys] = createSignal<ReadonlySet<string>>(new Set())
+  return {
+    isOpen: (key: string) => keys().has(key),
+    open: (key: string) => setKeys(previous => previous.has(key) ? previous : new Set([...previous, key])),
+    toggle: (key: string) => setKeys(previous => {
+      const next = new Set(previous)
+      if (!next.delete(key)) next.add(key)
+      return next
+    }),
+  }
+}
+
 const headingClass = "flex min-w-0 flex-wrap items-center gap-1.5 rounded-sm py-1 text-sm text-muted-foreground"
 
 // The icon is 14px wide with a 6px gap. Wrap long commands under the label.
@@ -214,8 +228,6 @@ export function ToolActivity(props: {
   groupKey: string
   expandedSingle?: boolean
   active?: boolean
-  preview?: boolean
-  previewCallId?: string
   disclosure: HistoryDisclosure
   onPreviewImage: (url: string) => void
 }) {
@@ -225,37 +237,17 @@ export function ToolActivity(props: {
     return buildEntries(props.part.items)
   })
   const running = (entry: Entry) => props.part.runningCallIds?.has(entry.id) ?? Boolean(props.active && !entry.result)
-  const preview = createMemo(() => {
-    if (!props.preview) return undefined
-    return props.previewCallId ? entries().find((entry) => entry.id === props.previewCallId)
-      : entries().findLast(running) ?? entries().at(-1)
-  })
-  const previewText = (entry: Entry) => entry.focusedBrowserInput || entry.browserEvalTool || entry.browserSelectOption
-    || entry.browserFileInput || entry.browserDialogResponse || entry.browserDialogStatus || entry.browserDownload
-    || entry.result?.text === approvalStatus() ? entry.result?.text : undefined
-
   return (
-    <Show when={props.preview} fallback={
-      <Show when={entries().length}>
-        <div class="flex justify-start">
-          <div data-tool-call-panel="" class="w-full max-w-[85%] space-y-1 px-3.5 text-xs">
-            <For each={entries()} keyed={(entry) => entry.id}>{(entry) => (
-              <EntryRow entry={entry()} rowKey={`${props.groupKey}:${entry().id}`} running={running(entry())}
-                expanded={props.expandedSingle === true && entries().length === 1}
-                disclosure={props.disclosure} onPreviewImage={props.onPreviewImage} />
-            )}</For>
-          </div>
+    <Show when={entries().length}>
+      <div class="flex justify-start">
+        <div data-tool-call-panel="" class="w-full max-w-[85%] space-y-1 px-3.5 text-xs">
+          <For each={entries()} keyed={(entry) => entry.id}>{(entry) => (
+            <EntryRow entry={entry()} rowKey={`${props.groupKey}:${entry().id}`} running={running(entry())}
+              expanded={props.expandedSingle === true && entries().length === 1}
+              disclosure={props.disclosure} onPreviewImage={props.onPreviewImage} />
+          )}</For>
         </div>
-      </Show>
-    }>
-      <Show when={preview()}>{(entry) => (
-        <div class="flex justify-start">
-          <div data-tool-call-preview="" class={cn("w-full max-w-[85%] px-3.5", headingClass)}>
-            <EntryHeading entry={entry()} running={running(entry())} />
-            <Show when={previewText(entry())}><span class="min-w-0 truncate text-xs">{previewText(entry())}</span></Show>
-          </div>
-        </div>
-      )}</Show>
+      </div>
     </Show>
   )
 }
