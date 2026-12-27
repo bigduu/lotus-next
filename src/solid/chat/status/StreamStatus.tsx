@@ -10,7 +10,8 @@ export function StreamStatus(props: {
   attention?: TimelineAttachment
   onPreviewImage: (url: string) => void
   viewport: () => HTMLElement | null
-  onReveal: (key: string) => void
+  pauseFollow: () => void
+  scrollToEntry: (key: string) => void
 }) {
   const text = createUiText()
   const process = () => {
@@ -22,16 +23,24 @@ export function StreamStatus(props: {
   const reveal = (request: TimelineAttachment) => {
     if (frame !== undefined) cancelAnimationFrame(frame)
     const focus = () => {
-      const target = props.viewport()?.querySelector<HTMLElement>(`[data-attention-key="${CSS.escape(request.key)}"]`)
+      const viewport = props.viewport()
+      if (!viewport) return false
+      const target = viewport.querySelector<HTMLElement>(`[data-attention-key="${CSS.escape(request.key)}"]`)
       if (!target) return false
       const card = target.querySelector<HTMLElement>("article") ?? target
+      const view = viewport.getBoundingClientRect()
+      const bounds = card.getBoundingClientRect()
+      if (bounds.top < view.top || bounds.bottom > view.bottom) {
+        props.pauseFollow()
+        card.scrollIntoView({ block: bounds.height > view.height ? "start" : "center", behavior: "instant" })
+      }
       card.focus({ preventScroll: true })
-      card.scrollIntoView({ block: "center", behavior: "instant" })
       return true
     }
     if (focus()) return
     // An earlier permission request may be outside the virtual window.
-    props.onReveal(`timeline-${request.key}`)
+    props.pauseFollow()
+    props.scrollToEntry(`timeline-${request.key}`)
     let attempts = 0
     const mounted = () => {
       if (props.attention?.key !== request.key || focus() || ++attempts >= 12) return

@@ -210,11 +210,11 @@ test("the running toolbar and progress controls stay aligned as the workbench op
       const timing = rect(".composer-delivery select")
       const picker = rect("[data-testid=model-effort-picker]")
       return {
-        centered: Math.abs(card.x + card.width / 2 - input.x - input.width / 2) < 1,
+        docked: card.left >= rect("[data-live-activity]").right && card.right <= input.right && card.bottom <= input.top,
         adjacent: name.left >= cache.right && name.left - cache.right <= 24,
         aligned: timing.height === picker.height && rect("[data-composer-toolbar]").height === timing.height,
       }
-    })).toEqual({ centered: true, adjacent: true, aligned: true })
+    })).toEqual({ docked: true, adjacent: true, aligned: true })
   }
   await expect.poll(background).not.toBe(idle)
   expect((await surface.boundingBox())!.height).toBe(initial.height)
@@ -230,7 +230,7 @@ test("the running toolbar and progress controls stay aligned as the workbench op
   expect(state.observation.pageErrors).toEqual([])
 })
 
-test("task and agent progress stays centered in one line while previews float above the editor", async ({ page }) => {
+test("task and agent progress stays in one line while previews float above the editor", async ({ page }) => {
   const state = await fixture(page)
   const items = [
     { id: "start", description: "Outline", status: "completed", notes: "", depends_on: [] },
@@ -257,7 +257,9 @@ test("task and agent progress stays centered in one line while previews float ab
   await expect(preview).toHaveCount(0)
   await input.fill("Keep this draft")
   const initial = (await group.boundingBox())!, editor = (await surface.boundingBox())!
-  await expect(group.locator("xpath=ancestor::*[@data-composer-status]")).toBeVisible()
+  const activity = (await page.locator("[data-live-activity]").boundingBox())!
+  expect(initial.x).toBeGreaterThanOrEqual(activity.x + activity.width)
+  expect(initial.y + initial.height / 2).toBeCloseTo(activity.y + activity.height / 2, 0)
   expect(initial.height).toBeLessThanOrEqual(36)
   expect(editor.y - initial.y - initial.height).toBeLessThanOrEqual(8)
   const first = (await tasks.boundingBox())!, second = (await agents.boundingBox())!
@@ -304,7 +306,7 @@ test("task and agent progress stays centered in one line while previews float ab
   expect(state.observation.pageErrors).toEqual([])
 })
 
-test("progress stays in one line beside goal and loop when reading earlier messages", async ({ page }) => {
+test("progress stays in one line below the goal and loop header when reading earlier messages", async ({ page }) => {
   const state = await fixture(page, undefined, "2026.11.33")
   const messages = Array.from({ length: 40 }, (_, i) => user("Earlier message " + i))
   await page.route("**/api/v1/history/" + rootId, route => route.fulfill({ json: {

@@ -1217,7 +1217,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     return p && p.triggerTokens > 0 && p.windowTokens > 0 && Number.isFinite(p.usagePercent)
       && p.usagePercent >= p.triggerTokens / p.windowTokens * 100 ? p.usagePercent : null
   })
-  const inlineGoal = () => sessionFeatures()?.sessionId && !focused() ? undefined : goal()
+  const inlineGoal = () => sessionFeatures()?.sessionId && !focused() ? null : goal()
   const hasWork = () => taskList().length || fileChangeSummary().fileCount || inlineGoal() || featuredWork()
     || sideStatus() || workflow() || pressure() !== null
   const [workSelection, setWorkSelection] = createSignal<{

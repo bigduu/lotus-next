@@ -277,7 +277,7 @@ export function ChatViewport(props: {
       <ComparisonHandoff value={comparisons}>
       <Show when={props.followMount} keyed>{mount =>
         <Portal mount={mount}>
-          <button type="button" role="switch" aria-checked={sticky.following()} data-follow-latest=""
+          <button type="button" role="switch" aria-checked={sticky.following() ? "true" : "false"} data-follow-latest=""
             title={text("stream_follow_latest")} aria-label={text("stream_follow_latest")}
             onClick={() => sticky.following() ? sticky.pause() : sticky.resume()}>
             <span>{text("stream_follow_latest")}</span>
@@ -289,10 +289,7 @@ export function ChatViewport(props: {
         <Portal mount={mount}>
           <StreamStatus tail={live().at(-1)} attention={props.attachments?.find(entry => entry.attention)}
             onPreviewImage={props.onPreviewImage} viewport={() => viewport}
-            onReveal={key => {
-              sticky.pause()
-              scrollToEntry?.(key, "center")
-            }} />
+            pauseFollow={sticky.pause} scrollToEntry={key => scrollToEntry?.(key, "center")} />
         </Portal>}
       </Show>
       <VirtualHistory
