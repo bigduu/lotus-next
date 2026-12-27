@@ -1,6 +1,6 @@
 import "./transcript.css"
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js"
-import type { JSX } from "@solidjs/web"
+import { Portal, type JSX } from "@solidjs/web"
 import { ArrowDown, CircleHelp, LoaderCircle } from "@lucide/solid"
 import type { SideChatQuote } from "@services/chat/sideChat"
 import { validBackgroundCommandIdentity, type BackgroundCommandRef } from "@services/chat/backgroundCommand"
@@ -21,6 +21,8 @@ import { MessageBody, userMessageLayout } from "./MessageBody"
 import { InlineActorGroup, InlineActorNotice, InlineActorPrefix } from "./actor-status/InlineActorStatus"
 import { createInlineActorStatus } from "./actor-status/createInlineActorStatus"
 import { RenderHistoryRow } from "./history/HistoryRow"
+import { createHistoryDisclosure } from "./history/ToolActivity"
+import { StreamStatus } from "./status/StreamStatus"
 import { HistoryTimestamp, historyTimestamps } from "./history/HistoryTimestamp"
 import { createSideChatSources } from "./history/SideChatSourceActions"
 import { createHistoryReveal, type HistoryRevealRequest } from "./history/createHistoryReveal"
@@ -47,6 +49,8 @@ const savedHistoryContentReady = (viewport: HTMLDivElement) =>
 export function ChatViewport(props: {
   chat: Chat
   activityUnconfirmed?: boolean
+  activityMount?: HTMLDivElement
+  followMount?: HTMLDivElement
   theme: "light" | "dark"
   onOpenLink: (url: string) => void
   onPreviewImage: (url: string) => void
@@ -80,16 +84,8 @@ export function ChatViewport(props: {
   const initialReadingAnchor = untrack(() => props.initialReadingAnchor)
   const sticky = createStickyHistoryFollow(!initialReadingAnchor)
   const [aligningSource, setAligningSource] = createSignal(false)
-  const [openKeys, setOpenKeys] = createSignal<ReadonlySet<string>>(new Set())
   const [revealTurnKey, setRevealTurnKey] = createSignal<string>()
-  const disclosure = {
-    isOpen: (key: string) => openKeys().has(key),
-    toggle: (key: string) => setOpenKeys((previous) => {
-      const next = new Set(previous)
-      if (!next.delete(key)) next.add(key)
-      return next
-    }),
-  }
+  const disclosure = createHistoryDisclosure()
   let viewport: HTMLDivElement | null = null
   let scrollToEntry: ScrollToHistoryEntry | undefined
   let captureBeforePrepend: (() => void) | undefined
@@ -153,11 +149,23 @@ export function ChatViewport(props: {
       props.chat.contextCompression?.status === "running",
     )
   })
+  const activeProcess = createMemo(() => {
+    const tail = live().at(-1)
+    return tail?.kind === "process" && tail.active ? tail : undefined
+  })
+  // Keep the current process out of the scroll height, including the first
+  // reasoning token. Once a reply follows it, it becomes a history disclosure.
+  const transcript = createMemo(() => activeProcess() ? live().slice(0, -1) : live())
   const actorStatus = createInlineActorStatus({
     session: () => props.chat.currentChat, chats: () => props.chat.chats, active: () => props.pageVisible !== false,
     history: rendering, live, messages: () => props.chat.messages,
   })
   const afterProcess = (key: string) => <InlineActorGroup unconfirmed={!actorStatus.motionReady()} agents={actorStatus.groups().byOrigin.get(key)} onOpen={props.onOpenActor} />
+  const renderCard = (card: () => TimelineAttachment) => (
+    <Show when={card().attention} fallback={<>{card().render()}</>}>
+      <div data-attention-key={card().key} tabindex={-1}>{card().render()}</div>
+    </Show>
+  )
   const tailCanFold = createMemo(() => props.chat.historyPrecedesNewTurn || (!props.chat.sending && !wait().yielded && live().length === 0))
   const entries = createMemo(() => buildHistoryEntries(buildDisplayItems(rendering(), tailCanFold())))
   const timestamps = createMemo(() => historyTimestamps(entries()))
@@ -196,7 +204,7 @@ export function ChatViewport(props: {
   onSettled(() => () => loadRequest?.controller.abort())
   // Removing a pending bubble can clamp scrollTop before the virtual row is
   // measured. Restore the bottom after this DOM commit, before the next paint.
-  createEffect(() => [timeline(), pending(), live(), visibleQueue(), providerConnection()] as const, () => queueMicrotask(sticky.align))
+  createEffect(() => [timeline(), pending(), transcript().length, visibleQueue(), providerConnection()] as const, () => queueMicrotask(sticky.align))
   createEffect(() => props.followRequest, (request) => {
     if (request) sticky.resume()
   })
@@ -238,7 +246,7 @@ export function ChatViewport(props: {
     loadEarlier: loadEarlierPage,
     openTurn: (key) => {
       setRevealTurnKey(key)
-      setOpenKeys((previous) => previous.has(key) ? previous : new Set([...previous, key]))
+      disclosure.open(key)
     },
     onAlign: (active) => {
       setAligningSource(active)
@@ -267,6 +275,26 @@ export function ChatViewport(props: {
         }
       }}>
       <ComparisonHandoff value={comparisons}>
+      <Show when={props.followMount} keyed>{mount =>
+        <Portal mount={mount}>
+          <button type="button" role="switch" aria-checked={sticky.following()} data-follow-latest=""
+            title={text("stream_follow_latest")} aria-label={text("stream_follow_latest")}
+            onClick={() => sticky.following() ? sticky.pause() : sticky.resume()}>
+            <span>{text("stream_follow_latest")}</span>
+            <span aria-hidden="true" />
+          </button>
+        </Portal>}
+      </Show>
+      <Show when={props.activityMount} keyed>{mount =>
+        <Portal mount={mount}>
+          <StreamStatus tail={live().at(-1)} attention={props.attachments?.find(entry => entry.attention)}
+            onPreviewImage={props.onPreviewImage} viewport={() => viewport}
+            onReveal={key => {
+              sticky.pause()
+              scrollToEntry?.(key, "center")
+            }} />
+        </Portal>}
+      </Show>
       <VirtualHistory
         class="chat-transcript w-full"
         tabIndex={-1}
@@ -332,7 +360,7 @@ export function ChatViewport(props: {
                 </div>
               </div>
             )}</Show>
-          }>{(card) => <>{card().render()}</>}</Show>
+          }>{renderCard}</Show>
         }}
         after={
           <div class="w-full">
@@ -348,13 +376,14 @@ export function ChatViewport(props: {
             )}</For>
             {/* Match the virtual row gap before the live reply becomes a saved row. */}
             <div style={{
-              "padding-top": (live().length || providerConnection()) && (pending().length || timeline().entries.length) ? `${HISTORY_ROW_GAP}px` : undefined,
+              "padding-top": (transcript().length || providerConnection()) && (pending().length || timeline().entries.length) ? `${HISTORY_ROW_GAP}px` : undefined,
             }}>
-              <For each={live()} keyed={renderItemKey}>{(item) => (
+              <For each={transcript()} keyed={renderItemKey}>{(item) => (
                 <RenderHistoryRow item={item()} disclosure={disclosure} theme={props.theme} live afterProcess={afterProcess}
                   onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} />
               )}</For>
             </div>
+            <Show when={activeProcess()?.key} keyed>{afterProcess}</Show>
             <Show when={providerConnection()}>{(current) => (
               <ProviderConnectionStatus wait={current()} />
             )}</Show>
@@ -382,7 +411,7 @@ export function ChatViewport(props: {
             }}</For>
             <Show when={timeline().tail.length}>
               <div class="flex flex-col gap-2">
-                <For each={timeline().tail} keyed={(attachment) => attachment.key}>{(attachment) => <>{attachment().render()}</>}</For>
+                <For each={timeline().tail} keyed={(attachment) => attachment.key}>{renderCard}</For>
               </div>
             </Show>
             <Show when={showCommandWait()}>

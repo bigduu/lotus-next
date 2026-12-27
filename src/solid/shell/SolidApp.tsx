@@ -53,7 +53,7 @@ import { cn } from "@/lib/utils"
 import type { HomeActions } from "../chat/home/HomeDashboard"
 import { createDesktopDrafts } from "../chat/createDesktopDrafts"
 import { useComposerDraftOrigin } from "../bootstrap/composerDraftOrigin"
-import { ComposerPanel, type ImageDraftHandoff } from "../chat/ComposerPanel"
+import { ComposerPanel, type ComposerMounts, type ImageDraftHandoff } from "../chat/ComposerPanel"
 import { newChatRequestId } from "@services/chat/requestId"
 import type { InputState } from "@shared/store/appStore/slices/inputStateSlice"
 import { createGuidanceQueue } from "../chat/guidance/createGuidanceQueue"
@@ -1028,7 +1028,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const goal = createMemo(() => sessionGoal(chat.currentChat?.config?.goldConfig, chat.currentChat?.config?.goalState))
   type InspectorSection = SessionFeaturePage | "usage"
   const [sessionFeatures, setSessionFeatures] = createSignal<SessionFeatureTools>()
-  const [progressMount, setProgressMount] = createSignal<HTMLDivElement>()
+  const [composerMounts, setComposerMounts] = createSignal<ComposerMounts>()
+  const [followMount, setFollowMount] = createSignal<HTMLDivElement>()
   const [inspectorRequest, setInspectorRequest] = createSignal<{ visit: ReturnType<typeof sessionView>; section: InspectorSection }>()
   const openInspectorSection = (section: InspectorSection) => {
     setInspectorRequest({ visit: sessionView(), section })
@@ -1215,7 +1216,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     return p && p.triggerTokens > 0 && p.windowTokens > 0 && Number.isFinite(p.usagePercent)
       && p.usagePercent >= p.triggerTokens / p.windowTokens * 100 ? p.usagePercent : null
   })
-  const hasWork = () => taskList().length || fileChangeSummary().fileCount || goal() || featuredWork()
+  const inlineGoal = () => sessionFeatures()?.sessionId && !focused() ? undefined : goal()
+  const hasWork = () => taskList().length || fileChangeSummary().fileCount || inlineGoal() || featuredWork()
     || sideStatus() || workflow() || pressure() !== null
   const [workSelection, setWorkSelection] = createSignal<{
     session: ReturnType<typeof sessionView>; binding: string; id: string | null; focus: boolean
@@ -2236,6 +2238,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               <ScheduleHistory scheduleId={scheduleId}
                 onOpenRun={(id, messageId) => { void select(id, messageId, undefined, scheduleId).catch(openError) }} />
             }</Show>
+            <div ref={setFollowMount} class="shrink-0 empty:hidden" />
             <Show when={currentSession() && environment.layoutWidth() >= 820 && !workbenchVisible() && !projectWork()}>
               <Button size="sm" variant="ghost" class="gap-1.5 text-muted-foreground"
                 onClick={event => openHeaderWorkbench(event, () => openWorkbenchTab("results"))}>
@@ -2432,10 +2435,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             }}>
             <Loading fallback={<div class="min-h-0 flex-1" aria-busy="true" />}>
             <ChatViewport chat={chat} guidanceQueue={guidanceQueue} workspace={displayWorkspace()}
+              activityMount={chatPageVisible() ? composerMounts()?.activity : undefined}
+              followMount={sessionFeatures()?.sessionId && !compactHeader() && !focused() ? followMount() : undefined}
               workSummary={actors => <Show when={session.id && chat.currentChat?.id === session.id &&
                 (hasWork() || actors.hasChildren())}>
                 <Loading fallback={null}>
-                  <ConversationWork progressMount={chatPageVisible() ? progressMount() : undefined}
+                  <ConversationWork progressMount={chatPageVisible() ? composerMounts()?.progress : undefined}
                     tasks={taskList()} changes={fileChangeSummary()} agents={agentCount()}
                     snapshot={actors.progressSnapshot()} agentsUnconfirmed={actors.unconfirmed()} agentsMotionReady={actors.motionReady()}
                     sideChat={sideStatus()} pressure={pressure()} workflow={workflow()}
@@ -2451,7 +2456,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                       const run = workflow()
                       if (kind === "workflow" && run) setWorkflowSession({ id: run.session_id, runId: run.run_id })
                     }}
-                    goal={goal()} work={featuredWork()} selectedWork={currentWorkSelection()?.id}
+                    goal={inlineGoal()} work={featuredWork()} selectedWork={currentWorkSelection()?.id}
                     onOpenWork={id => {
                       if (sessionView() === session && featuredWork()?.ticket.id === id) openTicketWork(id)
                     }}
@@ -2585,7 +2590,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             draftRecoveryMode={supervisorWorkEnabled() || ingress.pending || ticketScope() ? "work" : !tickets.negotiated ? "unresolved" : "ordinary"}
             reference={ticketReference()} onClearReference={() => setWorkReference(null)} canSendIngress={tickets.canSendIngress}
             onOpenGoal={(id) => { if (id === currentSession()) openInspectorSection("goal") }}
-            registerFeatures={setSessionFeatures} registerProgress={setProgressMount}
+            registerFeatures={setSessionFeatures} registerProgress={setComposerMounts}
             onOpenFeature={(id, page) => { if (id === currentSession()) openInspectorSection(page) }}
             onOpenUsage={(id) => { if (id === currentSession()) openInspectorSection("usage") }}
             onOpenWorkflowRuns={(id) => { if (id === currentSession()) setWorkflowSession({ id }) }}

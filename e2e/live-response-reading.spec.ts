@@ -118,7 +118,7 @@ test("home-to-chat follows streaming and late layout, pauses for reading, and re
     socket!.send(JSON.stringify({ ch: `agent.${session.id}`, seq: ++seq, event: { type, content } }))
   }
   emit("reasoning_token", "Detailed reasoning.\n".repeat(100))
-  const reasoning = page.getByRole("button", { name: "思考中…", exact: true }).and(page.locator("[data-process-toggle]"))
+  const reasoning = page.getByRole("button", { name: "思考中…", exact: true }).and(page.locator("[data-activity-toggle]"))
   await expect(reasoning).toHaveAttribute("aria-expanded", "false")
   await expect(reasoning.locator("[data-process-brief]")).toHaveText("Detailed reasoning.")
   const shimmer = reasoning.locator("[data-process-shimmer]")
@@ -142,7 +142,7 @@ test("home-to-chat follows streaming and late layout, pauses for reading, and re
   await page.emulateMedia({ reducedMotion: "no-preference" })
   await expect(shimmer).toBeVisible()
   await reasoning.click()
-  const region = page.getByRole("region", { name: "思考中…", exact: true })
+  const region = page.locator("[data-activity-preview]")
   await expect(region).toBeVisible()
   await region.locator("[data-reasoning-toggle]").click()
   const fullReasoning = region.getByRole("region", { name: "思考过程", exact: true })

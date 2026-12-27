@@ -32,20 +32,30 @@ async function mount(messages: PendingGuidance[]) {
     flush()
     expect(queue.pending).toHaveLength(messages.length)
   })
-  return { host, preview }
+  const open = async () => {
+    host.querySelector<HTMLButtonElement>("[data-queue-toggle]")!.click()
+    flush()
+    return vi.waitFor(() => {
+      const panel = document.querySelector<HTMLElement>("[data-guidance-queue]")
+      expect(panel).not.toBeNull()
+      return panel!
+    })
+  }
+  return { host, preview, open }
 }
 
 it("collapses queued text and images without adding another input", async () => {
-  const { host, preview } = await mount([
+  const { host, preview, open } = await mount([
     { id: "m", text: "结合这张图", images: ["image-id"], created_at: "now", mode: "after_run" },
   ])
-  expect(host.querySelector("details")?.open).toBe(false)
+  expect(host.querySelector("[data-queue-toggle]")?.getAttribute("aria-expanded")).toBe("false")
   expect(host.querySelector("input, textarea")).toBeNull()
-  expect(host.querySelector("summary")?.textContent).toBe("队列中 1")
-  expect(host.querySelector("img")?.getAttribute("src")).toBe("/images/image-id")
-  host.querySelector<HTMLButtonElement>('button[aria-label="查看待发图片 1"]')!.click()
+  expect(host.querySelector("[data-queue-toggle]")?.textContent).toBe("队列中 1")
+  const panel = await open()
+  expect(panel.querySelector("img")?.getAttribute("src")).toBe("/images/image-id")
+  panel.querySelector<HTMLButtonElement>('button[aria-label="查看待发图片 1"]')!.click()
   expect(preview).toHaveBeenCalledWith("/images/image-id")
-  const withdraw = [...host.querySelectorAll("button")].find((button) => button.textContent === "撤回")!
+  const withdraw = [...panel.querySelectorAll("button")].find((button) => button.textContent === "撤回")!
   withdraw.click()
   expect(guidanceService.cancel).toHaveBeenCalledWith(sessionId, "m")
 })
@@ -62,15 +72,16 @@ it("shows no control when only interjections are queued", async () => {
 
 it("only counts after-run messages and keeps their full text when both timings are queued", async () => {
   const text = "长消息".repeat(1200) + "完整末尾"
-  const { host } = await mount([
+  const { host, open } = await mount([
     { id: "a", text: "interjection", created_at: "now", mode: "after_round" },
     { id: "b", text, created_at: "now", mode: "after_run" },
   ])
-  expect(host.querySelector("summary")?.textContent).toBe("队列中 1")
-  expect(host.textContent).toContain(text)
-  expect(host.textContent).not.toContain("interjection")
-  expect(host.textContent).not.toContain("插话")
-  expect(host.textContent).toContain("队列中 · 本次运行结束后发送")
-  expect(host.textContent).not.toContain("已送达")
-  expect(host.querySelector(".\\[overflow-wrap\\:anywhere\\]")).not.toBeNull()
+  expect(host.querySelector("[data-queue-toggle]")?.textContent).toBe("队列中 1")
+  const panel = await open()
+  expect(panel.textContent).toContain(text)
+  expect(panel.textContent).not.toContain("interjection")
+  expect(panel.textContent).not.toContain("插话")
+  expect(panel.textContent).toContain("队列中 · 本次运行结束后发送")
+  expect(panel.textContent).not.toContain("已送达")
+  expect(panel.querySelector(".\\[overflow-wrap\\:anywhere\\]")).not.toBeNull()
 })

@@ -50,9 +50,9 @@ async function expectFixtureSessionReady(page: Page) {
   await expect(page.getByTestId("model-effort-picker")).toContainText("fixture-model")
 }
 
-async function expandProcessDetails(process: Locator) {
-  const toggle = process.locator("[data-process-toggle]")
+async function expandProcessDetails(process: Locator, toggle = process.locator("[data-process-toggle]")) {
   if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click()
+  await expect(process).toBeVisible()
   for (const selector of ["[data-reasoning-toggle]", "[data-tool-call-toggle]", "[data-tool-call-entry-toggle]"]) {
     const disclosures = process.locator(selector)
     for (let index = 0; index < await disclosures.count(); index += 1) {
@@ -63,7 +63,7 @@ async function expandProcessDetails(process: Locator) {
 }
 
 async function expectThinking(process: Locator, brief: string, reducedMotion: boolean) {
-  await expect(process.locator("[data-process-toggle]")).toHaveAccessibleName("思考中…")
+  await expect(process.locator("[data-activity-toggle]")).toHaveAccessibleName("思考中…")
   await expect(process.locator("[data-process-brief]")).toHaveText(brief)
   const shimmer = process.locator("[data-process-shimmer]")
   await expect(shimmer).toHaveCount(1)
@@ -162,7 +162,7 @@ for (const recordedFinal of [false, true]) {
     await page.goto(standaloneScenario.entryUrl)
     const viewport = page.locator("[data-chat-body] [data-history-viewport]")
     const fold = viewport.locator('[data-turn-collapse="collapsed-turn-previous-answer"] [data-turn-toggle]')
-    const thought = viewport.locator('[data-expansion-key="activity-live-0"] [data-process-brief]')
+    const thought = page.locator("[data-live-activity] [data-process-brief]")
     await expect(fold).toBeInViewport()
     try {
       await page.getByRole("textbox", { name: "消息", exact: true }).fill(user.content)
@@ -270,20 +270,6 @@ async function expectSubmittedUser(transcript: Locator, persistedMessageId: stri
   expect(report.violations).toEqual([])
 }
 
-async function expectStepArchived(process: Locator, reducedMotion: boolean) {
-  const handoff = process.locator("[data-process-handoff]")
-  if (!reducedMotion) {
-    await expect(handoff).toHaveAttribute("aria-hidden", "true")
-    await expect(handoff).toBeVisible()
-    expect(await handoff.evaluate((element) => element.getAnimations().length)).toBeGreaterThan(0)
-  } else {
-    // Callers first observe the new step/status, so this is an immediate
-    // post-commit assertion rather than a retry that could hide an animation.
-    expect(await handoff.count()).toBe(0)
-  }
-  await expect(handoff).toHaveCount(0)
-}
-
 for (const receiptHasMessageId of [true, false]) {
   for (const firstTokenBeforeHistory of [false, true]) {
     test(`submitted user survives a stale history checkpoint ${firstTokenBeforeHistory ? "after" : "before"} the first token ${receiptHasMessageId ? "with a message receipt" : "without a message receipt"}`, async ({ page }) => {
@@ -350,16 +336,16 @@ for (const receiptHasMessageId of [true, false]) {
       await expect.poll(() => delayedHistoryRequests).toBeGreaterThan(0)
       await expectSubmittedUser(transcript, admittedId, prompt)
       await expect(transcript.locator("[data-process-toggle], [data-process-content]")).toHaveCount(0)
-      await expect(transcript.locator("[data-process-shimmer]")).toHaveText("思考中…")
+      await expect(page.locator("[data-live-activity] [data-process-shimmer]")).toHaveText("思考中…")
 
       emit({ type: "execution_started", run_id: "fixture-admitted-run", started_at: admittedAt })
       emit({ type: "context_compression_status", phase: "before_execute", status: "started" })
-      const status = transcript.locator("[data-process-status]")
+      const status = page.locator("[data-live-activity] [data-process-status]")
       const notice = page.getByTestId("context-compression-notice").getByRole("status")
       await expect(notice).toHaveText("正在压缩较早消息。")
       await expect(notice.locator(".lucide-loader-circle")).toHaveCount(1)
       await expect(status).toHaveCount(0)
-      await expect(transcript.locator("[data-process-shimmer]")).toHaveCount(0)
+      await expect(page.locator("[data-process-shimmer]")).toHaveCount(0)
       await expect(transcript.locator("[data-process-toggle], [data-process-content]")).toHaveCount(0)
       await expectSubmittedUser(transcript, admittedId, prompt)
       emit({ type: "context_compression_status", phase: "before_execute", status: "completed" })
@@ -397,10 +383,10 @@ for (const receiptHasMessageId of [true, false]) {
       await expect(transcript.locator('[data-message-role="assistant"]').last()).toContainText(firstBody)
 
       emit({ type: "reasoning_token", content: "A real reasoning detail makes the later activity inspectable." })
-      const process = transcript.locator("[data-process-activity]")
-      await expect(process).toHaveCount(1)
-      await expect(process.locator("[data-process-toggle]")).toHaveCount(1)
-      await expandProcessDetails(process)
+      const process = page.locator("[data-activity-preview]")
+      const toggle = page.locator("[data-activity-toggle]")
+      await expect(toggle).toHaveCount(1)
+      await expandProcessDetails(process, toggle)
       await expect(process.getByRole("region", { name: "思考过程", exact: true })).toContainText("A real reasoning detail")
       await expectSubmittedUser(transcript, admittedId, prompt)
       expect(submissions).toBe(1)
@@ -439,21 +425,23 @@ for (const reducedMotion of [false, true]) {
     await page.getByRole("button", { name: "发送消息", exact: true }).click()
     await expect.poll(() => subscriptions).toBe(1)
     const transcript = page.locator("[data-message-list-content]").first()
-    const process = transcript.locator("[data-process-activity]")
-    await expect(process).toHaveCount(1)
+    const process = page.locator("[data-composer-status] [data-live-activity]")
+    const preview = page.locator("[data-activity-preview]")
+    await expect(transcript.locator("[data-process-activity]")).toHaveCount(0)
     await expect(process.locator("[data-process-status]")).toHaveAttribute("role", "status")
     await expect(process.locator("[data-process-shimmer]")).toHaveText("思考中…")
-    await expect(process.locator("[data-process-toggle], [data-process-content]")).toHaveCount(0)
+    await expect(process.locator("[data-activity-toggle]")).toHaveCount(0)
 
     startTool("progressive-read", "Read", { file_path: "/tmp/progressive-file.md" })
-    const toggle = process.locator("[data-process-toggle]")
+    const toggle = process.locator("[data-activity-toggle]")
     const current = process.locator("[data-process-current]")
     await expect(toggle).toHaveAttribute("aria-expanded", "false")
-    await expect(current.locator("[data-tool-call-preview]")).toBeVisible()
+    await expect(current).toBeVisible()
+    await expect(transcript.locator("[data-process-current], [data-process-handoff]")).toHaveCount(0)
     await expect(current).toContainText("progressive-file.md")
     await expect(current.locator("button")).toHaveCount(0)
     await expect(process.locator("[data-process-shimmer]")).toHaveCount(0)
-    const contentId = await toggle.getAttribute("aria-controls")
+    const original = await toggle.elementHandle()
     if (!reducedMotion && testInfo.project.name === "desktop-chromium") {
       // Keep the foreground step readable in the requested demonstration video.
       await page.waitForTimeout(900)
@@ -463,14 +451,14 @@ for (const reducedMotion of [false, true]) {
     }
     finishTool("progressive-read", "The original file contents remain in the folded process.")
     await expect(toggle).toHaveAccessibleName("思考中…")
-    await expectStepArchived(process, reducedMotion)
+    await expect(page.locator("[data-process-handoff]")).toHaveCount(0)
     await expect(current).toHaveCount(0)
     await expect(toggle).toHaveAttribute("aria-expanded", "false")
     await expectThinking(process, "思考中…", reducedMotion)
     await toggle.click()
-    await expect(process.locator("[data-tool-call-toggle], [data-tool-call-entry-toggle]")).toHaveCount(0)
-    await expect(process.locator("[data-tool-call-entry-detail]")).toBeVisible()
-    await expect(process.locator("[data-tool-call-entry-detail]")).toContainText("The original file contents")
+    await expect(preview.locator("[data-tool-call-toggle], [data-tool-call-entry-toggle]")).toHaveCount(0)
+    await expect(preview.locator("[data-tool-call-entry-detail]")).toBeVisible()
+    await expect(preview.locator("[data-tool-call-entry-detail]")).toContainText("The original file contents")
     await toggle.click()
 
     startTool("progressive-bash", "Bash", { command: "printf 'progressive-demo'" })
@@ -482,13 +470,12 @@ for (const reducedMotion of [false, true]) {
     // completion arrives. Its later result must remain in the same process.
     startTool("progressive-grep", "Grep", { pattern: "needle", path: "/tmp/progressive-file.md" })
     await expect(current).toContainText("needle")
-    await expectStepArchived(process, reducedMotion)
+    await expect(page.locator("[data-process-handoff]")).toHaveCount(0)
     await expect(current).toContainText("needle")
-    const brief = process.locator("[data-process-brief]")
-    await expect(brief).toHaveText("正在运行 2 个工具…")
+    await expect(process).toContainText("正在运行 2 个工具…")
     await testInfo.attach("concurrent-tool-count", { body: await process.screenshot(), contentType: "image/png" })
     emit({ type: "tool_lifecycle", tool_call_id: "progressive-bash", tool_name: "Bash", phase: "finished", elapsed_ms: 10 })
-    await expect(brief).not.toContainText("正在运行 2 个工具")
+    await expect(process).not.toContainText("正在运行 2 个工具")
     await expect(current).toContainText("needle")
     finishTool("progressive-bash", "The delayed command result remains inspectable.")
     await expect(current).toContainText("needle")
@@ -497,19 +484,13 @@ for (const reducedMotion of [false, true]) {
     await expect(current).toContainText("needle")
     await expect(process.locator("[data-process-shimmer]")).toHaveCount(0)
     emit({ type: "tool_lifecycle", tool_call_id: "progressive-grep", tool_name: "Grep", phase: "finished", elapsed_ms: 25 })
-    if (!reducedMotion) {
-      const completedPreview = process.locator("[data-process-handoff]")
-      await expect(completedPreview).toContainText("needle")
-      // The snapshot reflects completion, even when a reasoning part follows
-      // the tools in the live history; it must not keep a stale running badge.
-      expect(await completedPreview.innerText()).not.toContain("运行中…")
-    }
-    await expectStepArchived(process, reducedMotion)
+
+    await expect(page.locator("[data-process-handoff]")).toHaveCount(0)
     await expect(current).toHaveCount(0)
-    await expect(brief).toHaveText("正在处理工具结果…")
+    await expect(process.locator("[data-process-brief]")).toHaveText("正在处理工具结果…")
     finishTool("progressive-grep", "The search result remains inspectable after handoff.")
     await expect(toggle).toHaveAccessibleName("思考中…")
-    await expect(toggle).toHaveAttribute("aria-controls", contentId!)
+    expect(await original!.evaluate(button => button.isConnected)).toBe(true)
     const reasoning = "The latest real thought remains readable after every tool is folded."
     emit({ type: "reasoning_token", content: reasoning })
     await expectThinking(process, reasoning, reducedMotion)
@@ -519,13 +500,13 @@ for (const reducedMotion of [false, true]) {
       await testInfo.attach("Thinking after tool handoff (WebSocket fixture)", { path: screenshotPath, contentType: "image/png" })
       await page.waitForTimeout(2400)
     }
-    await expandProcessDetails(process)
-    await expect(process.locator("[data-tool-call-toggle]")).toHaveCount(0)
-    await expect(process.locator("[data-tool-call-entry-detail]")).toHaveCount(3)
-    await expect(process.locator("[data-tool-call-entry-detail]").nth(0)).toContainText("The original file contents")
-    await expect(process.locator("[data-tool-call-entry-detail]").nth(1)).toContainText("The delayed command result")
-    await expect(process.locator("[data-tool-call-entry-detail]").nth(2)).toContainText("The search result")
-    await expect(process.getByRole("region", { name: "思考过程", exact: true })).toContainText(reasoning)
+    await expandProcessDetails(preview, toggle)
+    await expect(preview.locator("[data-tool-call-toggle]")).toHaveCount(0)
+    await expect(preview.locator("[data-tool-call-entry-detail]")).toHaveCount(3)
+    await expect(preview.locator("[data-tool-call-entry-detail]").nth(0)).toContainText("The original file contents")
+    await expect(preview.locator("[data-tool-call-entry-detail]").nth(1)).toContainText("The delayed command result")
+    await expect(preview.locator("[data-tool-call-entry-detail]").nth(2)).toContainText("The search result")
+    await expect(preview.getByRole("region", { name: "思考过程", exact: true })).toContainText(reasoning)
     await toggle.click()
     emit({ type: "token", content: "The assistant answer stays visible after the progressive process." })
     await expect(transcript.locator('[data-message-role="assistant"]')).toContainText("The assistant answer stays visible")
@@ -570,92 +551,86 @@ for (const reducedMotion of [false, true]) {
     await expect.poll(() => subscriptions).toBe(1)
     const transcript = page.locator("[data-message-list-content]").first()
     const processes = transcript.locator("[data-process-activity]")
-    const first = processes.first()
-    const firstToggle = first.locator("[data-process-toggle]")
+    const dock = page.locator("[data-live-activity]")
+    const toggle = dock.locator("[data-activity-toggle]")
+    const preview = page.locator("[data-activity-preview]")
 
     startTool("live-read", "Read", { file_path: "/tmp/process.md" })
-    await expect(processes).toHaveCount(1)
-    await expect(firstToggle).toHaveAttribute("aria-expanded", "false")
-    await expect(firstToggle).toHaveAccessibleName("处理过程")
-    await expect(first.locator("[data-process-brief]")).toHaveText("1 次工具调用")
-    await expect(first.locator("[data-process-current]")).toContainText("process.md")
-    await expect(first.locator("[data-process-shimmer]")).toHaveCount(0)
-    const firstContentId = await firstToggle.getAttribute("aria-controls")
+    await expect(processes).toHaveCount(0)
+    await expect(toggle).toHaveAttribute("aria-expanded", "false")
+    await expect(toggle).toHaveAccessibleName("处理过程")
+    await expect(toggle).toContainText("1 次工具调用")
+    await expect(dock.locator("[data-process-current]")).toContainText("process.md")
+    await expect(dock.locator("[data-process-shimmer]")).toHaveCount(0)
     finishTool("live-read", "First tool result is preserved.")
     const firstReasoning = "## Initial analysis\n**First** real reasoning checkpoint."
     emit({ type: "reasoning_token", content: firstReasoning })
-    await expectThinking(first, "First real reasoning checkpoint.", reducedMotion)
-    await expandProcessDetails(first)
-    await expect(first.getByRole("region", { name: "思考过程", exact: true })).toHaveText(firstReasoning)
-    await expect(first.locator("[data-tool-call-entry-detail]")).toContainText("First tool result is preserved.")
+    await expectThinking(dock, "First real reasoning checkpoint.", reducedMotion)
+    await expandProcessDetails(preview, toggle)
+    const firstContentId = await toggle.getAttribute("aria-controls")
+    await expect(preview.getByRole("region", { name: "思考过程", exact: true })).toHaveText(firstReasoning)
+    await expect(preview.locator("[data-tool-call-entry-detail]")).toContainText("First tool result is preserved.")
 
     startTool("live-grep", "Grep", { pattern: "process", path: "/tmp/process.md" })
-    await expect(processes).toHaveCount(1)
-    await expect(firstToggle).toHaveAccessibleName("处理过程")
-    await expect(firstToggle).toHaveAttribute("aria-expanded", "true")
-    await expect(firstToggle).toHaveAttribute("aria-controls", firstContentId!)
-    await expect(first.locator("[data-process-shimmer]")).toHaveCount(0)
-    await expect(first.locator("[data-process-brief]")).toHaveText("2 次工具调用")
+    await expect(processes).toHaveCount(0)
+    await expect(toggle).toHaveAccessibleName("处理过程")
+    await expect(toggle).toHaveAttribute("aria-expanded", "true")
+    await expect(toggle).toHaveAttribute("aria-controls", firstContentId!)
+    await expect(dock.locator("[data-process-shimmer]")).toHaveCount(0)
+    await expect(toggle).toContainText("2 次工具调用")
     finishTool("live-grep", "Second tool result is preserved.")
     const secondReasoning = "## Latest check\n**Second** real reasoning checkpoint."
     emit({ type: "reasoning_token", content: secondReasoning })
-    await expectThinking(first, "Second real reasoning checkpoint.", reducedMotion)
-    await expect(processes).toHaveCount(1)
-    await expandProcessDetails(first)
-    await expect(first.locator("[data-reasoning-toggle]")).toHaveCount(2)
-    await expect(first.getByRole("region", { name: "思考过程", exact: true }).nth(1)).toHaveText(secondReasoning)
-    await expect(first.locator("[data-tool-call-entry-detail]").nth(1)).toContainText("Second tool result is preserved.")
-    await expect(first.getByRole("region", { name: "思考过程", exact: true }).first()).toHaveText(firstReasoning)
+    await expectThinking(dock, "Second real reasoning checkpoint.", reducedMotion)
+    await expandProcessDetails(preview, toggle)
+    await expect(preview.locator("[data-reasoning-toggle]")).toHaveCount(2)
+    await expect(preview.getByRole("region", { name: "思考过程", exact: true }).nth(1)).toHaveText(secondReasoning)
+    await expect(preview.locator("[data-tool-call-entry-detail]").nth(1)).toContainText("Second tool result is preserved.")
+    await expect(preview.getByRole("region", { name: "思考过程", exact: true }).first()).toHaveText(firstReasoning)
     if (!reducedMotion && testInfo.project.name === "desktop-chromium") {
-      // Deliberately record one full sweep, with the stable real reasoning
-      // excerpt visible; this pause is visual evidence, not synchronization.
       await testInfo.attach("Active reasoning text shimmer (WebSocket fixture)", { body: await page.screenshot(), contentType: "image/png" })
-      await page.waitForTimeout(2400)
     }
 
     const firstBody = "Visible assistant body before the next tool round."
     emit({ type: "token", content: `${firstBody}\n\n` })
     await expect(transcript.locator('[data-message-role="assistant"]')).toContainText(firstBody)
     await expect(processes).toHaveCount(1)
+    await expect(preview).toHaveCount(0)
+    const first = processes.first()
+    const firstToggle = first.locator("[data-process-toggle]")
     await expect(first.locator("[data-process-shimmer]")).toHaveCount(0)
-    await expect(firstToggle).toHaveAttribute("aria-expanded", "true")
+    await expect(firstToggle).toHaveAttribute("aria-expanded", "false")
+    await expect(page.locator("[data-stream-answer]")).toBeVisible()
 
     startTool("live-bash", "Bash", { command: "printf 'verification'" })
-    await expect(processes).toHaveCount(2)
-    const second = processes.nth(1)
-    const secondToggle = second.locator("[data-process-toggle]")
-    await expect(secondToggle).toHaveAttribute("aria-expanded", "false")
-    await expect(second.locator("[data-process-shimmer]")).toHaveCount(0)
+    await expect(processes).toHaveCount(1)
+    await expect(toggle).toHaveAttribute("aria-expanded", "false")
+    await expect(dock.locator("[data-process-shimmer]")).toHaveCount(0)
     finishTool("live-bash", "Third tool result is preserved.")
     const thirdReasoning = "## After the visible body\n**Third** real reasoning checkpoint."
     emit({ type: "reasoning_token", content: thirdReasoning })
-    await expectThinking(second, "Third real reasoning checkpoint.", reducedMotion)
+    await expectThinking(dock, "Third real reasoning checkpoint.", reducedMotion)
     await expect(first.locator("[data-process-shimmer]")).toHaveCount(0)
-    await expandProcessDetails(second)
-    await expect(second.getByRole("region", { name: "思考过程", exact: true })).toHaveText(thirdReasoning)
-    await expect(second.locator("[data-tool-call-entry-detail]")).toContainText("Third tool result is preserved.")
-    await firstToggle.click()
-    await secondToggle.click()
-    const secondContentId = await secondToggle.getAttribute("aria-controls")
-    expect(secondContentId).not.toBe(firstContentId)
-    const compactHeight = (await secondToggle.boundingBox())!.height
-    // Several real tokens update the same summary without reopening or
-    // remounting either activity; the newest complete sentence is visible.
+    await expandProcessDetails(preview, toggle)
+    await expect(preview.getByRole("region", { name: "思考过程", exact: true })).toHaveText(thirdReasoning)
+    await expect(preview.locator("[data-tool-call-entry-detail]")).toContainText("Third tool result is preserved.")
+    await page.keyboard.press("Escape")
+    await expect(toggle).toBeFocused()
+    const compactHeight = (await toggle.boundingBox())!.height
+    const current = await toggle.elementHandle()
     for (const content of ["\nEarlier streaming thought.", "\nLatest ", "streamed ", "checkpoint."]) {
       emit({ type: "reasoning_token", content })
     }
-    await expectThinking(second, "Latest streamed checkpoint.", reducedMotion)
-    await expect(processes).toHaveCount(2)
+    await expectThinking(dock, "Latest streamed checkpoint.", reducedMotion)
+    await expect(processes).toHaveCount(1)
     await expect(firstToggle).toHaveAttribute("aria-expanded", "false")
-    await expect(secondToggle).toHaveAttribute("aria-expanded", "false")
-    await expect(firstToggle).toHaveAttribute("aria-controls", firstContentId!)
-    await expect(secondToggle).toHaveAttribute("aria-controls", secondContentId!)
-    expect((await secondToggle.boundingBox())!.height).toBe(compactHeight)
-    // Hidden details remain mounted, retaining the user's previous inspection.
-    await secondToggle.click()
-    await expect(second.getByRole("region", { name: "思考过程", exact: true })).toContainText("Latest streamed checkpoint.")
-    await expect(second.locator("[data-tool-call-entry-detail]")).toContainText("Third tool result is preserved.")
-    await secondToggle.click()
+    await expect(toggle).toHaveAttribute("aria-expanded", "false")
+    expect(await current!.evaluate(button => button.isConnected)).toBe(true)
+    expect((await toggle.boundingBox())!.height).toBe(compactHeight)
+    await toggle.click()
+    await expect(preview.getByRole("region", { name: "思考过程", exact: true })).toContainText("Latest streamed checkpoint.")
+    await expect(preview.locator("[data-tool-call-entry-detail]")).toContainText("Third tool result is preserved.")
+    await toggle.click()
     const secondBody = "Visible assistant body after the next tool round."
     emit({ type: "token", content: secondBody })
     await expect(transcript.locator('[data-message-role="assistant"]').nth(1)).toContainText(secondBody)

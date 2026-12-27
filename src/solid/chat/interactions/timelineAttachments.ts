@@ -1,7 +1,12 @@
 import type { JSX } from "@solidjs/web"
 import type { MessageHistoryEntry } from "../history/historyProjection"
 
-export type TimelineAttachment = { key: string; afterMessageId: string | null; render: () => JSX.Element }
+export type TimelineAttachment = {
+  key: string
+  afterMessageId: string | null
+  attention?: "question" | "approval"
+  render: () => JSX.Element
+}
 export type TimelineHistoryEntry = MessageHistoryEntry | { key: string; attachment: TimelineAttachment }
 
 export function placeTimelineAttachments(history: MessageHistoryEntry[], attachments: readonly TimelineAttachment[] = []) {
