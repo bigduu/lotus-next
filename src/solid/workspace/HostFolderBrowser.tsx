@@ -7,14 +7,13 @@ import { workspaceService } from "@services/workspace"
 import type { BrowseFolderResponse, FolderScope, HostFolder } from "@services/workspace/types"
 import { createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
-import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover"
 import { projectFolderHistory } from "./projectFolderHistory"
 
 type FolderVisit = { path?: string; recent?: string; trail: readonly HostFolder[] }
 type SelectedFolder = { response: BrowseFolderResponse; path: string; trail: readonly HostFolder[] }
 type FolderOperation = "browse" | "select"
 
-interface HostFolderBrowserProps {
+export interface HostFolderBrowserProps {
   projectRecents?: boolean
   scope?: FolderScope
   initialPath?: string
@@ -28,7 +27,7 @@ function folderLabel(path: string) {
   return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
 }
 
-function HostFolderBrowser(props: HostFolderBrowserProps) {
+export function HostFolderBrowser(props: HostFolderBrowserProps) {
   const text = createUiText()
   const host = getBackendHost()
   const history = props.projectRecents ? projectFolderHistory(getBackendStorageScope()) : undefined
@@ -198,31 +197,4 @@ function HostFolderBrowser(props: HostFolderBrowserProps) {
         onClick={select}>{props.selectLabel}</Button>
     </div>
   </div>
-}
-
-export function HostFolderBrowseButton(props: Omit<HostFolderBrowserProps, "onCancel"> & {
-  label: string
-  ariaLabel?: string
-  disabled?: boolean
-  triggerRef?: (element: HTMLButtonElement) => void
-}) {
-  const [open, setOpen] = createSignal(false)
-  const close = () => setOpen(false)
-  return <Popover open={open()} onOpenChange={setOpen} placement="bottom-end" fitViewport>
-    <PopoverTrigger as={Button} ref={(element: HTMLButtonElement) => props.triggerRef?.(element)}
-      type="button" variant="outline" aria-label={props.ariaLabel ?? props.label} disabled={props.disabled}>
-      <Folder aria-hidden="true" class="size-4 shrink-0" />{props.label}
-    </PopoverTrigger>
-    <PopoverContent aria-label={props.ariaLabel ?? props.label} clipToViewport
-      class="flex w-80 max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-xl p-0 shadow-xl"
-      style={{ "max-height": "min(21rem, var(--kb-popper-content-available-height, 100dvh))" }}>
-      <Show when={open() && !props.disabled}>
-        <HostFolderBrowser projectRecents={props.projectRecents} scope={props.scope} initialPath={props.initialPath} selectLabel={props.selectLabel}
-          validate={props.validate} onCancel={close} onSelect={(folder) => {
-            if (!props.disabled) props.onSelect(folder)
-            close()
-          }} />
-      </Show>
-    </PopoverContent>
-  </Popover>
 }

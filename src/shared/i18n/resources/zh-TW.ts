@@ -642,6 +642,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     no_matching_options_e4a57cc0: "沒有符合的選項",
     project_actions_4bc7fa27: "「{{v0}}」專案操作",
     session_actions_e6f6d875: "會話操作",
+    host_folder_load_failed: "無法載入資料夾選擇器。",
     retry_b8784c8d: "重試",
     save_a3030bf8: "儲存",
     saving_ff509c9b: "儲存中…",

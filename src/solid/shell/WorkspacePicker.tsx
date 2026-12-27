@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils"
 import { Button } from "../ui/button"
 import { Input } from "../ui/input"
 import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogTitle } from "../ui/responsive-dialog"
-import { HostFolderBrowseButton } from "../workspace/HostFolderBrowser"
+import { HostFolderBrowseButton } from "../workspace/HostFolderBrowseButton"
 import { createWorkspaceFolderSelection, folderPrefix, isAbsoluteHostFolder } from "../workspace/workspaceFolderSelection"
 import { createUiText } from "./uiText"
 
