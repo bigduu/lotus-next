@@ -6,6 +6,14 @@ Lotus Next is the interface for [Bamboo](https://github.com/bigduu/Bamboo-agent)
 
 **Already using Bodhi?** Open a chat. If you're running Bamboo with its bundled frontend, open [localhost:9562](http://127.0.0.1:9562). Bamboo runs the agent and connects to your models and tools. Available features depend on your client and server versions.
 
+## Personal Bot
+
+Open **Personal Bot → Briefs & follow-ups**. In a conversation with history, open the menu beside the title. You can schedule a morning or evening agenda, set quiet hours or ask “Watch the Windows acceptance ticket and tell me when it’s ready for review.” Review the source and choose **Allow and start** to activate a proposal.
+
+Each check uses a summary of your open personal items, a single Work ticket or updates you provide. Your configured model can wait, report a change or finish monitoring. Reports stay in this panel. The assistant cannot read your email, send a message or approve a release through these checks.
+
+Quitting Bamboo stops checks. After you reopen it, choose **Resume checks**. Missed briefs are skipped. Closing a browser tab leaves a separately running server active. This feature requires owner access and a compatible Bamboo server.
+
 ## Kanban
 
 In a root chat with tasks, choose `/ui` and ask “Show progress and a Kanban board for this session.” Expand the blocked test card to see why it’s waiting for the build. As each step finishes, the board moves the cards and updates progress from 25% to 100%.

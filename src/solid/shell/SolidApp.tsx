@@ -53,6 +53,8 @@ import type { QuickEntry, TaskChoice } from "../chat/QuickTaskEntry"
 import { cn } from "@/lib/utils"
 import type { HomeActions } from "../chat/home/HomeDashboard"
 import type { PersonalBotActions } from "../chat/home/PersonalBot"
+import type { FollowupLauncher } from "../followups/model"
+import { LazyFollowupCenter } from "../followups/LazyFollowupCenter"
 import { createDesktopDrafts } from "../chat/createDesktopDrafts"
 import { useComposerDraftOrigin } from "../bootstrap/composerDraftOrigin"
 import { ComposerPanel, type ComposerDraftEditor, type ComposerMounts, type ImageDraftHandoff } from "../chat/ComposerPanel"
@@ -533,15 +535,24 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const title = tickets.state?.works[reference.work_id]?.ticket.contract.title ?? text("supervisor_work_tab")
     return { id: reference.id, work_id: reference.work_id, title }
   }
+  const [followups, setFollowups] = createSignal<FollowupLauncher>()
+  const followupOwner = createMemo(() => {
+    if (!props.ownerAccess || !chat.booted || !capabilities.includes("supervisor.personal_followups.v1")) return
+    const session = supervisorWorkEnabled() ? chat.currentChat : chat.chats.find(isDefaultSupervisor)
+    return session?.createdAtExact || session?.createdAt || session?.id
+  })
   const personalBot = createMemo<PersonalBotActions | undefined>(() => {
     const visit = sessionView()
-    if (!personalBotEnabled() || !chatPageVisible() || !supervisorWorkEnabled() || visit.id !== DEFAULT_SUPERVISOR_SESSION_ID) return
+    if (!chatPageVisible() || !supervisorWorkEnabled() || visit.id !== DEFAULT_SUPERVISOR_SESSION_ID) return
+    const launcher = followupOwner() ? followups() : undefined
+    if (!personalBotEnabled()) return launcher && { blocked: null, followups: launcher }
     const editor = composerEditor()
     const busy = !editor || composerRunning() || chat.sending || chat.submissionPending || chat.selectionHistoryPending
       || !!chat.pendingQuestion || !!chat.pendingApproval || ingress.pending || chat.executionCompatibility.blocked
       || guidanceQueue.busy || guidanceQueue.hasUnconfirmed
     return {
       blocked: busy ? "busy" : editor.hasDraft || ticketReference() ? "draft" : null,
+      followups: launcher,
       onLedger: ledgerEnabled() ? showLedger : undefined,
       onDraft: content => {
         if (!editor || composerEditor() !== editor || sessionView() !== visit || personalBot()?.blocked !== null) return false
@@ -1895,6 +1906,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       <Show when={props.ownerAccess && capabilities.includes("magpie.handoff.v1")}>
         <Loading fallback={null}><MagpieHandoffNotice visible={!settingsOpen() && !paletteOpen()} onReview={setMagpieStatus} /></Loading>
       </Show>
+      <Show when={followupOwner()} keyed>{_owner =>
+        <LazyFollowupCenter register={setFollowups} neutral={theme().globalAccentPreset === "neutral"}
+          visible={chatPageVisible() && !paletteOpen() && !(mobileSidebar() && sidebarOpen())} />
+      }</Show>
       <div ref={(element) => { shell = element }} data-slot="chat-shell"
         data-neutral-accent={theme().globalAccentPreset === "neutral" ? "" : undefined} inert={settingsOpen()} aria-hidden={settingsOpen() ? "true" : undefined}
         class={`relative h-full min-h-0 overflow-hidden ${settingsOpen() ? "hidden" : "flex"}`}>
