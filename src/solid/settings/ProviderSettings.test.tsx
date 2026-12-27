@@ -1151,6 +1151,72 @@ describe("Provider defaults authoritative refresh", () => {
     expect(onModelReady).toHaveBeenCalledOnce()
   })
 
+  it.each(["replaced", "disabled", "removed", "loading"])(
+    "does not leave setup on a matching response when the active selection is %s", async change => {
+      const model = "new-chat"
+      const a = { ...instance, config: { ...instance.config, runtime_models: [model] } }
+      const initial = { ...snapshot(), instances: [a], defaults: undefined }
+      const saved = { ...initial, defaults: { chat: { provider: a.id, model } } }
+      const active = change === "replaced" ? { ...a, id: "provider-b", label: "Provider B" }
+        : change === "disabled" ? { ...a, enabled: false }
+        : { ...a, config: { ...a.config, runtime_models: [] } }
+      const latest = { ...saved, instances: [active], default_provider_instance_id: active.id,
+        defaults: { chat: { provider: active.id, model } } }
+      setStore({ providerSnapshot: initial, loadProviderInstances: async () => {
+        // A newer watcher owns the store even when the original read completes last.
+        providerStore.setState(change === "loading"
+          ? { providerStatus: "loading", providerSnapshot: null }
+          : { providerSnapshot: latest })
+        return change === "replaced" || change === "loading" ? saved : latest
+      } })
+      vi.spyOn(apiClient, "get").mockResolvedValue({})
+      vi.spyOn(apiClient, "post").mockResolvedValue({ status: "ready" })
+      const onModelReady = vi.fn()
+      const container = await mount(() => <DefaultsEditor verifyFirstModel onModelReady={onModelReady} />)
+      await click([...container.querySelectorAll("button")].find(button => button.textContent === "验证并使用模型") ?? null)
+      expect(onModelReady).not.toHaveBeenCalled()
+      if (change !== "loading") expect(container.querySelector('[role="alert"]')?.textContent).toContain("无法确认默认模型")
+      if (change === "replaced") expect(container.textContent).toContain("Provider B")
+    },
+  )
+
+  it("keeps a concurrent default after a failed recheck and never rewrites it on retry", async () => {
+    const model = "new-chat"
+    const a = { ...instance, config: { ...instance.config, runtime_models: [model] } }
+    const b = { ...a, id: "provider-b", label: "Provider B" }
+    const initial = { ...snapshot(), instances: [a], defaults: undefined }
+    const switched = {
+      ...snapshot(), instances: [a, b], default_provider_instance_id: b.id,
+      defaults: { chat: { provider: b.id, model } },
+    }
+    const loadProviderInstances = vi.fn(async () => {
+      providerStore.setState({ providerSnapshot: switched })
+      return switched
+    })
+    setStore({ providerSnapshot: initial, loadProviderInstances })
+    vi.spyOn(apiClient, "get").mockResolvedValue({})
+    const post = vi.spyOn(apiClient, "post")
+      .mockResolvedValueOnce({ status: "ready" })
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({ status: "authentication_failed" })
+      .mockResolvedValueOnce({ status: "ready" })
+    const onModelReady = vi.fn()
+    const container = await mount(() => <DefaultsEditor verifyFirstModel onModelReady={onModelReady} />)
+    const verify = () => click([...container.querySelectorAll("button")].find(button => button.textContent === "验证并使用模型") ?? null)
+    await verify()
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("无法确认默认模型")
+    expect(onModelReady).not.toHaveBeenCalled()
+    await verify()
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("请检查 API Key")
+    expect(onModelReady).not.toHaveBeenCalled()
+    await verify()
+    expect(onModelReady).toHaveBeenCalledOnce()
+    expect(post.mock.calls.map(([path]) => path)).toEqual([
+      `bamboo/settings/provider-instances/${a.id}/probe`, "/bamboo/config",
+      `bamboo/settings/provider-instances/${b.id}/probe`, `bamboo/settings/provider-instances/${b.id}/probe`,
+    ])
+  })
+
   it("preserves a saved Work review route when another purpose is edited", async () => {
     const review = { provider: instance.id, model: "new-review", reasoning_effort: "none" as const }
     const current = {

@@ -403,6 +403,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     "model_probe_unavailable": "モデルまたは推論先が見つかりません。モデル ID とベース URL を確認してください。",
     "model_probe_timed_out": "応答がタイムアウトしました。ベース URL と接続を確認して再試行してください。",
     "model_probe_request_failed": "テストに失敗しました。モデルとプロバイダーの設定を確認してください。",
+    "model_probe_unconfirmed": "確認したプロバイダーとモデルが既定値として保存されたか確認できません。現在の選択を確認し、再度検証してください。",
     "provider_picker_upstream": "提供元のモデル",
     "provider_picker_manual": "カスタム ID",
     "provider_picker_fetch": "提供元のモデルを取得",

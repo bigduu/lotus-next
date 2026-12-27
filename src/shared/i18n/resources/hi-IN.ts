@@ -403,6 +403,7 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     "model_probe_unavailable": "मॉडल या एंडपॉइंट नहीं मिला। मॉडल ID और Base URL जाँचें।",
     "model_probe_timed_out": "मॉडल ने समय पर जवाब नहीं दिया। Base URL और कनेक्शन जाँचकर फिर प्रयास करें।",
     "model_probe_request_failed": "जाँच विफल हुई। मॉडल और प्रदाता की सेटिंग जाँचें।",
+    "model_probe_unconfirmed": "जाँचे गए प्रदाता और मॉडल की डिफ़ॉल्ट के रूप में पुष्टि नहीं हुई। मौजूदा चयन देखें और दोबारा जाँचें।",
     "provider_picker_upstream": "प्रोवाइडर के मॉडल",
     "provider_picker_manual": "कस्टम ID",
     "provider_picker_fetch": "प्रोवाइडर के मॉडल लाएँ",
