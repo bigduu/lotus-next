@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+import { clearComposerDraft } from "./support/composer.js"
 
 test("Supervisor explains its role and supports persistent renaming with retry and cancellation", async ({ page }, testInfo) => {
   await page.addInitScript(() => localStorage.setItem("bodhi_onboarded_v1", "1"))
@@ -215,7 +216,7 @@ for (const initialState of ["absent", "empty", "history"] as const) {
       await page.getByRole("button", { name: "已发送文本历史", exact: true }).click()
       await page.getByRole("menuitem", { name: "保留的 Supervisor 历史", exact: true }).click()
       await expect(editor).toHaveText("保留的 Supervisor 历史")
-      await editor.fill("")
+      await clearComposerDraft(editor, "保留的 Supervisor 历史")
       await page.getByRole("button", { name: "个人助手快捷操作" }).click()
     } else {
       await expect(home).toBeVisible()
@@ -251,7 +252,8 @@ for (const initialState of ["absent", "empty", "history"] as const) {
         await page.locator(".ledger").getByRole("button", { name: "关闭", exact: true }).click()
       } else await expect(openLedger).toHaveCount(0)
       await expect(editor).toHaveText("保留我的草稿")
-      await editor.fill("")
+      await clearComposerDraft(editor, "保留我的草稿")
+      await expect(reminder).toBeEnabled()
       await reminder.click()
       await expect(editor).toContainText("什么事、什么时候提醒")
     }
