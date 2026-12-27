@@ -831,6 +831,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     system_prompt_b9068145: "Invite système : {{v0}}",
     select_project_682279bf: "Choisir un projet",
     chat_worktree_control: "Espace de travail de la conversation",
+    chat_worktree_control_load_failed: "Impossible de charger le sélecteur d’espace de travail de la conversation.",
     chat_worktree_mode: "Lieu de travail",
     chat_worktree_current: "Dossier actuel",
     chat_worktree_project_default: "Ce projet utilise un nouveau worktree par défaut. Les modifications ne concernent que cette conversation.",

@@ -696,6 +696,7 @@ export const uiEnUs = {
   "tailscale_enable": "Enable remote access",
   "tailscale_disable": "Turn off remote access",
   "chat_worktree_control": "Chat workspace",
+  "chat_worktree_control_load_failed": "Could not load the chat workspace selector.",
   "chat_worktree_mode": "Workspace mode",
   "chat_worktree_current": "Current workspace",
   "chat_worktree_project_default": "New worktree is the Project default. Changes here apply to this chat only.",

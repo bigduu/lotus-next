@@ -696,6 +696,7 @@ export const uiZhCn = {
   "tailscale_enable": "开启远程访问",
   "tailscale_disable": "关闭远程访问",
   "chat_worktree_control": "会话工作区",
+  "chat_worktree_control_load_failed": "会话工作区选择器加载失败。",
   "chat_worktree_mode": "工作区模式",
   "chat_worktree_current": "当前工作区",
   "chat_worktree_project_default": "此项目默认使用新建 worktree。这里的调整仅对本次会话生效。",

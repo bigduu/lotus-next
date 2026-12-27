@@ -43,7 +43,7 @@ import { createDraftPrompt, NewChatProjectControl, NewChatPromptControl } from "
 import { ComposerInputHistory } from "./ComposerInputHistory"
 import { NewSessionPermissionControl, PermissionModeControl } from "./permissions/PermissionModeControl"
 import { createNewChatWorktree } from "../workspace/createNewChatWorktree"
-import { NewChatWorktreeControl } from "../workspace/NewChatWorktreeControl"
+import { LazyNewChatWorktreeControl } from "../workspace/LazyNewChatWorktreeControl"
 import { WorktreePreparationNotice } from "../workspace/WorktreePreparationNotice"
 import { ContextCompressionNotice } from "./compact/ContextCompressionNotice"
 import { ContextUsageRing } from "./compact/ContextUsageRing"
@@ -737,7 +737,7 @@ export function ComposerPanel(props: {
     return () => props.registerQuick?.()
   })
   const inlineLocation = () => Boolean(props.projectId && !props.selectedWorktreePath)
-  const locationControl = () => <NewChatWorktreeControl projectId={props.projectId} workspacePath={props.workspacePath}
+  const locationControl = () => <LazyNewChatWorktreeControl projectId={props.projectId} workspacePath={props.workspacePath}
     inline={inlineLocation()} rootRevision={props.worktreeRootRevision}
     value={worktree.selection} onChange={worktree.select} automatic={worktree.automatic}
     disabled={worktree.locked || submitting() || props.chat.submissionPending}

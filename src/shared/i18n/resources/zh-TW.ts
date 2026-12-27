@@ -831,6 +831,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     system_prompt_b9068145: "系統提示詞：{{v0}}",
     select_project_682279bf: "選擇專案",
     chat_worktree_control: "對話工作區",
+    chat_worktree_control_load_failed: "無法載入對話工作區選擇器。",
     chat_worktree_mode: "工作區模式",
     chat_worktree_current: "目前工作區",
     chat_worktree_project_default: "此專案預設使用新 worktree。在這裡調整的設定僅適用於本次對話。",
