@@ -737,7 +737,7 @@ export function ComposerPanel(props: {
     return () => props.registerQuick?.()
   })
   const inlineLocation = () => Boolean(props.projectId && !props.selectedWorktreePath)
-  const locationControl = () => <LazyNewChatWorktreeControl projectId={props.projectId} workspacePath={props.workspacePath}
+  const locationControl = () => <LazyNewChatWorktreeControl focusEditor={focusEditor} projectId={props.projectId} workspacePath={props.workspacePath}
     inline={inlineLocation()} rootRevision={props.worktreeRootRevision}
     value={worktree.selection} onChange={worktree.select} automatic={worktree.automatic}
     disabled={worktree.locked || submitting() || props.chat.submissionPending}
