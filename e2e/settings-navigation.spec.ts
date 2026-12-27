@@ -155,7 +155,8 @@ test("real-lane Settings helpers navigate the built page and responsive categori
   const categoryOptions = await settings.locator("#settings-category option").evaluateAll((options) =>
     options.map((option) => option.getAttribute("value")));
   expect(new Set(categoryOptions).size).toBe(categoryOptions.length);
-  expect(categoryOptions).toEqual(expect.arrayContaining(["retry", "model-limits", "providers"]));
+  expect(categoryOptions).toEqual(expect.arrayContaining(["retry", "providers"]));
+  expect(categoryOptions).not.toContain("model-limits");
   expect(categoryOptions).not.toContain("workflows");
   await expect(settings.locator("nav.settings-nav").getByRole("button", { name: "网络重试", includeHidden: true })).toHaveCount(1);
   await expect(settings.getByRole("button", { name: /^(Workflow|Workflow[s]|工作流)$/ })).toHaveCount(0);
@@ -169,6 +170,7 @@ test("real-lane Settings helpers navigate the built page and responsive categori
   await expect(settings.locator(".provider-defaults")).toHaveCSS("box-shadow", "none");
   await expect(settings.locator(".provider-defaults")).toHaveCSS("border-top-width", "1px");
   await settings.getByRole("button", { name: "新增", exact: true }).click();
+  await settings.locator('[data-provider-preset="anthropic"]').click();
   const providerType = settings.getByRole("combobox", { name: "提供方类型", exact: true });
   await providerType.click();
   const selectContent = page.locator('[data-slot="select-content"]');
@@ -176,7 +178,8 @@ test("real-lane Settings helpers navigate the built page and responsive categori
   await page.getByRole("option", { name: "OpenAI", exact: true }).click();
   await expect(providerType).toHaveText("OpenAI");
   await expect(selectContent).toHaveCount(0);
-  await settings.getByRole("button", { name: "取消", exact: true }).click();
+  await settings.getByRole("button", { name: "上一步", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "放弃更改", exact: true }).click();
   await selectSettingsCategory(settings, "mcp", "MCP");
   await expect(settings.getByRole("heading", { name: "MCP", exact: true })).toBeVisible();
   const skillMode = settings.getByRole("switch", { name: "Skill over MCP", exact: true });
@@ -533,7 +536,8 @@ test("model limits show effective windows and preserve automatic and fixed outpu
   }
   await page.getByRole("button", { name: "系统设置", exact: true }).click();
   const settings = settingsSurface(page);
-  await selectSettingsCategory(settings, "model-limits", "对话与回复长度");
+  await selectSettingsCategory(settings, "providers", "提供方");
+  await settings.getByRole("button", { name: "上下文与价格", exact: true }).click();
   const output = settings.getByRole("combobox", { name: "fixture-model 单次回复上限" });
   const expandOutput = settings.getByRole("button", { name: "展开fixture-model 单次回复上限选项" });
   const save = settings.getByRole("button", { name: "保存", exact: true });
@@ -604,7 +608,8 @@ test("model limits show effective windows and preserve automatic and fixed outpu
   expect(modelLimits).toEqual([{ ...fixed, max_output_tokens: null }, automatic]);
 
   await selectSettingsCategory(settings, "general", "通用");
-  await selectSettingsCategory(settings, "model-limits", "对话与回复长度");
+  await selectSettingsCategory(settings, "providers", "提供方");
+  await settings.getByRole("button", { name: "上下文与价格", exact: true }).click();
   await expect(output).toHaveValue("");
   await expect(output).toHaveAttribute("placeholder", "自动");
   await expandOutput.click();
@@ -751,7 +756,7 @@ for (const guest of [true, false]) {
     const settings = settingsSurface(page)
     const search = settings.getByRole("textbox", { name: "搜索设置" })
     await expect(search).toBeVisible()
-    await expect(settings.locator("#settings-category optgroup option")).toHaveCount(guest ? 3 : 13)
+    await expect(settings.locator("#settings-category optgroup option")).toHaveCount(guest ? 3 : 12)
     await expect(settings.locator('#settings-category option[value="masking"]')).toHaveCount(guest ? 0 : 1)
     const reveal = settings.getByRole("button", { name: /切换到高级模式.*集群/ })
     if (guest) {
@@ -780,7 +785,7 @@ for (const guest of [true, false]) {
       await expect(settings.getByRole("heading", { name: "集群", level: 2, exact: true })).toBeFocused()
       await expect.poll(() => nodeRequests).toBe(1)
       await expect(settings.locator("#settings-category")).toHaveValue("clusters")
-      await expect(settings.locator("#settings-category option")).toHaveCount(18)
+      await expect(settings.locator("#settings-category option")).toHaveCount(17)
       await expect(settings.locator("#settings-category optgroup")).toHaveCount(7)
       await expect(page).toHaveURL(url + "#settings/clusters")
       expect(await page.evaluate(() => localStorage.getItem("lotus_experience_mode_v1"))).toBe("advanced")
@@ -940,7 +945,7 @@ test("task paths keep advanced controls hidden in Simple mode", async ({ page })
   await expect(settings.getByRole("button", { name: "图片回退" })).toHaveCount(0)
   await selectSettingsCategory(settings, "system", "系统")
   await expect(settings.getByRole("heading", { name: "服务器访问" })).toBeVisible()
-  await expect(settings.locator("#settings-category option")).toHaveCount(13)
+  await expect(settings.locator("#settings-category option")).toHaveCount(12)
   await expect(settings.locator('#settings-category option[value="masking"]')).toHaveText("发送前脱敏")
   await expect(settings.locator(".settings-panel")).not.toContainText(/Auto Dream|图片回退|Jiandu/)
   expect(await page.evaluate(() => localStorage.getItem("lotus_experience_mode_v1"))).toBe("simple")
