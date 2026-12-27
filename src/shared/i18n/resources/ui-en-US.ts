@@ -2179,6 +2179,8 @@ export const uiEnUs = {
   "settings_hint_system": "Manage how the server runs tasks, who can connect and which data to clear.",
   "personal_bot_title": "Personal Bot",
   "followups_title": "Briefs & follow-ups",
+  "followups_load_failed": "Couldn’t load follow-ups. Existing checks may still be running.",
+  "followups_action_denied": "This action wasn’t allowed. You can still pause or remove existing follow-ups.",
   "followups_queue": "Allow when checks resume",
   "followups_status_queued": "Waiting for checks to resume",
   "followups_scheduled": "Daily briefs enabled",

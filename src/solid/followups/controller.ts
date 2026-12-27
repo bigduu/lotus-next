@@ -3,7 +3,8 @@ import { getBackendStorageScope, isApiError } from "@services/api"
 import { followupApi, type FollowupAction, type FollowupSnapshot, type FollowupStatus } from "@services/personalFollowups"
 import { browserLocale, snapshotStatus, type FollowupLauncher, type FollowupView } from "./model"
 
-type ErrorKey = "followups_denied" | "followups_unavailable" | "followups_invalid" | "followups_conflict" | "followups_uncertain"
+type ReloadNotice = "followups_conflict" | "followups_action_denied"
+type ErrorKey = ReloadNotice | "followups_denied" | "followups_unavailable" | "followups_invalid" | "followups_uncertain"
 
 export function createFollowups(register: (launcher?: FollowupLauncher) => void) {
   const [status, setStatus] = createSignal<FollowupStatus>()
@@ -71,7 +72,7 @@ export function createFollowups(register: (launcher?: FollowupLauncher) => void)
     poll?.abort()
     poll = undefined
   }
-  async function load(conflict = false) {
+  async function load(afterRead?: ReloadNotice) {
     if (!current() || !panel || write || read) return
     stopStatus()
     const request = read = new AbortController()
@@ -82,7 +83,7 @@ export function createFollowups(register: (launcher?: FollowupLauncher) => void)
       const next = await followupApi.load(request.signal)
       if (!current() || read !== request) return
       accept(next)
-      if (conflict) setError("followups_conflict")
+      if (afterRead) setError(afterRead)
     } catch (failure) {
       if (!current() || read !== request || revoke(failure)) return
       display({})
@@ -118,7 +119,7 @@ export function createFollowups(register: (launcher?: FollowupLauncher) => void)
     setError(undefined)
     setSaved(false)
     const initial = source.settings === null && (action.action === "start" || action.action === "resume")
-    let conflict = false
+    let recover: ReloadNotice | undefined
     try {
       const result = await followupApi.apply(initial ? { ...action, ...browserLocale() } : action,
         source.revision, request.signal)
@@ -126,19 +127,25 @@ export function createFollowups(register: (launcher?: FollowupLauncher) => void)
       accept(result)
       setSaved(true)
     } catch (failure) {
-      if (!current() || write !== request || revoke(failure)) return
-      if (isApiError(failure) && failure.status === 400) setError("followups_invalid")
-      else {
-        // Invalidate the submitting form. Never repeat a decision on timeout.
-        display({})
-        conflict = isApiError(failure) && failure.status === 409
-        if (!conflict) setError("followups_uncertain")
+      if (!current() || write !== request) return
+      const code = isApiError(failure) ? failure.status : undefined
+      if (code === 400) {
+        setError("followups_invalid")
+        return
       }
+      // A disabled source can reject a write while cancellation is still
+      // allowed. Drop private state and check read access once, never replay.
+      display({})
+      if (code === 403) {
+        setStatus(undefined)
+        recover = "followups_action_denied"
+      } else if (code === 409) recover = "followups_conflict"
+      else if (!revoke(failure)) setError("followups_uncertain")
     } finally {
       if (write === request) {
         write = undefined
         setWriting(false)
-        if (conflict) void load(true)
+        if (recover) void load(recover)
       }
     }
   }

@@ -722,6 +722,8 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     supervisor_overview_running: "Conversation active",
     personal_bot_title: "Assistant personnel",
     followups_title: "Bilans et suivis",
+    followups_load_failed: "Impossible de charger les suivis. Les vérifications en cours peuvent continuer.",
+    followups_action_denied: "Cette action a été refusée. Vous pouvez toujours suspendre ou retirer les suivis existants.",
     followups_queue: "Autoriser à la reprise",
     followups_status_queued: "En attente de reprise",
     followups_scheduled: "Bilans quotidiens activés",

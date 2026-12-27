@@ -722,6 +722,8 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     supervisor_overview_running: "बातचीत सक्रिय है",
     personal_bot_title: "निजी सहायक",
     followups_title: "सारांश और फ़ॉलो-अप",
+    followups_load_failed: "फ़ॉलो-अप पैनल लोड नहीं हुआ। पहले से चालू जाँच अब भी चल रही हो सकती है।",
+    followups_action_denied: "इस कार्रवाई की अनुमति नहीं मिली। आप अब भी मौजूदा फ़ॉलो-अप रोक या हटा सकते हैं।",
     followups_queue: "जाँच फिर शुरू होने पर अनुमति दें",
     followups_status_queued: "जाँच फिर शुरू होने का इंतज़ार",
     followups_scheduled: "रोज़ का सारांश चालू है",

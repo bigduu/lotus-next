@@ -722,6 +722,8 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     supervisor_overview_running: "会話が進行中です",
     personal_bot_title: "パーソナルアシスタント",
     followups_title: "定期レポートとフォロー",
+    followups_load_failed: "フォロー画面を読み込めません。既存の確認は続いている可能性があります。",
+    followups_action_denied: "この操作は許可されていません。既存のフォローは引き続き一時停止または削除できます。",
     followups_queue: "再開後の実行を許可",
     followups_status_queued: "確認の再開待ち",
     followups_scheduled: "定期レポートは有効です",

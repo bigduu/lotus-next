@@ -54,6 +54,7 @@ import { cn } from "@/lib/utils"
 import type { HomeActions } from "../chat/home/HomeDashboard"
 import type { PersonalBotActions } from "../chat/home/PersonalBot"
 import type { FollowupLauncher } from "../followups/model"
+import { LazyFollowupCenter } from "../followups/LazyFollowupCenter"
 import { createDesktopDrafts } from "../chat/createDesktopDrafts"
 import { useComposerDraftOrigin } from "../bootstrap/composerDraftOrigin"
 import { ComposerPanel, type ComposerDraftEditor, type ComposerMounts, type ImageDraftHandoff } from "../chat/ComposerPanel"
@@ -166,7 +167,6 @@ const HomeDashboard = lazy(() => import("../chat/home/HomeDashboard"), { export:
 const loadPersonalBot = () => importWithLocalPreloadRecovery(() => import("../chat/home/PersonalBot"))
 const PersonalBotHome = lazy(loadPersonalBot, { export: "PersonalBotHome" })
 const PersonalBotMenu = lazy(loadPersonalBot, { export: "PersonalBotMenu" })
-const FollowupCenter = lazy(() => importWithLocalPreloadRecovery(() => import("../followups/FollowupCenter")), { export: "FollowupCenter" })
 
 
 type SectionIntent = { projectId: string; sectionId?: string | null; quick?: TaskChoice }
@@ -1907,10 +1907,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         <Loading fallback={null}><MagpieHandoffNotice visible={!settingsOpen() && !paletteOpen()} onReview={setMagpieStatus} /></Loading>
       </Show>
       <Show when={followupOwner()} keyed>{_owner =>
-        <Errored fallback={() => null}><Loading fallback={null}>
-          <FollowupCenter register={setFollowups} neutral={theme().globalAccentPreset === "neutral"}
-            visible={chatPageVisible() && !paletteOpen() && !(mobileSidebar() && sidebarOpen())} />
-        </Loading></Errored>
+        <LazyFollowupCenter register={setFollowups} neutral={theme().globalAccentPreset === "neutral"}
+          visible={chatPageVisible() && !paletteOpen() && !(mobileSidebar() && sidebarOpen())} />
       }</Show>
       <div ref={(element) => { shell = element }} data-slot="chat-shell"
         data-neutral-accent={theme().globalAccentPreset === "neutral" ? "" : undefined} inert={settingsOpen()} aria-hidden={settingsOpen() ? "true" : undefined}

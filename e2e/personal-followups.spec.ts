@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 import type { FollowupAction, FollowupSnapshot, Watch } from "../src/services/personalFollowups.js"
-import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+import { artifactFileForSource, installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
 const ownerId = "bamboo-default-supervisor"
 const now = "2026-10-05T09:00:00Z"
@@ -14,7 +14,8 @@ const watch = (status: Watch["status"]): Watch => ({
   next_check_at: null, last_check_at: null, expires_at: "2026-10-12T09:00:00Z", reason: null,
 })
 
-async function setup(page: Page, mode: "owner" | "history" | "guest" | "legacy" | "missing" | "other" = "owner", data = initial()) {
+async function setup(page: Page, mode: "owner" | "history" | "guest" | "legacy" | "missing" | "other" = "owner",
+  data = initial(), missingAsset?: string) {
   const id = mode === "missing" || mode === "other" ? "other-chat" : ownerId
   const history = mode === "history" ? [{ id: "old-message", role: "user", content: "上次讨论", created_at: now }] : []
   await page.addInitScript(session => {
@@ -69,6 +70,7 @@ async function setup(page: Page, mode: "owner" | "history" | "guest" | "legacy" 
     } else events.snapshots++
     return route.fulfill({ json: data })
   })
+  if (missingAsset) await page.route(`**/${missingAsset}`, route => route.abort("failed"))
   await page.goto(standaloneScenario.entryUrl)
   const panel = page.getByRole("dialog", { name: title })
   const button = (name: string) => panel.getByRole("button", { name, exact: true })
@@ -190,6 +192,73 @@ test("Other chats show counts only. Relaunch, proposals and report acknowledgeme
   await expect(notice).toHaveCount(0)
   expect(events.chat).toBe(0)
   expect(runtime.pageErrors).toEqual([])
+})
+
+test("A failed follow-up module can be retried in place to pause checks without losing chat", async ({ page }) => {
+  const original = await artifactFileForSource("src/solid/followups/FollowupCenter.tsx")
+  const alternate = await artifactFileForSource("src/solid/followups/FollowupCenter.tsx?followup-retry")
+  expect(alternate).not.toBe(original)
+  let navigations = 0
+  page.on("framenavigated", frame => { if (frame === page.mainFrame()) navigations++ })
+  const { editor, entry, events, runtime, button } = await setup(page, "owner",
+    { ...initial(), watches: [watch("active")] }, original)
+  const warning = page.getByRole("alert").filter({ hasText: "已有检查可能仍在运行" })
+  await expect(warning).toBeVisible()
+  await editor.fill("我没写完")
+  await expect(editor).toHaveText("我没写完")
+  expect(events.status).toBe(0)
+  await warning.getByRole("button", { name: "重试" }).click()
+  await expect(entry).toBeVisible()
+  await expect(warning).toHaveCount(0)
+  expect(runtime.staticUrls.some(url => url.endsWith(alternate))).toBe(true)
+  expect(events.snapshots).toBe(0)
+  await entry.click()
+  await button("暂停").click()
+  await expect(button("继续跟进")).toBeEnabled()
+  await button("关闭").click()
+  await expect(editor).toHaveText("我没写完")
+  expect(events.actions.map(a => a.action)).toEqual(["pause"])
+  expect(events.chat).toBe(0)
+  expect(navigations).toBe(1)
+})
+
+test("A denied source drops its draft without hiding controls for other follow-ups", async ({ page }) => {
+  const { panel, entry, events, button } = await setup(page, "owner", { ...initial(), watches: [watch("active")] })
+  await entry.click()
+  await button("新增跟进").click()
+  const goal = panel.getByRole("textbox", { name: "想让我持续关注什么？" })
+  await goal.fill("查看待办")
+  events.error = 403
+  await button("允许并开始跟进").click()
+  await expect(panel.getByRole("alert")).toContainText("这次操作未获允许")
+  expect(events.actions).toHaveLength(1)
+  expect(events.snapshots).toBe(2)
+  events.error = 0
+  await button("新增跟进").click()
+  await expect(goal).toHaveValue("")
+  await button("取消").click()
+  await expect(button("移除")).toBeEnabled()
+  await button("暂停").click()
+  await expect(button("继续跟进")).toBeEnabled()
+  expect(events.actions.map(a => a.action)).toEqual(["start", "pause"])
+})
+
+test("A manual update is never forwarded to an HTTP redirect target", async ({ page }) => {
+  const { panel, entry, button } = await setup(page, "owner", { ...initial(), watches: [watch("active")] })
+  let writes = 0
+  let redirects = 0
+  page.on("request", request => { if (request.url().endsWith("/redirect-target")) redirects++ })
+  await page.route("**/api/v1/personal/followups/actions", route => {
+    writes++
+    return route.fulfill({ status: 307, headers: { Location: "/redirect-target" } })
+  })
+  await entry.click()
+  await button("补充进展").click()
+  await panel.getByRole("textbox", { name: "补充进展" }).fill("预计明天到")
+  await button("提交本次进展").click()
+  await expect(panel.getByRole("alert")).toContainText("无法确认是否已保存")
+  expect(writes).toBe(1)
+  expect(redirects).toBe(0)
 })
 
 test("Stale writes refresh once and uncertain writes are never replayed", async ({ page }) => {

@@ -722,6 +722,8 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     supervisor_overview_running: "對話進行中",
     personal_bot_title: "個人助理",
     followups_title: "簡報與主動跟進",
+    followups_load_failed: "跟進面板載入失敗。原有的檢查可能仍在執行。",
+    followups_action_denied: "這次操作未獲允許。你仍可暫停或移除既有的跟進。",
     followups_queue: "允許，待恢復後執行",
     followups_status_queued: "等待恢復檢查",
     followups_scheduled: "每日簡報已開啟",

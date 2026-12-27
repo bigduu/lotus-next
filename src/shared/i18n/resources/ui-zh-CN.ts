@@ -2177,6 +2177,8 @@ export const uiZhCn = {
   "settings_hint_system": "管理服务器如何运行任务、谁可以连接，以及要清理哪些数据。",
   "personal_bot_title": "个人助手",
   "followups_title": "简报与主动跟进",
+  "followups_load_failed": "跟进面板加载失败。已有检查可能仍在运行。",
+  "followups_action_denied": "这次操作未获允许。你仍可暂停或移除已有的跟进。",
   "followups_queue": "允许，待恢复后运行",
   "followups_status_queued": "等待恢复检查",
   "followups_scheduled": "每日简报已开启",

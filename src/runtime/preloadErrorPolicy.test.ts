@@ -36,6 +36,8 @@ describe("local feature preload error policy", () => {
     new Error("Unable to preload CSS for https://app.example/assets/PersonalBot-AbC_123.css"),
     new Error("Failed to fetch dynamically imported module: https://app.example/assets/FollowupCenter-AbC_123.js"),
     new Error("Unable to preload CSS for https://app.example/assets/FollowupCenter-AbC_123.css"),
+    new Error("Failed to fetch dynamically imported module: https://app.example/assets/followups-AbC_123.js"),
+    new Error("Unable to preload CSS for https://app.example/assets/followups-AbC_123.css"),
     "Unable to preload CSS for /base/assets/ProjectWorkBoard-z9-Y.css",
     new Error("Failed to fetch dynamically imported module: https://app.example/assets/SupervisorManagedSessions-AbC_123.js"),
   ])("routes only known shell-preserving feature failures locally", (payload) => {
@@ -65,6 +67,7 @@ describe("local feature preload error policy", () => {
     "Failed to fetch /assets/SupervisorOverviewOther-AbC.js",
     "Failed to fetch /assets/PersonalBotOther-AbC.js",
     "Failed to fetch /assets/FollowupCenterOther-AbC.js",
+    "Failed to fetch /assets/followupsOther-AbC.js",
     "Failed to fetch /assets/LazyBrowserPaneView-AbC.js",
     "Failed to fetch /assets/LazyTicketWorkPanel-AbC.js",
     "Failed to fetch /assets/LazySupervisorManagedSessionsPanel-AbC.js",

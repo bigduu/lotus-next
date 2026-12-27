@@ -39,7 +39,7 @@ it("polls only counts while visible, aborts on teardown and never fetches detail
   const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false)
   get.mockResolvedValue({ ...counts, text: "private" })
   const { c } = await mount()
-  expect(get).toHaveBeenCalledWith("personal/followups/status", expect.objectContaining({ cache: "no-store" }))
+  expect(get).toHaveBeenCalledWith("personal/followups/status", expect.objectContaining({ cache: "no-store", redirect: "error" }))
   expect(c.status()).toEqual(counts)
   expect(c.showNotice()).toBe(true)
   c.dismiss()
@@ -99,7 +99,7 @@ it("binds consent to the displayed snapshot and sends a single revision even on 
   expect(post).toHaveBeenCalledTimes(1)
   expect(post).toHaveBeenCalledWith("personal/followups/actions", {
     ...action, expected_revision: "1", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, language: navigator.language,
-  }, expect.objectContaining({ cache: "no-store" }))
+  }, expect.objectContaining({ cache: "no-store", redirect: "error" }))
   expect(c.snapshot()?.revision).toBe("2")
 })
 
@@ -118,4 +118,58 @@ it("rejects malformed snapshots and revokes access on a forbidden response", asy
   expect(c.error()).toBe("followups_denied")
   await c.load()
   expect(get).toHaveBeenCalledTimes(3)
+})
+
+it("rechecks owner access after POST 403 and still lets the owner pause Inbox when only Agenda is disabled", async () => {
+  const watch = { id: "inbox", source: { kind: "inbox" }, goal: "Delivery", status: "active",
+    reason: "waiting", next_check_at: null, last_check_at: null, expires_at: null } as const
+  const original = { ...state, watches: [watch] }
+  const refreshed = { ...original }
+  let resolve!: (value: FollowupSnapshot) => void
+  get.mockResolvedValueOnce(counts).mockResolvedValueOnce(original)
+    .mockReturnValueOnce(new Promise(done => { resolve = done }))
+  post.mockRejectedValueOnce(new ApiError("disabled", 403, "Forbidden"))
+  const { c, register, open } = await mount()
+  open()
+  await settle()
+  const action = { action: "start", goal: "Check dues", source: { kind: "agenda" } } as const
+  await c.apply(action, original)
+  await settle()
+  expect(c.loading()).toBe(true)
+  expect(c.snapshot()).toBeUndefined()
+  expect(c.status()).toBeUndefined()
+  expect(get).toHaveBeenLastCalledWith("personal/followups", expect.objectContaining({ cache: "no-store", redirect: "error" }))
+  resolve(refreshed)
+  await settle()
+  expect(get).toHaveBeenCalledTimes(3)
+  expect(register).not.toHaveBeenCalledWith(undefined)
+  expect(c.snapshot()).toBe(refreshed)
+  expect(c.status()?.active).toBe(1)
+  expect(c.error()).toBe("followups_action_denied")
+  await c.apply(action, original)
+  expect(post).toHaveBeenCalledTimes(1)
+  post.mockResolvedValueOnce({ ...refreshed, revision: "2", watches: [{ ...watch, status: "paused" }] })
+  await c.apply({ action: "pause", id: watch.id }, refreshed)
+  await settle()
+  expect(c.snapshot()?.watches[0].status).toBe("paused")
+  expect(c.error()).toBeUndefined()
+  expect(post).toHaveBeenCalledTimes(2)
+})
+
+it("revokes the launcher after POST 403 when a single follow-up GET also returns 403", async () => {
+  const forbidden = new ApiError("denied", 403, "Forbidden")
+  get.mockResolvedValueOnce(counts).mockResolvedValueOnce(state).mockRejectedValueOnce(forbidden)
+  post.mockRejectedValueOnce(forbidden)
+  const { c, register, open } = await mount()
+  open()
+  await settle()
+  await c.apply({ action: "start", goal: "Check dues", source: { kind: "agenda" } }, state)
+  await settle()
+  expect(c.snapshot()).toBeUndefined()
+  expect(c.status()).toBeUndefined()
+  expect(register).toHaveBeenLastCalledWith(undefined)
+  expect(c.error()).toBe("followups_denied")
+  await c.load()
+  expect(get).toHaveBeenCalledTimes(3)
+  expect(post).toHaveBeenCalledTimes(1)
 })

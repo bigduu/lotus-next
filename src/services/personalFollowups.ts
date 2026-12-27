@@ -47,6 +47,8 @@ export type FollowupAction =
   | { action: "signal"; id: string; event_id: string; text: string }
 
 const root = "personal/followups"
+// A 307/308 can replay a POST body even when transport retries are disabled.
+const options = (signal: AbortSignal): RequestInit => ({ signal, cache: "no-store", redirect: "error" })
 const string = (v: unknown) => typeof v === "string"
 const timestamp = (v: string | null) => v === null || (string(v) && Number.isFinite(Date.parse(v)))
 const unique = (items: { id: string }[]) => Array.isArray(items)
@@ -76,17 +78,17 @@ function checked(snapshot: FollowupSnapshot) {
 
 export const followupApi = {
   async status(signal: AbortSignal) {
-    const status = await apiClient.getOnce<FollowupStatus>(root + "/status", { signal, cache: "no-store" })
+    const status = await apiClient.getOnce<FollowupStatus>(root + "/status", options(signal))
     if (typeof status?.paused !== "boolean" || ![status.active, status.proposed, status.unread]
       .every(n => Number.isSafeInteger(n) && n >= 0)) throw new Error("Invalid follow-up status")
     // Only these four fields may leave the panel.
     return { unread: status.unread, proposed: status.proposed, active: status.active, paused: status.paused }
   },
   async load(signal: AbortSignal) {
-    return checked(await apiClient.getOnce<FollowupSnapshot>(root, { signal, cache: "no-store" }))
+    return checked(await apiClient.getOnce<FollowupSnapshot>(root, options(signal)))
   },
   async apply(action: FollowupAction, revision: string, signal: AbortSignal) {
     return checked(await apiClient.postOnce<FollowupSnapshot>(root + "/actions",
-      { ...action, expected_revision: revision }, { signal, cache: "no-store" }))
+      { ...action, expected_revision: revision }, options(signal)))
   },
 }
