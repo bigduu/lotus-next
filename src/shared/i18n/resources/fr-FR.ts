@@ -278,6 +278,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     "model_probe_unavailable": "Modèle ou point d’accès introuvable. Vérifiez l’ID du modèle et l’URL de base.",
     "model_probe_timed_out": "Le modèle n’a pas répondu à temps. Vérifiez l’URL de base et la connexion puis réessayez.",
     "model_probe_request_failed": "Échec du test. Vérifiez les paramètres du modèle et du fournisseur.",
+    "model_probe_unconfirmed": "Le fournisseur et le modèle vérifiés n’ont pas été confirmés par défaut. Contrôlez la sélection et relancez la vérification.",
     "provider_picker_upstream": "Fournisseur",
     "provider_picker_manual": "ID personnalisé",
     "provider_picker_fetch": "Récupérer les modèles du fournisseur",
