@@ -11,7 +11,9 @@ export function AttachmentImage(props: ComponentProps<"img">) {
     const src = props.src
     if (!src || src.startsWith("data:") || src.startsWith("blob:")) return
     const match = /\/(sessions\/[^/?#]+\/attachments\/[^/?#]+)$/.exec(src)
-    if (match && apiClient.resolveUrl(match[1]) === src) return match[1]
+    // History may retain a root-relative path instead of a resolved URL.
+    const absolute = src.startsWith("/") ? window.location.origin + src : src
+    if (match && apiClient.resolveUrl(match[1]) === absolute) return match[1]
   })
   const [image, setImage] = createSignal<{ path: string; url: string }>()
   createEffect(path, (attachment) => {

@@ -8,7 +8,7 @@ const state = vi.hoisted(() => ({ paired: true }))
 vi.mock("@services/api/pairedDevice", () => ({ paired: () => state.paired, pairingEnded: () => false }))
 vi.mock("@services/api", () => ({
   apiClient: {
-    resolveUrl: (path: string) => "https://host/api/v1/" + path,
+    resolveUrl: (path: string) => window.location.origin + "/api/v1/" + path,
     fetchRaw: vi.fn(),
   },
 }))
@@ -19,9 +19,9 @@ afterEach(() => {
   state.paired = true
 })
 
-it("uses a revocable blob only for exact paired Host attachments", async () => {
+it.each(["absolute", "root-relative"])("uses a revocable blob for %s paired Host attachments", async mode => {
   const path = "sessions/chat/attachments/image"
-  const [src, setSrc] = createSignal(apiClient.resolveUrl(path))
+  const [src, setSrc] = createSignal(mode === "absolute" ? apiClient.resolveUrl(path) : "/api/v1/" + path)
   const fetch = vi.mocked(apiClient.fetchRaw).mockResolvedValue(new Response("fixture", {
     headers: { "Content-Type": "image/png" },
   }))
