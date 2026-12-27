@@ -14,6 +14,27 @@ const placeholders = (value: string) => [...value.matchAll(/{{\s*([^},]+)[^}]*}}
 afterEach(() => vi.restoreAllMocks())
 
 describe("English UI localization", () => {
+  it.each([
+    ["en-US", "Subagents", "Awaiting approval", "Messages", "Team usage & contributions"],
+    ["zh-CN", "子代理", "待授权", "消息记录", "团队用量与贡献"],
+    ["zh-TW", "子代理", "待授權", "訊息記錄", "團隊用量與貢獻"],
+    ["ja-JP", "サブエージェント", "承認待ち", "メッセージ", "チームの使用量と貢献"],
+    ["fr-FR", "Sous-agents", "À approuver", "Messages", "Utilisation et contributions"],
+    ["hi-IN", "उप-एजेंट", "मंज़ूरी बाकी", "संदेश", "टीम का उपयोग और योगदान"],
+  ] as const)("localizes the subagent workspace and preserves history counts in %s", async (locale, title, pending, messages, team) => {
+    await changeLocale(locale)
+    expect(uiText("subagent_workbench_tab")).toBe(title)
+    expect(uiText("subagent_count", { count: 5 })).toBe(title + " · 5")
+    expect(uiText("subagent_pending_approval")).toBe(pending)
+    expect(uiText("subagent_messages")).toBe(messages)
+    expect(uiText("team_usage")).toBe(team)
+    expect(uiText("cleared_session_subagents", { count: 2 })).toContain("2")
+    expect(uiText("subagent_open_conversation", { title: "検証 / A" })).toContain("検証 / A")
+    for (const key of ["team_members", "child_tool_elapsed", "subagent_finished_page", "team_coverage"] as const) {
+      expect(placeholders(uiText(key)), key).toEqual(placeholders(uiEnUs[key]))
+    }
+  })
+
   it("keeps every UI key and interpolation present in both base locales", () => {
     expect(Object.keys(uiEnUs).sort()).toEqual(Object.keys(uiZhCn).sort())
     for (const key of Object.keys(uiEnUs) as Array<keyof typeof uiEnUs>) {

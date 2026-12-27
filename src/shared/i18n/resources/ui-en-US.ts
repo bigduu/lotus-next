@@ -1,5 +1,16 @@
 // Application-owned UI copy.
 export const uiEnUs = {
+  "subagent_previous": "Previous subagent",
+  "subagent_next": "Next subagent",
+  "subagent_overview": "Team overview",
+  "subagent_all": "All",
+  "subagent_choose": "Choose a subagent",
+  "subagent_open_messages": "View messages",
+  "subagent_root": "Main agent",
+  "subagent_count": "Subagents · {{count}}",
+  "subagent_attention": "Needs attention",
+  "subagent_pending_approval": "Awaiting approval",
+  "subagent_messages": "Messages",
   "model_rates_imported": "Imported locally",
   "model_rates_import": "Save the linked JSON file, then open it here. It stays on this device.",
   "model_rates_invalid": "Could not read the model directory. Choose a models.dev JSON file under 32 MB.",
