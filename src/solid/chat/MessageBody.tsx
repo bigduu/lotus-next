@@ -1,3 +1,4 @@
+import { AttachmentImage } from "@/solid/chat/AttachmentImage"
 import { For, Show } from "solid-js"
 import { Inbox } from "@lucide/solid"
 import { isDeliveredMessage, messageOccurrenceKey, type Message, type MessageImage } from "@shared/types/chatMessages"
@@ -26,7 +27,7 @@ function Images(props: { images?: MessageImage[]; onPreview: (src: string) => vo
         return <Show when={src()}>
           {(value) => (
             <button type="button" class="overflow-hidden rounded-md border" onClick={() => props.onPreview(value())}>
-              <img class="max-h-48 max-w-48 object-contain" src={value()} alt={entry().name} loading="lazy" />
+              <AttachmentImage class="max-h-48 max-w-48 object-contain" src={value()} alt={entry().name} loading="lazy" />
             </button>
           )}
         </Show>

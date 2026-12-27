@@ -1,3 +1,4 @@
+import { AttachmentImage } from "@/solid/chat/AttachmentImage"
 import { Minus, Plus } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, Show } from "solid-js"
 import { Button } from "../ui/button"
@@ -217,7 +218,7 @@ export function ImagePreviewDialog(props: { src: string | null; onClose: () => v
           onPointerCancel={(event) => pointers.delete(event.pointerId)}
           onLostPointerCapture={(event) => pointers.delete(event.pointerId)}>
           <Show when={props.src} keyed>{(src) => (
-            <img src={src} alt="" draggable={false} style={imageStyle()}
+            <AttachmentImage src={src} alt="" draggable={false} style={imageStyle()}
               class="block max-h-full max-w-full select-none object-contain"
               onLoad={(event) => {
                 const { naturalWidth: width, naturalHeight: height } = event.currentTarget

@@ -1,3 +1,4 @@
+import { AttachmentImage } from "@/solid/chat/AttachmentImage"
 import { createEffect, createMemo, createSignal, Show } from "solid-js"
 import { localImagePath } from "@/lib/assistantMarkdownSafety"
 import type { MarkdownText } from "./text"
@@ -33,7 +34,7 @@ export function InlineImage(props: InlineImageProps) {
   })
   const src = () => path() ? (props.readImage ? current()?.src ?? undefined : undefined) : props.src
   const renderImage = () => (
-    <img
+    <AttachmentImage
       src={src()}
       alt={props.alt}
       data-streamdown="image"

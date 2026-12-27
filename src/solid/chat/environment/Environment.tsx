@@ -1,3 +1,4 @@
+import { AttachmentImage } from "@/solid/chat/AttachmentImage"
 import { ChevronRight, File, FileDiff, FolderGit2, FolderKanban, Image as ImageIcon, ListFilter, Monitor } from "@lucide/solid"
 import { createEffect, For, Show } from "solid-js"
 import type { JSX } from "@solidjs/web"
@@ -65,7 +66,7 @@ function SourceRow(props: {
   }
   return <EnvironmentRow
     icon={<Show when={image()} fallback={props.source.kind === "image" ? <ImageIcon class="size-4" /> : <File class="size-4" />}>
-      <img src={image()} alt="" class="size-8 rounded-md border object-cover" />
+      <AttachmentImage src={image()} alt="" class="size-8 rounded-md border object-cover" />
     </Show>}
     label={props.source.name}
     trailing={<Show when={image()}><ChevronRight class="size-4 text-muted-foreground" /></Show>}

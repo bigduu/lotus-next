@@ -43,7 +43,7 @@ import type {
   AgentEventHandlers,
   ChangeEvent,
 } from "./AgentService";
-import { deviceHello, endPairing, onPairingEnded, paired, pairingEnded } from "../api/pairedDevice";
+import { deviceHello, endPairing, onPairingEnded, pairingEnded, recheckDevice } from "../api/pairedDevice";
 import { getRuntimeConfig } from "@/runtime/runtimeConfig";
 import { debugLog, isApiV2MsgpackEnabled } from "@shared/utils/debugFlags";
 import { decode as msgpackDecode, encode as msgpackEncode } from "@msgpack/msgpack";
@@ -1391,13 +1391,12 @@ const connect = (): void => {
     reportUnavailable();
   };
 
-  ws.onclose = (event) => {
+  ws.onclose = () => {
     // A late close from an old socket epoch must not affect its replacement.
     if (socket !== ws) return;
-    if (paired() && socketLiveness?.phase === "awaiting-welcome" && event?.wasClean) {
-      endPairing();
-      return;
-    }
+    // A close before welcome can mean rejection or a transient outage.
+    // Confirm with the Host while the ordinary backoff remains in effect.
+    if (socketLiveness?.phase === "awaiting-welcome") recheckDevice();
     connecting = false;
     clearSocketLiveness(ws);
     debugLog("[v2Stream]", "close", { intentional: intentionalClose });

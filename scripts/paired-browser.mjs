@@ -88,13 +88,22 @@ async function exercise(origin) {
   check((await (await owner.get("/api/v1/bootstrap")).json()).auth.request_state === "authenticated");
   const expired = await issueCode();
   const deadline = Date.now() + 121_000;
+  step("Seed an image on the disposable Host");
+  const image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aVy0AAAAASUVORK5CYII=";
+  const seeded = await owner.post("/api/v1/chat", { data: {
+    message: "Lotus image fixture", model: "fixture",
+    images: [{ base64: image, type: "image/png", name: "fixture.png", size: Buffer.from(image, "base64").length }],
+  } });
+  check(seeded.ok());
+  const { session_id } = await seeded.json();
+  check(session_id);
   browser = await chromium.launch();
   const page = await browser.newPage({ ignoreHTTPSErrors: true, locale: "en-US" });
   page.setDefaultTimeout(45_000);
   const diagnostics = [];
   const hellos = [];
   let welcomes = 0, pongs = 0, closes = 0, feeds = 0;
-  let rest, badRequest = false;
+  let rest, attachment, badRequest = false;
   page.on("console", (message) => diagnostics.push(message.text()));
   page.on("pageerror", (error) => diagnostics.push(error.message));
   page.on("request", (req) => diagnostics.push(req.url()));
@@ -102,11 +111,14 @@ async function exercise(origin) {
     if (!response.ok()) return;
     const url = new URL(response.url());
     const headers = await response.request().allHeaders().catch(() => ({}));
+    if (url.pathname.includes("/attachments/")) attachment = headers;
     if (!headers["x-device-id"]) return;
     if (headers.cookie || url.origin !== origin || !url.pathname.startsWith("/api/v1/")) badRequest = true;
     if (url.pathname !== "/api/v1/bootstrap") rest = headers;
   });
-  await page.addInitScript(() => {
+  await page.addInitScript((id) => {
+    localStorage.setItem("lotus_next_backend_endpoint_v1", location.origin);
+    localStorage.setItem("lotus_next_last_session", id);
     localStorage.setItem("lotus_ui_locale_v1", "en-US");
     localStorage.setItem("bodhi_onboarded_v1", "1");
     window.WebSocket = class extends WebSocket {
@@ -115,7 +127,7 @@ async function exercise(origin) {
         window.disconnectForTest = () => this.close();
       }
     };
-  });
+  }, session_id);
   page.on("websocket", (socket) => {
     diagnostics.push(socket.url());
     socket.on("close", () => { closes++; });
@@ -148,13 +160,14 @@ async function exercise(origin) {
     ignoreHTTPSErrors: true, locale: "en-US", storageState: await owner.storageState(),
   });
   await signedIn.addInitScript(() => {
+    localStorage.setItem("lotus_next_backend_endpoint_v1", location.origin);
     localStorage.setItem("lotus_ui_locale_v1", "en-US");
     localStorage.setItem("bodhi_onboarded_v1", "1");
   });
   await signedIn.goto(origin);
   await signedIn.getByRole("button", { name: "System Settings", exact: true }).click();
   const settings = signedIn.getByRole("main", { name: "System Settings" });
-  await settings.getByRole("button", { name: "System", exact: true }).click();
+  await settings.locator(".settings-nav").getByRole("button", { name: "System", exact: true }).click();
   const generate = settings.getByRole("button", { name: "Create pairing code" });
   await generate.click();
   const code = await settings.locator("output").filter({ hasText: /^\d{6}$/ }).innerText();
@@ -165,6 +178,10 @@ async function exercise(origin) {
   await until(() => rest && welcomes && feeds && pongs);
   const { device_id, token } = hellos[0];
   check(device_id && token && rest.authorization === "Bearer " + token && rest["x-device-id"] === device_id);
+  step("Verify a protected attachment without a session cookie");
+  await until(() => attachment);
+  check(attachment.authorization === rest.authorization && attachment["x-device-id"] === device_id && !attachment.cookie);
+  await page.waitForFunction(() => [...document.images].some(img => img.src.startsWith("blob:") && img.naturalWidth === 1));
   check(!(await owner.post("/v2/pair", { data: { code, label: "Replay" } })).ok());
   step("Reconnect with the same identity");
   await page.evaluate(() => window.disconnectForTest());

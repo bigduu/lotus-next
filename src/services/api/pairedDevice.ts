@@ -55,6 +55,10 @@ export function watchDevice(check: () => void) {
   };
 }
 
+export function recheckDevice() {
+  recheck?.();
+}
+
 export function deviceResponse(response: Response, authenticated: boolean) {
   if (authenticated && response.status === 401) recheck?.();
   return response;

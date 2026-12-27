@@ -1,3 +1,4 @@
+import { AttachmentImage } from "@/solid/chat/AttachmentImage"
 import { ChevronDown, Clock3, ListEnd } from "@lucide/solid"
 import { createMemo, For, Show } from "solid-js"
 import { guidanceService, type PendingGuidance } from "@services/chat/guidance"
@@ -86,11 +87,11 @@ export function GuidanceQueueControls(props: {
                               {(id, index) => {
                                 const url = guidanceService.imageUrl(sessionId, id)
                                 return (
-                                  <Show when={props.onPreview} fallback={<img src={url} alt={text("queued_image_009dcc09", { v0: index() + 1 })}
+                                  <Show when={props.onPreview} fallback={<AttachmentImage src={url} alt={text("queued_image_009dcc09", { v0: index() + 1 })}
                                     class="size-12 rounded border object-cover" />}>
                                     {(preview) => <button type="button" onClick={() => preview()(url)}
                                       aria-label={text("view_queued_image_81c3b7ba", { v0: index() + 1 })}>
-                                      <img src={url} alt={text("queued_image_009dcc09", { v0: index() + 1 })}
+                                      <AttachmentImage src={url} alt={text("queued_image_009dcc09", { v0: index() + 1 })}
                                         class="size-12 rounded border object-cover" />
                                     </button>}
                                   </Show>

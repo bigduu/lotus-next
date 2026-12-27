@@ -1,3 +1,4 @@
+import { AttachmentImage } from "@/solid/chat/AttachmentImage"
 import { ChevronRight, Columns2, FileDiff, Rows3, WrapText } from "@lucide/solid"
 import { Dynamic } from "@solidjs/web"
 import { createMemo, createSignal, For, lazy, Loading, onSettled, Show, untrack, useContext } from "solid-js"
@@ -150,7 +151,7 @@ function EntryDetail(props: { entry: Entry; label: string; onPreviewImage: (url:
           <For each={images()}>{(url, index) => (
             <button type="button" aria-label={text("preview_tool_image_344014b6", { v0: index() + 1 })}
               class="cursor-zoom-in" onClick={() => props.onPreviewImage(url)}>
-              <img src={url} alt={text("tool_image_7b8fcc11", { v0: index() + 1 })} class="max-h-48 max-w-full rounded-xl object-contain" />
+              <AttachmentImage src={url} alt={text("tool_image_7b8fcc11", { v0: index() + 1 })} class="max-h-48 max-w-full rounded-xl object-contain" />
             </button>
           )}</For>
         </div>
