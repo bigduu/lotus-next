@@ -8,7 +8,7 @@ vi.mock("@services/api", async (original) => ({
 }))
 
 const scope = { project_id: "project", work_id: "work", assignment_id: "assignment", generation: 2, authority_epoch: 3 }
-const target = { mode: "active" as const, projectId: "project", workId: "work", assignmentId: "assignment", generation: 2, assignmentAuthorityEpoch: 3,
+const target = { assignmentState: "running", mode: "active" as const, projectId: "project", workId: "work", assignmentId: "assignment", generation: 2, assignmentAuthorityEpoch: 3,
   snapshot: { commit: "snapshot", seq: 18, authority_epoch: 3 } }
 const unknown = { state: "unknown", scope, ticket_commit: "snapshot", started_at_ms: null,
   heartbeat_at_ms: null, progress: null, expected_wait: null, execution_outcome_unknown: false }
@@ -24,7 +24,7 @@ it("uses the authenticated one-shot route and keeps heartbeat independent of pro
   await expect(readRuntimeObservation(target, signal)).resolves.toEqual({ status: "sample",
     facts: { startedAt: at - 10, heartbeatAt: at, progress: null, wait: null, outcomeUnknown: false } })
   expect(post).toHaveBeenCalledExactlyOnceWith("tickets/patrol/observation",
-    { project_id: "project", work_id: "work", assignment_id: "assignment" }, { signal, cache: "no-store" })
+    { project_id: "project", work_id: "work", assignment_id: "assignment" }, { signal, cache: "no-store", headers: { "x-bamboo-shadow-card": "1" } })
 })
 
 it.each(["dependency", "running_tool"])("keeps %s wait allowance separate from progress", async (kind) => {
@@ -104,4 +104,40 @@ it.each(["accepted", "cancelled"] as const)("requires independent %s confirmatio
     post.mockResolvedValue({ ...confirmed, ...change })
     await expect(observe()).resolves.toEqual({ status: "unknown" })
   }
+})
+
+it("keeps a running report separate from progress and clears it on an older Host", async () => {
+  const sample = { ...unknown, state: "observed", started_at_ms: at }
+  post.mockResolvedValueOnce({ ...sample, shadow_card: { assignment_state: "running", process: "running_reported" } })
+    .mockResolvedValueOnce(sample)
+  await expect(read()).resolves.toMatchObject({ status: "sample", process: "running_reported", facts: { progress: null } })
+  expect(await read()).not.toHaveProperty("process")
+  expect(post).toHaveBeenCalledTimes(2)
+})
+
+it("reports a stopped process on a yielded question without implying a terminal outcome", async () => {
+  post.mockResolvedValue({ ...unknown, shadow_card: { assignment_state: "blocked", process: "stopped" } })
+  const question = { ...target, mode: "yielded_question" as const, assignmentState: "blocked" }
+  await expect(readRuntimeObservation(question, new AbortController().signal)).resolves.toMatchObject({
+    status: "sample", process: "stopped", facts: { startedAt: null, progress: null },
+  })
+})
+
+it.each([
+  { assignment_state: "running", process: "stopped" },
+  { assignment_state: "blocked", process: "running_reported" },
+  { assignment_state: "running", process: "unexpected" },
+  { assignment_state: "running", process: "unknown" },
+  null,
+])("ignores incompatible reports without discarding independent observations", async (shadow_card) => {
+  post.mockResolvedValue({ ...unknown, state: "observed", started_at_ms: at, shadow_card })
+  await expect(read()).resolves.toMatchObject({ status: "sample", process: "unknown", facts: { startedAt: at } })
+})
+
+it("never promotes a report without start evidence or across snapshots", async () => {
+  const shadow_card = { assignment_state: "running", process: "running_reported" }
+  post.mockResolvedValueOnce({ ...unknown, shadow_card })
+    .mockResolvedValueOnce({ ...unknown, state: "observed", started_at_ms: at, shadow_card, ticket_commit: "old" })
+  await expect(read()).resolves.toMatchObject({ status: "sample", process: "unknown" })
+  await expect(read()).resolves.toEqual({ status: "unknown" })
 })

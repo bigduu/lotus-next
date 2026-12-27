@@ -139,20 +139,22 @@ it("allows a verified historical session without transferring current ownership"
   expect(openSession).toHaveBeenCalledExactlyOnceWith({ assignment_id: collaborator.id, ...collaborator.runtime! })
 })
 
-it("rejects a late old-generation heartbeat while retaining its historical attempt", async () => {
+it("rejects a late old-generation process report and heartbeat while retaining its historical attempt", async () => {
   const old = attempt({ id: "assignment-old", generation: 1, runtime: { session_id: "session-old", run_id: "run-old" } })
   update({ attempts: read([old]), currentAssignmentId: old.id, generation: 1 })
   vi.spyOn(apiClient, "postOnce").mockResolvedValueOnce({
+    shadow_card: { assignment_state: "running", process: "running_reported" },
     scope: { ...scope, assignment_id: old.id, generation: 1 }, ticket_commit: target.snapshot.commit,
     state: "observed", started_at_ms: now - 1000, heartbeat_at_ms: now, progress: null, expected_wait: null, execution_outcome_unknown: false,
   })
-  const observation = await readRuntimeObservation({ ...target, mode: "active" }, signal())
+  const observation = await readRuntimeObservation({ ...target, mode: "active", assignmentState: "running" }, signal())
   expect(observation).toEqual({ status: "unknown" })
   update({ attempts: read([old, attempt()]), runtimeObservation: observation })
   expect(content("assignment-current")).toContain("session-current")
   expect(content("assignment-current")).not.toContain("session-old")
   expect(content("assignment-history")).toContain("session-old")
   expect(metric(copy.heartbeat)?.textContent).toBe(copy.unknown)
+  expect(content("assignment-observation")).not.toContain(copy.reportedRunning)
 })
 
 it.each(["user", "dependency", "running_tool"] as const)("compares the %s allowance at the saved check with an exclusive deadline", (kind) => {

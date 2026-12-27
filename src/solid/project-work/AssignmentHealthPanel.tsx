@@ -109,6 +109,12 @@ export function AssignmentHealthPanel(props: AssignmentHealthPanelProps) {
   })
   // An observed HTTP snapshot does not assert execution or recovery state.
   const runtime = createMemo(() => props.runtimeObservation.status === "sample" ? props.runtimeObservation.facts : undefined)
+  const processReport = () => {
+    const read = props.runtimeObservation
+    if (!("process" in read) || !read.process) return
+    if (read.process === "running_reported") return copy().reportedRunning
+    return read.process === "stopped" ? copy().reportedStopped : copy().unknown
+  }
   const incidentProgress = createMemo(() => {
     const read = props.patrolStatus
     const incident = "checkpoint" in read ? read.checkpoint.incident : null
@@ -173,6 +179,7 @@ export function AssignmentHealthPanel(props: AssignmentHealthPanelProps) {
                 && props.runtimeObservation.outcome === props.workState
                 ? copy()[props.runtimeObservation.outcome] : copy().unknown}</Fact>
             </Show>
+            <Show when={processReport()}>{(report) => <Fact label={copy().processReport}>{report()}</Fact>}</Show>
             <Fact label={copy().taskEntry}>{runtimeTime(runtime()?.startedAt)}</Fact>
             <Fact label={copy().heartbeat}>{runtimeTime(runtime()?.heartbeatAt)}</Fact>
             <Fact label={copy().progress}>{runtimeTime(runtime()?.progress?.at)}</Fact>

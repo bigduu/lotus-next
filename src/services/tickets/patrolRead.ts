@@ -36,7 +36,10 @@ export async function readPatrol<T>(
   try {
     const value = await apiClient.postOnce<unknown>(`tickets/patrol/${endpoint}`, {
       project_id: projectId, work_id: workId, assignment_id: assignmentId,
-    }, { signal, cache: "no-store" })
+    }, {
+      signal, cache: "no-store",
+      ...(endpoint === "observation" && { headers: { "x-bamboo-shadow-card": "1" } }),
+    })
     return decode(value)
   } catch (failure) {
     if (isApiError(failure)) {
