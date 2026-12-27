@@ -28,7 +28,7 @@ import { ProviderMark } from "./ProviderArt"
 import { ProviderChatChoice } from "./ProviderChatChoice"
 import { ProviderLibrary, ProviderSteps, type ProviderStep } from "./ProviderLibrary"
 import { SettingsLeaveContext } from "../shell/settingsLeave"
-import { confirmsModel, draftFromDefaults, probeProviderModel, saveDefaults, withChat, type DefaultsDraft } from "./providerDefaults"
+import { confirmsModel, draftFromDefaults, isActiveChat, probeProviderModel, saveDefaults, withChat, type DefaultsDraft } from "./providerDefaults"
 import { InstanceEditor, type InstanceSaveIntent } from "./InstanceEditor"
 import { openAiProtocol, openAiProtocolCapability, protocolLabel, type InstanceSavePayload } from "./instanceDraft"
 import type { ModelDiscoveryNotice } from "./RuntimeModelsEditor"
@@ -481,6 +481,7 @@ export function SettingsProviders(props: { onModelReady?: () => void; onOpenLimi
     if (!value.edit || getBackendStorageScope() !== scope) throw new Error(text("provider_save_rejected"))
     const selected = intent === "models" && preferred && value.enabled ? preferred : ""
     if (selected && !(value.config.runtime_models as string[]).includes(selected)) throw new Error(text("provider_pref_choose"))
+    const next = selected ? { provider: id, model: selected, reasoningEffort: "" as const } : undefined
     const verify = firstSetup()
     const before = baseline ?? readDefaults()
     setPartial(undefined)
@@ -499,8 +500,7 @@ export function SettingsProviders(props: { onModelReady?: () => void; onOpenLimi
         if (target) await discover(target)
         return
       }
-      if (selected) {
-        const next = { provider: id, model: selected, reasoningEffort: "" as const }
+      if (next) {
         try {
           if (verify) await probeProviderModel(next, text)
           if (getBackendStorageScope() !== scope || editing() !== id) return
@@ -520,7 +520,13 @@ export function SettingsProviders(props: { onModelReady?: () => void; onOpenLimi
       await providerStore.getState().loadCatalog()
       if (getBackendStorageScope() !== scope) return
       await appStore.getState().fetchModels()
-      if (selected && verify) props.onModelReady?.()
+      if (next && verify) {
+        if (!isActiveChat(next)) {
+          setListError(text("model_probe_unconfirmed"))
+          return
+        }
+        props.onModelReady?.()
+      }
     } finally {
       setUpdating(false)
     }

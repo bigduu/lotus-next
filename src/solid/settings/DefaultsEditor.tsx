@@ -29,6 +29,7 @@ import {
   hasCompatibilityRouteIssue,
   hasRoleIssue,
   hasSubagentIssue,
+  isActiveChat,
   probeProviderModel,
   sameRef,
   saveDefaults,
@@ -521,16 +522,20 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
       }
       const { confirmed, remainingIssues } = await saveDefaults(selected, previous, text, sync)
       if (disposed) return
-      // onModelReady may return to chat before the batched signal updates.
-      displayed = selected
-      setDraft(confirmed)
-      setBaseline(confirmed)
-      if (verify && !confirmsModel(confirmed.roles.chat, selected.roles.chat)) {
-        displayed = confirmed
+      if (verify && (!confirmsModel(confirmed.roles.chat, selected.roles.chat) || !isActiveChat(selected.roles.chat))) {
+        const { providerSnapshot, providerRepairSnapshot } = providerStore.getState()
+        const active = providerSnapshot ?? providerRepairSnapshot
+        displayed = draftFromDefaults(active?.defaults, active?.features?.chat_ultra_by_default === true)
+        setDraft(displayed)
+        setBaseline(displayed)
         setVerifyAgain(true)
         setError(text("model_probe_unconfirmed"))
         return
       }
+      // onModelReady may return to chat before the batched signal updates.
+      displayed = selected
+      setDraft(confirmed)
+      setBaseline(confirmed)
       if (remainingIssues.length) {
         setError(text("preferences_saved_but_references_remain_invalid_repair__777c4ffa", { v0: remainingIssues.length }))
       } else {

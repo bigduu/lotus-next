@@ -1151,6 +1151,35 @@ describe("Provider defaults authoritative refresh", () => {
     expect(onModelReady).toHaveBeenCalledOnce()
   })
 
+  it.each(["replaced", "disabled", "removed", "loading"])(
+    "does not leave setup on a matching response when the active selection is %s", async change => {
+      const model = "new-chat"
+      const a = { ...instance, config: { ...instance.config, runtime_models: [model] } }
+      const initial = { ...snapshot(), instances: [a], defaults: undefined }
+      const saved = { ...initial, defaults: { chat: { provider: a.id, model } } }
+      const active = change === "replaced" ? { ...a, id: "provider-b", label: "Provider B" }
+        : change === "disabled" ? { ...a, enabled: false }
+        : { ...a, config: { ...a.config, runtime_models: [] } }
+      const latest = { ...saved, instances: [active], default_provider_instance_id: active.id,
+        defaults: { chat: { provider: active.id, model } } }
+      setStore({ providerSnapshot: initial, loadProviderInstances: async () => {
+        // A newer watcher owns the store even when the original read completes last.
+        providerStore.setState(change === "loading"
+          ? { providerStatus: "loading", providerSnapshot: null }
+          : { providerSnapshot: latest })
+        return change === "replaced" || change === "loading" ? saved : latest
+      } })
+      vi.spyOn(apiClient, "get").mockResolvedValue({})
+      vi.spyOn(apiClient, "post").mockResolvedValue({ status: "ready" })
+      const onModelReady = vi.fn()
+      const container = await mount(() => <DefaultsEditor verifyFirstModel onModelReady={onModelReady} />)
+      await click([...container.querySelectorAll("button")].find(button => button.textContent === "验证并使用模型") ?? null)
+      expect(onModelReady).not.toHaveBeenCalled()
+      if (change !== "loading") expect(container.querySelector('[role="alert"]')?.textContent).toContain("无法确认默认模型")
+      if (change === "replaced") expect(container.textContent).toContain("Provider B")
+    },
+  )
+
   it("keeps a concurrent default after a failed recheck and never rewrites it on retry", async () => {
     const model = "new-chat"
     const a = { ...instance, config: { ...instance.config, runtime_models: [model] } }
