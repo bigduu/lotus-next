@@ -463,6 +463,90 @@ test("first-run model verification returns to the original draft", async ({ page
   expect(observation.pageErrors).toEqual([])
 })
 
+for (const readback of ["match", "provider", "model", "missing"] as const) {
+  test(`first-run Chat Defaults confirms the verified pair on ${readback} readback`, async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name === "tablet-chromium", "desktop and phone first-send contract")
+    await page.addInitScript(() => {
+      localStorage.setItem("bodhi_onboarded_v1", "1")
+      localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+    })
+    const observation = await installArtifactRuntime(page, standaloneScenario)
+    const a = { provider: "provider-a", model: "fixture-model" }
+    const b = { ...a, provider: "provider-b" }
+    const other = { ...a, model: "other-model" }
+    const instances = [a, b].map(({ provider }) => ({
+      id: provider, type: "openai", label: provider, enabled: true,
+      config: { runtime_models: [a.model, other.model] },
+    }))
+    const probes: typeof a[] = []
+    const writes: typeof a[] = []
+    const sends: Record<string, unknown>[] = []
+    let chat: typeof a | undefined
+    await page.route("**/api/v1/bamboo/setup/status", route => route.fulfill({ json: {
+      is_complete: false, model_setup_in_app: true, has_proxy_config: false, has_proxy_env: false, message: "",
+    } }))
+    await page.route("**/api/v1/sessions?*", route => route.fulfill({ json: { sessions: [], total: 0, limit: 200, offset: 0 } }))
+    await page.route("**/api/v1/bamboo/settings/provider-instances", route => route.fulfill({ json: {
+      default_provider_instance_id: chat?.provider ?? a.provider, instances,
+      ...(chat ? { defaults: { chat } } : {}), features: { provider_model_ref: true },
+    } }))
+    await page.route("**/api/v1/bamboo/settings/provider-instances/*/probe", route => {
+      const provider = new URL(route.request().url()).pathname.split("/").at(-2)!
+      probes.push({ provider, model: route.request().postDataJSON().model })
+      return route.fulfill({ json: { status: "ready" } })
+    })
+    await page.route("**/api/v1/bamboo/config", route => {
+      if (route.request().method() !== "POST") return route.fallback()
+      const selected = route.request().postDataJSON().defaults.chat
+      writes.push(selected)
+      chat = writes.length === 1 ? { match: a, provider: b, model: other, missing: undefined }[readback] : selected
+      return route.fulfill({ json: {} })
+    })
+    await page.route("**/api/v1/chat", route => {
+      sends.push(route.request().postDataJSON())
+      return route.fulfill({ json: { session_id: "all-surface-session", status: "started" } })
+    })
+    await page.goto(standaloneScenario.entryUrl)
+    const editor = page.getByRole("textbox", { name: "消息", exact: true })
+    const send = page.getByRole("button", { name: "发送消息", exact: true })
+    const draft = "Keep this unsent draft"
+    await editor.fill(draft)
+    await expect(send).toBeDisabled()
+    await page.getByRole("button", { name: "配置模型", exact: true }).click()
+    const selectA = async () => {
+      await page.locator(".preference-model input").click()
+      await page.getByRole("option", { name: "fixture-model · provider-a", exact: true }).click()
+    }
+    await selectA()
+    const verify = page.getByRole("button", { name: "验证并使用模型", exact: true })
+    await verify.click()
+    await expect.poll(() => writes.length).toBe(1)
+    expect(probes).toEqual([a])
+    expect(writes).toEqual([a])
+    if (readback !== "match") {
+      await expect(page.getByRole("alert")).toContainText("无法确认默认模型")
+      await expect(editor).toBeHidden()
+      expect(sends).toEqual([])
+      expect(writes).toEqual([a])
+      // Accept the concurrent provider only after probing it. In the other
+      // cases explicitly select A again, with one intentional replacement.
+      if (readback !== "provider") await selectA()
+      await verify.click()
+    }
+    await expect(editor).toHaveText(draft)
+    await expect(send).toBeEnabled()
+    const expected = readback === "provider" ? b : a
+    expect(probes).toEqual(readback === "match" ? [a] : [a, expected])
+    expect(writes).toEqual(readback === "match" || readback === "provider" ? [a] : [a, a])
+    expect(sends).toEqual([])
+    expect(observation.httpRequests.some(({ method, url }) => method === "POST" && new URL(url).pathname === "/api/v1/sessions")).toBe(false)
+    await send.click()
+    await expect.poll(() => sends.length).toBe(1)
+    expect(sends[0]).toMatchObject({ model: expected.model, model_ref: expected })
+    expect(observation.pageErrors).toEqual([])
+  })
+}
+
 test("the LiteLLM experiment saves per provider and reloads with its effective state", async ({ page }, testInfo) => {
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1")

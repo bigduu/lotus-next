@@ -2509,6 +2509,7 @@ export const uiEnUs = {
   "model_probe_unavailable": "The model or inference endpoint could not be found. Check the model ID and Base URL.",
   "model_probe_timed_out": "The model did not respond in time. Check the Base URL and connection, then try again.",
   "model_probe_request_failed": "The model could not complete the test request. Check the model and provider settings.",
+  "model_probe_unconfirmed": "The verified provider and model were not confirmed as the default. Check the current selection and verify again.",
   "retry_max_attempts": "Max attempts",
   "retry_max_attempts_hint": "Total attempts including the first, 1–12. 1 disables retrying.",
   "retry_attempt_timeout": "Response-header deadline (ms)",
