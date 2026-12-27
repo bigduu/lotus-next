@@ -307,6 +307,36 @@ test("Supervisor shows the actual operation and decides the exact managed reques
   expect(observation.pageErrors).toEqual([])
 })
 
+test("an approval jump waits for the first visible history frame and respects a new focus", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 740 })
+  const fixture = await prepare(page, mainId, false, { followingRows: 6 })
+  const card = page.locator("[data-chat-body] [data-approval-presentation]")
+  const editor = page.getByRole("textbox", { name: "消息", exact: true })
+  await expect(card).toBeVisible()
+  await editor.fill("Keep this draft")
+  const jumpDuringLayout = (resumeEditing: boolean) => page.locator("[data-stream-attention]").evaluate(
+    async (button, resume) => {
+      if (!(button instanceof HTMLButtonElement)) throw new Error("Missing approval jump button")
+      const viewport = document.querySelector<HTMLElement>("[data-chat-body] [data-history-viewport]")!
+      const draft = document.querySelector<HTMLElement>('[data-composer-editor][contenteditable="true"]')!
+      // Reproduce the first layout pass without depending on the machine's frame rate.
+      viewport.style.visibility = "hidden"
+      button.focus()
+      button.click()
+      if (resume) draft.focus()
+      viewport.style.removeProperty("visibility")
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    }, resumeEditing)
+  await jumpDuringLayout(true)
+  await expect(editor).toBeFocused()
+  await jumpDuringLayout(false)
+  await expect(card).toBeFocused()
+  await expect(card).toBeInViewport({ ratio: 0.99 })
+  await expect(editor).toContainText("Keep this draft")
+  expect(fixture.decisions).toEqual([])
+  expect(fixture.observation.pageErrors).toEqual([])
+})
+
 for (const followingRows of [6, 80]) {
   test(`locating an approval pauses follow across ${followingRows} later messages without sending a draft`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 740 })

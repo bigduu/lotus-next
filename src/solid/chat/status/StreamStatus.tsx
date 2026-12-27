@@ -22,6 +22,7 @@ export function StreamStatus(props: {
   onCleanup(() => { if (frame !== undefined) cancelAnimationFrame(frame) })
   const reveal = (request: TimelineAttachment) => {
     if (frame !== undefined) cancelAnimationFrame(frame)
+    const origin = document.activeElement
     const focus = () => {
       const viewport = props.viewport()
       if (!viewport) return false
@@ -34,8 +35,9 @@ export function StreamStatus(props: {
         props.pauseFollow()
         card.scrollIntoView({ block: bounds.height > view.height ? "start" : "center", behavior: "instant" })
       }
+      // VirtualHistory mounts the first rows hidden while measuring their height.
       card.focus({ preventScroll: true })
-      return true
+      return card.ownerDocument.activeElement === card
     }
     if (focus()) return
     // An earlier permission request may be outside the virtual window.
@@ -43,7 +45,8 @@ export function StreamStatus(props: {
     props.scrollToEntry(`timeline-${request.key}`)
     let attempts = 0
     const mounted = () => {
-      if (props.attention?.key !== request.key || focus() || ++attempts >= 12) return
+      if (props.attention?.key !== request.key || document.activeElement !== origin) return
+      if (focus() || ++attempts >= 12) return
       frame = requestAnimationFrame(mounted)
     }
     frame = requestAnimationFrame(mounted)
