@@ -121,6 +121,7 @@ type Props = {
   onEditProject?: (projectId: string) => void
   onOpenOnboarding?: () => void
   ledger?: { active: boolean; pending: number; open: () => void }
+  personalBotEnabled?: boolean
   onOpenSettings: (opener: HTMLButtonElement) => void
   onOpenPalette?: (opener: HTMLElement) => void
   onOpenWorktrees?: () => void
@@ -1453,6 +1454,7 @@ export function Sidebar(props: Props) {
         </div>
         <div class="sidebar-status mx-3" data-activity={priorityChats().length > 0 ? "" : undefined}>
           <SupervisorEntry chat={supervisor()} active={props.currentSessionId === DEFAULT_SUPERVISOR_SESSION_ID}
+            personalBotEnabled={props.personalBotEnabled}
             unread={Boolean(supervisor() && isSessionUnread(supervisor()!, readMarkers()))}
             busy={supervisorOpening()} running={Boolean(supervisor() && props.isRunning(supervisor()!))}
             activityUnconfirmed={props.activityUnconfirmed}

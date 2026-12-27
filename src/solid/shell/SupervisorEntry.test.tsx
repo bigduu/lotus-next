@@ -8,7 +8,7 @@ import { SupervisorEntry } from "./SupervisorEntry"
 vi.mock("@lucide/solid", () => {
   const Icon = (props: Pick<JSX.IntrinsicElements["svg"], "class" | "aria-hidden">) =>
     <svg class={props.class} aria-hidden={props["aria-hidden"]} />
-  return { AlertCircle: Icon, CircleDot: Icon, LoaderCircle: Icon, MoreHorizontal: Icon, Pencil: Icon, RotateCcw: Icon,
+  return { AlertCircle: Icon, Bot: Icon, LoaderCircle: Icon, MoreHorizontal: Icon, Pencil: Icon, RotateCcw: Icon,
     X: Icon, Check: Icon, ChevronRight: Icon, Circle: Icon, MessageSquare: Icon, FolderClosed: Icon }
 })
 
@@ -39,7 +39,7 @@ vi.mock("../workbench/inspector/SupervisorManagedSessions", () => ({
 }))
 
 const chat = (overrides: Partial<ChatItem>): ChatItem =>
-  ({ id: "supervisor", title: "Supervisor", ...overrides }) as ChatItem
+  ({ id: "bamboo-default-supervisor", title: "Supervisor", ...overrides }) as ChatItem
 
 const cleanups: Array<() => void> = []
 afterEach(() => {
@@ -68,7 +68,7 @@ it("marks a supervisor whose last run failed, and stays quiet when it did not", 
   expect(running.querySelector("[data-session-run-failure]")).toBeNull()
   const runningButton = running.querySelector("button")!
   expect(runningButton.firstElementChild?.querySelector("[data-session-running]")).not.toBeNull()
-  expect(runningButton.textContent).toBe("Supervisor")
+  expect(runningButton.textContent).toBe(uiText("personal_bot_title"))
   const statusId = runningButton.getAttribute("aria-describedby")!.split(" ")[1]!
   expect(document.getElementById(statusId)?.textContent).toBe(uiText("running_1f0eb99b"))
 

@@ -13,7 +13,7 @@ import { settleWorkTest } from "./workTestHarness"
 // placement. This fixture isolates how the native overview presents data.
 vi.mock("../../ui/popover", () => {
   const Context = createContext<{ open: () => boolean; toggle: () => void }>()
-  type Content = { children: JSX.Element; "data-testid": string }
+  type Content = { children: JSX.Element; "data-testid": string; "aria-label": string }
   return {
     Popover: (props: { open: boolean; onOpenChange: (open: boolean) => void; children: JSX.Element }) =>
       <Context value={{ open: () => props.open, toggle: () => props.onOpenChange(!props.open) }}>{props.children}</Context>,
@@ -23,7 +23,7 @@ vi.mock("../../ui/popover", () => {
     },
     PopoverContent: (props: Content) => {
       const context = useContext(Context)!
-      return <Show when={context.open()}><div data-testid={props["data-testid"]}>{props.children}</div></Show>
+      return <Show when={context.open()}><div data-testid={props["data-testid"]} aria-label={props["aria-label"]}>{props.children}</div></Show>
     },
   }
 })
@@ -81,7 +81,8 @@ it("distinguishes an active Supervisor conversation from ticket execution", asyn
   Object.assign(snapshot.scope.overview.data, { ticket_count: 0, work_count: 0, states: {}, open_questions: 0 })
   const { panel } = await open(snapshot, true, true)
   expect(panel.textContent).toContain("0 张工单")
-  expect(panel.textContent).toContain("Supervisor 会话活跃")
+  expect(panel.getAttribute("aria-label")).toBe("个人助手概览")
+  expect(panel.textContent).toContain("会话活跃")
   expect(panel.textContent).not.toContain("正在处理工单")
 })
 
@@ -95,9 +96,9 @@ it.each([true, false])("does not infer physical dispatch from an active Work, Su
   snapshot.scope.overview.data.states = { active: 1, blocked: 4 }
   const { panel } = await open(snapshot, true, running)
   expect(panel.textContent).toContain("等待派发确认")
-  if (running) expect(panel.textContent).toContain("Supervisor 会话活跃")
+  if (running) expect(panel.textContent).toContain("会话活跃")
   else {
-    expect(panel.textContent).not.toContain("Supervisor 会话活跃")
+    expect(panel.textContent).not.toContain("会话活跃")
     expect(panel.textContent).toContain("请查看当前工单状态")
   }
 })
