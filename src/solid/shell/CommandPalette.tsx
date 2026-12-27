@@ -5,6 +5,7 @@ import type { DiscussionBinding } from "@services/discussions"
 import { discussionProjectId } from "@/lib/discussionProject"
 import type { ChatItem } from "@shared/types/chatMessages"
 import { isCommandComposing } from "@/lib/commandComposition"
+import { sessionDisplayTitle } from "@/lib/supervisor"
 import { restoreCommandFocus } from "@/lib/commandFocusReturn"
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog"
 import { Command, CommandInput, CommandItem, CommandList } from "../ui/command"
@@ -13,12 +14,12 @@ import { createUiText } from "./uiText"
 type Item = { key: string; label: string; detail?: string; icon: typeof Plus; run: () => void }
 const conversationLimit = 50
 
-function titleMatches<T extends { title?: string }>(entries: T[], value: string, eligible?: (entry: T) => boolean) {
+function titleMatches<T>(entries: T[], value: string, displayTitle: (entry: T) => string | undefined) {
   const exact: T[] = []
   const partial: T[] = []
   for (const entry of entries) {
-    if (eligible && !eligible(entry)) continue
-    const title = entry.title?.toLowerCase() ?? ""
+    const title = displayTitle(entry)?.toLowerCase()
+    if (title === undefined) continue
     if (!title.includes(value)) continue
     if (!value || title === value) exact.push(entry)
     else if (partial.length < conversationLimit) partial.push(entry)
@@ -53,8 +54,10 @@ export function CommandPalette(props: {
     if (props.onFocusComposer) {
       actions.push({ key: "composer", label: text("first_conversation_show_composer"), icon: SquarePen, run: props.onFocusComposer })
     }
-    const chats = titleMatches(props.chats, value, chat => chat.kind !== "child" && !chat.parentSessionId)
-    const rooms = titleMatches(props.discussions?.bindings ?? [], value)
+    const botName = text("personal_bot_title")
+    const chats = titleMatches(props.chats, value, chat => chat.kind !== "child" && !chat.parentSessionId
+      ? sessionDisplayTitle(chat, botName) ?? "" : undefined)
+    const rooms = titleMatches(props.discussions?.bindings ?? [], value, room => room.title)
     // Give both types a share of the list, borrowing unused slots from either side.
     const chatSlots = Math.max(conversationLimit / 2, conversationLimit - rooms.length)
     const sessions: Item[] = []
@@ -65,7 +68,7 @@ export function CommandPalette(props: {
     for (const chat of chats.slice(0, chatSlots)) {
       sessions.push({
         key: `session:${chat.id}`,
-        label: chat.title || text("new_session_c57c30bc"),
+        label: sessionDisplayTitle(chat, botName) || text("new_session_c57c30bc"),
         detail: rooms.length ? detail(text("session_a6328025"), chat.config?.projectId) : undefined,
         icon: MessageSquare,
         run: () => props.onSelect(chat.id),

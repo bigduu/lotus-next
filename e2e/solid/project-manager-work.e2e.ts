@@ -358,7 +358,7 @@ test("the filtered Project Manager header opens Work for its current project", a
 
   await openSidebar(page, isMobile)
   await page.getByPlaceholder("搜索会话", { exact: true }).clear()
-  await page.getByRole("button", { name: "Supervisor", exact: true }).click()
+  await page.getByRole("button", { name: "个人助手", exact: true }).click()
   await expect(page.getByText(`History for ${supervisorId}`, { exact: true })).toBeVisible()
   await banner.getByTestId("ticket-work-status").click()
   await page.getByTestId("supervisor-overview").getByRole("button", { name: "查看全部工单", exact: true }).click()

@@ -31,7 +31,7 @@ async function fixture(page: Page, available: boolean) {
 async function open(page: Page, phone: boolean) {
   await page.goto(standaloneScenario.entryUrl)
   if (phone) await page.getByRole("button", { name: "菜单", exact: true }).click()
-  const row = page.locator("aside").first().getByRole("button", { name: "Supervisor", exact: true }).locator("..")
+  const row = page.locator("aside").first().getByRole("button", { name: "个人助手", exact: true }).locator("..")
   const trigger = row.getByRole("button", { name: "会话操作", exact: true })
   await trigger.click()
   await page.getByRole("menuitem", { name: "Supervisor Project 范围", exact: true }).click()

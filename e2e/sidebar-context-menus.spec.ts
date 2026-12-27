@@ -13,7 +13,7 @@ const projectName = "Context project"
 const sectionName = "Research"
 const titles = ["Current session", "Context session", "Supervisor"]
 const sessions = [mainId, sessionId, supervisorId].map((id, index) => ({
-  id, kind: "root", title: titles[index], title_version: 1, pinned: false,
+  id, kind: "root", title: titles[index], title_version: id === supervisorId ? 0 : 1, pinned: false,
   root_session_id: id, parent_session_id: null, spawn_depth: 0,
   project_id: id === supervisorId ? null : projectId,
   model: "fixture-model", model_ref: { provider: "fixture-provider", model: "fixture-model" },
@@ -33,7 +33,7 @@ const labels = {
   newSectionSession: `在 ${sectionName} 中新建会话`,
   manageSections: "管理分区",
   renameSession: "重命名",
-  renameSupervisor: "重命名统筹助手",
+  renameSupervisor: "重命名个人助手",
 }
 
 function sidebarItems(page: Page) {
@@ -43,7 +43,7 @@ function sidebarItems(page: Page) {
   const row = section.locator(`[data-sidebar-session="${sessionId}"]`)
   const shortcut = sidebar.getByRole("region", { name: "当前", exact: true })
     .locator(`[data-sidebar-session-shortcut="${sessionId}"]`)
-  const supervisor = sidebar.getByRole("button", { name: "Supervisor", exact: true })
+  const supervisor = sidebar.getByRole("button", { name: "个人助手", exact: true })
   return {
     session: {
       origin: row.getByRole("button", { name: titles[1], exact: true }),

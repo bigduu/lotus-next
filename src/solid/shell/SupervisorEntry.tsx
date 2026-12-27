@@ -1,6 +1,7 @@
-import { AlertCircle, CircleDot, FolderClosed, MessageSquare, MoreHorizontal, Pencil, RotateCcw } from "@lucide/solid"
+import { AlertCircle, Bot, FolderClosed, MessageSquare, MoreHorizontal, Pencil, RotateCcw } from "@lucide/solid"
 import { createSignal, createUniqueId, Errored, lazy, Loading, Show } from "solid-js"
 import type { ChatItem } from "@shared/types/chatMessages"
+import { sessionDisplayTitle } from "@/lib/supervisor"
 import { cn } from "@/lib/utils"
 import { Button } from "../ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog"
@@ -18,6 +19,7 @@ const ProjectScopeDialog = lazy(() => import("../workbench/inspector/SupervisorP
 
 interface Props {
   chat?: ChatItem
+  personalBotEnabled?: boolean
   active: boolean
   unread: boolean
   busy: boolean
@@ -46,7 +48,8 @@ export function SupervisorEntry(props: Props) {
   let renameFocus: HTMLElement | undefined
   let renameTarget: Pick<ChatItem, "id" | "createdAtExact"> | undefined
 
-  const title = () => props.chat?.title?.trim() || "Supervisor"
+  const title = () => sessionDisplayTitle(props.chat, text("personal_bot_title")) || text("personal_bot_title")
+  const description = () => text(props.personalBotEnabled ? "personal_bot_description" : "supervisor_entry_description")
   const failed = () => !!props.chat && !props.running && props.chat.lastRunStatus === "error"
   const status = () => props.running ? text(props.activityUnconfirmed ? "session_activity_unconfirmed" : "running_1f0eb99b")
     : props.unread ? text("unread_messages_519491f4") : ""
@@ -123,12 +126,12 @@ export function SupervisorEntry(props: Props) {
           if (event.key === "ContextMenu" || event.shiftKey && event.key === "F10") openContext(event)
         }}>
         <Button type="button" variant="ghost" aria-current={props.active ? "page" : undefined}
-          title={text("supervisor_entry_description")}
+          title={description()}
           aria-describedby={`${descriptionId} ${statusId}${failed() ? ` ${failureId}` : ""}`}
           aria-busy={props.busy ? "true" : undefined} disabled={props.disabled}
           class={cn("min-w-0 flex-1 justify-start gap-2 pl-2 pr-1 text-[13px]", (props.unread || props.active) && "font-semibold")} onClick={props.onSelect}>
           <span class="flex size-4 shrink-0 items-center justify-center text-(--nav-accent)">
-            <Show when={props.running} fallback={<CircleDot class="size-4" aria-hidden="true" />}>
+            <Show when={props.running} fallback={<Bot class="size-4" aria-hidden="true" />}>
               <SessionRunningIndicator unconfirmed={props.activityUnconfirmed} />
             </Show>
           </span>
@@ -178,7 +181,7 @@ export function SupervisorEntry(props: Props) {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      <p id={descriptionId} class={props.active ? "px-2.5 py-1 text-xs leading-relaxed text-muted-foreground" : "sr-only"}>{text("supervisor_entry_description")}</p>
+      <p id={descriptionId} class={props.active ? "px-2.5 py-1 text-xs leading-relaxed text-muted-foreground" : "sr-only"}>{description()}</p>
     </div>
     <Dialog open={surface() === "rename"} onOpenChange={(open) => { if (!open && !saving()) setSurface(null) }}>
       <DialogContent dismissable={!saving()} class="pointer-events-auto! z-[60] rounded-xl p-5 sm:max-w-md"

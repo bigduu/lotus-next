@@ -17,6 +17,7 @@ import type { SideChatIntent } from "@/lib/sideChatIntent"
 import { createImageReview } from "./createImageReview"
 import { fileToAttachment, type ChatImageAttachment } from "@/lib/chatImageAttachments"
 import { peekPendingTemplatePrompt } from "@/lib/pendingTemplatePrompt"
+import { isDefaultSupervisor, sessionDisplayTitle } from "@/lib/supervisor"
 import { getRootModeFenceState } from "@/lib/rootModeTransitionState"
 import { cn } from "@/lib/utils"
 import { Button } from "../ui/button"
@@ -89,6 +90,10 @@ function ImageRouteStatus(props: { status: ImageRequestStatus }) {
 }
 
 export type ComposerMounts = { activity: HTMLDivElement; progress: HTMLDivElement }
+export type ComposerDraftEditor = {
+  readonly hasDraft: boolean
+  insertIfEmpty: (sessionId: string, content: string) => boolean
+}
 
 export function ComposerPanel(props: {
   chat: Chat
@@ -132,7 +137,7 @@ export function ComposerPanel(props: {
   onAttachmentsChange?: (attachments: readonly ChatImageAttachment[]) => void
   previewSupported?: boolean
   registerImageDrop?: (handler: ((files: FileList) => void) | null) => void
-  onEditorReadyChange?: (ready: boolean) => void
+  onEditorChange?: (editor: ComposerDraftEditor | null) => void
   onSubmitMessage?: () => void
   onModelFailureChange?: (active: boolean) => void
   pageVisible?: boolean
@@ -411,7 +416,10 @@ export function ComposerPanel(props: {
   const setInputRef = (handle: ComposerInputHandle | null) => {
     input = handle
     commands.setInputRef(handle)
-    props.onEditorReadyChange?.(handle !== null)
+    props.onEditorChange?.(handle && {
+      get hasDraft() { return Boolean(value() || imageDraft()?.length || commands.selectedSkill) },
+      insertIfEmpty,
+    })
   }
   const featureSessionId = () => props.pageVisible !== false ? commands.ordinarySessionId : null
   const loopStatus = createSessionLoopStatus(featureSessionId, running,
@@ -473,12 +481,26 @@ export function ComposerPanel(props: {
     else next.delete(key)
     setRecalledDrafts(next)
   }
-  const editDraft = (key: string, content: string) => {
+  // An empty editor may still own an original draft behind a recalled message.
+  // Keep its revision in sync for both typing and starter insertions.
+  const editDraft = (key: string, content: string, expectedRevision?: number) => {
     const store = appStore.getState()
     const saved = ownedRecall(key, store.inputStates[key]?.contentRevision ?? 0)
     draftRecovery.noteEditorInput(key, content)
-    store.setInputContent(key, content)
+    if (expectedRevision === undefined) store.setInputContent(key, content)
+    else if (!store.setInputContentIfRevision(key, expectedRevision, content)) return false
     if (saved) rememberDraft(key, { ...saved, revision: appStore.getState().getInputState(key).contentRevision })
+    return true
+  }
+  function insertIfEmpty(key: string, content: string) {
+    const store = appStore.getState()
+    if (!input || props.pageVisible === false || store.currentSessionId !== key || draftKey() !== key
+      || commands.selectedSkill || awaitingInteraction() || submissionPending()
+      || surface.querySelector('[data-composer-editor][data-composing="true"]')) return false
+    const draft = store.getInputState(key)
+    if (draft.content || draft.attachments.length || !editDraft(key, content, draft.contentRevision)) return false
+    focusEditor()
+    return true
   }
   const changeHistoryDraft = (identity: DraftIdentity, selection?: string): boolean => {
     if (draftIdentity() !== identity || surface.querySelector('[data-composer-editor][data-composing="true"]')) return false
@@ -1060,7 +1082,9 @@ export function ComposerPanel(props: {
               busy={submissionPending()}
               label={text("messages_4da199fa")}
               title={text("enter_to_send_shift_enter_for_a_new_line_b6153e81")}
-              placeholder={text(props.home ? "home_draft_hint" : !draftKey() ? "send_a_message_ae2f86f0" : sendLabels().placeholder)}
+              placeholder={text(props.home ? "home_draft_hint" : !draftKey() || (props.chat.currentChat
+                && isDefaultSupervisor(props.chat.currentChat) && !props.chat.messages.length && !running())
+                ? "send_a_message_ae2f86f0" : sendLabels().placeholder)}
               inputRef={setInputRef}
               mentionsEnabled={Boolean(mentionWorkspace())}
               mentionScope={mentionWorkspace()}
@@ -1089,7 +1113,7 @@ export function ComposerPanel(props: {
                   {text("local_chat_permissions_fixed")}
                 </span>
               }>
-                <PermissionModeControl sessionId={id} title={props.chat.currentChat?.title || id} />
+                <PermissionModeControl sessionId={id} title={sessionDisplayTitle(props.chat.currentChat, text("personal_bot_title")) || id} />
               </Show>}
             </Show>
             <Show when={props.chat.currentSessionId ? draftIdentity() : null} keyed>

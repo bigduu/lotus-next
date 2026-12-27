@@ -1,0 +1,83 @@
+import { Bell, CalendarDays, ChevronDown, ChevronRight, FolderClosed, MessagesSquare, NotebookTabs, Sunrise } from "@lucide/solid"
+import { Dynamic } from "@solidjs/web"
+import { createSignal, For, Show } from "solid-js"
+import { createUiText } from "../../shell/uiText"
+import { Popover, PopoverContent, PopoverTrigger } from "../../ui/popover"
+import "./personal-bot.css"
+
+const starters = [
+  { id: "today", icon: CalendarDays },
+  { id: "reminder", icon: Bell },
+  { id: "follow_up", icon: MessagesSquare },
+  { id: "project", icon: FolderClosed },
+] as const
+
+export type PersonalBotActions = {
+  blocked: "busy" | "draft" | null
+  onDraft: (content: string) => boolean
+  onLedger?: () => void
+}
+
+function Starters(props: { actions: PersonalBotActions; close?: () => void }) {
+  const text = createUiText()
+  return <>
+    <p role="status" class="text-pretty text-center text-sm text-muted-foreground">
+      {text(props.actions.blocked === "busy" ? "personal_bot_busy"
+        : props.actions.blocked === "draft" ? "personal_bot_keep_draft" : "personal_bot_hint")}
+    </p>
+    <div class="personal-bot-starters grid grid-cols-2 gap-2">
+      <For each={starters}>{starter => {
+        const title = () => text(`personal_bot_${starter.id}`)
+        const draft = () => text(`personal_bot_${starter.id}_draft`)
+        return <button type="button" class="flex min-w-0 flex-col gap-1 rounded-2xl border bg-card p-3 text-start text-card-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+          disabled={!!props.actions.blocked} aria-label={title()} title={draft()}
+          onClick={() => { if (props.actions.onDraft(draft())) props.close?.() }}>
+          <Dynamic component={starter.icon} aria-hidden="true" class="mb-1 size-5" />
+          <span class="text-sm font-semibold">{title()}</span>
+          <span class="text-xs leading-relaxed text-muted-foreground">{text(`personal_bot_${starter.id}_detail`)}</span>
+        </button>
+      }}</For>
+    </div>
+    <Show when={props.actions.onLedger}>{open => (
+      <button type="button" class="mx-auto flex min-h-10 cursor-pointer items-center gap-2 rounded-xl px-3 text-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        onClick={() => { props.close?.(); open()() }}>
+        <NotebookTabs class="size-4" aria-hidden="true" />{text("personal_bot_ledger")}<ChevronRight class="size-3.5" aria-hidden="true" />
+      </button>
+    )}</Show>
+  </>
+}
+
+export function PersonalBotHome(props: { actions: PersonalBotActions }) {
+  const text = createUiText()
+  return <section data-personal-bot-home="" aria-label={text("personal_bot_title")}
+    class="mx-auto grid w-full max-w-lg gap-4 [overflow-wrap:anywhere]">
+    <div class="flex flex-col items-center gap-3 text-center">
+      <span class="grid size-12 place-items-center rounded-2xl bg-(--workspace-tint) text-(--workspace-accent)">
+        <Sunrise class="size-7" aria-hidden="true" />
+      </span>
+      <h2 class="text-balance text-xl font-semibold tracking-tight">{text("personal_bot_welcome")}</h2>
+    </div>
+    <Starters actions={props.actions} />
+  </section>
+}
+
+// The same choices remain available without scrolling past prior messages.
+export function PersonalBotMenu(props: { name: string; actions: PersonalBotActions }) {
+  const text = createUiText()
+  const [open, setOpen] = createSignal(false)
+  let navigating = false
+  const close = () => { navigating = true; setOpen(false) }
+  return <Popover open={open()} onOpenChange={next => { if (next) navigating = false; setOpen(next) }}
+    placement="bottom-start" gutter={8} overflowPadding={12}>
+    <PopoverTrigger type="button" aria-label={text("personal_bot_actions", { name: props.name })}
+      class="flex max-w-full cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+      <span class="truncate">{props.name}</span><ChevronDown class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+    </PopoverTrigger>
+    <PopoverContent clipToViewport aria-label={text("personal_bot_actions", { name: props.name })}
+      style={{ "max-height": "min(32rem, var(--kb-popper-content-available-height, calc(100dvh - 1.5rem)))", width: "min(25rem, calc(100vw - 1.5rem))" }}
+      class="grid gap-3 overflow-y-auto rounded-2xl p-4 [overflow-wrap:anywhere]"
+      onCloseAutoFocus={event => { if (navigating) event.preventDefault() }}>
+      <Starters actions={props.actions} close={close} />
+    </PopoverContent>
+  </Popover>
+}

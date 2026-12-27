@@ -16,7 +16,7 @@ async function fixture(page: Page, unconfirmed = false, managedTarget = false, s
       content: "Following the managed session.", created_at: "2026-10-25T00:00:00Z" }])
   }
   const sessions = [supervisor.session_id, "root-a", "root-b"].map((id) => ({ id, title: id === supervisor.session_id ? "Supervisor" : `Target ${id}`,
-    title_version: 1, kind: "root", root_session_id: id, parent_session_id: null, spawn_depth: 0, project_id: "p1", pinned: false,
+    title_version: id === supervisor.session_id ? 0 : 1, kind: "root", root_session_id: id, parent_session_id: null, spawn_depth: 0, project_id: "p1", pinned: false,
     model: "target-owned-model", created_at: "2026-10-25T00:00:00Z", updated_at: "2026-10-25T00:00:00Z", last_activity_at: "2026-10-25T00:00:00Z",
     message_count: histories.get(id)?.length ?? 0, is_running: id === supervisor.session_id && supervisorRunning,
     has_pending_question: false, has_attachments: false, subagent_count: 0,
@@ -68,7 +68,7 @@ async function fixture(page: Page, unconfirmed = false, managedTarget = false, s
 async function open(page: Page, phone: boolean) {
   await page.goto(standaloneScenario.entryUrl)
   if (phone) await page.getByRole("button", { name: "菜单", exact: true }).click()
-  const row = page.locator("aside").first().getByRole("button", { name: "Supervisor", exact: true }).locator("..")
+  const row = page.locator("aside").first().getByRole("button", { name: "个人助手", exact: true }).locator("..")
   const trigger = row.getByRole("button", { name: "会话操作", exact: true })
   await trigger.click(); await page.getByRole("menuitem", { name: "管理会话", exact: true }).click()
   const dialog = page.getByRole("dialog", { name: "会话", exact: true })
@@ -139,7 +139,7 @@ test("opening a cached Work session shows the reasoning effort from its detail",
       target_project_id: target.project_id, target_metadata_version: target.metadata_version, current_user_target: target }],
   }
   const root = { id: supervisor.session_id, kind: "root", root_session_id: supervisor.session_id, parent_session_id: null,
-    title: "Supervisor", title_version: 1, spawn_depth: 0, model: "fixture-model", created_at: at, updated_at: at,
+    title: "Supervisor", title_version: 0, spawn_depth: 0, model: "fixture-model", created_at: at, updated_at: at,
     last_activity_at: at, message_count: 0, pinned: false, has_attachments: false, is_running: false, subagent_count: 1,
     thinking_mode: "standard", root_orchestration_only: false, root_mode_transition_epoch: 0, root_mode_birth_token: "a".repeat(64) }
   // The directory establishes access, not a delegation. An ordinary
@@ -188,7 +188,7 @@ test("opening a cached Work session shows the reasoning effort from its detail",
   })
 
   await page.goto(standaloneScenario.entryUrl)
-  await expect(page.getByRole("banner")).toContainText("Supervisor")
+  await expect(page.getByRole("banner")).toContainText("个人助手")
   await expect.poll(() => childListReads).toBeGreaterThan(0)
   await page.getByRole("button", { name: "打开侧边面板", exact: true }).click()
   const workbench = page.locator("#right-workbench")
@@ -272,7 +272,7 @@ test("Inspector keeps its loaded rows, focus and geometry through refresh and re
     })
   })
   await page.goto(standaloneScenario.entryUrl)
-  await expect(page.getByRole("banner")).toContainText("Supervisor")
+  await expect(page.getByRole("banner")).toContainText("个人助手")
   await expect.poll(() => welcomes).toBe(1)
   await page.getByRole("button", { name: "打开侧边面板", exact: true }).click()
   const workbench = page.locator("#right-workbench")
@@ -316,7 +316,7 @@ test("Inspector keeps its loaded rows, focus and geometry through refresh and re
   await expect(entries).toHaveCount(25)
   await expect(target).toBeDisabled()
   await target.evaluate((element: HTMLButtonElement) => element.click())
-  await expect(page.getByRole("banner")).toContainText("Supervisor")
+  await expect(page.getByRole("banner")).toContainText("个人助手")
   await expect(target).toBeFocused()
   expect(await geometry()).toEqual(before)
 
