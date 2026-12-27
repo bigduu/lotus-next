@@ -21,6 +21,7 @@ interface SavedIncident extends SavedTimeline, Pick<PatrolReadTarget,
   reason: typeof reasons[number]
   phase: typeof phases[number]
   attempts: number
+  diagnosticAttemptLimit?: number
   lastDiagnosis: number | null
   diagnosticDeadline?: number
   cooldownUntil: number | null
@@ -47,6 +48,7 @@ const enumValue = <T extends string>(value: unknown, values: readonly T[]): valu
   typeof value === "string" && values.some((item) => item === value)
 const reasonCode = (value: unknown): value is string => typeof value === "string" && /^[a-z][a-z_]{0,63}$/.test(value)
 const counter = (value: unknown): value is number => nonNegativeInteger(value) && value <= 8
+const attemptLimit = (value: unknown): value is number => counter(value) && value > 0
 const absentStates = ["not_checked", "busy", "corrupt", "unavailable", "unsupported"] as const
 
 interface CheckBounds { cursor: number; revision: number; lastCheck: number }
@@ -98,6 +100,10 @@ function decodeIncident(value: unknown, target: PatrolReadTarget, bounds: CheckB
     || typeof item.accounting_pending !== "boolean"
     || (item.attempts === 0 && (item.phase === "diagnosing" || item.last_diagnosis_at_ms !== null || item.accounting_pending))) return
 
+  // The current policy may differ from the one that recorded these attempts.
+  const diagnosticAttemptLimit = item.diagnostic_attempt_limit
+  if (diagnosticAttemptLimit !== undefined && !attemptLimit(diagnosticAttemptLimit)) return
+
   // Older Hosts only report the pending flag. Keep that notice for unfamiliar details.
   const usage = item.pending_diagnostic_usage
   const showUsage = item.accounting_pending && enumValue(usage, usageStates)
@@ -126,7 +132,7 @@ function decodeIncident(value: unknown, target: PatrolReadTarget, bounds: CheckB
       || typeof entry.queued !== "boolean" || (entry.queued && entry.deliveries === 0) || !timestamp(entry.next_delivery_ms)) return
     escalation = { reason: entry.reason, deliveries: entry.deliveries, queued: entry.queued, nextDelivery: entry.next_delivery_ms }
     if (entry.delivery_limit !== undefined) {
-      if (!counter(entry.delivery_limit) || entry.delivery_limit === 0) return
+      if (!attemptLimit(entry.delivery_limit)) return
       escalation.deliveryLimit = entry.delivery_limit
     }
     // Older Hosts omit both fields. Later checks and delivery attempts cannot
@@ -146,6 +152,7 @@ function decodeIncident(value: unknown, target: PatrolReadTarget, bounds: CheckB
     progressSequence: sequence, reason: item.reason, phase: item.phase,
     attempts: item.attempts, lastDiagnosis: item.last_diagnosis_at_ms, cooldownUntil, blockedReason,
     accountingPending: item.accounting_pending, escalation,
+    ...(diagnosticAttemptLimit !== undefined ? { diagnosticAttemptLimit } : {}),
     ...(diagnosticDeadline !== undefined ? { diagnosticDeadline } : {}),
     ...(showUsage ? { pendingDiagnosticUsage: usage } : {}),
   }

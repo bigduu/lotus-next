@@ -656,6 +656,7 @@ export const uiZhCn = {
   "patrol_status_escalation_exhausted": "投递次数已达上限",
   "patrol_status_escalation_reason": "升级原因",
   "patrol_status_escalation_attempts": "投递次数",
+  "patrol_attempts_with_limit": "{{count}} · 当前上限 {{limit}}",
   "patrol_status_escalation_next": "记录的下次投递",
   "patrol_status_accounting_pending": "巡检用量待对账",
   "patrol_usage_diagnosing": "正在诊断",

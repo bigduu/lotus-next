@@ -165,6 +165,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     "patrol_status_escalation_exhausted": "配信試行回数が上限に達しました",
     "patrol_status_escalation_reason": "エスカレーションの理由",
     "patrol_status_escalation_attempts": "配信の試行回数",
+    "patrol_attempts_with_limit": "{{count}} · 現在の上限 {{limit}}",
     "patrol_status_escalation_next": "記録された次回の配信時刻",
     "patrol_status_block_reason": "巡回が停止した理由",
     "session_metrics_empty_poll_rate": "コマンドの空ポーリング率",

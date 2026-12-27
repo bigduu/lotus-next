@@ -656,6 +656,7 @@ export const uiEnUs = {
   "patrol_status_escalation_exhausted": "Delivery attempt limit reached",
   "patrol_status_escalation_reason": "Escalation reason",
   "patrol_status_escalation_attempts": "Delivery attempts",
+  "patrol_attempts_with_limit": "{{count}} · current limit {{limit}}",
   "patrol_status_escalation_next": "Saved next delivery",
   "patrol_status_accounting_pending": "Patrol usage settlement pending",
   "patrol_usage_diagnosing": "Diagnosis in progress",

@@ -402,6 +402,22 @@ it.each([
   expect(content("assignment-patrol")).not.toContain(label)
 })
 
+it("shows distinct current limits without rewriting saved counts or inferring a retry", () => {
+  const patrol = () => content("assignment-patrol")
+  const escalation = { reason: "uncertain", deliveries: 1, queued: true, nextDelivery: now }
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint({
+    diagnosticAttemptLimit: 3, escalation: { ...escalation, deliveryLimit: 2 },
+  }) } })
+  expect(patrol()).toContain("0 · current limit 3")
+  expect(patrol()).toContain("1 · current limit 2")
+  update({ patrolStatus: { status: "stale", checkpoint: staleCheckpoint({ attempts: 4, diagnosticAttemptLimit: 2, escalation }) } })
+  expect(patrol()).toContain("4 · current limit 2")
+  expect(patrol()).not.toContain("1 · current limit")
+  expect(patrol()).not.toContain(uiText("patrol_status_escalation_next"))
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint({ attempts: 4, escalation }) } })
+  expect(patrol()).not.toContain("current limit")
+})
+
 it("stops showing a future delivery at the Host limit and clears the warning after a receipt", () => {
   const patrol = () => content("assignment-patrol")
   const next = uiText("patrol_status_escalation_next")

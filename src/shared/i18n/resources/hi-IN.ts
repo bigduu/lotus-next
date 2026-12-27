@@ -165,6 +165,7 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     "patrol_status_escalation_exhausted": "भेजने के प्रयासों की सीमा पूरी हो गई है",
     "patrol_status_escalation_reason": "मामला आगे भेजने का कारण",
     "patrol_status_escalation_attempts": "भेजने के प्रयास",
+    "patrol_attempts_with_limit": "{{count}} · वर्तमान सीमा {{limit}}",
     "patrol_status_escalation_next": "भेजने का अगला दर्ज समय",
     "patrol_status_block_reason": "निगरानी रुकने का कारण",
     "session_metrics_empty_poll_rate": "कमांड की खाली पोलिंग का प्रतिशत",
