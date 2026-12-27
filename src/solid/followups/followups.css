@@ -1,0 +1,160 @@
+.followups[data-slot="responsive-dialog-content"], .followup-notice {
+  --fu-accent: var(--workspace-accent, var(--primary));
+  --fu-tint: var(--workspace-tint, var(--accent));
+  font-size: .875rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.followup-notice {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: .375rem;
+  padding-inline: .5rem;
+  color: var(--foreground);
+  background: var(--fu-tint);
+  border-block-end: 1px solid var(--border);
+}
+.followups[data-slot="responsive-dialog-content"] {
+  max-width: 36rem;
+  margin-inline: auto;
+  overflow: hidden;
+  --fu-gutter: clamp(.875rem, 4vw, 1.375rem);
+}
+.dark .followups { color-scheme: dark; }
+.followups :is(svg, [data-slot="responsive-dialog-close"] svg), .followup-notice svg {
+  width: 1rem;
+  height: 1rem;
+  flex: none;
+}
+.followups button:not([data-slot]), .followup-notice button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .375rem;
+  min-height: 2.375rem;
+  padding: .375rem .75rem;
+  font-weight: 500;
+  border-radius: .75rem;
+  cursor: pointer;
+}
+.followups button:not([data-slot]) { background: var(--muted); }
+.followups button:not([data-slot]):enabled:hover, .followup-notice button:hover { background: var(--accent); }
+.followups button:not([data-slot]).fu-primary { color: var(--workspace-accent-foreground, var(--primary-foreground)); background: var(--fu-accent); }
+.followups button:not([data-slot]).fu-primary:hover { opacity: .88; }
+.followups button.fu-danger { color: var(--destructive); }
+.followups button:not([data-slot]):disabled { opacity: .5; cursor: default; }
+.followups :focus-visible, .followup-notice button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.followups .fu-header { padding: .75rem 3.125rem .875rem var(--fu-gutter); border-bottom: 1px solid var(--border); }
+.followups [data-slot="responsive-dialog-description"] { margin-top: .375rem; font-size: .8125rem; }
+.followups .fu-line, .followups .fu-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.followups .fu-header .fu-line { flex-wrap: nowrap; }
+.followups .fu-icon, .followups .fu-tag {
+  display: inline-flex;
+  align-items: center;
+  background: var(--fu-tint);
+  color: var(--fu-accent);
+  padding: .375rem;
+  border-radius: .625rem;
+}
+.followups .fu-tag { padding: .1875rem .5rem; font-size: .8125rem; }
+.followups button:not([data-slot]).fu-refresh {
+  background: transparent;
+  padding: .375rem;
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+  min-height: 1.875rem;
+}
+.followups .fu-body, .followups .fu-page, .followups .fu-card, .followups .fu-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: .75rem;
+  min-width: 0;
+}
+.followups .fu-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: .875rem var(--fu-gutter) var(--fu-gutter);
+  scrollbar-gutter: stable;
+}
+.followups .fu-body > * { flex-shrink: 0; }
+.followups .fu-page { align-items: start; }
+.followups .fu-banner { border-radius: .875rem; padding: .75rem; background: var(--fu-tint); }
+.followups .fu-banner > div { flex: 1 1 11rem; }
+.followups .fu-banner button:not([data-slot]) { background: var(--card); }
+.followups .fu-banner[data-paused="true"] { background: var(--muted); }
+.followups .fu-banner p, .followups small, .followups time, .followups .fu-consent, .followups .fu-empty {
+  color: var(--muted-foreground);
+  font-size: .8125rem;
+}
+.followups .fu-warning { color: var(--destructive); }
+.followups .fu-receipt { color: var(--fu-accent); }
+.followups nav {
+  display: flex;
+  gap: .25rem;
+  padding: .25rem;
+  border-radius: .875rem;
+  background: var(--muted);
+}
+.followups nav button:not([data-slot]) { flex: 1 1 auto; min-width: 0; padding-inline: .5rem; }
+.followups nav button:not([data-slot])[aria-pressed="true"] {
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 1px 3px var(--border);
+  font-weight: 600;
+}
+.followups .fu-count { color: var(--workspace-accent-foreground, var(--primary-foreground)); background: var(--fu-accent); border-radius: 1rem; padding-inline: .375rem; font-size: .75rem; }
+.followups .fu-card, .followups button:not([data-slot]).fu-brief-demo {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  padding: 1rem;
+}
+.followups .fu-card[data-unread="true"] { border-color: var(--fu-accent); }
+.followups .fu-card time { margin-inline-start: auto; }
+.followups .fu-report { white-space: pre-wrap; }
+.followups .fu-times { display: grid; gap: .125rem; }
+.followups .fu-times:empty { display: none; }
+.followups button:not([data-slot]).fu-brief-demo {
+  gap: .875rem;
+  background: var(--fu-tint);
+  color: var(--foreground);
+  border-color: transparent;
+  text-align: start;
+}
+.followups .fu-brief-demo svg { color: var(--fu-accent); }
+.followups .fu-brief-demo span { display: grid; flex: 1; gap: .125rem; }
+.followups .fu-empty { width: 100%; display: grid; justify-items: center; gap: 1rem; text-align: center; padding: 1.5rem; }
+.followups .fu-empty svg { width: 2rem; height: 2rem; }
+.followups :is(label, legend) { font-weight: 500; }
+.followups :is(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.5rem;
+  border-radius: .75rem;
+  border: 1px solid var(--input);
+  padding: .5rem .625rem;
+  margin-block-start: .375rem;
+  font-weight: 400;
+  background: var(--background);
+}
+.followups textarea { resize: vertical; }
+.followups .fu-sources { display: flex; gap: .375rem .75rem; flex-wrap: wrap; }
+.followups :is(.fu-sources, .fu-slot) > label { display: inline-flex; gap: .5rem; align-items: center; min-height: 2.25rem; cursor: pointer; }
+.followups :is(input[type="checkbox"], input[type="radio"]) { accent-color: var(--fu-accent); width: 1rem; height: 1rem; flex: none; }
+.followups .fu-slot { border-bottom: 1px solid var(--border); padding-bottom: .625rem; }
+.followups .fu-slot > input[type="time"] { width: auto; margin: 0 0 0 auto; }
+.followups .fu-fields { display: flex; gap: .75rem; flex-wrap: wrap; }
+.followups .fu-fields label { flex: 1 1 8rem; gap: 0; }
+@media (max-width: 40rem) {
+  .followups .fu-card { padding: .75rem; }
+  .followups .fu-body { scrollbar-gutter: auto; }
+  .followups :is(input, select, textarea) { font-size: 1rem; }
+  .followups button:not([data-slot], .fu-refresh), .followup-notice button { min-height: 2.75rem; }
+}

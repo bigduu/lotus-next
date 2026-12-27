@@ -2,6 +2,7 @@ import { Bell, CalendarDays, ChevronDown, ChevronRight, FolderClosed, MessagesSq
 import { Dynamic } from "@solidjs/web"
 import { createSignal, For, Show } from "solid-js"
 import { createUiText } from "../../shell/uiText"
+import type { FollowupLauncher } from "../../followups/model"
 import { Popover, PopoverContent, PopoverTrigger } from "../../ui/popover"
 import "./personal-bot.css"
 
@@ -14,30 +15,52 @@ const starters = [
 
 export type PersonalBotActions = {
   blocked: "busy" | "draft" | null
-  onDraft: (content: string) => boolean
+  onDraft?: (content: string) => boolean
   onLedger?: () => void
+  followups?: FollowupLauncher
 }
 
 function Starters(props: { actions: PersonalBotActions; close?: () => void }) {
   const text = createUiText()
+  const status = () => props.actions.followups?.status
+  const summary = () => {
+    const s = status()
+    if (s?.paused) return text("followups_paused")
+    if (s?.proposed) return text("followups_pending", { count: s.proposed })
+    if (s?.unread) return text("followups_unread", { count: s.unread })
+    if (s?.active) return text("followups_watching", { count: s.active })
+    return text("followups_hint")
+  }
   return <>
-    <p role="status" class="text-pretty text-center text-sm text-muted-foreground">
-      {text(props.actions.blocked === "busy" ? "personal_bot_busy"
-        : props.actions.blocked === "draft" ? "personal_bot_keep_draft" : "personal_bot_hint")}
-    </p>
-    <div class="personal-bot-starters grid grid-cols-2 gap-2">
-      <For each={starters}>{starter => {
-        const title = () => text(`personal_bot_${starter.id}`)
-        const draft = () => text(`personal_bot_${starter.id}_draft`)
-        return <button type="button" class="flex min-w-0 flex-col gap-1 rounded-2xl border bg-card p-3 text-start text-card-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
-          disabled={!!props.actions.blocked} aria-label={title()} title={draft()}
-          onClick={() => { if (props.actions.onDraft(draft())) props.close?.() }}>
-          <Dynamic component={starter.icon} aria-hidden="true" class="mb-1 size-5" />
-          <span class="text-sm font-semibold">{title()}</span>
-          <span class="text-xs leading-relaxed text-muted-foreground">{text(`personal_bot_${starter.id}_detail`)}</span>
-        </button>
-      }}</For>
-    </div>
+    <Show when={props.actions.onDraft}>
+      <p role="status" class="text-pretty text-center text-sm text-muted-foreground">
+        {text(props.actions.blocked === "busy" ? "personal_bot_busy"
+          : props.actions.blocked === "draft" ? "personal_bot_keep_draft" : "personal_bot_hint")}
+      </p>
+      <div class="personal-bot-starters grid grid-cols-2 gap-2">
+        <For each={starters}>{starter => {
+          const title = () => text(`personal_bot_${starter.id}`)
+          const draft = () => text(`personal_bot_${starter.id}_draft`)
+          return <button type="button" class="flex min-w-0 flex-col gap-1 rounded-2xl border bg-card p-3 text-start text-card-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+            disabled={!!props.actions.blocked} aria-label={title()} title={draft()}
+            onClick={() => { if (props.actions.onDraft?.(draft())) props.close?.() }}>
+            <Dynamic component={starter.icon} aria-hidden="true" class="mb-1 size-5" />
+            <span class="text-sm font-semibold">{title()}</span>
+            <span class="text-xs leading-relaxed text-muted-foreground">{text(`personal_bot_${starter.id}_detail`)}</span>
+          </button>
+        }}</For>
+      </div>
+    </Show>
+    <Show when={props.actions.followups}>{launcher => (
+      <button type="button" class="personal-followup-entry" aria-haspopup="dialog"
+        onClick={event => { launcher().open(event.currentTarget); props.close?.() }}>
+        <Bell class="size-4 shrink-0" aria-hidden="true" />
+        <span class="min-w-0 flex-1"><strong class="block text-sm">{text("followups_title")}</strong>
+          <span class="text-xs text-muted-foreground">{summary()}</span>
+        </span>
+        <ChevronRight class="size-4 shrink-0" aria-hidden="true" />
+      </button>
+    )}</Show>
     <Show when={props.actions.onLedger}>{open => (
       <button type="button" class="mx-auto flex min-h-10 cursor-pointer items-center gap-2 rounded-xl px-3 text-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         onClick={() => { props.close?.(); open()() }}>
@@ -69,7 +92,7 @@ export function PersonalBotMenu(props: { name: string; actions: PersonalBotActio
   const close = () => { navigating = true; setOpen(false) }
   return <Popover open={open()} onOpenChange={next => { if (next) navigating = false; setOpen(next) }}
     placement="bottom-start" gutter={8} overflowPadding={12}>
-    <PopoverTrigger type="button" aria-label={text("personal_bot_actions", { name: props.name })}
+    <PopoverTrigger type="button" data-personal-bot-menu="" aria-label={text("personal_bot_actions", { name: props.name })}
       class="flex max-w-full cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
       <span class="truncate">{props.name}</span><ChevronDown class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
     </PopoverTrigger>

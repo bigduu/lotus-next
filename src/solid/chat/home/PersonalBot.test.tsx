@@ -79,3 +79,24 @@ it("disables draft insertion during work or an edit and opens Ledger only on req
   document.querySelector<HTMLButtonElement>("button:enabled")!.click()
   expect(open).toHaveBeenCalledOnce()
 })
+
+it("offers localized follow-ups independently from draft shortcuts or chat state", async () => {
+  const open = vi.fn()
+  const names = new Set<string>()
+  const status = { active: 1, proposed: 0, unread: 2, paused: false }
+  dispose = render(() => <PersonalBotHome actions={{ blocked: "busy", followups: { open, status } }} />, document.body)
+  for (const locale of SUPPORTED_APP_LOCALES) {
+    await changeLocale(locale)
+    flush()
+    const buttons = document.querySelectorAll("button")
+    expect(buttons).toHaveLength(1)
+    const button = buttons[0]
+    expect(button.textContent).toContain(uiText("followups_title"))
+    expect(button.textContent).toContain(uiText("followups_unread", { count: 2 }))
+    expect(button.disabled).toBe(false)
+    names.add(uiText("followups_title"))
+    button.click()
+    expect(open).toHaveBeenLastCalledWith(button)
+  }
+  expect(names.size).toBe(SUPPORTED_APP_LOCALES.length)
+})
