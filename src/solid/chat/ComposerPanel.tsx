@@ -90,6 +90,10 @@ function ImageRouteStatus(props: { status: ImageRequestStatus }) {
 }
 
 export type ComposerMounts = { activity: HTMLDivElement; progress: HTMLDivElement }
+export type ComposerDraftEditor = {
+  readonly hasDraft: boolean
+  insertIfEmpty: (sessionId: string, content: string) => boolean
+}
 
 export function ComposerPanel(props: {
   chat: Chat
@@ -133,7 +137,7 @@ export function ComposerPanel(props: {
   onAttachmentsChange?: (attachments: readonly ChatImageAttachment[]) => void
   previewSupported?: boolean
   registerImageDrop?: (handler: ((files: FileList) => void) | null) => void
-  onEditorReadyChange?: (ready: boolean) => void
+  onEditorChange?: (editor: ComposerDraftEditor | null) => void
   onSubmitMessage?: () => void
   onModelFailureChange?: (active: boolean) => void
   pageVisible?: boolean
@@ -412,7 +416,10 @@ export function ComposerPanel(props: {
   const setInputRef = (handle: ComposerInputHandle | null) => {
     input = handle
     commands.setInputRef(handle)
-    props.onEditorReadyChange?.(handle !== null)
+    props.onEditorChange?.(handle && {
+      get hasDraft() { return Boolean(value() || imageDraft()?.length || commands.selectedSkill) },
+      insertIfEmpty,
+    })
   }
   const featureSessionId = () => props.pageVisible !== false ? commands.ordinarySessionId : null
   const loopStatus = createSessionLoopStatus(featureSessionId, running,
@@ -474,12 +481,26 @@ export function ComposerPanel(props: {
     else next.delete(key)
     setRecalledDrafts(next)
   }
-  const editDraft = (key: string, content: string) => {
+  // An empty editor may still own an original draft behind a recalled message.
+  // Keep its revision in sync for both typing and starter insertions.
+  const editDraft = (key: string, content: string, expectedRevision?: number) => {
     const store = appStore.getState()
     const saved = ownedRecall(key, store.inputStates[key]?.contentRevision ?? 0)
     draftRecovery.noteEditorInput(key, content)
-    store.setInputContent(key, content)
+    if (expectedRevision === undefined) store.setInputContent(key, content)
+    else if (!store.setInputContentIfRevision(key, expectedRevision, content)) return false
     if (saved) rememberDraft(key, { ...saved, revision: appStore.getState().getInputState(key).contentRevision })
+    return true
+  }
+  function insertIfEmpty(key: string, content: string) {
+    const store = appStore.getState()
+    if (!input || props.pageVisible === false || store.currentSessionId !== key || draftKey() !== key
+      || commands.selectedSkill || awaitingInteraction() || submissionPending()
+      || surface.querySelector('[data-composer-editor][data-composing="true"]')) return false
+    const draft = store.getInputState(key)
+    if (draft.content || draft.attachments.length || !editDraft(key, content, draft.contentRevision)) return false
+    focusEditor()
+    return true
   }
   const changeHistoryDraft = (identity: DraftIdentity, selection?: string): boolean => {
     if (draftIdentity() !== identity || surface.querySelector('[data-composer-editor][data-composing="true"]')) return false

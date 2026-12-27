@@ -11,7 +11,7 @@ export function isDefaultSupervisor(chat: ChatItem): boolean {
 // Localize only the reserved names on Bamboo's built-in root. Old servers
 // still send "Supervisor". Never rewrite the title in storage or on the wire.
 export function sessionDisplayTitle(chat: ChatItem | null | undefined, botName: string) {
-  if (!chat || !isDefaultSupervisor(chat)) return chat?.title
+  if (!chat || !isDefaultSupervisor(chat) || (chat.titleVersion ?? 0) !== 0) return chat?.title
   const title = chat.title?.trim()
   return !title || title === "Supervisor" || title === "Personal Bot" ? botName : chat.title
 }

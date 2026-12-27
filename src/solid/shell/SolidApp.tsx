@@ -55,7 +55,7 @@ import type { HomeActions } from "../chat/home/HomeDashboard"
 import type { PersonalBotActions } from "../chat/home/PersonalBot"
 import { createDesktopDrafts } from "../chat/createDesktopDrafts"
 import { useComposerDraftOrigin } from "../bootstrap/composerDraftOrigin"
-import { ComposerPanel, type ComposerMounts, type ImageDraftHandoff } from "../chat/ComposerPanel"
+import { ComposerPanel, type ComposerDraftEditor, type ComposerMounts, type ImageDraftHandoff } from "../chat/ComposerPanel"
 import { newChatRequestId } from "@services/chat/requestId"
 import type { InputState } from "@shared/store/appStore/slices/inputStateSlice"
 import { createGuidanceQueue } from "../chat/guidance/createGuidanceQueue"
@@ -235,7 +235,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const [onboardingStep, setOnboardingStep] = createSignal(initialOnboardingStep())
   const [onboardingVisit, setOnboardingVisit] = createSignal(0)
   const guideNeedsFirstMessage = () => onboardingStep() === "composer" || onboardingStep() === "conversation"
-  const [composerReady, setComposerReady] = createSignal(false)
+  const [composerEditor, setComposerEditor] = createSignal<ComposerDraftEditor | null>(null)
+  const composerReady = () => composerEditor() !== null
   const sidebarCollapsed = createStoreSelector(uiLayoutStore, (layout) => layout.sidebar.collapsed)
   const [paletteOpen, setPaletteOpen] = createSignal(false)
   const [workflowSession, setWorkflowSession] = createSignal<{ id: string; runId?: string } | null>(null)
@@ -530,28 +531,19 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const title = tickets.state?.works[reference.work_id]?.ticket.contract.title ?? text("supervisor_work_tab")
     return { id: reference.id, work_id: reference.work_id, title }
   }
-  const hasAssistantDraft = createStoreSelector(appStore, state => {
-    if (!personalBotEnabled()) return false
-    const draft = state.inputStates[DEFAULT_SUPERVISOR_SESSION_ID]
-    return Boolean(draft?.content || draft?.attachments.length)
-  })
   const personalBot = createMemo<PersonalBotActions | undefined>(() => {
     const visit = sessionView()
     if (!personalBotEnabled() || !chatPageVisible() || !supervisorWorkEnabled() || visit.id !== DEFAULT_SUPERVISOR_SESSION_ID) return
-    const busy = !composerReady() || composerRunning() || chat.sending || chat.submissionPending || chat.selectionHistoryPending
-      || !!chat.pendingQuestion || ingress.pending || chat.executionCompatibility.blocked || guidanceQueue.busy || guidanceQueue.hasUnconfirmed
+    const editor = composerEditor()
+    const busy = !editor || composerRunning() || chat.sending || chat.submissionPending || chat.selectionHistoryPending
+      || !!chat.pendingQuestion || !!chat.pendingApproval || ingress.pending || chat.executionCompatibility.blocked
+      || guidanceQueue.busy || guidanceQueue.hasUnconfirmed
     return {
-      blocked: busy ? "busy" : hasAssistantDraft() || ticketReference() ? "draft" : null,
+      blocked: busy ? "busy" : editor.hasDraft || ticketReference() ? "draft" : null,
       onLedger: ledgerEnabled() ? showLedger : undefined,
       onDraft: content => {
-        const store = appStore.getState()
-        const id = DEFAULT_SUPERVISOR_SESSION_ID
-        if (sessionView() !== visit || store.currentSessionId !== id || personalBot()?.blocked !== null) return false
-        const draft = store.getInputState(id)
-        if (draft.content || draft.attachments.length || document.querySelector('[data-composer-editor][data-composing="true"]')
-          || !store.setInputContentIfRevision(id, draft.contentRevision, content)) return false
-        focusComposer()
-        return true
+        if (!editor || composerEditor() !== editor || sessionView() !== visit || personalBot()?.blocked !== null) return false
+        return editor.insertIfEmpty(DEFAULT_SUPERVISOR_SESSION_ID, content)
       },
     }
   })
@@ -2652,7 +2644,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             onOpenWorkflowRuns={(id) => { if (id === currentSession()) setWorkflowSession({ id }) }}
             onOpenSideChat={sideChatScope() ? openSideChat : undefined}
             registerImageDrop={(handler) => { addDroppedImages = handler }}
-            onEditorReadyChange={setComposerReady}
+            onEditorChange={setComposerEditor}
             onSubmitMessage={() => {
               if (!settingsOpen()) setFollowRequest({ view: sessionView() })
             }}

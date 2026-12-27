@@ -13,7 +13,7 @@ const projectName = "Context project"
 const sectionName = "Research"
 const titles = ["Current session", "Context session", "Supervisor"]
 const sessions = [mainId, sessionId, supervisorId].map((id, index) => ({
-  id, kind: "root", title: titles[index], title_version: 1, pinned: false,
+  id, kind: "root", title: titles[index], title_version: id === supervisorId ? 0 : 1, pinned: false,
   root_session_id: id, parent_session_id: null, spawn_depth: 0,
   project_id: id === supervisorId ? null : projectId,
   model: "fixture-model", model_ref: { provider: "fixture-provider", model: "fixture-model" },

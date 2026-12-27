@@ -8,7 +8,7 @@ test("Supervisor explains its role and supports persistent renaming with retry a
   })
   const ids = ["bamboo-default-supervisor", "all-surface-session"]
   const sessions = ids.map((id) => ({
-    id, title: id === ids[0] ? "Supervisor" : "普通工作", title_version: 1,
+    id, title: id === ids[0] ? "Supervisor" : "普通工作", title_version: id === ids[0] ? 0 : 1,
     kind: "root", root_session_id: id, parent_session_id: null, spawn_depth: 0,
     pinned: true, model: "fixture-model", model_ref: { provider: "fixture-provider", model: "fixture-model" },
     created_at: "2026-10-05T00:00:00Z", updated_at: "2026-10-05T00:00:00Z",
@@ -146,7 +146,7 @@ for (const initialState of ["absent", "empty", "history"] as const) {
     const id = "bamboo-default-supervisor"
     const messages = initialState === "history" ? [{ id: "supervisor-history", role: "user", content: "保留的 Supervisor 历史", created_at: "2026-10-05T00:00:00Z" }] : []
     const summary = {
-      id, title: initialState === "absent" ? "Personal Bot" : "Supervisor", title_version: 1, kind: "root", root_session_id: id,
+      id, title: initialState === "absent" ? "Personal Bot" : "Supervisor", title_version: 0, kind: "root", root_session_id: id,
       permission_mode: "default", supervisor_dispatch_inherits_permission_mode: true,
       root_orchestration_only: true, thinking_mode: "ultra", root_tool_authority_revision: 1,
       root_mode_transition_epoch: 1, root_mode_birth_token: "a".repeat(64),
@@ -210,6 +210,12 @@ for (const initialState of ["absent", "empty", "history"] as const) {
     if (messages.length) {
       await expect(page.getByText("保留的 Supervisor 历史", { exact: true })).toBeVisible()
       await expect(home).toHaveCount(0)
+      // Clearing a recalled message leaves the original draft recoverable.
+      await editor.fill("我写到一半的原草稿")
+      await page.getByRole("button", { name: "已发送文本历史", exact: true }).click()
+      await page.getByRole("menuitem", { name: "保留的 Supervisor 历史", exact: true }).click()
+      await expect(editor).toHaveText("保留的 Supervisor 历史")
+      await editor.fill("")
       await page.getByRole("button", { name: "个人助手快捷操作" }).click()
     } else {
       await expect(home).toBeVisible()
@@ -226,6 +232,10 @@ for (const initialState of ["absent", "empty", "history"] as const) {
       await follow.press("Enter")
       await expect(editor).toContainText("我在等对方回复")
       await expect(follow).toBeHidden()
+      await expect(editor).toBeFocused()
+      await page.getByRole("button", { name: "已发送文本历史", exact: true }).click()
+      await page.getByRole("menuitem", { name: "恢复原草稿", exact: true }).click()
+      await expect(editor).toHaveText("我写到一半的原草稿")
       await expect(editor).toBeFocused()
     } else {
       await today.click()
@@ -274,7 +284,7 @@ for (const scenario of ["guest", "legacy Bamboo", "missing personal shortcuts ch
       bootstrapCapabilities: scenario === "legacy Bamboo" ? ["ledger.todos.v1"] : ["ledger.todos.v1", "supervisor.personal_ledger.v1"],
       bootstrapRequestState: scenario === "guest" ? "unauthenticated" : "local_bypass",
     })
-    const session = { id, title: "Supervisor", kind: "root", title_version: 1, root_session_id: id,
+    const session = { id, title: "Supervisor", kind: "root", title_version: 0, root_session_id: id,
       model: "fixture-model", model_ref: { provider: "fixture-provider", model: "fixture-model" },
       permission_mode: "default", thinking_mode: "ultra", root_orchestration_only: true,
       root_mode_transition_epoch: 1, root_mode_birth_token: "a".repeat(64),
@@ -312,7 +322,7 @@ for (const navigation of ["return-to-session", "new-conversation"] as const) {
     await installArtifactRuntime(page, standaloneScenario)
     const supervisorId = "bamboo-default-supervisor"
     const sessions = ["navigation-a", "navigation-b", supervisorId].map((id) => ({
-      id, title: id === supervisorId ? "Supervisor" : id, title_version: 1, kind: "root", root_session_id: id,
+      id, title: id === supervisorId ? "Supervisor" : id, title_version: id === supervisorId ? 0 : 1, kind: "root", root_session_id: id,
       parent_session_id: null, spawn_depth: 0, model: "fixture-model",
       model_ref: { provider: "fixture-provider", model: "fixture-model" },
       created_at: "2026-10-05T00:00:00Z", updated_at: "2026-10-05T00:00:00Z",

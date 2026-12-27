@@ -21,7 +21,7 @@ async function fixture(page: Page, failure: Failure = null, setup?: () => Promis
   let running = failure === "running"
   const newMessages: object[] = []
   const session = (id: string) => ({ id, kind: "root", title: id === supervisor ? "Supervisor" : "Clear fixture",
-    title_version: 1, pinned: false, root_session_id: id, parent_session_id: null, spawn_depth: 0,
+    title_version: id === supervisor ? 0 : 1, pinned: false, root_session_id: id, parent_session_id: null, spawn_depth: 0,
     model: "fixture-model", model_ref: { provider: "fixture-provider", model: "fixture-model" },
     created_at: stamp, updated_at: stamp, last_activity_at: stamp, message_count: cleared.has(id) ? newMessages.length : initialCount,
     has_attachments: false, is_running: running, has_pending_question: pendingEnabled,
