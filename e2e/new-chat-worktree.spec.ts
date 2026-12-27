@@ -1,6 +1,6 @@
 import { revealSidebar } from "./support/managementDialogs.js"
 import { expect, test, type Page } from "@playwright/test"
-import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+import { artifactFileForSource, installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 import { expectComposerText } from "./support/composer.js"
 import type { PatchProjectRequest, ProjectManifest, ProjectSidebar } from "../src/services/project/types.js"
 
@@ -166,6 +166,68 @@ async function submit(page: Page, text = "Implement this in an isolated checkout
   await page.getByRole("textbox", { name: "消息", exact: true }).fill(text)
   await page.getByRole("button", { name: "发送消息", exact: true }).click()
 }
+
+test("an existing conversation skips the selector and a failed draft load retries in place", async ({ page }, info) => {
+  const [original, retry] = await Promise.all([
+    artifactFileForSource("src/solid/workspace/NewChatWorktreeControl.tsx"),
+    artifactFileForSource("src/solid/workspace/NewChatWorktreeControl.tsx?worktree-retry"),
+  ])
+  expect(original).not.toBe(retry)
+  const scripts: string[] = []
+  let navigations = 0
+  page.on("framenavigated", frame => { if (frame === page.mainFrame()) navigations++ })
+  page.on("request", request => {
+    const file = new URL(request.url()).pathname.slice(1)
+    if (file === original || file === retry) scripts.push(file)
+  })
+  const state = await install(page)
+  expect(scripts).toEqual([])
+  await page.route("**/" + original, route => route.abort("failed"))
+  await newProjectChat(page)
+  const failure = page.getByRole("alert").filter({ hasText: "会话工作区选择器加载失败。" })
+  await expect(failure).toBeVisible()
+  expect(scripts).toEqual([original])
+  expect(state.sourceLookups).toEqual([])
+  const editor = page.getByRole("textbox", { name: "消息", exact: true })
+  await editor.fill("Keep this draft")
+  await info.attach("worktree-retry", { body: await failure.locator("..").screenshot(), contentType: "image/png" })
+  await page.getByRole("button", { name: "重试", exact: true }).click()
+  await expect(page.getByRole("button", { name: "新建 worktree", exact: true })).toBeEnabled()
+  await expectComposerText(editor, "Keep this draft")
+  expect(scripts).toEqual([original, retry])
+  expect(navigations).toBe(1)
+  expect(state.sourceLookups).toEqual(["project-a"])
+  expect(state.order).toEqual([])
+})
+
+test("leaving a draft during selector loading does not read the abandoned project's repositories", async ({ page }) => {
+  const asset = await artifactFileForSource("src/solid/workspace/NewChatWorktreeControl.tsx")
+  const state = await install(page)
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  await page.route("**/" + asset, async route => {
+    await pending
+    await route.fallback()
+  })
+  const loaded = page.waitForResponse("**/" + asset)
+  const loading = page.getByRole("status").filter({ hasText: "会话工作区" })
+  try {
+    await newProjectChat(page)
+    await expect(loading).toBeVisible()
+    await revealSidebar(page)
+    await page.getByRole("button", { name: /All-surface acceptance/ }).first().click()
+    await expect(loading).toBeHidden()
+  } finally {
+    release()
+  }
+  await (await loaded).finished()
+  await expect(page.locator("[data-new-chat-worktree-control]")).toHaveCount(0)
+  expect(state.sourceLookups).toEqual([])
+  await newProjectChat(page)
+  await expect(page.getByRole("button", { name: "新建 worktree", exact: true })).toBeEnabled()
+  expect(state.sourceLookups).toEqual(["project-a"])
+  expect(state.order).toEqual([])
+})
 
 test("new-chat mode is draft-only, then creates, binds and sends the explicit worktree", async ({ page }, info) => {
   const state = await install(page)

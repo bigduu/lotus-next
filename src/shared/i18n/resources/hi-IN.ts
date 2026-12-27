@@ -823,6 +823,7 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     system_prompt_b9068145: "सिस्टम प्रॉम्प्ट: {{v0}}",
     select_project_682279bf: "प्रोजेक्ट चुनें",
     chat_worktree_control: "चैट का वर्कस्पेस",
+    chat_worktree_control_load_failed: "चैट का वर्कस्पेस चुनने का विकल्प लोड नहीं हो सका।",
     chat_worktree_mode: "काम करने की जगह",
     chat_worktree_current: "मौजूदा फ़ोल्डर",
     chat_worktree_project_default: "इस प्रोजेक्ट में डिफ़ॉल्ट रूप से नया worktree बनता है। यहाँ किए गए बदलाव सिर्फ़ इस चैट पर लागू होंगे।",
