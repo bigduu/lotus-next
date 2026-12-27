@@ -21,7 +21,7 @@ export function createLazyBrowserSession(sessionId: Accessor<string | null>, act
   const owner = getOwner()
   const [ready, setReady] = createSignal<Ready>()
   const [failed, setFailed] = createSignal(false)
-  let pending: { id: string; current: () => boolean } | undefined
+  let pending: { id: string; open: (browser: Ready["browser"]) => void } | undefined
   let loading = false
   let disposed = false
   onCleanup(() => { disposed = true; pending = undefined })
@@ -35,7 +35,7 @@ export function createLazyBrowserSession(sessionId: Accessor<string | null>, act
       const browser = runWithOwner(owner, () => module.createBrowserSession(sessionId, active))
       const entry = pending
       pending = undefined
-      if (entry && active() && sessionId() === entry.id && entry.current()) browser.requestEntryOpen(entry.id)
+      if (entry && active() && sessionId() === entry.id) entry.open(browser)
       setReady({ View: module.BrowserPaneView, browser })
     }).catch(() => {
       if (disposed) return
@@ -51,10 +51,17 @@ export function createLazyBrowserSession(sessionId: Accessor<string | null>, act
   return {
     ready, failed,
     browser: () => ready()?.browser,
-    requestEntryOpen(id: string, current: () => boolean) {
+    requestEntryOpen(id: string, current: () => boolean, onOpen?: () => void) {
+      // The link and its entry share one lifetime until the first download
+      // finishes. No deferred intent survives dismissal, replacement or retry.
+      const open = (browser: Ready["browser"]) => {
+        if (!current()) return
+        onOpen?.()
+        if (!browser.hasPendingDialog()) browser.requestEntryOpen(id)
+      }
       const loaded = ready()
-      if (loaded) loaded.browser.requestEntryOpen(id)
-      else if (!failed()) pending = { id, current }
+      if (loaded) open(loaded.browser)
+      else if (!failed()) pending = { id, open }
     },
     retry() {
       if (!load) retryNumber++

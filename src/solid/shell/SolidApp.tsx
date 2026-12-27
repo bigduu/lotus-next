@@ -950,10 +950,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     && intent.navigation === navigationVersion && browserLink() === intent
   createEffect(
     () => ({ intent: browserLink(), state: browserState(), busy: browser()?.busy || browser()?.loading || browser()?.entryOpening,
-      scope: workbench.key(), session: currentSession(), enabled: browserEnabled(), failed: browserRuntime.failed() }),
-    ({ intent, state, busy, failed }) => {
+      scope: workbench.key(), session: currentSession(), enabled: browserEnabled() }),
+    ({ intent, state, busy }) => {
       if (!intent) return
-      if (failed || !ownsBrowserLink(intent)) { setBrowserLink(null); return }
+      if (!ownsBrowserLink(intent)) { setBrowserLink(null); return }
       const session = browser()
       if (!session || !state || busy || linkAttempt === intent) return
       if (state.pending_dialog || session.hasPendingDialog()) {
@@ -1203,7 +1203,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     }
   })
 
-  const openWorkbenchTab = (tab: RightWorkbenchTab | null) => {
+  const openWorkbenchTab = (tab: RightWorkbenchTab | null, intent?: BrowserLink) => {
     closePreview()
     if (tab === "side-chat" && !sideChatScope()) return
     if (tab) setFocusVisit(undefined)
@@ -1233,12 +1233,14 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       const sessionId = currentSession()
       const state = browserState()
       const legacyPage = state?.tabs === undefined && state?.url && state.url !== "about:blank"
-      const dialog = browser()?.hasPendingDialog()
-      resetBrowserEntry(!legacyPage && !dialog, state === null)
-      if (sessionId && !dialog) {
+      resetBrowserEntry(!legacyPage && !browser()?.hasPendingDialog(), state === null)
+      if (sessionId) {
         const visit = workbench.capture()
         const version = browserSelectionVersion
-        browserRuntime.requestEntryOpen(sessionId, () => visit.isCurrent() && version === browserSelectionVersion)
+        browserRuntime.requestEntryOpen(sessionId,
+          () => visit.isCurrent() && version === browserSelectionVersion && (!intent || intent.navigation === navigationVersion),
+          () => { if (intent) setBrowserLink(intent) },
+        )
       }
     }
   }
@@ -1322,8 +1324,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const current = currentSession()
     const origin = link()
     if (!current || !browserEnabled() || origin?.url !== url || origin.sessionId !== current || origin.navigation !== navigationVersion) return
-    setBrowserLink({ sessionId: current, scope: workbench.key(), navigation: navigationVersion, url })
-    openWorkbenchTab("browser")
+    openWorkbenchTab("browser", { sessionId: current, scope: workbench.key(), navigation: navigationVersion, url })
   }
   const openSideChat = (intent?: SideChatIntent) => {
     const scope = sideChatScope()

@@ -14,7 +14,7 @@ let host: HTMLDivElement
 let dispose: () => void
 let change: (request: Request | null) => void
 const actions = { openDefault: vi.fn(), openProfile: vi.fn(), closeProfile: vi.fn(), requestEntryOpen: vi.fn() }
-const browser = actions as unknown as ComponentProps<typeof BrowserPaneView>["browser"]
+const browser = { ...actions, hasPendingDialog: () => false } as unknown as ComponentProps<typeof BrowserPaneView>["browser"]
 const show = (loadView: Request["loadView"], sessionId = "a") => settleBrowser(() => change({ loadView, sessionId }))
 const content = vi.fn((props: ComponentProps<typeof BrowserPaneView>) => <p>Browser {props.sessionId}</p>)
 
@@ -83,9 +83,12 @@ it("uses one controller and delivers only the current entry click across the ini
   expect(runtime.browser()).toBeUndefined()
   expect(createSession).not.toHaveBeenCalled()
   await show(loader)
-  runtime.requestEntryOpen("a", () => true)
-  runtime.requestEntryOpen("a", () => true)
+  const superseded = vi.fn(), admitted = vi.fn()
+  runtime.requestEntryOpen("a", () => true, superseded)
+  runtime.requestEntryOpen("a", () => true, admitted)
   await settleBrowser(() => finish({ BrowserPaneView: content }))
+  expect(superseded).not.toHaveBeenCalled()
+  expect(admitted).toHaveBeenCalledTimes(1)
   expect(actions.requestEntryOpen).toHaveBeenCalledExactlyOnceWith("a")
   await settleBrowser(() => change(null))
   await show(loader, "b")
