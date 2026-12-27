@@ -134,6 +134,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     let terminalReads = 0
     let statusReads = 0
     await page.route("**/api/v1/tickets/patrol/status", (route) => {
+      expect(route.request().headers()["x-bamboo-shadow-card"]).toBeUndefined()
       if (route.request().postDataJSON().work_id === stopped.work_id) {
         expect(route.request().postDataJSON()).toEqual(stopped)
         return route.fulfill({ json: { ...terminal, state: "not_checked", checkpoint: null,
@@ -172,10 +173,12 @@ for (const colorScheme of ["light", "dark"] as const) {
     })
     let runtimeReads = 0
     await page.route("**/api/v1/tickets/patrol/observation", (route) => {
+      expect(route.request().headers()["x-bamboo-shadow-card"]).toBe("1")
       if (route.request().postDataJSON().work_id === stopped.work_id) {
         expect(route.request().postDataJSON()).toEqual(stopped)
         terminalReads++
         return route.fulfill({ json: { ...terminal, state: "observed", terminal_outcome: "cancelled",
+          shadow_card: { assignment_state: "cancelled", process: "stopped" },
           started_at_ms: null, heartbeat_at_ms: null, progress: null, expected_wait: null, execution_outcome_unknown: false } })
       }
       expect(route.request().method()).toBe("POST")
@@ -186,6 +189,9 @@ for (const colorScheme of ["light", "dark"] as const) {
         scope,
         ticket_commit: currentEnvelope().snapshot.commit, started_at_ms: questionSnapshot ? null : at - 1000,
         heartbeat_at_ms: questionSnapshot ? null : at,
+        shadow_card: questionSnapshot ? { assignment_state: "blocked", process: "stopped" }
+          : runtimeReads === 1 ? { assignment_state: "running", process: "running_reported" }
+          : runtimeReads === 2 ? { assignment_state: "blocked", process: "stopped" } : undefined,
         progress: runtimeReads === 2 || runtimeReads === 3 ? { sequence: 9, at_ms: at - 500 } : null,
         expected_wait: runtimeReads === 1 ? null : { kind: questionSnapshot ? "user" : "dependency",
           issued_at_ms: at, diagnostic_allowance_until_ms: at + 300_000 },
@@ -285,6 +291,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await pane.getByTestId("project-work-work-4").click()
     const outcome = pane.getByTestId("assignment-observation")
     await expect(outcome).toContainText("确认结果已取消")
+    await expect(outcome).toContainText("执行进程报告为已停止")
     await expect(outcome).toContainText("最后有效进展未知")
     await expect(pane.getByTestId("patrol-checkpoint-state")).toHaveText("尚无检查记录")
     await expect(pane.getByTestId("assignment-patrol")).not.toContainText("巡检记录为已解决")
@@ -337,6 +344,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       expect(await patrol.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1)
     }
     await expectSavedIncident()
+    await expect(fact("执行进程")).toHaveText("报告为运行中")
     await expect(fact("异常记录后的进展")).toHaveText("尚未确认新进展")
     for (const section of [runtime, patrol, pane.getByTestId("assignment-history")]) {
       await expect(section).toHaveCSS("border-top-width", "1px")
@@ -384,6 +392,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(fact("等待原因")).toHaveText("等待依赖项")
     await expect(fact("上次巡检时的诊断宽限期")).toHaveText("未知")
     await expect(fact("巡检诊断宽限至").locator("time")).toHaveAttribute("datetime", new Date(at + 300_000).toISOString())
+    await expect(fact("执行进程")).toHaveText("未知")
     expect(runtimeReads).toBe(2)
     await expect(checkpointState).toHaveText("检查点已过期")
     await expect(position).toHaveText("事件位置 9")
@@ -424,6 +433,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect(statusReads).toBe(3)
     await expect(fact("上次巡检时的诊断宽限期")).toHaveText("仍在宽限期内")
     await info.attach(`project-work-allowance-${colorScheme}`, { body: await runtime.screenshot(), contentType: "image/png" })
+    await expect(fact("执行进程")).toHaveCount(0)
     expect(runtimeReads).toBe(3)
     await pane.getByRole("button", { name: "刷新", exact: true }).click()
     await expect(runtime.getByTestId("assignment-observation-status")).toHaveText("当前选择的运行时观测不可用。")
@@ -450,6 +460,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(fact("最后心跳")).toHaveText("未知")
     await expect(fact("最后有效进展")).toHaveText("未知")
     await expect(pane.getByTestId("assignment-owner-status")).toHaveText("当前无活跃认领引用")
+    await expect(fact("执行进程")).toHaveText("报告为已停止")
     expect(runtimeReads).toBe(5)
     await expect(checkpointState).toHaveText("尚无检查记录")
     expect(statusReads).toBe(5)

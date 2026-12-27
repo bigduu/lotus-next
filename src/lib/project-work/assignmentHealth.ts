@@ -231,18 +231,20 @@ export function patrolReadTargets(work: Work, view: BoardWorkView, authorityEpoc
   const epoch = epochs && Object.hasOwn(epochs, assignmentId) ? epochs[assignmentId] : assignmentAuthorityEpoch
   if (!Number.isSafeInteger(epoch) || epoch < 1 || epoch > assignmentAuthorityEpoch) return unavailable
   const patrol = { assignmentId, assignmentAuthorityEpoch: epoch }
-  if (observation) return { patrol, observation: { ...patrol, mode: observation.mode } }
+  const attempt = view.assignments.find(item => item.id === assignmentId)
+  if (!attempt) return unavailable
+  const assignmentState = attempt.state
+  if (observation) return { patrol, observation: { ...patrol, assignmentState, mode: observation.mode } }
   if (work.active_assignment !== null
     || (work.state !== "accepted" && work.state !== "cancelled")) return { patrol, observation }
 
-  const attempt = view.assignments.find(item => item.id === patrol.assignmentId)
-  if (attempt?.process_stopped !== true || !attempt.runtime?.session_id || !attempt.runtime.run_id
+  if (attempt.process_stopped !== true || !attempt.runtime?.session_id || !attempt.runtime.run_id
     || !["submitted", "cancelled", "blocked", "failed"].includes(attempt.state)
     || work.accepted_submission !== view.ticket.accepted_submission
     || (work.state === "accepted" && (attempt.state !== "submitted" || !work.current_submission || work.accepted_submission !== work.current_submission))
     || (work.state === "cancelled" && work.accepted_submission !== null)) return { patrol, observation }
 
-  return { patrol, observation: { ...patrol, mode: work.state } } as const
+  return { patrol, observation: { ...patrol, assignmentState, mode: work.state } } as const
 }
 
 export function verifiedObservation(attempt: AssignmentAttempt, read: HealthRead<readonly AssignmentObservation[]> | undefined, nowMs: number): AssignmentObservation | undefined {
@@ -290,7 +292,7 @@ export function recoveryState(incident: PatrolIncident, observation: AssignmentO
 }
 
 export const assignmentHealthCopyKeys = [
-  "terminalOutcome", "accepted", "cancelled", "runtimeTitle", "runtimeSnapshot", "taskEntry", "progressSequence", "incidentProgress", "noNewProgress", "waitIssued", "diagnosticAllowance", "allowanceAtCheck", "withinAllowance", "allowanceElapsed", "user", "dependency", "running_tool", "outcomeUnknown", "runtimeDenied", "runtimeUnavailable",
+  "terminalOutcome", "accepted", "cancelled", "runtimeTitle", "runtimeSnapshot", "processReport", "reportedRunning", "reportedStopped", "taskEntry", "progressSequence", "incidentProgress", "noNewProgress", "waitIssued", "diagnosticAllowance", "allowanceAtCheck", "withinAllowance", "allowanceElapsed", "user", "dependency", "running_tool", "outcomeUnknown", "runtimeDenied", "runtimeUnavailable",
   "title", "updatedAt", "available", "unsupported", "unknown", "notRecorded", "staleHint", "currentExecutor", "confirmed", "noCurrentExecutor", "noCurrentHint", "ownerUnknown", "assignment", "work", "generation", "authorityEpoch", "step", "attempt", "session", "run", "role", "executor", "collaborator", "reviewer", "claimedAt", "processStopped", "stoppedConfirmed", "stopUnconfirmed", "heartbeat", "progress", "heartbeatHint", "waitReason", "blockReason", "awaitingRequest", "nextCheck", "endReason", "history", "emptyHistory", "openSession", "sessionDenied", "sessionMissing", "sessionUnknown", "navigationUnavailable", "patrol", "patrolUnsupported", "noIncidents", "incident", "historicalIncident", "sourceRevision", "evidence", "fingerprint", "diagnosisAttempts", "findings", "uncertainty", "escalation", "recovery", "requestedAt", "acknowledgedAt", "recoveryHint", "running", "waiting", "blocked", "open", "diagnosing", "cooldown", "resolved", "requested", "acknowledged", "progress_observed", "terminal_observed", "unconfirmed", "not_recorded",
 ] as const
 export type AssignmentHealthCopy = Record<typeof assignmentHealthCopyKeys[number], string>
