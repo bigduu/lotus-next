@@ -1,0 +1,38 @@
+[data-session-feature-status] {
+  container: session-feature / inline-size;
+  display: flex;
+  flex: 1.5 1 4rem;
+  justify-content: center;
+  min-width: 4rem;
+  max-width: 33rem;
+}
+[data-session-feature-status]:not(:has(.goal-pill)) { max-width: 10rem; }
+[data-session-feature-trigger] .goal-title { flex: none; }
+[data-session-goal-status] { flex: none; max-width: 45%; }
+[data-session-loop-status] { flex: none; max-width: 100%; }
+.goal-pill + [data-session-loop-status] { max-width: 30%; }
+[data-session-feature-panel] progress {
+  appearance: none;
+  overflow: hidden;
+  border-radius: .5rem;
+  background: var(--muted);
+}
+[data-session-feature-panel] progress::-webkit-progress-bar { background: var(--muted); }
+[data-session-feature-panel] progress::-webkit-progress-value { background: var(--color-blue-500); }
+[data-session-feature-panel] progress::-moz-progress-bar { background: var(--color-blue-500); }
+
+@container session-feature (max-width: 25rem) {
+  [data-session-feature-trigger] .goal-title { display: none; }
+}
+@container session-feature (max-width: 20rem) {
+  .goal-pill + [data-session-loop-status] > span { display: none; }
+}
+@container session-feature (max-width: 11rem) {
+  [data-session-feature-trigger] .goal-pill > svg:last-child { display: none; }
+  [data-session-feature-trigger] .goal-pill { padding-inline: .25rem; gap: .25rem; }
+  [data-session-feature-trigger] { gap: .25rem; }
+}
+@container session-feature (max-width: 8rem) {
+  [data-session-feature-trigger] .goal-objective { display: none; }
+  [data-session-goal-status] { flex: 0 1 auto; max-width: none; }
+}

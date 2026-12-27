@@ -71,6 +71,7 @@ import { createTicketWork } from "../workbench/work/createTicketWork"
 import { LazyTicketWorkPanel } from "../workbench/work/LazyTicketWorkPanel"
 import { TicketWorkAvailability } from "../workbench/work/TicketWorkAvailability"
 import { sessionGoal } from "../chat/status/goalStatusLabel"
+import { SessionFeatureStatus } from "../chat/status/SessionFeatureStatus"
 import type { SessionFeaturePage, SessionFeatureTools } from "../chat/status/sessionFeatures"
 import { conversationTicket } from "../workbench/work/conversationTicket"
 import type { PendingRequest } from "@services/tickets/types"
@@ -2233,6 +2234,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 </Badge>
               )}</Show>
             </div>
+            <Show when={sessionFeatures()?.sessionId === currentSession() && !focused() && currentSession()} keyed>{id =>
+              <SessionFeatureStatus sessionId={id} tools={sessionFeatures()!} goal={goal()}
+                tasks={taskList()} unconfirmed={activityUnconfirmed()}
+                onOpen={section => { if (currentSession() === id) openInspectorSection(section) }} />
+            }</Show>
             <Show when={props.ownerAccess && !settingsOpen() && chat.currentChat?.id === currentSession()
               && chat.currentChat?.createdByScheduleId} keyed>{(scheduleId) =>
               <ScheduleHistory scheduleId={scheduleId}
