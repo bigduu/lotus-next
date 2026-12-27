@@ -68,7 +68,7 @@ async function fixture(page: Page, unconfirmed = false, managedTarget = false, s
 async function open(page: Page, phone: boolean) {
   await page.goto(standaloneScenario.entryUrl)
   if (phone) await page.getByRole("button", { name: "菜单", exact: true }).click()
-  const row = page.locator("aside").first().getByRole("button", { name: "Supervisor", exact: true }).locator("..")
+  const row = page.locator("aside").first().getByRole("button", { name: "个人助手", exact: true }).locator("..")
   const trigger = row.getByRole("button", { name: "会话操作", exact: true })
   await trigger.click(); await page.getByRole("menuitem", { name: "管理会话", exact: true }).click()
   const dialog = page.getByRole("dialog", { name: "会话", exact: true })
@@ -188,7 +188,7 @@ test("opening a cached Work session shows the reasoning effort from its detail",
   })
 
   await page.goto(standaloneScenario.entryUrl)
-  await expect(page.getByRole("banner")).toContainText("Supervisor")
+  await expect(page.getByRole("banner")).toContainText("个人助手")
   await expect.poll(() => childListReads).toBeGreaterThan(0)
   await page.getByRole("button", { name: "打开侧边面板", exact: true }).click()
   const workbench = page.locator("#right-workbench")
@@ -272,7 +272,7 @@ test("Inspector keeps its loaded rows, focus and geometry through refresh and re
     })
   })
   await page.goto(standaloneScenario.entryUrl)
-  await expect(page.getByRole("banner")).toContainText("Supervisor")
+  await expect(page.getByRole("banner")).toContainText("个人助手")
   await expect.poll(() => welcomes).toBe(1)
   await page.getByRole("button", { name: "打开侧边面板", exact: true }).click()
   const workbench = page.locator("#right-workbench")
@@ -316,7 +316,7 @@ test("Inspector keeps its loaded rows, focus and geometry through refresh and re
   await expect(entries).toHaveCount(25)
   await expect(target).toBeDisabled()
   await target.evaluate((element: HTMLButtonElement) => element.click())
-  await expect(page.getByRole("banner")).toContainText("Supervisor")
+  await expect(page.getByRole("banner")).toContainText("个人助手")
   await expect(target).toBeFocused()
   expect(await geometry()).toEqual(before)
 

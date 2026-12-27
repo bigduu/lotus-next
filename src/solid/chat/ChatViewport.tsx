@@ -49,6 +49,7 @@ const savedHistoryContentReady = (viewport: HTMLDivElement) =>
 
 export function ChatViewport(props: {
   chat: Chat
+  emptyContent?: JSX.Element
   activityUnconfirmed?: boolean
   activityMount?: HTMLDivElement
   followMount?: HTMLDivElement
@@ -330,10 +331,10 @@ export function ChatViewport(props: {
           </Show>
           <InlineActorPrefix status={actorStatus} onOpen={props.onOpenActor} />
           <Show when={emptyTranscript()}>
-            <div class="flex flex-col items-center gap-2 py-20 text-center">
+            {props.emptyContent ?? <div class="flex flex-col items-center gap-2 py-20 text-center">
               <BrandMark class="size-10" />
               <p class="text-sm text-muted-foreground">{text("start_a_new_conversation_bab6ab18")}</p>
-            </div>
+            </div>}
           </Show>
         </>}
         renderEntry={(entry) => {

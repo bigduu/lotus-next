@@ -33,7 +33,7 @@ const labels = {
   newSectionSession: `在 ${sectionName} 中新建会话`,
   manageSections: "管理分区",
   renameSession: "重命名",
-  renameSupervisor: "重命名统筹助手",
+  renameSupervisor: "重命名个人助手",
 }
 
 function sidebarItems(page: Page) {
@@ -43,7 +43,7 @@ function sidebarItems(page: Page) {
   const row = section.locator(`[data-sidebar-session="${sessionId}"]`)
   const shortcut = sidebar.getByRole("region", { name: "当前", exact: true })
     .locator(`[data-sidebar-session-shortcut="${sessionId}"]`)
-  const supervisor = sidebar.getByRole("button", { name: "Supervisor", exact: true })
+  const supervisor = sidebar.getByRole("button", { name: "个人助手", exact: true })
   return {
     session: {
       origin: row.getByRole("button", { name: titles[1], exact: true }),

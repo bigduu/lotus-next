@@ -127,7 +127,7 @@ test("selecting Supervisor restores the Work tab and panel visibility without ch
   test.skip(testInfo.project.name !== "desktop-chromium", "Desktop Supervisor navigation acceptance")
   const observation = await installSessions(page, true)
   await page.goto(standaloneScenario.entryUrl, { waitUntil: "domcontentloaded" })
-  const supervisor = page.getByRole("button", { name: "Supervisor", exact: true })
+  const supervisor = page.getByRole("button", { name: "个人助手", exact: true })
   const ordinary = page.getByRole("button", { name: "Session A", exact: true })
   const panel = page.locator("#right-workbench")
   const work = panel.getByRole("tab", { name: "工单", exact: true })

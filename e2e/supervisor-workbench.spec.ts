@@ -283,7 +283,7 @@ test("Supervisor floating overview opens focused Work details and preserves draf
   await expect(workbench).toBeHidden()
   await status.click()
   await expect(popover).toContainText("等待派发确认")
-  await expect(popover).not.toContainText("Supervisor 会话活跃")
+  await expect(popover).not.toContainText("会话活跃")
   await popover.getByRole("button", { name: "查看全部工单", exact: true }).click()
   await expect(overview).toBeVisible()
 

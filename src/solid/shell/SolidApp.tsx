@@ -30,7 +30,7 @@ import { navigateRecordedSession } from "@/lib/recordedSessionNavigation"
 import { setSessionSection } from "@/lib/projectSidebarPreferences"
 import { assignSessionToSection } from "@/lib/projectSidebarWrites"
 import { sessionHasLiveWork } from "@/lib/sessionBackgroundTasks"
-import { DEFAULT_SUPERVISOR_SESSION_ID, isDefaultSupervisor } from "@/lib/supervisor"
+import { DEFAULT_SUPERVISOR_SESSION_ID, isDefaultSupervisor, sessionDisplayTitle } from "@/lib/supervisor"
 import type { ChatItem } from "@shared/types/chatMessages"
 import type { ChatImageAttachment } from "@/lib/chatImageAttachments"
 import type { OpenWorkSession } from "../project-work/WorkDetails"
@@ -52,6 +52,7 @@ import type { MessageNotice } from "../chat/message-actions/createMessageActions
 import type { QuickEntry, TaskChoice } from "../chat/QuickTaskEntry"
 import { cn } from "@/lib/utils"
 import type { HomeActions } from "../chat/home/HomeDashboard"
+import type { PersonalBotActions } from "../chat/home/PersonalBot"
 import { createDesktopDrafts } from "../chat/createDesktopDrafts"
 import { useComposerDraftOrigin } from "../bootstrap/composerDraftOrigin"
 import { ComposerPanel, type ComposerMounts, type ImageDraftHandoff } from "../chat/ComposerPanel"
@@ -161,6 +162,9 @@ const ProjectEditDialog = lazy(() => import("../workspace/project-edit/ProjectEd
 const CommandPalette = lazy(() => import("./CommandPalette"), { export: "CommandPalette" })
 const Inspector = lazy(() => import("../workbench/inspector/Inspector"), { export: "Inspector" })
 const HomeDashboard = lazy(() => import("../chat/home/HomeDashboard"), { export: "HomeDashboard" })
+const loadPersonalBot = () => importWithLocalPreloadRecovery(() => import("../chat/home/PersonalBot"))
+const PersonalBotHome = lazy(loadPersonalBot, { export: "PersonalBotHome" })
+const PersonalBotMenu = lazy(loadPersonalBot, { export: "PersonalBotMenu" })
 
 
 type SectionIntent = { projectId: string; sectionId?: string | null; quick?: TaskChoice }
@@ -249,6 +253,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const [ledgerOpen, setLedgerOpen] = createSignal(false)
   const [ledgerPending, setLedgerPending] = createSignal(0)
   const ledgerEnabled = () => props.ownerAccess && capabilities.includes(LEDGER_FEATURE)
+  const personalBotEnabled = () => props.ownerAccess && capabilities.includes("supervisor.personal_ledger.v1")
   const showLedger = () => {
     navigationVersion += 1
     setDiscussionId(null)
@@ -461,6 +466,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const focusComposer = () => document.getElementById("lotus-message-input")?.focus()
   const rootAuthority = createRootModeAuthority(currentSession, () => chat.currentChat?.kind)
   const supervisorWorkEnabled = () => Boolean(chat.currentChat && isDefaultSupervisor(chat.currentChat))
+  const displayTitle = (session?: ChatItem | null) => sessionDisplayTitle(session, text("personal_bot_title"))
+  const chatTitle = () => displayTitle(chat.currentChat) || text("new_session_c57c30bc")
   const managerWorkProjectId = createMemo(() => {
     const session = chat.currentChat
     if (!props.ownerAccess || !session || session.id !== currentSession() || isDefaultSupervisor(session)) return null
@@ -523,6 +530,31 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const title = tickets.state?.works[reference.work_id]?.ticket.contract.title ?? text("supervisor_work_tab")
     return { id: reference.id, work_id: reference.work_id, title }
   }
+  const hasAssistantDraft = createStoreSelector(appStore, state => {
+    if (!personalBotEnabled()) return false
+    const draft = state.inputStates[DEFAULT_SUPERVISOR_SESSION_ID]
+    return Boolean(draft?.content || draft?.attachments.length)
+  })
+  const personalBot = createMemo<PersonalBotActions | undefined>(() => {
+    const visit = sessionView()
+    if (!personalBotEnabled() || !chatPageVisible() || !supervisorWorkEnabled() || visit.id !== DEFAULT_SUPERVISOR_SESSION_ID) return
+    const busy = !composerReady() || composerRunning() || chat.sending || chat.submissionPending || chat.selectionHistoryPending
+      || !!chat.pendingQuestion || ingress.pending || chat.executionCompatibility.blocked || guidanceQueue.busy || guidanceQueue.hasUnconfirmed
+    return {
+      blocked: busy ? "busy" : hasAssistantDraft() || ticketReference() ? "draft" : null,
+      onLedger: ledgerEnabled() ? showLedger : undefined,
+      onDraft: content => {
+        const store = appStore.getState()
+        const id = DEFAULT_SUPERVISOR_SESSION_ID
+        if (sessionView() !== visit || store.currentSessionId !== id || personalBot()?.blocked !== null) return false
+        const draft = store.getInputState(id)
+        if (draft.content || draft.attachments.length || document.querySelector('[data-composer-editor][data-composing="true"]')
+          || !store.setInputContentIfRevision(id, draft.contentRevision, content)) return false
+        focusComposer()
+        return true
+      },
+    }
+  })
   const workbench = createWorkbenchState(currentSession)
   const workbenchState = workbench.state
   const supportsSideChat = createExternalSnapshot(onBackendFeatures, () => backendSupports(SIDE_CHAT_FEATURE))
@@ -1877,6 +1909,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             <Loading fallback={null}>
               <CompactNavigation onExpand={() => focusSessionNavigation("sidebar-navigation")}
                 onSearch={openPalette} onNew={newGlobalChat} onProjects={openProjects} onSettings={openSettings}
+                assistantTitle={displayTitle(chat.chats.find(isDefaultSupervisor))}
+                assistantActive={chatPageVisible() && supervisorWorkEnabled()}
                 onSupervisor={() => { void select(DEFAULT_SUPERVISOR_SESSION_ID).catch(openError) }}
                 ready={chat.booted} />
             </Loading>
@@ -1937,6 +1971,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             setOnboardingVisit((visit) => visit + 1)
             showOnboardingStep("composer")
           } : undefined}
+          personalBotEnabled={personalBotEnabled()}
           ledger={ledgerEnabled() ? {active: ledgerOpen(), pending: ledgerPending(), open: showLedger} : undefined}
           onOpenSettings={openSettings} onOpenPalette={openPalette}
           onMoveToSection={(projectId, sessionId, sectionId) => {
@@ -2138,7 +2173,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             menu={!desktopSidebar()} menuRef={button => { ledgerLauncher = button }}
             onMenu={() => focusSessionNavigation("sidebar-navigation")} onPending={setLedgerPending}
             onOpen={showLedger} onClose={() => { navigationVersion += 1; setLedgerOpen(false) }}
-            sessionTitle={id => chat.chats.find(c => c.id === id)?.title}
+            sessionTitle={id => displayTitle(chat.chats.find(c => c.id === id))}
             onSession={async id => {
               const initial = appStore.getState()
               if (!selectSessionById(id)(initial) && id !== DEFAULT_SUPERVISOR_SESSION_ID) {
@@ -2206,8 +2241,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             </Show>
             <Show when={currentSession() && headerWorkspace()}><span aria-hidden="true" class="text-muted-foreground/50">/</span></Show>
             <div class={compactHeader() ? "flex min-w-0 flex-1 flex-col gap-0.5" : "flex min-w-0 flex-1 items-center gap-2"}>
-              <h1 ref={element => { sessionHeading = element; animateTitle(element) }} data-session-title="" tabindex={-1} title={chat.currentChat?.title} class={cn("min-w-0 flex-1 truncate px-1", showHome() ? "text-sm font-medium" : "text-base font-semibold")}>
-                {chat.currentChat?.title || text("new_session_c57c30bc")}
+              <h1 ref={element => { sessionHeading = element; animateTitle(element) }} data-session-title="" tabindex={-1} title={displayTitle(chat.currentChat)} aria-label={personalBot() ? chatTitle() : undefined} class={cn("min-w-0 flex-1 truncate px-1", showHome() ? "text-sm font-medium" : "text-base font-semibold")}>
+                <Show when={personalBot()} fallback={chatTitle()}>{actions =>
+                  <Errored fallback={chatTitle}>
+                    <Loading fallback={chatTitle()}><PersonalBotMenu name={chatTitle()} actions={actions()} /></Loading>
+                  </Errored>
+                }</Show>
               </h1>
               <Show when={compactHeader() && currentSession() && displayWorkspace()}>{(path) =>
                 <span class="flex min-w-0 items-center gap-1 px-1 text-xs text-muted-foreground" title={path()}>
@@ -2267,7 +2306,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               <Show when={workBinding()} keyed fallback={workTabButton()}>
                 <Errored fallback={workTabButton}>
                   <Loading fallback={<span class="size-9 shrink-0" role="status" aria-label={text("supervisor_work_loading")} />}>
-                    <SupervisorOverview controller={tickets} onSelectWork={openTicketWork}
+                    <SupervisorOverview controller={tickets} onSelectWork={openTicketWork} name={chatTitle()}
                       running={Boolean(chat.currentChat && sessionHasLiveWork(chat.currentChat, executions()[chat.currentChat.id], backgroundBash()))} />
                   </Loading>
                 </Errored>
@@ -2447,6 +2486,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             }}>
             <Loading fallback={<div class="min-h-0 flex-1" aria-busy="true" />}>
             <ChatViewport chat={chat} guidanceQueue={guidanceQueue} workspace={displayWorkspace()}
+              emptyContent={personalBot() && <Show when={!runTimeline().length && !supervisorApprovals.entries().length && personalBot()}>
+                {actions => <Errored fallback={() => null}>
+                  <Loading fallback={null}><PersonalBotHome actions={actions()} /></Loading>
+                </Errored>}
+              </Show>}
               activityMount={chatPageVisible() ? composerMounts()?.activity : undefined}
               followMount={sessionFeatures()?.sessionId && wideHeader() && !focused() ? followMount() : undefined}
               workSummary={actors => <Show when={session.id && chat.currentChat?.id === session.id &&
@@ -2655,7 +2699,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       </Show>
       <Show when={!settingsOpen() && workflowSession()?.id === currentSession() && workflowSession()} keyed>
         {(intent) => <Loading fallback={null}>
-          <WorkflowRunsDialog sessionId={intent.id} sessionTitle={chat.currentChat?.title ?? intent.id}
+          <WorkflowRunsDialog sessionId={intent.id} sessionTitle={displayTitle(chat.currentChat) ?? intent.id}
             initialRunId={intent.runId}
             onProgress={run => {
               if (workflowSession() !== intent || currentSession() !== intent.id) return
@@ -2735,7 +2779,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         </Loading>
       )}</Show>
       <Show when={sessionToClear()} keyed>{(session) => (
-        <ConversationClearDialog sessionId={session.id} title={session.title || session.id} onClose={() => setSessionToClear(null)} />
+        <ConversationClearDialog sessionId={session.id} title={displayTitle(session) || session.id} onClose={() => setSessionToClear(null)} />
       )}</Show>
       <SessionDeletionDialog deletion={deletion} />
       <Show when={link()} keyed>{(origin) => <ExternalLinkDialog url={origin.url}

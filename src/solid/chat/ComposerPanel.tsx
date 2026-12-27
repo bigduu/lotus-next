@@ -17,6 +17,7 @@ import type { SideChatIntent } from "@/lib/sideChatIntent"
 import { createImageReview } from "./createImageReview"
 import { fileToAttachment, type ChatImageAttachment } from "@/lib/chatImageAttachments"
 import { peekPendingTemplatePrompt } from "@/lib/pendingTemplatePrompt"
+import { isDefaultSupervisor, sessionDisplayTitle } from "@/lib/supervisor"
 import { getRootModeFenceState } from "@/lib/rootModeTransitionState"
 import { cn } from "@/lib/utils"
 import { Button } from "../ui/button"
@@ -1060,7 +1061,9 @@ export function ComposerPanel(props: {
               busy={submissionPending()}
               label={text("messages_4da199fa")}
               title={text("enter_to_send_shift_enter_for_a_new_line_b6153e81")}
-              placeholder={text(props.home ? "home_draft_hint" : !draftKey() ? "send_a_message_ae2f86f0" : sendLabels().placeholder)}
+              placeholder={text(props.home ? "home_draft_hint" : !draftKey() || (props.chat.currentChat
+                && isDefaultSupervisor(props.chat.currentChat) && !props.chat.messages.length && !running())
+                ? "send_a_message_ae2f86f0" : sendLabels().placeholder)}
               inputRef={setInputRef}
               mentionsEnabled={Boolean(mentionWorkspace())}
               mentionScope={mentionWorkspace()}
@@ -1089,7 +1092,7 @@ export function ComposerPanel(props: {
                   {text("local_chat_permissions_fixed")}
                 </span>
               }>
-                <PermissionModeControl sessionId={id} title={props.chat.currentChat?.title || id} />
+                <PermissionModeControl sessionId={id} title={sessionDisplayTitle(props.chat.currentChat, text("personal_bot_title")) || id} />
               </Show>}
             </Show>
             <Show when={props.chat.currentSessionId ? draftIdentity() : null} keyed>
