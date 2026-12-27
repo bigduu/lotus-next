@@ -4,6 +4,7 @@ import {
   findProviderSnapshotRelationIssues,
   getRuntimeModelIds,
   parseProviderInstancesConfig,
+  resolveAdmittedModelRef,
   PROVIDER_DEFAULT_MODEL_REF_KEYS,
   type DefaultsConfig,
   type ProviderDefaultModelRefKey,
@@ -192,6 +193,19 @@ export function validateDefaults(
 
 export const sameRef = (a: DraftRef, b: DraftRef) =>
   a.provider === b.provider && a.model.trim() === b.model.trim() && a.reasoningEffort === b.reasoningEffort
+
+// Match the exact pair sent to Bamboo. A probe does not cover reasoning effort.
+export const confirmsModel = (confirmed: Pick<ProviderModelRef, "provider" | "model">, selected: DraftRef) =>
+  confirmed.provider === selected.provider && confirmed.model === selected.model.trim()
+
+// A watcher may supersede a foreground read. Only the active snapshot
+// determines what a new chat can actually use after setup.
+export function isActiveChat(selected: DraftRef) {
+  const { providerStatus, providerSnapshot } = providerStore.getState()
+  const chat = providerSnapshot?.defaults?.chat
+  return providerStatus === "ready" && !!chat && confirmsModel(chat, selected) &&
+    !!resolveAdmittedModelRef(providerSnapshot, chat)
+}
 
 export const withChat = (draft: DefaultsDraft, chat: DraftRef): DefaultsDraft =>
   ({ ...draft, roles: { ...draft.roles, chat } })
