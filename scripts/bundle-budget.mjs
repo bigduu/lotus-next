@@ -148,6 +148,7 @@ const solidMarkdownCore = ["unified", "remark-parse", "rehype-sanitize"]
 const deferredMarkdownPackages = /^(?:@shikijs\/[^/]+|shiki|mermaid|jspdf|html2canvas)$/
 
 const forbiddenStartupModulePaths = Object.freeze([
+  "src/services/tickets/projectBoard.ts",
   "src/components/app/ProjectWorkBoard.tsx",
   "src/components/app/BrowserPane.tsx",
   "src/components/chat/ComposerEditor.tsx",
