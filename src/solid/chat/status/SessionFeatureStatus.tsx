@@ -1,24 +1,14 @@
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Circle, CircleDot, Repeat2, Target, X } from "@lucide/solid"
 import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js"
 import type { TaskItem } from "@services/chat/AgentService"
-import type { SessionLoopState } from "@services/chat/sessionLoop"
 import { createUiLocale, createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "../../ui/popover"
 import type { LoopControlAction } from "../commands/createComposerCommands"
 import { progressLabel, taskProgress, taskStatus } from "../conversationProgress"
 import type { sessionGoal } from "./goalStatusLabel"
-import { formatLoopInterval, type SessionFeatureTools } from "./sessionFeatures"
+import { formatLoopInterval, loopLabels, type SessionFeatureTools } from "./sessionFeatures"
 import "./session-feature-status.css"
-
-type TextKey = Parameters<ReturnType<typeof createUiText>>[0]
-
-export const loopLabels: Record<SessionLoopState, TextKey> = {
-  scheduled: "session_loop_status_scheduled",
-  paused: "session_feature_status_paused",
-  stopped: "session_loop_status_stopped",
-  expired: "session_loop_status_expired",
-}
 
 function GoalTasks(props: { tasks: readonly TaskItem[]; unconfirmed: boolean }) {
   const text = createUiText()

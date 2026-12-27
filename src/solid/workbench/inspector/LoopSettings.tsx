@@ -1,8 +1,7 @@
 import { CalendarClock, Clock3, Play, Square } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from "solid-js"
 import type { SessionLoopCommand, SessionLoopStatus } from "@services/chat/sessionLoop"
-import { loopLabels } from "../../chat/status/SessionFeatureStatus"
-import { formatLoopInterval, intervalUnit, type SessionFeatureTools } from "../../chat/status/sessionFeatures"
+import { formatLoopInterval, intervalUnit, loopLabels, type SessionFeatureTools } from "../../chat/status/sessionFeatures"
 import { createUiLocale, createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
 

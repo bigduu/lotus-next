@@ -1,4 +1,5 @@
 import "./transcript.css"
+import "./status/stream-status.css"
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js"
 import { Portal, type JSX } from "@solidjs/web"
 import { ArrowDown, CircleHelp, LoaderCircle } from "@lucide/solid"

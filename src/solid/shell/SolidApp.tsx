@@ -71,7 +71,6 @@ import { createTicketWork } from "../workbench/work/createTicketWork"
 import { LazyTicketWorkPanel } from "../workbench/work/LazyTicketWorkPanel"
 import { TicketWorkAvailability } from "../workbench/work/TicketWorkAvailability"
 import { sessionGoal } from "../chat/status/goalStatusLabel"
-import { SessionFeatureStatus } from "../chat/status/SessionFeatureStatus"
 import type { SessionFeaturePage, SessionFeatureTools } from "../chat/status/sessionFeatures"
 import { conversationTicket } from "../workbench/work/conversationTicket"
 import type { PendingRequest } from "@services/tickets/types"
@@ -144,6 +143,7 @@ const SettingsPage = lazy(() => import("../settings/SettingsPage"), { export: "S
 const SubagentsPane = lazy(() => import("../workbench/subagents/SubagentsPane"), { export: "SubagentsPane" })
 const SupervisorOverview = lazy(() => importWithLocalPreloadRecovery(() => import("../workbench/work/SupervisorOverview")), { export: "SupervisorOverview" })
 const ConversationWork = lazy(() => import("../chat/ConversationWork"), { export: "ConversationWork" })
+const SessionFeatureStatus = lazy(() => importWithLocalPreloadRecovery(() => import("../chat/status/SessionFeatureStatus")), { export: "SessionFeatureStatus" })
 const SessionTaskDag = lazy(() => import("../workbench/tasks/SessionTaskDag"), { export: "SessionTaskDag" })
 const SideChatPane = lazy(() => import("../workbench/side-chat/SideChatPane"), { export: "SideChatPane" })
 const DiscussionManagementDialog = lazy(() => import("./DiscussionManagementDialog"), { export: "DiscussionManagementDialog" })
@@ -2235,10 +2235,13 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 </Badge>
               )}</Show>
             </div>
-            <Show when={sessionFeatures()?.sessionId === currentSession() && !focused() && currentSession()} keyed>{id =>
-              <SessionFeatureStatus sessionId={id} tools={sessionFeatures()!} goal={goal()}
-                tasks={taskList()} unconfirmed={activityUnconfirmed()}
-                onOpen={section => { if (currentSession() === id) openInspectorSection(section) }} />
+            <Show when={!focused() && sessionFeatures()?.sessionId === currentSession() &&
+              (goal() || sessionFeatures()?.loop.snapshot?.loop) && currentSession()} keyed>{id =>
+              <Loading fallback={null}>
+                <SessionFeatureStatus sessionId={id} tools={sessionFeatures()!} goal={goal()}
+                  tasks={taskList()} unconfirmed={activityUnconfirmed()}
+                  onOpen={section => { if (currentSession() === id) openInspectorSection(section) }} />
+              </Loading>
             }</Show>
             <Show when={props.ownerAccess && !settingsOpen() && chat.currentChat?.id === currentSession()
               && chat.currentChat?.createdByScheduleId} keyed>{(scheduleId) =>
