@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, Match, Show, Switch, untrack } from "solid-js"
 import { ChevronDown, LoaderCircle, RefreshCw } from "@lucide/solid"
+import type { JSX } from "@solidjs/web"
 
 import { activityScope } from "@services/chat/childActivity"
 import { messageOccurrenceKey } from "@shared/types/chatMessages"
@@ -15,6 +16,7 @@ import { createSubagentTranscript } from "./createSubagentTranscript"
 
 export interface SubagentTranscriptPaneProps extends ActivityProps {
   sessionId: string
+  approval?: { childId: string; render: () => JSX.Element }
   readingAnchor?: HistoryReadingAnchor
   onReadingAnchor?: (anchor: HistoryReadingAnchor | null) => void
   theme?: "light" | "dark"
@@ -42,6 +44,7 @@ export function SubagentTranscriptPane(props: SubagentTranscriptPaneProps) {
     lastLength = message?.content.length ?? 0
   })
   const streaming = () => answerScope() !== null && answerScope() === scope()
+  const currentApproval = () => !props.unconfirmed && props.approval?.childId === props.sessionId ? props.approval : undefined
   const entries = createMemo(() => transcript.messages
     .filter((message) => message.role !== "system")
     .map((message) => ({ key: messageOccurrenceKey(message), message })))
@@ -49,8 +52,13 @@ export function SubagentTranscriptPane(props: SubagentTranscriptPaneProps) {
 
   return (
     <>
+      <Show when={currentApproval()} keyed>
+        {entry => <div data-subagent-approval="" class="mx-3 my-1 min-h-0 overflow-y-auto overscroll-contain rounded-xl">
+          {entry.render()}
+        </div>}
+      </Show>
       <ChildActivityStrip child={props.child} node={props.node} unconfirmed={props.unconfirmed}
-        expandedChildren={props.expandedChildren} streaming={streaming()} />
+        expandedChildren={props.expandedChildren} streaming={streaming()} pendingApproval={!!currentApproval()} />
       <div class="flex min-h-0 min-w-0 flex-1 flex-col" data-subagent-transcript-pane="">
         <Switch>
           <Match when={transcript.loading && entries().length === 0}>

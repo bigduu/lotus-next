@@ -1,6 +1,6 @@
 import { Dynamic } from "@solidjs/web"
 import { createMemo, createSignal, For, Show, untrack } from "solid-js"
-import { ChevronDown, ChevronRight } from "@lucide/solid"
+import { ChevronRight } from "@lucide/solid"
 import { cn } from "@/lib/utils"
 import type { PublicActorSnapshotNode } from "@services/chat/actorSnapshot"
 import type { ActorTreeNode } from "@services/chat/actorTreeView"
@@ -32,11 +32,14 @@ function ToolRow(props: { call: ChildToolCall; running: boolean }) {
     return text(props.running ? "running_1f0eb99b" : "unconfirmed_c098e854")
   }
   return (
-    <details data-child-tool={props.call.status === "running" && !props.running ? "unconfirmed" : props.call.status}>
-      <summary class="flex cursor-pointer list-none items-center gap-2 rounded px-1 py-1 hover:bg-accent" style={{ "scroll-margin": "0.5rem" }}>
-        <Dynamic component={tool().icon} class="size-3.5 shrink-0" aria-hidden="true" />
+    <details class="relative" data-child-tool={props.call.status === "running" && !props.running ? "unconfirmed" : props.call.status}>
+      <summary class="flex min-h-9 cursor-pointer list-none items-center gap-2 rounded-md px-1 hover:bg-accent" style={{ "scroll-margin": "0.5rem" }}>
+        <span class="grid size-6 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
+          <Dynamic component={tool().icon} class="size-3.5" aria-hidden="true" />
+        </span>
         <span class="min-w-0 flex-1 truncate">{props.call.label === "Tool" ? text("tool_5ca6730d") : tool().label}</span>
-        <span class={cn("shrink-0", props.call.status === "failed" ? "text-destructive" : "text-muted-foreground")}>{status()}</span>
+        <span class={cn("subagent-tool-state truncate", props.call.status === "failed" ? "text-destructive"
+          : props.call.status === "running" && props.running ? "text-primary" : "text-muted-foreground")}>{status()}</span>
         <ChevronRight class="file-disclosure size-3 shrink-0" aria-hidden="true" />
       </summary>
       <div class="flex gap-2 px-6 py-2 text-muted-foreground">
@@ -49,7 +52,7 @@ function ToolRow(props: { call: ChildToolCall; running: boolean }) {
   )
 }
 
-export function ChildActivityStrip(props: ActivityProps & { streaming: boolean }) {
+export function ChildActivityStrip(props: ActivityProps & { streaming: boolean; pendingApproval?: boolean }) {
   const text = createUiText()
   const locale = createUiLocale()
   const activity = createChildActivity(() => props.node)
@@ -61,6 +64,7 @@ export function ChildActivityStrip(props: ActivityProps & { streaming: boolean }
     locale()
     if (activity.disconnected()) return text("connection_lost_reconnecting_7ea3f97f")
     if (props.unconfirmed) return text("unconfirmed_c098e854")
+    if (props.pendingApproval) return text("subagent_pending_approval")
     const status = actorLifecycleLabel(props.child, text)
     if (!running()) return status
     const label = latest()
@@ -68,31 +72,37 @@ export function ChildActivityStrip(props: ActivityProps & { streaming: boolean }
       : props.streaming ? text("side_chat_answering") : text("child_waiting_output")
     return status + " · " + detail
   })
-  const toggle = () => {
-    const next = !expanded()
+  const showActivity = (next: boolean) => {
     if (next) props.expandedChildren.add(props.child.actorId)
     else props.expandedChildren.delete(props.child.actorId)
     setExpanded(next)
   }
+  const sectionClass = (selected: boolean) => cn(
+    "subagent-section flex min-h-10 min-w-0 items-center gap-1.5 text-left font-medium focus-visible:ring-2 focus-visible:ring-ring",
+    selected ? "subagent-current" : "text-muted-foreground hover:text-foreground",
+  )
   return (
-    <div data-child-activity="" class="shrink-0 px-3 text-xs">
-      <div class="flex h-9 min-w-0 items-center gap-2">
-        <span class={cn("size-1.5 shrink-0 rounded-full", running() ? "bg-primary" : "bg-muted-foreground")} aria-hidden="true" />
-        <span role="status" data-child-summary="" class="min-w-0 flex-1 truncate" title={summary()}>{summary()}</span>
-        <button type="button" aria-expanded={expanded() ? "true" : "false"} onClick={toggle}
-          class="flex shrink-0 items-center gap-1 rounded px-1.5 py-1 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-          {text("activity_f98dfe0b")}
-          <Show when={calls().length > 0}><span class="tabular-nums">{calls().length}{activity.value()?.truncated ? "+" : ""}</span></Show>
-          <ChevronDown class={cn("size-3", expanded() && "rotate-180")} aria-hidden="true" />
+    <div class="subagent-activity mx-3 grid shrink-0 items-center gap-x-3 border-b text-xs">
+      <div data-child-activity="" class="contents">
+        <button type="button" aria-expanded={expanded() ? "true" : "false"} onClick={() => showActivity(!expanded())}
+          class={sectionClass(expanded())}>
+          <span class="wrap-anywhere">{text("activity_f98dfe0b")}</span>
+          <Show when={calls().length > 0}><span class="rounded-md bg-muted px-1.5 tabular-nums">{calls().length}{activity.value()?.truncated ? "+" : ""}</span></Show>
         </button>
+        <span role="status" data-child-summary="" class="min-w-0 truncate text-right text-muted-foreground" title={summary()}>
+          <span class={cn("subagent-dot size-1.5 rounded-full", props.pendingApproval ? "bg-amber-500" : running() ? "subagent-live" : "bg-muted-foreground")} aria-hidden="true" />
+          {summary()}
+        </span>
+        <Show when={expanded()}>
+          <div data-child-tool-list="" class="overflow-auto overscroll-contain border-t p-2">
+            <Show when={calls().length > 0} fallback={<p class="px-1 py-3 text-muted-foreground">{text("child_no_activity")}</p>}>
+              <For each={calls()} keyed={call => call.id}>{call => <ToolRow call={call()} running={running()} />}</For>
+            </Show>
+          </div>
+        </Show>
       </div>
-      <Show when={expanded()}>
-        <div data-child-tool-list="" style={{ height: "min(8rem, 22dvh)" }} class="overflow-auto overscroll-contain p-2">
-          <Show when={calls().length > 0} fallback={<p class="px-1 py-3 text-muted-foreground">{text("child_no_activity")}</p>}>
-            <For each={calls()} keyed={call => call.id}>{call => <ToolRow call={call()} running={running()} />}</For>
-          </Show>
-        </div>
-      </Show>
+      <button type="button" data-child-messages="" aria-pressed={expanded() ? "false" : "true"} onClick={() => showActivity(false)}
+        class={cn("wrap-anywhere", sectionClass(!expanded()))}>{text("subagent_messages")}</button>
     </div>
   )
 }

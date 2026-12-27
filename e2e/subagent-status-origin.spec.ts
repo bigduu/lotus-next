@@ -947,5 +947,70 @@ test("loading earlier messages restores each configured subagent to its creating
   await expect(retained.locator("[data-subagent-id]")).toHaveCount(2)
   await expect(retained.locator('[data-subagent-id="actor-3"]')).toBeVisible()
   await expect(retained.locator('[data-subagent-id="actor-4"]')).toBeVisible()
+  await list.locator('[data-turn-collapse$=":answer-1"] [data-subagent-id="actor-1"] button').click()
+  await expect(page.locator("[data-subagent-transcript-pane]")).toContainText("Transcript for actor-1")
+  expect(state.observation.pageErrors).toEqual([])
+})
+
+test("a child approval stays with its selected transcript across split and compact layouts", async ({ page }, info) => {
+  const state = await fixture(page)
+  const names = ["首屏加载优化", "请求去重", "回归测试", "缓存检查"]
+  for (const [index, name] of names.entries()) {
+    state.rows[index].title = name
+    state.snapshot.nodes[index].title = name
+  }
+  const child = state.snapshot.nodes[2]
+  Object.assign(child, { logical_state: "active", placement_class: "local", parent_actor_id: "actor-0", depth: 2 })
+  child.activation!.status = "running"
+  Object.assign(state.rows[2], { parent_session_id: "actor-0", spawn_depth: 2 })
+  const responses: unknown[] = []
+  await page.route("**/api/v1/child-approval/actor-1", route => {
+    responses.push(route.request().postDataJSON())
+    return route.fulfill({ json: { delivered: true } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  await expect.poll(() => state.channels.has("agent." + rootId)).toBe(true)
+  state.emit({ type: "child_approval_requested", child_session_id: "actor-1", request_id: "check",
+    tool_name: "Bash", permission: "execute_command", resource: "npm run test:e2e" })
+  await expect(page.locator("[data-chat-body] [data-approval-presentation]")).toContainText("npm run test:e2e")
+  await page.getByRole("button", { name: "查看子代理树", exact: true }).click()
+  const panel = page.locator("#right-workbench")
+  const pane = panel.locator("[data-subagents-pane]")
+  const tree = pane.getByRole("tree")
+  const detail = pane.locator("[data-subagents-detail]")
+  if (info.project.name === "desktop-chromium") await panel.getByRole("button", { name: "最大化工作面板" }).click()
+  await pane.locator("[data-search-toggle]").click()
+  await pane.locator("[data-subagents-search]").fill("回归")
+  const row = tree.getByRole("treeitem", { name: /回归测试/ })
+  await expect(row).toHaveAttribute("aria-level", "3")
+  await expect(row).toContainText("待授权")
+  await expect(tree.getByRole("treeitem", { name: /缓存检查/ })).toHaveCount(0)
+  expect(state.requests.some(url => /sessions\/actor-\d+\/history/.test(url))).toBe(false)
+  await pane.locator("[data-search-toggle]").click()
+  await tree.locator('[data-actor-id="actor-0"] [data-actor-toggle]').click()
+  await row.click()
+  const card = detail.locator("[data-subagent-approval]")
+  await expect(detail).toContainText("Transcript for actor-1")
+  await expect(card).toContainText("npm run test:e2e")
+  await expect(detail.locator("[data-child-summary]")).toHaveText("待授权")
+  if (info.project.name === "desktop-chromium") {
+    await expect(tree).toBeVisible()
+    await expect(row).toHaveAttribute("aria-selected", "true")
+    expect((await tree.boundingBox())!.x + (await tree.boundingBox())!.width).toBeLessThanOrEqual((await detail.boundingBox())!.x)
+  } else if (info.project.name === "phone-chromium") await expect(tree).toBeHidden()
+  expect(await pane.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  await info.attach("Subagent approval", { body: await panel.screenshot({ animations: "disabled" }), contentType: "image/png" })
+  await detail.getByRole("button", { name: "下一个子代理" }).click()
+  await expect(detail).toContainText("Transcript for actor-2")
+  await expect(card).toHaveCount(0)
+  await detail.getByRole("button", { name: "上一个子代理" }).click()
+  await card.getByRole("button", { name: "批准", exact: true }).click()
+  await expect.poll(() => responses).toEqual([{ request_id: "check", approved: true }])
+  await expect(page.locator("[data-approval-presentation]")).toHaveCount(0)
+  await detail.locator("[data-return-to-tree]").click()
+  await expect(tree).toBeFocused()
+  await pane.locator("[data-subagents-filter=completed]").click()
+  await expect(row).toHaveCount(0)
+  await expect(tree.getByRole("treeitem", { name: /请求去重/ })).toBeVisible()
   expect(state.observation.pageErrors).toEqual([])
 })

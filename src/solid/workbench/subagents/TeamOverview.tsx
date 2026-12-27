@@ -4,10 +4,12 @@ import type { ActorTreeData } from "@services/chat/actorTreeView"
 import { contributionKinds, getTeamOverview, type TeamOverviewData } from "@services/chat/teamOverview"
 import { createUiLocale, createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
+import { actorColor } from "./ActorAvatar"
 import { actorLifecycleLabel, actorTitle } from "./actorLabels"
 
 interface Props {
   unconfirmed?: boolean
+  approvalId?: string
   topology: ActorTreeData
   onSelect: (id: string) => void
 }
@@ -16,12 +18,12 @@ export function TeamOverview(props: Props) {
   const text = createUiText()
   const [open, setOpen] = createSignal(false)
   const members = createMemo(() => Object.values(props.topology.byId))
-  const running = () => members().filter(node => node.lifecycle === "running").length
+  const running = () => members().filter(node => node.lifecycle === "running" && node.actorId !== props.approvalId).length
 
   return (
     // Preserve the last confirmed layout across stream gaps, including an
     // expanded report. The adjacent snapshot notice explains the pause.
-    <section class="mx-3 flex shrink-0 flex-col overflow-hidden rounded-lg border" style={{ "max-height": "45%" }}
+    <section class="mx-3 flex shrink-0 flex-col overflow-hidden border-t py-2" style={{ "max-height": "45%" }}
       inert={props.unconfirmed} aria-busy={props.unconfirmed ? "true" : "false"} data-team-overview="">
       <Button variant="ghost" size="sm" class="h-auto w-full flex-wrap justify-start gap-1.5 py-2 text-xs"
         aria-expanded={open() ? "true" : "false"} onClick={() => setOpen(!open())}>
@@ -76,6 +78,14 @@ function TeamDetails(props: Props) {
             <Button size="icon" variant="ghost" class="size-7" disabled={loading()} aria-label={text("team_refresh")}
               onClick={() => refresh(value => value + 1)}><RefreshCw aria-hidden="true" /></Button>
           </div>
+          <Show when={(report().total ?? 0) > 0}>
+            <div aria-hidden="true" class="mb-2 flex h-1.5 overflow-hidden rounded-full">
+              <For each={report().members} keyed={member => member.id}>{member =>
+                <span class="rounded-full" style={{ flex: member().tokens ?? 0,
+                  background: member().id === props.topology.rootActorId ? "var(--workspace-accent, var(--primary))" : actorColor(member().id) }} />
+              }</For>
+            </div>
+          </Show>
           <p class="pb-1 text-muted-foreground">{text("team_scope")}</p>
           <Show when={!report().boardAvailable}><p class="pb-1 text-muted-foreground">{text("team_board_missing")}</p></Show>
           <ul class="divide-y">
@@ -99,11 +109,11 @@ function TeamDetails(props: Props) {
                   </div>
                   <Show when={row().tokens !== null && (report().total ?? 0) > 0}>
                     <div aria-hidden="true" class="h-1.5 overflow-hidden rounded-full bg-muted">
-                      <div class="h-full rounded-full bg-primary" style={{ width: `${100 * row().tokens! / report().total!}%` }} />
+                      <div class="h-full rounded-full" style={{ background: parent() ? actorColor(row().id) : "var(--workspace-accent, var(--primary))", width: `${100 * row().tokens! / report().total!}%` }} />
                     </div>
                   </Show>
                   <p class="flex gap-1 text-muted-foreground">
-                    <span class="shrink-0">{actorLifecycleLabel(node(), text)}</span>
+                    <span class="shrink-0">{props.approvalId === row().id ? text("subagent_pending_approval") : actorLifecycleLabel(node(), text)}</span>
                     <Show when={notes()?.state === "waiting"}> · {text("team_waiting")}</Show>
                     <Show when={notes()?.state === "retired"}> · {text("team_retired")}</Show>
                     <Show when={parent()}>{id => <span class="truncate">· {text("team_parent", { parent: actorTitle(props.topology.byId[id()], text) })}</span>}</Show>
