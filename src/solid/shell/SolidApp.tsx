@@ -14,7 +14,8 @@ import {
   DISCUSSIONS_FEATURE, DISCUSSION_MANAGEMENT_FEATURE, DISCUSSION_ACTIVITY_FEATURE, DISCUSSION_MULTI_MENTIONS_FEATURE, DISCUSSION_PARTICIPATION_FEATURE,
   discussionsService, type DiscussionBinding, type DiscussionMember,
 } from "@services/discussions"
-import { WORK_SESSION_BINDING_FEATURE, type WorkExecutionSession } from "@services/tickets/projectBoard"
+import type { WorkExecutionSession } from "@services/tickets/projectBoard"
+import { WORK_SESSION_BINDING_FEATURE } from "@services/tickets/types"
 import { backendSupports, onBackendFeatures } from "@/lib/backendFeatures"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
 import { appStore, selectSessionById } from "@shared/store/appStore/state"
