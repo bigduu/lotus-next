@@ -193,6 +193,10 @@ export function validateDefaults(
 export const sameRef = (a: DraftRef, b: DraftRef) =>
   a.provider === b.provider && a.model.trim() === b.model.trim() && a.reasoningEffort === b.reasoningEffort
 
+// Match the exact pair sent to Bamboo. A probe does not cover reasoning effort.
+export const confirmsModel = (confirmed: DraftRef, selected: DraftRef) =>
+  confirmed.provider === selected.provider && confirmed.model === selected.model.trim()
+
 export const withChat = (draft: DefaultsDraft, chat: DraftRef): DefaultsDraft =>
   ({ ...draft, roles: { ...draft.roles, chat } })
 

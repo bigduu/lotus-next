@@ -23,6 +23,7 @@ import {
   ADVANCED_ROLES,
   ChatDefaultConflict,
   PRIMARY_ROLES,
+  confirmsModel,
   draftFromDefaults,
   emptyRef,
   hasCompatibilityRouteIssue,
@@ -402,7 +403,10 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
   let savedTimer: ReturnType<typeof setTimeout> | undefined
   let disposed = false
 
-  const firstSetup = () => props.verifyFirstModel === true && !snapshot()?.defaults?.chat
+  // A concurrent default is valid Host state, but this setup has not probed it.
+  const [verifyAgain, setVerifyAgain] = createSignal(false)
+  const firstSetup = () => props.verifyFirstModel === true && (verifyAgain() || !snapshot()?.defaults?.chat)
+  const canRecheck = () => verifyAgain() && !!draft().roles.chat.model
   const dirty = createMemo(() => JSON.stringify(draft()) !== JSON.stringify(baseline()))
   // A first-run suggestion can enable Save without being a user edit.
   let displayed = untrack(draft)
@@ -521,12 +525,21 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
       displayed = selected
       setDraft(confirmed)
       setBaseline(confirmed)
+      if (verify && !confirmsModel(confirmed.roles.chat, selected.roles.chat)) {
+        displayed = confirmed
+        setVerifyAgain(true)
+        setError(text("model_probe_unconfirmed"))
+        return
+      }
       if (remainingIssues.length) {
         setError(text("preferences_saved_but_references_remain_invalid_repair__777c4ffa", { v0: remainingIssues.length }))
       } else {
         setSaved(true)
         savedTimer = setTimeout(() => setSaved(false), 2500)
-        if (verify) props.onModelReady?.()
+        if (verify) {
+          setVerifyAgain(false)
+          props.onModelReady?.()
+        }
       }
     } catch (caught) {
       if (!disposed) {
@@ -681,7 +694,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
         </Show>
         <div class="flex items-center justify-end gap-2 border-t px-5 py-3" hidden={!dirty() && !compatibilitySync() && !saving() && !saved() && !firstSetup()}>
           <Show when={saved()}><span class="text-xs text-emerald-500">{text("saved_1bd91a7d")}</span></Show>
-          <Button size="sm" onClick={() => void save()} disabled={saving() || (!dirty() && !compatibilitySync())}>
+          <Button size="sm" onClick={() => void save()} disabled={saving() || (!dirty() && !compatibilitySync() && !canRecheck())}>
             {firstSetup() ? text(saving() ? "model_probe_verifying" : "model_probe_and_use")
               : text(saving() ? "saving_ff509c9b" : "save_preferences_f96c9903")}
           </Button>
