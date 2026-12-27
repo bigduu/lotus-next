@@ -72,8 +72,6 @@ export class ProjectBoardPlanningUnavailable extends Error {
   constructor() { super(uiText("project_work_planning_unsupported")) }
 }
 
-export const WORK_SESSION_BINDING_FEATURE = "work_session_binding"
-
 export interface WorkExecutionSession {
   id: string
   title: string
