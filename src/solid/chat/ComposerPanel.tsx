@@ -49,7 +49,6 @@ import { ContextCompressionNotice } from "./compact/ContextCompressionNotice"
 import { ContextUsageRing } from "./compact/ContextUsageRing"
 import { ChatRunStatus } from "./status/ChatRunStatus"
 import { createSessionLoopStatus } from "./status/createSessionLoopStatus"
-import { SessionFeatureStatus } from "./status/SessionFeatureStatus"
 import type { SessionFeaturePage, SessionFeatureTools } from "./status/sessionFeatures"
 import { transcriptWorkWait } from "./status/transcriptWorkWait"
 import { createLiveBootstrapRetry } from "./status/live-retry/createLiveBootstrapRetry"
@@ -945,19 +944,6 @@ export function ComposerPanel(props: {
       <div data-composer-status="">
         <Show when={props.registerProgress}>
           <div ref={element => { progressMount = element }} data-progress-mount="" />
-        </Show>
-        <Show when={featureSessionId()} keyed>
-          {(id) => <SessionFeatureStatus goldConfig={props.chat.currentChat?.config?.goldConfig}
-            goalState={props.chat.currentChat?.config?.goalState} loop={loopStatus.snapshot}
-            onOpenLoop={() => props.onOpenFeature?.(id, "loop")}
-            onOpenGoal={() => props.onOpenGoal(id)} loopControlUnavailable={commands.loopControlUnavailable}
-            onLoopControl={(action) => {
-              const requiredState = action === "resume" ? "paused" : "scheduled"
-              if (featureSessionId() !== id || loopStatus.snapshot?.stale || loopStatus.snapshot?.loop?.state !== requiredState) return
-              void commands.controlLoop(id, action).then((confirmed) => {
-                if (!confirmed) loopStatus.recheck(id)
-              })
-            }} />}
         </Show>
       </div>
       <Show when={props.onOpenFeature && featureSessionId() && /^\/loop\s+$/i.test(value())}>
