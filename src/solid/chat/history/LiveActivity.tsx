@@ -35,7 +35,7 @@ export function LiveActivity(props: { item: ProcessItem; onPreviewImage: (url: s
         </div>
       }>
         <Popover placement="top">
-          <PopoverTrigger type="button" data-activity-toggle="" aria-label={summary.label()} aria-description={description()}
+          <PopoverTrigger type="button" data-activity-toggle="" aria-label={summary.label()} aria-description={description()} title={description()}
             class="flex h-full w-full min-w-0 cursor-pointer items-center gap-2 overflow-hidden rounded-md px-2 text-start hover:bg-accent">
             <Show when={current()} fallback={<ProcessBrief summary={summary} />}>{tool => (
               <>
@@ -46,14 +46,21 @@ export function LiveActivity(props: { item: ProcessItem; onPreviewImage: (url: s
                     <span class="truncate font-mono text-muted-foreground">{detail()}</span>
                   }</Show>
                 </span>
-                <Show when={summary.concurrency()}>{running => <span class="max-w-1/3 truncate">{running()}</span>}</Show>
-                <span class="max-w-1/3 truncate text-primary tabular-nums">{summary.toolCountLabel()}</span>
+                <Show when={summary.concurrency()}>{running => <span data-running-count="" class="max-w-1/3 truncate">{running()}</span>}</Show>
+                <span data-call-count={summary.count()} class="max-w-1/3 truncate text-primary tabular-nums">
+                  <span>{summary.toolCountLabel()}</span>
+                </span>
               </>
             )}</Show>
             <ChevronUp class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           </PopoverTrigger>
           <PopoverContent clipToViewport data-activity-preview="" aria-label={summary.label()}
             class="max-h-[45dvh] w-[min(38rem,100vw_-_1.5rem)] overflow-y-auto overscroll-contain rounded-xl px-3.5 py-2">
+            <Show when={summary.count()}>
+              <p class="mb-2 text-xs tabular-nums text-muted-foreground">
+                {[summary.toolCountLabel(), summary.concurrency()].filter(Boolean).join(" · ")}
+              </p>
+            </Show>
             <ProcessDetails item={props.item} visible single={summary.count() === 1}
               disclosure={disclosure} onPreviewImage={props.onPreviewImage} />
           </PopoverContent>

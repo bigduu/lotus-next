@@ -324,11 +324,20 @@ test("progress stays in one line below the goal and loop header when reading ear
   const features = page.locator("[data-session-feature-trigger]")
   await expect(features).toHaveAccessibleName(/目标.*循环/)
   await expect(group.locator(".progress-count")).toHaveText(["0 / 1", "1 / 3"])
-  for (const width of [500, 320]) {
+  await expect.poll(() => state.channels.has("agent." + rootId)).toBe(true)
+  for (const id of ["first", "second"]) {
+    state.emit({ type: "tool_start", tool_call_id: id, tool_name: "Read", arguments: { file_path: `/tmp/${id}.md` } })
+  }
+  const active = page.locator("[data-activity-toggle]")
+  await expect(active).toHaveAccessibleDescription(/second.md.*2.*2 次工具调用/)
+  for (const width of [500, 390, 320]) {
     await page.setViewportSize({ width, height: 740 })
     // The desktop sidebar releases its reserved width on the resize notification.
     // Take one frame's measurements after the chat owns the full narrow viewport.
     await expect(page.locator("#sidebar-panel")).toHaveCSS("width", "0px")
+    const tool = active.locator("[data-process-current] span").first()
+    await expect(tool).toBeVisible()
+    await expect.poll(() => tool.evaluate(el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth)).toBe(true)
     const { bar, plans, editor } = await group.evaluate(element => {
       const rect = (selector: string) => element.ownerDocument.querySelector(selector)!.getBoundingClientRect().toJSON()
       return { bar: element.getBoundingClientRect().toJSON(), plans: rect("[data-session-feature-trigger]"), editor: rect("[data-composer-surface]") }

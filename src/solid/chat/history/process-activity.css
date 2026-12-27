@@ -32,3 +32,20 @@ body[data-vdi-safe="true"] .process-activity-shimmer { color: var(--foreground);
   .process-activity-shimmer { color: var(--foreground); background: none; animation: none; }
 }
 @media (max-width: 479px) { .process-activity-count { display: none; } }
+
+[data-live-activity] { container: live-activity / inline-size; }
+@container live-activity (max-width: 28rem) {
+  [data-running-count] { display: none; }
+}
+@container live-activity (max-width: 19rem) {
+  [data-activity-toggle], [data-process-status] { padding-inline: .25rem; gap: .375rem; }
+  [data-call-count] > span { display: none; }
+  [data-call-count]::before { content: "×" attr(data-call-count); }
+}
+@container live-activity (max-width: 10rem) {
+  [data-activity-toggle], [data-process-status] { padding-inline: .125rem; gap: .25rem; }
+  [data-process-current] > span + span, [data-activity-toggle] .process-activity-count { display: none; }
+}
+@container live-activity (max-width: 7rem) {
+  [data-activity-toggle] .activity-pulse, [data-call-count] { display: none; }
+}
