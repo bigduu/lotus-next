@@ -27,6 +27,7 @@ import { DefaultsEditor } from "./DefaultsEditor"
 import { ProviderMark } from "./ProviderArt"
 import { ProviderChatChoice } from "./ProviderChatChoice"
 import { ProviderLibrary, ProviderSteps, type ProviderStep } from "./ProviderLibrary"
+import { useModelVerification } from "../shell/modelVerification"
 import { SettingsLeaveContext } from "../shell/settingsLeave"
 import { confirmsModel, draftFromDefaults, isActiveChat, probeProviderModel, saveDefaults, withChat, type DefaultsDraft } from "./providerDefaults"
 import { InstanceEditor, type InstanceSaveIntent } from "./InstanceEditor"
@@ -132,7 +133,8 @@ export function SettingsProviders(props: { onModelReady?: () => void; onOpenLimi
 
   let page!: HTMLDivElement
   const inFlow = () => adding() || editing() !== null
-  const firstSetup = () => supportsFirstRun() && !snapshot()?.defaults?.chat
+  const verification = useModelVerification()
+  const firstSetup = () => verification.pending() || (supportsFirstRun() && !snapshot()?.defaults?.chat)
   const readDefaults = () => draftFromDefaults(snapshot()?.defaults, snapshot()?.features?.chat_ultra_by_default === true)
   let baseline: DefaultsDraft | undefined
   const resetFlow = () => {
@@ -482,7 +484,7 @@ export function SettingsProviders(props: { onModelReady?: () => void; onOpenLimi
     const selected = intent === "models" && preferred && value.enabled ? preferred : ""
     if (selected && !(value.config.runtime_models as string[]).includes(selected)) throw new Error(text("provider_pref_choose"))
     const next = selected ? { provider: id, model: selected, reasoningEffort: "" as const } : undefined
-    const verify = firstSetup()
+    const confirmSetup = next && firstSetup() ? verification.begin() : undefined
     const before = baseline ?? readDefaults()
     setPartial(undefined)
     setUpdating(true)
@@ -502,11 +504,11 @@ export function SettingsProviders(props: { onModelReady?: () => void; onOpenLimi
       }
       if (next) {
         try {
-          if (verify) await probeProviderModel(next, text)
+          if (confirmSetup) await probeProviderModel(next, text)
           if (getBackendStorageScope() !== scope || editing() !== id) return
           const result = await saveDefaults(withChat(before, next), before, text, false)
           if (!confirmsModel(result.confirmed.roles.chat, next)) {
-            throw new Error(text(verify ? "model_probe_unconfirmed" : "settings_field_conflict"))
+            throw new Error(text(confirmSetup ? "model_probe_unconfirmed" : "settings_field_conflict"))
           }
         } catch (error) {
           // Model admission already committed. Never replay its old base during a probe retry.
@@ -520,12 +522,12 @@ export function SettingsProviders(props: { onModelReady?: () => void; onOpenLimi
       await providerStore.getState().loadCatalog()
       if (getBackendStorageScope() !== scope) return
       await appStore.getState().fetchModels()
-      if (next && verify) {
+      if (next && confirmSetup) {
         if (!isActiveChat(next)) {
           setListError(text("model_probe_unconfirmed"))
           return
         }
-        props.onModelReady?.()
+        if (confirmSetup()) props.onModelReady?.()
       }
     } finally {
       setUpdating(false)
