@@ -1,4 +1,5 @@
 import { render } from "@solidjs/web"
+import { _resetIOSDetectionForTests } from "@tanstack/virtual-core"
 import { createSignal, flush } from "solid-js"
 import { expect, it, vi } from "vitest"
 import { VirtualHistory } from "./VirtualHistory"
@@ -74,6 +75,64 @@ it("measures the saved tail during a scroll without adding its height to the rea
     dispose()
     height.mockRestore()
     host.remove()
+  }
+})
+
+it.each([[0, 0], [150, 157]])("keeps the reading position when deferred row growth settles at offset %i", async (stop, expected) => {
+  const host = document.body.appendChild(document.createElement("div"))
+  const userAgent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("iPhone")
+  _resetIOSDetectionForTests()
+  let resizeFirst!: (height: number) => void
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private notify: (entries: Partial<ResizeObserverEntry>[]) => void) {}
+    observe(target: HTMLElement) {
+      if (target.dataset.index === "0") {
+        resizeFirst = (height) => this.notify([{ target, borderBoxSize: [{ blockSize: height, inlineSize: 320 }] }])
+      }
+    }
+    disconnect() {}
+    unobserve() {}
+  })
+  const entries = Array.from({ length: 12 }, (_, index) => ({ key: "row-" + index }))
+  const dispose = render(() => (
+    <VirtualHistory entries={entries} estimateSize={() => 100} keepVisibleRowPosition preserveOnPrepend
+      followingLatest={false} renderEntry={entry => entry().key}
+      onScrollElement={element => {
+        if (element) Object.defineProperties(element, {
+          offsetHeight: { value: 300 }, offsetWidth: { value: 320 },
+          clientHeight: { value: 300 }, scrollHeight: { value: 1300 },
+          scrollTo: { value: ({ top }: ScrollToOptions) => { element.scrollTop = top ?? 0 } },
+        })
+      }} />
+  ), host)
+  try {
+    flush()
+    await Promise.resolve()
+    flush()
+    const viewport = host.querySelector<HTMLElement>("[data-history-viewport]")!
+    const scroll = (top: number) => {
+      viewport.scrollTop = top
+      viewport.dispatchEvent(new Event("scroll"))
+      flush()
+    }
+    scroll(320)
+    scroll(240)
+    // The first row grows above the viewport, then the reader either
+    // reaches the very start or stops below that row before scrollend.
+    resizeFirst(107)
+    await new Promise(requestAnimationFrame)
+    flush()
+    expect(viewport.scrollTop).toBe(240)
+    scroll(stop)
+    viewport.dispatchEvent(new Event("scrollend"))
+    flush()
+    expect(viewport.scrollTop).toBe(expected)
+  } finally {
+    dispose()
+    host.remove()
+    vi.unstubAllGlobals()
+    userAgent.mockRestore()
+    _resetIOSDetectionForTests()
   }
 })
 
