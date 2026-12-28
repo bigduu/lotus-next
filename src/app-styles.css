@@ -416,27 +416,6 @@ body[data-vdi-safe="true"] :is(.button-interaction, .sidebar-drawer, .feedback-m
   }
 }
 
-@media (min-width: 48rem) and (hover: hover) and (pointer: fine) {
-  /* Match the user action slots before streaming finishes, including the optional quote. */
-  [data-can-quote] { --reply-actions: 7.375rem; }
-  .reply-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) var(--reply-actions, 5.5rem);
-    align-items: start;
-  }
-  /* Usage is a separate sibling so selections for side chat exclude the totals. */
-  .reply-row > [data-turn-stats] { grid-column: 1 / -1; grid-row: 2; }
-  .reply-row > [data-message-actions] { grid-area: 1 / 2; margin: .5rem 0 0 auto; }
-  @container chat (width < 35rem) {
-    .reply-row { --reply-actions: 3.625rem; }
-    .reply-row > [data-message-actions] {
-      flex-wrap: wrap;
-      justify-content: end;
-      max-width: 100%;
-    }
-  }
-}
-
 @media (pointer: coarse) {
   /* A square hit area also covers the visually rounded corners. */
   header[role="banner"] > button:first-child,
@@ -452,14 +431,7 @@ body[data-vdi-safe="true"] :is(.button-interaction, .sidebar-drawer, .feedback-m
   [data-composer-compact="true"] .composer-delivery {
     min-width: min(100%, calc(var(--model-effort-limit) + 48px));
   }
-  .user-row { grid-template-columns: minmax(0, 1fr) 44px; }
-  .user-can-quote { grid-template-columns: minmax(0, 1fr) 90px; }
-  @media (min-width: 48rem) {
-    .user-row { grid-template-columns: minmax(0, 1fr) 136px; }
-    .user-can-quote { grid-template-columns: minmax(0, 1fr) 182px; }
-  }
   [data-message-actions] { opacity: 1; }
-  [data-message-actions] > div { min-width: 44px; min-height: 44px; }
 }
 
 /* Keep one stroke weight across the shell, without changing diagrams or file previews. */
