@@ -17,6 +17,7 @@ import { Button } from "../../ui/button"
 
 import { ActorAvatar } from "./ActorAvatar"
 import { actorLifecycleLabel, actorTitle } from "./actorLabels"
+import type { BranchSummary } from "./subagentList"
 
 const ROW_HEIGHT = 54
 const WORKBENCH_ROW_HEIGHT = 68
@@ -207,7 +208,13 @@ export interface ActorTreeProps {
   revealSelected?: boolean
   fillHeight?: boolean
   externalHeading?: boolean
-  workbench?: { running: ReadonlySet<string>; approvalId?: string; filtered: boolean }
+  workbench?: {
+    running: ReadonlySet<string>
+    approvalId?: string
+    filtered: boolean
+    branches: ReadonlyMap<string, BranchSummary>
+    contributions?: ReadonlyMap<string, string>
+  }
   expansion?: { ids: ReadonlySet<string>; update: (change: UpdateExpansion) => void }
   unreadActorIds?: ReadonlySet<string>
   error?: string | null
@@ -229,7 +236,7 @@ export function ActorTree(props: ActorTreeProps) {
   }
   const [activeActorId, setActiveActorId] = createSignal<string | null>(untrack(() => props.selectedActorId ?? props.topology.rootActorId))
   let previousSelection: string | null = null
-  let previousFiltered = false
+  let selectedInFilter = false
 
   const order = createActorOrder(() => props.topology)
   const runningSubtrees = () => props.workbench?.running ?? order.running()
@@ -260,6 +267,7 @@ export function ActorTree(props: ActorTreeProps) {
   const rootActorId = createMemo(() => props.topology.rootActorId)
   createEffect(rootActorId, (rootId) => {
     previousSelection = null
+    selectedInFilter = false
     setLocalExpansion(new Set([rootId]))
     setActiveActorId(props.selectedActorId ?? rootId)
   })
@@ -267,15 +275,17 @@ export function ActorTree(props: ActorTreeProps) {
     const selected = props.selectedActorId
     return { selected, topology: props.topology, filtered: !!props.workbench?.filtered }
   }, ({ selected, topology, filtered }) => {
-    // A filtered selection may lie inside a previously collapsed branch.
-    const restored = previousFiltered && !filtered
-    previousFiltered = filtered
-    if (selected === previousSelection && !restored) return
+    // Reveal explicit navigation, including a new selection made in search.
+    // A saved selection or a filter round trip is not a request to undo a fold.
+    if (selected === previousSelection && !(selectedInFilter && !filtered)) return
     if (!selected) { previousSelection = null; return }
     const actor = topology.byId[selected]
     if (!actor) return
+    const restoringTree = previousSelection === null && props.workbench && props.revealSelected
     previousSelection = selected
+    selectedInFilter = filtered
     setActiveActorId(selected)
+    if (restoringTree) return
     updateExpandedIds((current) => {
       const next = new Set(current)
       const visited = new Set<string>()
@@ -373,7 +383,7 @@ export function ActorTree(props: ActorTreeProps) {
           <div class="relative w-full" style={{ height: `${virtualizer.totalSize()}px` }} data-actor-tree-virtual="">
             <For each={virtualizer.items()} keyed={(item) => item.key}>{(item) => (
               <ActorRow
-                workbench={!!props.workbench}
+                workbench={props.workbench}
                 pending={!!props.workbench && props.workbench.approvalId === rows()[item().index]?.node.actorId}
                 item={item}
                 row={() => rows()[item().index]}
@@ -401,7 +411,7 @@ export function ActorTree(props: ActorTreeProps) {
 }
 
 function ActorRow(props: {
-  workbench: boolean
+  workbench?: ActorTreeProps["workbench"]
   pending: boolean
   item: Accessor<VirtualItem>
   row: Accessor<VisibleActorRow | undefined>
@@ -419,6 +429,14 @@ function ActorRow(props: {
     const node = () => entry().node
     const text = props.text
     const expanded = () => props.expanded.has(node().actorId)
+    const folded = () => {
+      const branch = !expanded() && props.workbench?.branches.get(node().actorId)
+      if (!branch) return
+      const count = text("subagent_hidden_count", { n: branch.count })
+      if (props.unconfirmed) return count + " · " + text("unconfirmed_c098e854")
+      return branch.running ? count + " · " + text("running_1f0eb99b") + " " + branch.running : count
+    }
+    const contribution = () => props.unconfirmed ? undefined : props.workbench?.contributions?.get(node().actorId)
     const unread = () => props.unreadIds?.has(node().actorId) ?? false
     const lifecycle = () => actorLifecycleLabel(node(), text)
     const stopWarning = () => node().localTaskDiagnostic === "stop_unconfirmed" && node().lifecycle !== "unknown"
@@ -458,7 +476,9 @@ function ActorRow(props: {
         aria-expanded={entry().hasChildren ? expanded() ? "true" : "false" : undefined}
         aria-selected={props.selected ? "true" : "false"}
         aria-label={[
-          actorTitle(node(), text), node().role || text("agent_5e84ea61"), lifecycle(), stopWarning(), placement(),
+          actorTitle(node(), text), node().role || text("agent_5e84ea61"),
+          props.workbench && props.unconfirmed ? text("unconfirmed_c098e854") : lifecycle(),
+          folded(), contribution(), stopWarning(), placement(),
           health(), ...counts(), props.pending ? text("subagent_pending_approval") : null, unread() ? text("has_unread_messages") : null,
         ].filter(Boolean).join(text("list_separator"))}
         aria-description={description()}
@@ -516,7 +536,8 @@ function ActorRow(props: {
           </>
         }>
           <WorkbenchRow entry={entry()} expanded={expanded()} selected={props.selected} active={props.active}
-            pending={props.pending} description={description()} unconfirmed={props.unconfirmed} />
+            pending={props.pending} description={description()} unconfirmed={props.unconfirmed}
+            folded={folded()} contribution={contribution()} />
         </Show>
       </div>
     )
@@ -556,13 +577,16 @@ function WorkbenchRow(props: {
   pending: boolean
   unconfirmed?: boolean
   description?: string
+  folded?: string
+  contribution?: string
 }) {
   const text = createUiText()
   const node = () => props.entry.node
   const depth = () => Math.min(4, node().depth)
   const root = () => node().parentActorId === null
-  const offset = (level: number) => `calc(26px + ${level} * min(31px, 8cqi))`
+  const offset = (level: number) => `calc(24px + ${level} * clamp(14px, 5cqi, 22px))`
   const title = () => actorTitle(node(), text)
+  const subtitle = () => [props.folded, props.contribution].filter(Boolean).join(" · ")
   const disclosure = () => (
     <span data-actor-toggle={root() ? "" : undefined} aria-hidden="true" class="z-10 grid size-5 shrink-0 place-items-center rounded-md border bg-background text-muted-foreground hover:text-primary">
       <Show when={props.expanded} fallback={<ChevronRight class="size-3.5" />}><ChevronDown class="size-3.5" /></Show>
@@ -588,19 +612,23 @@ function WorkbenchRow(props: {
         <span aria-hidden="true" class="absolute bottom-0 h-4 border-l" style={{ left: offset(depth()) }} />
       </Show>
       <span class={cn("subagent-row flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2 hover:bg-accent/60",
+          props.entry.hasChildren && "bg-muted/50",
           props.selected && !root() && "subagent-selected",
           props.active && "subagent-active")}
-        style={{ "margin-inline-start": `calc(${offset(depth())} - 26px)` }}>
-        <ActorAvatar id={node().actorId} root={root()} />
+        style={{ "margin-inline-start": root() ? "0" : `calc(${offset(depth() - 1)} + 8px)` }}>
+        <ActorAvatar id={node().actorId} root={root()} class="size-8" />
         <span class="min-w-0 flex-1">
-          <span data-actor-title="" class="block truncate font-semibold" title={title()}>{root() ? text("subagent_root") : title()}</span>
-          <span data-actor-placement="" class="mt-0.5 block truncate text-xs text-muted-foreground" title={root() ? title() : props.description}>
-            {root() ? title() : actorPlacement(node(), text)}
+          <span class="flex items-center justify-between gap-1.5">
+            <span data-actor-title="" class="truncate font-semibold" title={title()}>{title()}</span>
+            <Show when={!root()} fallback={<Show when={props.entry.hasChildren}>{disclosure()}</Show>}>
+              <ActorStatus node={node()} pending={props.pending} unconfirmed={props.unconfirmed} />
+            </Show>
+          </span>
+          <span class="mt-0.5 block truncate text-xs text-muted-foreground"
+            title={subtitle() || props.description} data-actor-placement={subtitle() ? undefined : ""}>
+            {subtitle() || (root() ? text("subagent_root") : actorPlacement(node(), text))}
           </span>
         </span>
-        <Show when={!root()} fallback={<Show when={props.entry.hasChildren}>{disclosure()}</Show>}>
-          <ActorStatus node={node()} pending={props.pending} unconfirmed={props.unconfirmed} />
-        </Show>
       </span>
     </>
   )

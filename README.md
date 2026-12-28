@@ -38,7 +38,9 @@ In a root chat with tasks, choose `/ui` and ask “Show progress and a Kanban bo
 
 [Interactive tour](https://bigduu.github.io/Pavilion/tour/?lang=en) · Dispatch two subagents, add the missing cover and decide whether to allow `npm test`. The interactive example runs locally in your browser.
 
-**Compare team usage and contributions.** Open **Subagents → Team usage & contributions** in the workbench. The live tree shows who delegated to whom. Expand the summary for each member’s share of recorded tokens and current board entries. Usage covers matching sessions among the latest 256 metrics records. The coverage count excludes missing records. Click a child’s name to inspect its conversation.
+**Follow a branch.** Open **Subagents** in the workbench. The tree initially shows all levels. Select a title to read that member’s messages. Use the chevrons or left and right arrow keys to fold and open branches. A folded row counts hidden members and shows how many are running. The workbench remembers your folds for this session. Search and filter changes are temporary.
+
+**Compare contributions.** Expand **Team usage & contributions** to see current board entries such as findings and evidence beside the corresponding titles. A completed session alone does not confirm a result. The usage summary covers matching sessions among the latest 256 metrics records and excludes missing records from coverage.
 
 *Recorded in the Lotus Next web interface with simulated Bamboo events. The sample results and animation speed are illustrative.*
 
