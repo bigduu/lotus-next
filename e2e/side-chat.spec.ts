@@ -9,16 +9,23 @@ type FixtureSideChat = {
   turns: Array<{ id: string; message: string; quote: { message_id: string; text: string }; answer: string; status: string }>
 }
 
-async function selectSourceText(source: Locator, quote: string) {
-  await source.evaluate((node, selectedText) => {
+async function selectSourceText(source: Locator, quote: string, options?: { focusComposer: boolean }) {
+  await source.evaluate((node, { selectedText, focusComposer }) => {
     const document = node.ownerDocument
     const walker = document.createTreeWalker(node, document.defaultView!.NodeFilter.SHOW_TEXT)
     let text = walker.nextNode()
     while (text && !text.textContent?.includes(selectedText)) text = walker.nextNode()
     if (!text?.textContent) throw new Error("Quote text missing")
     const start = text.textContent.indexOf(selectedText)
+    // Select in the same task as focus, before ProseMirror can restore its caret.
+    if (focusComposer) {
+      const editor = node.closest("[data-chat-body]")?.querySelector<HTMLElement>('[data-composer-editor][contenteditable="true"]')
+      if (!editor) throw new Error("Main composer missing")
+      editor.focus({ preventScroll: true })
+      if (document.activeElement !== editor) throw new Error("Main composer did not receive focus")
+    }
     document.getSelection()!.setBaseAndExtent(text, start, text, start + selectedText.length)
-  }, quote)
+  }, { selectedText: quote, focusComposer: options?.focusComposer })
 }
 
 test("selecting a Side Chat quote keeps user and assistant text in place", async ({ page }, testInfo) => {
@@ -86,6 +93,38 @@ test("selecting a Side Chat quote keeps user and assistant text in place", async
     await expect(ask).toHaveCount(0)
     expect(await layout(), `${role} layout after clearing the selection`).toEqual(before)
   }
+})
+
+test("keeps the selected quote when the main composer has a pending focus update", async ({ page }) => {
+  const quote = "lockfile mismatch"
+  const content = `Bamboo reported a ${quote} during the build.`
+  await page.addInitScript(() => localStorage.setItem("bodhi_onboarded_v1", "1"))
+  await installArtifactRuntime(page, standaloneScenario, [
+    { id: "draft-quote", role: "assistant", content, created_at: "2026-09-03T00:00:01Z" },
+  ], { sessionFeatures: ["session_side_chat"] })
+  await page.route("**/api/v1/sessions/all-surface-session/side-chat", (route) =>
+    route.fulfill({ json: { source_generation: "a".repeat(64), side_chat: null } }),
+  )
+  await page.goto(standaloneScenario.entryUrl)
+  const source = page.locator('[data-message-row="draft-quote"] .assistant-streamdown p')
+  const main = page.getByRole("textbox", { name: "消息", exact: true })
+  await expect(source).toHaveText(content)
+  await expect(page.getByRole("button", { name: "打开侧聊", exact: true })).toBeVisible()
+  await main.fill("主会话已有草稿")
+  await expectComposerText(main, "主会话已有草稿")
+  await main.blur()
+  const before = await source.boundingBox()
+  await selectSourceText(source, quote, { focusComposer: true })
+  const ask = page.getByRole("button", { name: "在侧聊中提问", exact: true })
+  await expect(ask).toBeVisible()
+  await expect(main).not.toBeFocused()
+  expect(await source.evaluate((node) => node.ownerDocument.getSelection()?.toString())).toBe(quote)
+  expect(await source.boundingBox()).toEqual(before)
+  await ask.click()
+  const panel = page.getByRole("region", { name: "侧聊", exact: true })
+  await expect(panel.getByRole("button", { name: "定位到主会话原文" })).toHaveText(quote)
+  await page.getByRole("button", { name: "收起工作面板", exact: true }).click()
+  await expectComposerText(main, "主会话已有草稿")
 })
 
 test("asks from a selection, stops only the side turn, and restores the side transcript", async ({ page }, testInfo) => {

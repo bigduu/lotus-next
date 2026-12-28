@@ -33,6 +33,18 @@ export function createSideChatSources(
     const next = sourceKey && id && text && selected?.rangeCount === 1 &&
       source?.contains(selected.focusNode) && container?.contains(source) && allows(sourceKey)
       ? { sourceKey, quote: sideChatQuote(id, text) } : null
+    // ProseMirror can restore its caret after focus, replacing a newer
+    // transcript selection while the main editor still owns focus.
+    const active = container?.ownerDocument.activeElement
+    if (next && selected && active instanceof HTMLElement && active.hasAttribute("data-composer-editor") &&
+      active.dataset.composing !== "true" && container?.closest("[data-chat-body]")?.contains(active)) {
+      const { anchorOffset, focusNode, focusOffset } = selected
+      active.blur()
+      // Blur itself can empty the range. Preserve its original direction.
+      if (!selected.rangeCount && anchorNode?.isConnected && focusNode?.isConnected) {
+        selected.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
+      }
+    }
     setSelection((current) => current?.sourceKey === next?.sourceKey && current?.quote.text === next?.quote.text ? current : next)
   }
 
