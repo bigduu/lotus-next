@@ -723,7 +723,7 @@ test("native stop evidence survives reload and a successor clears only its own d
   let current = actorSnapshotV2Fixture("stop_unconfirmed", rootId)
   await page.route(`**/api/v1/actors/${rootId}/snapshot?*`, (route) => {
     expect(route.request().method()).toBe("GET")
-    expect(route.request().headers().accept).toBe("application/vnd.bamboo.actor-snapshot.v2+json, application/json;q=0.9")
+    expect(route.request().headers().accept).toBe("application/vnd.bamboo.actor-snapshot.v2+json;profile=inspector, application/vnd.bamboo.actor-snapshot.v2+json, application/json;q=0.9")
     expect(new URL(route.request().url()).searchParams.toString()).toBe(`subtree_id=${rootId}`)
     return route.fulfill({ contentType: "application/vnd.bamboo.actor-snapshot.v2+json", body: JSON.stringify(current) })
   })

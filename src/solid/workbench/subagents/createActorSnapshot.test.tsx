@@ -21,7 +21,7 @@ vi.mock("@lucide/solid", () => {
     <svg class={props.class} aria-hidden={props["aria-hidden"]} />
   return Object.fromEntries([
     "ChevronDown", "ChevronRight", "CircleAlert", "CircleCheck", "CircleDot", "CircleMinus",
-    "CircleOff", "CirclePause", "CircleSlash", "CircleX", "Clock3", "LoaderCircle", "Network", "RefreshCw",
+    "CircleOff", "CirclePause", "CircleSlash", "CircleX", "Clock3", "LoaderCircle", "Network", "RefreshCw", "Search",
   ].map((name) => [name, Icon]))
 })
 
@@ -651,6 +651,31 @@ describe("snapshot-only ActorTree panel", () => {
     const handlers = vi.mocked(subscribeActorTree).mock.calls[0][2]
     await settle(async () => { handlers.onGap(); await Promise.resolve() })
     expect(host.querySelector('[data-actor-gap="transport_gap"]')?.textContent).toContain("连续性仍无法确认")
+  })
+
+  it("reveals matching descendants temporarily and opens only a unique match on Enter", async () => {
+    const selected = vi.fn()
+    await settle(async () => usePanel("root", "root", selected))
+    const search = host.querySelector<HTMLInputElement>('input[type="search"]')!
+    const find = (value: string) => flushUpdate(() => {
+      search.value = value
+      search.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    const press = (key: string) => flushUpdate(() => search.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })))
+    const branch = () => host.querySelector('[data-actor-id="actor-0"]')
+    expect(branch()?.getAttribute("aria-expanded")).toBe("false")
+    find("actor-12")
+    press("Enter")
+    expect(selected).not.toHaveBeenCalled()
+    find("actor-127")
+    expect(Array.from(host.querySelectorAll('[role="treeitem"]'), row => row.getAttribute("data-actor-id")))
+      .toEqual(["root", "actor-0", "actor-8", "actor-127"])
+    press("Enter")
+    expect(selected).toHaveBeenCalledExactlyOnceWith("actor-127")
+    press("Escape")
+    expect(branch()?.getAttribute("aria-expanded")).toBe("false")
+    expect(getActorSnapshot).toHaveBeenCalledOnce()
+    expect(subscribeActor).not.toHaveBeenCalled()
   })
 
   it("names the originating Actor in the warning after selecting another Child", async () => {
