@@ -55,6 +55,8 @@ import type { HomeActions } from "../chat/home/HomeDashboard"
 import type { PersonalBotActions } from "../chat/home/PersonalBot"
 import type { FollowupLauncher } from "../followups/model"
 import { LazyFollowupCenter } from "../followups/LazyFollowupCenter"
+import { createGoalLauncher } from "../project-goals/launcher"
+import { GoalButton, LazyProjectGoals } from "../project-goals/LazyProjectGoals"
 import { createDesktopDrafts } from "../chat/createDesktopDrafts"
 import { useComposerDraftOrigin } from "../bootstrap/composerDraftOrigin"
 import { ComposerPanel, type ComposerDraftEditor, type ComposerMounts, type ImageDraftHandoff } from "../chat/ComposerPanel"
@@ -540,11 +542,19 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const session = supervisorWorkEnabled() ? chat.currentChat : chat.chats.find(isDefaultSupervisor)
     return session?.createdAtExact || session?.createdAt || session?.id
   })
+  const projectGoals = createGoalLauncher(() => {
+    if (!props.ownerAccess || !chat.booted || !capabilities.includes("projects.manager_goals.v1")
+      || settingsOpen() || ledgerOpen() || activeDiscussion()) return
+    const projectId = projectWork()?.id ?? managerWorkProjectId()
+    if (projectId) return projectId
+    if (supervisorWorkEnabled() && currentSession() === DEFAULT_SUPERVISOR_SESSION_ID) return null
+  }, sessionView, projects)
   const personalBot = createMemo<PersonalBotActions | undefined>(() => {
     const visit = sessionView()
     if (!chatPageVisible() || !supervisorWorkEnabled() || visit.id !== DEFAULT_SUPERVISOR_SESSION_ID) return
     const launcher = followupOwner() ? followups() : undefined
-    if (!personalBotEnabled()) return launcher && { blocked: null, followups: launcher }
+    const reports = projectGoals.reports()
+    if (!personalBotEnabled()) return launcher || reports ? { blocked: null, followups: launcher, reports } : undefined
     const editor = composerEditor()
     const busy = !editor || composerRunning() || chat.sending || chat.submissionPending || chat.selectionHistoryPending
       || !!chat.pendingQuestion || !!chat.pendingApproval || ingress.pending || chat.executionCompatibility.blocked
@@ -552,6 +562,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     return {
       blocked: busy ? "busy" : editor.hasDraft || ticketReference() ? "draft" : null,
       followups: launcher,
+      reports,
       onLedger: ledgerEnabled() ? showLedger : undefined,
       onDraft: content => {
         if (!editor || composerEditor() !== editor || sessionView() !== visit || personalBot()?.blocked !== null) return false
@@ -1920,6 +1931,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         <LazyFollowupCenter register={setFollowups} neutral={theme().globalAccentPreset === "neutral"}
           visible={chatPageVisible() && !paletteOpen() && !(mobileSidebar() && sidebarOpen())} />
       }</Show>
+      <Show when={projectGoals.panel()} keyed>{panel =>
+        <LazyProjectGoals panel={panel} neutral={theme().globalAccentPreset === "neutral"} />
+      }</Show>
       <div ref={(element) => { shell = element }} data-slot="chat-shell"
         data-neutral-accent={theme().globalAccentPreset === "neutral" ? "" : undefined} inert={settingsOpen()} aria-hidden={settingsOpen() ? "true" : undefined}
         class={`relative h-full min-h-0 overflow-hidden ${settingsOpen() ? "hidden" : "flex"}`}>
@@ -1945,6 +1959,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           suspended={settingsOpen() || paletteOpen()} scopeKey={projectWork()?.id ?? workbench.key()}
           projectWork={<Show when={projectWork()} keyed>{(scope) => (
             <ProjectWorkPane project={projects()[scope.id] ?? null} metadataError={projectWorkError()} docked={projectWorkDocked()}
+              onGoals={projectGoals.forProject(scope.id)}
               ownerAccess={props.ownerAccess} onClose={dismissProjectWork} onOpenSession={openProjectWorkSession}
               initialTicketId={scope.initialTicketId}
               executionSession={scope.executionSession?.id === currentSession() ? scope.executionSession : undefined} />
@@ -2332,6 +2347,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               </Show>
             </Show>
             <Show when={managerWorkProjectId()}>
+              <Show when={!projectWork() && projectGoals.forProject(managerWorkProjectId()!)}>{open =>
+                <GoalButton open={open()} compact={compactHeader()} />
+              }</Show>
               <Button size="icon" variant="ghost" title={text("supervisor_work_tab")} aria-label={text("supervisor_work_tab")}
                 aria-controls="project-work-pane" aria-expanded={projectWork()?.id === managerWorkProjectId() ? "true" : "false"}
                 onClick={(event) => openManagerProjectWork(event.currentTarget)}>

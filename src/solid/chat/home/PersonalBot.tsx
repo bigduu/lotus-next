@@ -3,6 +3,7 @@ import { Dynamic } from "@solidjs/web"
 import { createSignal, For, Show } from "solid-js"
 import { createUiText } from "../../shell/uiText"
 import type { FollowupLauncher } from "../../followups/model"
+import type { ReportLauncher } from "../../project-goals/launcher"
 import { Popover, PopoverContent, PopoverTrigger } from "../../ui/popover"
 import "./personal-bot.css"
 
@@ -18,6 +19,7 @@ export type PersonalBotActions = {
   onDraft?: (content: string) => boolean
   onLedger?: () => void
   followups?: FollowupLauncher
+  reports?: ReportLauncher
 }
 
 function Starters(props: { actions: PersonalBotActions; close?: () => void }) {
@@ -61,6 +63,17 @@ function Starters(props: { actions: PersonalBotActions; close?: () => void }) {
         <ChevronRight class="size-4 shrink-0" aria-hidden="true" />
       </button>
     )}</Show>
+    <Show when={props.actions.reports}>{reports =>
+      <button type="button" class="personal-followup-entry" aria-haspopup="dialog"
+        onClick={event => { reports().open(event.currentTarget); props.close?.() }}>
+        <FolderClosed class="size-4 shrink-0" aria-hidden="true" />
+        <span class="min-w-0 flex-1"><strong class="block text-sm">{text("goals_reports")}</strong>
+          <span class="text-xs text-muted-foreground">{reports().unread
+            ? text("followups_unread", { count: reports().unread }) : text("goals_reports_hint")}</span>
+        </span>
+        <ChevronRight class="size-4 shrink-0" aria-hidden="true" />
+      </button>
+    }</Show>
     <Show when={props.actions.onLedger}>{open => (
       <button type="button" class="mx-auto flex min-h-10 cursor-pointer items-center gap-2 rounded-xl px-3 text-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         onClick={() => { props.close?.(); open()() }}>
@@ -94,7 +107,12 @@ export function PersonalBotMenu(props: { name: string; actions: PersonalBotActio
     placement="bottom-start" gutter={8} overflowPadding={12}>
     <PopoverTrigger type="button" data-personal-bot-menu="" aria-label={text("personal_bot_actions", { name: props.name })}
       class="flex max-w-full cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
-      <span class="truncate">{props.name}</span><ChevronDown class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <span class="truncate">{props.name}</span>
+      <Show when={props.actions.reports?.unread}>{count =>
+        <span class="rounded-full bg-primary px-1.5 text-xs text-primary-foreground"
+          title={text("goals_reports") + " · " + text("followups_unread", { count: count() })}>{count()}</span>
+      }</Show>
+      <ChevronDown class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
     </PopoverTrigger>
     <PopoverContent clipToViewport aria-label={text("personal_bot_actions", { name: props.name })}
       style={{ "max-height": "min(32rem, var(--kb-popper-content-available-height, calc(100dvh - 1.5rem)))", width: "min(25rem, calc(100vw - 1.5rem))" }}

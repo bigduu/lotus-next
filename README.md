@@ -14,6 +14,16 @@ Each check uses a summary of your open personal items, a single Work ticket or u
 
 Quitting Bamboo stops checks. After you reopen it, choose **Resume checks**. Missed briefs are skipped. Closing a browser tab leaves a separately running server active. This feature requires owner access and a compatible Bamboo server.
 
+## Project Manager
+
+With owner access on a compatible server, open **Project goal** in a Project Manager conversation or on the project's board. Set an objective and acceptance criteria. Enter ticket IDs, one per line, to limit the scope or leave the field empty for the entire board. You can also review a proposal made in chat.
+
+Start with monitoring only. To authorize dispatch, select **Allow automatic dispatch**. During the grant of up to 30 days, Bamboo may start eligible Ready tickets in scope, including rework, under normal Work rules. It cannot approve or accept tickets for you. Marking a goal complete leaves individual ticket acceptance to you.
+
+The panel shows progress, blockers and the next check. **Personal Bot → Project reports** brings important updates together. Only the unread count is fetched before you open it.
+
+Quitting Bamboo stops project checks. Choose **Resume project** after restarting to resume eligible goals, previously enabled scans and automatic Worker wake-ups. Individually paused goals and scans stay paused. Pausing the project or ending a goal leaves Workers already running in place.
+
 ## Kanban
 
 In a root chat with tasks, choose `/ui` and ask “Show progress and a Kanban board for this session.” Expand the blocked test card to see why it’s waiting for the build. As each step finishes, the board moves the cards and updates progress from 25% to 100%.

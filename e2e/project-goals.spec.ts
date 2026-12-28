@@ -1,0 +1,247 @@
+import { expect, test, type Page } from "@playwright/test"
+import type { GoalAction, ProjectGoal, ProjectGoals, ProjectReport } from "../src/services/projectGoals.js"
+import { artifactFileForSource, installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+
+const manager = "project-manager-alpha"
+const supervisor = "bamboo-default-supervisor"
+const now = "2026-12-28T09:00:00Z"
+const project = (id: string, name: string, session: string) => ({
+  id, name, project_manager_session_id: session, status: "active", revision: 1, resource_revision: 1,
+  workspace_bindings: [], project_path: "/fixture/" + id, project_path_status: "configured", workspace_count: 0,
+  schema_version: 3, sidebar: { sections: [], session_sections: {}, hidden_legacy: false },
+  created_at: now, updated_at: now,
+})
+const goal = (status: ProjectGoal["status"]): ProjectGoal => ({
+  id: "goal", objective: "准备 Windows 客户端发布", acceptance: "安装与升级测试通过，所有发布阻塞项已关闭。", ticket_ids: ["work-12"],
+  status, mode: "observe", language: "zh-CN", created_at: now, expires_at: "2027-01-27T09:00:00Z",
+  last_check_at: now, next_check_at: "2026-12-28T11:00:00Z", progress: "安装测试已通过，升级测试在等待新构建。",
+  steps: [{ text: "验证全新安装", status: "done" }, { text: "核对升级日志", status: "doing" }, { text: "确认发布清单", status: "todo" }],
+  blocker: "等待签名后的 Windows 安装包", next_reason: "在下一个构建窗口检查升级测试结果。", reason: null,
+})
+const report = (id: string, text: string): ProjectReport => ({
+  id, goal_id: "goal", project_id: id, text, kind: "blocked", created_at: now, read: false,
+})
+
+async function setup(page: Page, mode: "manager" | "reports" | "legacy" | "guest" = "manager", initial: ProjectGoal | null = null) {
+  const personal = mode === "reports"
+  const id = personal ? supervisor : manager
+  await page.addInitScript(session => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+    localStorage.setItem("lotus_next_last_session", session)
+    localStorage.setItem("lotus.sidebar.grouping-mode.v1", "project")
+  }, id)
+  const runtime = await installArtifactRuntime(page, standaloneScenario,
+    [{ id: "old", role: "user", content: "上次聊过发布计划", created_at: now }], {
+      sessionId: id,
+      bootstrapCapabilities: mode === "legacy" ? ["supervisor.personal_ledger.v1"] : ["projects.manager_goals.v1"],
+      bootstrapRequestState: mode === "guest" ? "unauthenticated" : "local_bypass",
+    })
+  const projects = [project("alpha", "桌面客户端", manager), project("beta", "移动应用", "project-manager-beta")]
+  const sessions = [{
+    id, title: personal ? "Supervisor" : "桌面客户端发布", title_version: personal ? 0 : 1, kind: "root", root_session_id: id,
+    project_id: personal ? null : "alpha", model: "fixture-model", model_ref: { provider: "fixture-provider", model: "fixture-model" },
+    permission_mode: "default", thinking_mode: personal ? "ultra" : "standard",
+    root_orchestration_only: personal, root_mode_transition_epoch: 1,
+    root_mode_birth_token: "a".repeat(64), created_at: now, updated_at: now, message_count: 1,
+  }]
+  await page.route("**/api/v1/sessions?*", route => route.fulfill({ json: { sessions, total: 1, limit: 200, offset: 0 } }))
+  await page.route("**/api/v1/sessions/" + id, route => route.fulfill({ json: { session: sessions[0] }, headers: { ETag: '"1"' } }))
+  await page.route("**/api/v1/projects", route => route.fulfill({ json: { projects } }))
+  await page.route("**/api/v1/projects/alpha", route => route.fulfill({ json: projects[0] }))
+  await page.route("**/api/v1/projects/alpha/scan", route => route.fulfill({ status: 404, json: {} }))
+  await page.route("**/api/v1/tickets/sprints/list", route => route.fulfill({ status: 404, json: {} }))
+  await page.route("**/api/v1/tickets/project-board", route => route.fulfill({ json: {
+    snapshot: { commit: "snapshot", seq: 5, authority_epoch: 1 }, index_seq: 5, coverage: "authoritative_scope",
+    truncated: false, omitted_count: 0, next_cursor: null,
+    data: { project_id: "alpha", counts: { todo: 0, doing: 0, testing: 0, done: 0, blocked: 0, cancelled: 0, total: 0 }, rows: [] },
+  } }))
+  const data: ProjectGoals = { project_id: "alpha", revision: "1", activity: { paused: false, needs_resume: false, scan_enabled: false },
+    goal: initial, reports: [] }
+  const inbox = { revision: "1", reports: [report("alpha", "Windows 安装包等待签名。"), report("beta", "移动端专属报告正文")] }
+  const calls = { reads: 0, reports: 0, counts: 0, posts: [] as GoalAction[], redirect: 0, fail: 0 }
+  page.on("request", req => { if (req.url().endsWith("/replayed-post")) calls.redirect++ })
+  await page.route("**/api/v1/personal/project-reports**", route => {
+    const req = route.request()
+    if (req.url().endsWith("/status")) {
+      calls.counts++
+      return route.fulfill({ json: { unread: inbox.reports.filter(r => !r.read).length } })
+    }
+    if (req.method() === "GET") calls.reports++
+    else {
+      const body = req.postDataJSON()
+      expect(body.action).toBe("ack")
+      expect(body.expected_revision).toBe(inbox.revision)
+      inbox.revision += "1"
+      for (const item of inbox.reports) if (body.ids.includes(item.id)) item.read = true
+    }
+    return route.fulfill({ json: inbox })
+  })
+  await page.route("**/api/v1/projects/*/goals**", route => {
+    const req = route.request()
+    expect(req.url()).toContain("/projects/alpha/goals")
+    if (req.method() === "GET") calls.reads++
+    else {
+      const body = req.postDataJSON() as GoalAction & { expected_revision: string }
+      expect(body.expected_revision).toBe(data.revision)
+      expect(body).not.toHaveProperty("project_id")
+      calls.posts.push(body)
+      if (calls.fail === 307) return route.fulfill({ status: 307, headers: { Location: "/replayed-post" } })
+      if (calls.fail) return route.fulfill({ status: calls.fail, json: { error: "private host error" } })
+      data.revision += "1"
+      switch (body.action) {
+        case "start": data.goal = { ...goal("active"), mode: body.mode, objective: body.objective,
+          acceptance: body.acceptance, ticket_ids: body.ticket_ids }; break
+        case "approve": data.goal = { ...goal("active"), mode: body.mode }; break
+        case "pause": data.goal!.status = "paused"; break
+        case "resume": data.goal!.status = "active"; break
+        case "stop": data.goal!.status = "stopped"; break
+        case "complete": data.goal!.status = "completed"; break
+        case "resume_activity": data.activity.paused = data.activity.needs_resume = false; break
+        case "pause_activity": data.activity.paused = true; break
+        case "ack": data.reports.forEach(r => { if (body.ids.includes(r.id)) r.read = true }); break
+      }
+    }
+    return route.fulfill({ json: data })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  const entry = page.getByRole("button", { name: "项目目标", exact: true })
+  const dialog = page.getByRole("dialog")
+  const button = (name: string) => dialog.getByRole("button", { name, exact: true })
+  await expect(page.locator("h1[data-session-title]")).toContainText(personal ? "个人助手" : "桌面客户端发布")
+  return { data, runtime, entry, button, dialog, calls }
+}
+
+test("a manager with history can delegate only after explicit consent and stop without a chat turn", async ({ page }, info) => {
+  const { entry, dialog, button, calls, runtime } = await setup(page)
+  await expect(entry).toBeVisible()
+  expect(calls.reads).toBe(0)
+  expect(runtime.staticUrls.some(url => url.includes("ProjectGoalDialog-"))).toBe(false)
+  await entry.click()
+  await dialog.getByRole("textbox", { name: "项目要达成什么目标？" }).fill("准备 Windows 客户端发布")
+  await dialog.getByRole("textbox", { name: "验收标准" }).fill("安装与升级测试通过，所有发布阻塞项已关闭。")
+  const tickets = dialog.getByRole("textbox", { name: "工单 ID" })
+  await tickets.fill("work-12\nwork-12")
+  await expect(button("仅跟进进度")).toBeDisabled()
+  await tickets.fill("work-12\nwork-13")
+  await expect(dialog.getByRole("checkbox")).not.toBeChecked()
+  await expect(dialog.getByText(/含返工.*不会派发其他工单.*审批或验收/)).toBeVisible()
+  await dialog.getByRole("checkbox").check()
+  await page.screenshot({ path: info.outputPath("goal-consent.png"), animations: "disabled" })
+  await button("允许检查并自动派工").click()
+  await expect(dialog.getByText("等待签名后的 Windows 安装包")).toBeVisible()
+  await expect(dialog.getByText("核对升级日志")).toBeVisible()
+  await expect(dialog.getByText(/下一个构建窗口/)).toBeVisible()
+  await expect(dialog.getByText(/下次检查/)).toBeVisible()
+  expect(calls.posts[0]).toMatchObject({ action: "start", mode: "manage", language: "zh-CN", ticket_ids: ["work-12", "work-13"] })
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await page.screenshot({ path: info.outputPath("goal-progress.png"), animations: "disabled" })
+  await button("暂停").click()
+  await button("继续跟进").click()
+  await button("结束目标").click()
+  await button("确认结束").click()
+  await expect(button("设定新目标")).toBeVisible()
+  expect(calls.posts.map(call => call.action)).toEqual(["start", "pause", "resume", "stop"])
+  expect([calls.reports, calls.counts]).toEqual([0, 0])
+  expect(runtime.pageErrors).toEqual([])
+})
+
+test("project restart suspension does not opt a paused goal or scan back in", async ({ page }, info) => {
+  const { data, dialog, button, calls } = await setup(page, "manager", goal("paused"))
+  data.activity = { paused: true, needs_resume: true, scan_enabled: false }
+  await page.getByRole("button", { name: "工单", exact: true }).first().click()
+  await page.locator("#project-work-pane").getByRole("button", { name: "项目目标" }).click()
+  await expect(dialog.getByText("重启后等待你恢复")).toBeVisible()
+  await expect(dialog.getByText(/后台扫描会保持暂停/)).toBeVisible()
+  await expect(button("继续跟进")).toHaveCount(0)
+  await page.screenshot({ path: info.outputPath("goal-restart.png"), animations: "disabled" })
+  expect(calls.posts).toEqual([])
+  await button("恢复项目").click()
+  await expect(button("继续跟进")).toBeVisible()
+  expect(calls.posts).toEqual([{ action: "resume_activity", expected_revision: "1" }])
+})
+
+test("Personal Bot opens cross-project reports only on demand and leaves other reports behind", async ({ page }, info) => {
+  const { dialog, button, calls, runtime } = await setup(page, "reports", goal("review"))
+  await expect.poll(() => calls.counts).toBeGreaterThan(0)
+  expect([calls.reports, calls.reads]).toEqual([0, 0])
+  await expect(page.locator("[data-personal-bot-menu]")).toContainText("2")
+  await page.locator("[data-personal-bot-menu]").click()
+  await page.getByRole("button", { name: /项目报告.*2 份未读报告/ }).click()
+  await expect(dialog.getByText("移动端专属报告正文")).toBeVisible()
+  await page.screenshot({ path: info.outputPath("project-reports.png"), animations: "disabled" })
+  await button("标为已读").first().click()
+  await expect(button("标为已读")).toHaveCount(1)
+  await button("查看项目目标").first().click()
+  await expect(button("确认达标")).toBeVisible()
+  await expect(page.getByText("移动端专属报告正文")).toHaveCount(0)
+  await button("确认达标").click()
+  await expect(dialog.getByText(/工单仍须单独验收/)).toBeVisible()
+  await button("确认完成目标").click()
+  await expect(button("设定新目标")).toBeVisible()
+  await button("项目报告").click()
+  await expect(dialog.getByText("移动端专属报告正文")).toBeVisible()
+  expect(calls.posts.map(item => item.action)).toEqual(["complete"])
+  expect(runtime.pageErrors).toEqual([])
+})
+
+test("a stale or redirected proposal approval cannot replay or keep authorization checked", async ({ page }) => {
+  const { entry, dialog, calls, button } = await setup(page, "manager", goal("proposed"))
+  await entry.click()
+  await dialog.getByRole("checkbox").check()
+  calls.fail = 409
+  await button("允许检查并自动派工").click()
+  await expect(dialog.getByRole("alert")).toContainText("状态已变化")
+  await expect(dialog.getByRole("checkbox")).not.toBeChecked()
+  calls.fail = 307
+  await button("仅跟进进度").click()
+  await expect(dialog.getByRole("alert")).toContainText("无法确认是否已保存")
+  expect(calls.posts).toEqual([
+    { action: "approve", mode: "manage", language: "zh-CN", id: "goal", expected_revision: "1" },
+    { action: "approve", mode: "observe", language: "zh-CN", id: "goal", expected_revision: "1" },
+  ])
+  expect(calls.redirect).toBe(0)
+})
+
+test("closing a draft preserves its text but requires new consent, expiry requires explicit renewal", async ({ page }) => {
+  const { entry, dialog, data, calls, button } = await setup(page)
+  await entry.click()
+  const draft = dialog.getByRole("textbox", { name: "验收标准" })
+  await draft.fill("不丢失草稿")
+  await dialog.getByRole("checkbox").check()
+  await page.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+  await entry.click()
+  await expect(draft).toHaveValue("不丢失草稿")
+  await expect(dialog.getByRole("checkbox")).not.toBeChecked()
+  data.goal = { ...goal("expired"), mode: "manage" }
+  data.revision = "2"
+  await button("刷新").click()
+  await expect(button("继续跟进")).toHaveCount(0)
+  await expect(button("续期 30 天")).toBeVisible()
+  expect(calls.posts).toEqual([])
+  await button("续期 30 天").click()
+  await expect(button("暂停")).toBeVisible()
+  expect(calls.posts).toEqual([{ action: "resume", id: "goal", expected_revision: "2" }])
+})
+
+test("a failed goal module retries locally", async ({ page }) => {
+  const file = await artifactFileForSource("src/solid/project-goals/ProjectGoalDialog.tsx")
+  const alternate = await artifactFileForSource("src/solid/project-goals/ProjectGoalDialog.tsx?goals-retry")
+  const { entry, dialog, calls, button, runtime } = await setup(page)
+  await page.route("**/" + file, route => route.abort("failed"))
+  await entry.click()
+  await expect(dialog.getByRole("alert")).toContainText("无法加载项目详情")
+  expect(calls.reads).toBe(0)
+  await button("重试").click()
+  await expect(button("仅跟进进度")).toBeVisible()
+  expect(runtime.staticUrls.some(url => url.endsWith(alternate))).toBe(true)
+})
+
+for (const mode of ["legacy", "guest"] as const) {
+  test("no project goal access for " + mode, async ({ page }) => {
+    const { entry, calls } = await setup(page, mode)
+    await expect(entry).toHaveCount(0)
+    expect([calls.reads, calls.reports, calls.counts, calls.posts.length]).toEqual([0, 0, 0, 0])
+  })
+}

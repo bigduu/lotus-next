@@ -45,6 +45,7 @@ export type ScanAction = "enable" | "pause" | "resume" | "disable"
 interface ScanStatus {
   project_id: string
   mode: keyof typeof projectScanModeText
+  activity_paused?: boolean
   last_result: "idle" | keyof typeof projectScanResultText
   model: string | null
   model_required?: boolean
@@ -124,7 +125,9 @@ export function createProjectScan(projectId: Accessor<string>, options: { pollWh
     setSending(true)
     setError(null)
     try {
-      const result = await apiClient.postOnce<ScanStatus>(path(target.id), { action }, { signal: target.signal })
+      if (scopedStatus()?.activity_paused && (action === "enable" || action === "resume")) return
+      const result = await apiClient.postOnce<ScanStatus>(path(target.id), { action },
+        { signal: target.signal, redirect: "error", cache: "no-store" })
       if (current(target) && result.project_id === target.id) setStatus(result)
     } catch (failure) {
       if (current(target)) setError(getErrorMessage(failure))
