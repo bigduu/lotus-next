@@ -22,6 +22,7 @@ const featureEntries = [
   ["src/solid/chat/ImagePrivacy.tsx", "ImagePrivacy"],
   ["src/solid/shell/ImagePreviewDialog.tsx", "ImagePreviewDialog"],
   ["src/solid/shell/WorkspacePicker.tsx", "WorkspacePicker"],
+  ["src/solid/workspace/NewChatWorktreeControl.tsx", "NewChatWorktreeControl"],
   ["src/solid/workbench/work/SupervisorOverview.tsx", "SupervisorOverview"],
   ["src/solid/workbench/browser/BrowserPane.tsx", "BrowserPane"],
   ["src/solid/composer/ComposerEditor.tsx", "ComposerEditor"],
@@ -250,6 +251,9 @@ describe("ordinary-chat production bundle budget", () => {
   })
 
   it.each([
+    "src/solid/workbench/browser/createBrowserSession.ts",
+    "src/services/browser/BrowserService.ts",
+    "src/services/tickets/projectBoard.ts",
     "src/solid/project-work/ProjectWorkBoard.tsx",
     "src/solid/settings/SettingsPage.tsx",
     "src/solid/workbench/ReviewPane.tsx",
@@ -258,6 +262,8 @@ describe("ordinary-chat production bundle budget", () => {
     "src/solid/chat/ImagePrivacy.tsx",
     "src/solid/shell/ImagePreviewDialog.tsx",
     "src/solid/shell/WorkspacePicker.tsx",
+    "src/solid/workspace/NewChatWorktreeControl.tsx",
+    "src/solid/workspace/NewChatWorktreeControl.tsx?worktree-retry",
     "src/solid/workbench/browser/BrowserPane.tsx",
     "src/services/plugin/PluginService.ts",
     "src/services/metrics/MetricsService.ts",

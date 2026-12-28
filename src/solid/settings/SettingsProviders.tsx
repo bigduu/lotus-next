@@ -1,6 +1,6 @@
 import type { CredentialChange } from "@/lib/maskedSettingsValue"
-import { createEffect, createMemo, createSignal, createUniqueId, For, onSettled, Show } from "solid-js"
-import { Pencil, Plus, RefreshCw, Trash2 } from "@lucide/solid"
+import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, onSettled, Show, useContext } from "solid-js"
+import { Gauge, Layers, Pencil, Plus, RefreshCw, Trash2 } from "@lucide/solid"
 import { observeSettings } from "@services/config/settingsChanges"
 import { serviceFactory } from "@services/common/ServiceFactory"
 import { getBackendStorageScope, getErrorMessage } from "@services/api"
@@ -18,18 +18,28 @@ import { createUiText } from "../shell/uiText"
 import { createStoreSelector } from "../state/createStoreSelector"
 import { Badge } from "../ui/badge"
 import { Button } from "../ui/button"
+import { ConfirmActionDialog } from "../ui/confirm-action-dialog"
 import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogDescription, ResponsiveDialogTitle } from "../ui/responsive-dialog"
 import { Switch } from "../ui/switch"
 import { useBambooCapabilities } from "../bootstrap/Root"
 import { MagpieSetup } from "./MagpieSetup"
 import { DefaultsEditor } from "./DefaultsEditor"
-import { InstanceEditor } from "./InstanceEditor"
+import { ProviderMark } from "./ProviderArt"
+import { ProviderChatChoice } from "./ProviderChatChoice"
+import { ProviderLibrary, ProviderSteps, type ProviderStep } from "./ProviderLibrary"
+import { SettingsLeaveContext } from "../shell/settingsLeave"
+import { confirmsModel, draftFromDefaults, isActiveChat, probeProviderModel, saveDefaults, withChat, type DefaultsDraft } from "./providerDefaults"
+import { InstanceEditor, type InstanceSaveIntent } from "./InstanceEditor"
 import { openAiProtocol, openAiProtocolCapability, protocolLabel, type InstanceSavePayload } from "./instanceDraft"
 import type { ModelDiscoveryNotice } from "./RuntimeModelsEditor"
 import {
   deferProviderCreateAttempt, newProviderCreateOperationId, readProviderCreateRequest, rememberProviderCreateAttempt,
   restoreProviderCreateAttempt, resumeDeferredProviderCreateAttempt,
 } from "./providerCreateAttempt"
+import type { ModelTarget } from "./model-limits/ModelReference"
+import "./providers.css"
+
+const SettingsModelLimits = lazy(() => import("./model-limits/SettingsModelLimits"), { export: "SettingsModelLimits" })
 
 type ProviderSwitchFeedback = {
   id: string
@@ -47,7 +57,7 @@ const discoveryFailureKeys = {
   unknown: "provider_discovery_unknown",
 } as const
 
-export function SettingsProviders(props: { onModelReady?: () => void }) {
+export function SettingsProviders(props: { onModelReady?: () => void; onOpenLimits?: () => void }) {
   const text = createUiText()
   const capabilities = useBambooCapabilities()
   const state = createStoreSelector(providerStore, (value) => value)
@@ -62,6 +72,23 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
   const [editing, setEditing] = createSignal<string | null>(null)
   const [supportsFirstRun, setSupportsFirstRun] = createSignal(false)
   const [adding, setAdding] = createSignal(false)
+  const leave = useContext(SettingsLeaveContext)
+  const [step, setStep] = createSignal<ProviderStep>("library")
+  const [preset, setPreset] = createSignal("custom")
+  const [source, setSource] = createSignal<"upstream" | "manual">("upstream")
+  const [created, setCreated] = createSignal(false)
+  const [chat, setChat] = createSignal("")
+  const [details, setDetails] = createSignal<ModelTarget>()
+  const [limitDirty, setLimitDirty] = createSignal(false)
+  const [limitSaving, setLimitSaving] = createSignal(false)
+  const [discardLimits, setDiscardLimits] = createSignal(false)
+  const closeLimits = () => {
+    setDiscardLimits(false)
+    setDetails(undefined)
+    setLimitDirty(false)
+  }
+  const [partial, setPartial] = createSignal<string>()
+  const [updating, setUpdating] = createSignal(false)
   const [invalidFile, setInvalidFile] = createSignal(false)
   const [listError, setListError] = createSignal<string | null>(null)
   const [deleting, setDeleting] = createSignal<ProviderInstance | null>(null)
@@ -83,7 +110,10 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
   const showProviderList = () => canManage() || retainedRows() !== undefined
   // The server can return the same instances in a different order on each read.
   const instances = createMemo(() =>
-    [...(snapshot()?.instances ?? retainedRows() ?? [])].sort((a, b) => a.id.localeCompare(b.id)),
+    [...(snapshot()?.instances ?? retainedRows() ?? [])].sort((a, b) => {
+      const preferred = snapshot()?.defaults?.chat?.provider
+      return Number(b.id === preferred) - Number(a.id === preferred) || a.id.localeCompare(b.id)
+    }),
   )
   const idsByProviderName = createMemo(() => {
     const idsByName = new Map<string, string[]>()
@@ -100,7 +130,31 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
   let resumeCreateButton: HTMLButtonElement | undefined
   let providerList: HTMLUListElement | undefined
 
+  let page!: HTMLDivElement
+  const inFlow = () => adding() || editing() !== null
+  const firstSetup = () => supportsFirstRun() && !snapshot()?.defaults?.chat
+  const readDefaults = () => draftFromDefaults(snapshot()?.defaults, snapshot()?.features?.chat_ultra_by_default === true)
+  let baseline: DefaultsDraft | undefined
+  const resetFlow = () => {
+    setChat("")
+    setPartial(undefined)
+    setSource("upstream")
+    setFetchNotice(null)
+    setCreated(false)
+    setStep("library")
+    baseline = undefined
+  }
+  const startAdd = () => {
+    resetFlow()
+    setAdding(true)
+  }
   const loadInstances = () => providerStore.getState().loadProviderInstances()
+  createEffect(() => inFlow() ? step() : null, (stage) => {
+    if (!stage) return
+    const scroll = page.closest(".settings-scroll")
+    if (scroll) scroll.scrollTop = 0
+    if (stage === "library") page.querySelector<HTMLElement>(".provider-steps h3")?.focus({ preventScroll: true })
+  })
   const resumeDeferredCreate = () => {
     if (!supportsCreateOperations() || getBackendStorageScope() !== scope) return false
     const deferred = resumeDeferredProviderCreateAttempt()
@@ -156,7 +210,7 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
     setFetchingId(id)
     setFetchNotice({
       id,
-      text: text(created ? "instance_saved_discovering_models_83ad3667" : "runtime_models_fetching"),
+      text: text(created ? "provider_picker_creating" : "provider_picker_fetching"),
       tone: "loading",
     })
     try {
@@ -165,9 +219,9 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
       setFetchNotice({
         id,
         text: count > 0
-          ? text(created ? "runtime_models_saved_discovered" : "runtime_models_discovered", { count })
-          : text(created ? "instance_saved_but_no_models_were_found_enter_a_custom__a6488023"
-            : "no_models_found_you_can_enter_a_custom_model_id_in_the__f7b4e163"),
+          ? text(created ? "provider_picker_created" : "provider_picker_discovered", { count })
+          : text(created ? "provider_picker_empty_saved"
+            : "provider_picker_empty_upstream"),
         tone: count > 0 ? "success" : "warning",
       })
     } catch (failure) {
@@ -183,7 +237,10 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
     }
   }
 
-  const editSavedInstance = (id: string | null) => {
+  const editSavedInstance = (id: string | null, stage: "connection" | "models" = "connection") => {
+    resetFlow()
+    setStep(stage)
+    baseline = id ? readDefaults() : undefined
     setEditing(id)
     setSavedDisabledId(null)
   }
@@ -201,8 +258,11 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
     setPendingCreatedId(null)
     setCreateNotice(null)
     setSavedDisabledId(instance.enabled ? null : instance.id)
+    baseline = readDefaults()
+    setCreated(true)
+    setStep(instance.enabled ? "models" : "connection")
     setEditing(instance.id)
-    if (instance.enabled) await discover(instance, true)
+    if (instance.enabled && source() !== "manual") await discover(instance, true)
   }
 
   const finishCreate = async (result: CreateProviderInstanceResult) => {
@@ -315,7 +375,8 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
     if (change.action === "keep") return fields
     return { ...fields, api_key: change.action === "replace" ? change.value : null }
   }
-  const createInstance = async (value: InstanceSavePayload) => {
+  const createInstance = async (value: InstanceSavePayload, intent?: InstanceSaveIntent) => {
+    setSource(intent === "manual" ? "manual" : "upstream")
     if (value.type === "bodhi" || getBackendStorageScope() !== scope) return
     const request: CreateProviderInstanceRequest = {
       type: value.type, label: value.label, enabled: value.enabled, config: writeConfig(value.config),
@@ -346,6 +407,7 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
       return
     }
     setResumingCreate(true)
+    setStep("connection")
     setAdding(true)
   }
 
@@ -399,18 +461,75 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
         : "provider_settings_are_currently_unavailable_b04506b2"))
     }
   }
-  const updateInstance = async (id: string, value: InstanceSavePayload) => {
+  const back = (home = false) => {
+    const action = () => {
+      if (adding()) {
+        if (!home && step() === "connection" && !resumingCreate()) setStep("library")
+        else cancelCreate()
+      } else if (editing()) {
+        const id = editing()!
+        editSavedInstance(null)
+        restoreEditFocus(id)
+      }
+    }
+    if (!updating() && !leave?.defer(action)) action()
+  }
+
+  const updateInstance = async (id: string, value: InstanceSavePayload, intent?: InstanceSaveIntent, preferred?: string) => {
     const blocked = value.enabled ? null : disabledGuidance(id)
     if (blocked) throw new Error(blocked)
-    if (!value.edit) throw new Error(text("provider_save_rejected"))
-    await providerStore.getState().updateProviderInstance(id, { ...value.edit, config: writeConfig(value.edit.config ?? {}) })
-    setFetchNotice((notice) => notice?.id === id ? null : notice)
-    if (editing() === id) {
-      setEditing(null)
+    if (!value.edit || getBackendStorageScope() !== scope) throw new Error(text("provider_save_rejected"))
+    const selected = intent === "models" && preferred && value.enabled ? preferred : ""
+    if (selected && !(value.config.runtime_models as string[]).includes(selected)) throw new Error(text("provider_pref_choose"))
+    const next = selected ? { provider: id, model: selected, reasoningEffort: "" as const } : undefined
+    const verify = firstSetup()
+    const before = baseline ?? readDefaults()
+    setPartial(undefined)
+    setUpdating(true)
+    try {
+      const { config, ...edits } = value.edit
+      if (edits.label !== undefined || edits.enabled !== undefined || Object.keys(config ?? {}).length) {
+        await providerStore.getState().updateProviderInstance(id, { ...edits, config: writeConfig(config ?? {}) })
+      }
+      if (getBackendStorageScope() !== scope || editing() !== id) return
+      setFetchNotice(null)
+      if (intent === "discover" && value.enabled) {
+        setSource("upstream")
+        setStep("models")
+        const target = snapshot()?.instances.find((item) => item.id === id)
+        if (target) await discover(target)
+        return
+      }
+      if (next) {
+        try {
+          if (verify) await probeProviderModel(next, text)
+          if (getBackendStorageScope() !== scope || editing() !== id) return
+          const result = await saveDefaults(withChat(before, next), before, text, false)
+          if (!confirmsModel(result.confirmed.roles.chat, next)) {
+            throw new Error(text(verify ? "model_probe_unconfirmed" : "settings_field_conflict"))
+          }
+        } catch (error) {
+          // Model admission already committed. Never replay its old base during a probe retry.
+          setPartial(text("provider_flow_partial"))
+          throw error
+        }
+      }
+      if (getBackendStorageScope() !== scope || editing() !== id) return
+      editSavedInstance(null)
       restoreEditFocus(id)
+      await providerStore.getState().loadCatalog()
+      if (getBackendStorageScope() !== scope) return
+      await appStore.getState().fetchModels()
+      if (next && verify) {
+        if (!isActiveChat(next)) {
+          setListError(text("model_probe_unconfirmed"))
+          return
+        }
+        props.onModelReady?.()
+      }
+    } finally {
+      setUpdating(false)
     }
-    await providerStore.getState().loadCatalog()
-    await appStore.getState().fetchModels()
   }
   const toggleEnabled = async (id: string, enabled: boolean) => {
     const current = snapshot()
@@ -455,26 +574,14 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
   const failure = () => state().providerStatus === "unavailable" || state().providerStatus === "incompatible"
 
   return (
-    <div class="provider-page space-y-3">
-      <div class="flex items-center justify-between gap-2">
-        <h3 class="settings-subheading">{text("provider_connections")}</h3>
-        <Show when={!adding() && showProviderList() && !createNotice() && !pendingCreate()}>
-          <Button ref={(element) => { addProviderButton = element }} size="sm" variant="secondary"
-            disabled={providerActionsLocked()} onClick={() => setAdding(true)}>
-            <Plus class="size-4" />{text("add_0006d696")}
-          </Button>
-        </Show>
-      </div>
-
-      <Show when={capabilities.includes("magpie.handoff.v1")}>
-        <MagpieSetup disabled={providerActionsLocked() || editing() !== null || adding()} onChanged={async () => {
-          await loadInstances()
-          if (getBackendStorageScope() !== scope) return
-          await providerStore.getState().loadCatalog()
-          if (getBackendStorageScope() !== scope) return
-          await appStore.getState().fetchModels()
-        }} />
+    <div ref={(node) => { page = node }} class="provider-page" data-flow={inFlow() ? step() : undefined}>
+      <Show when={inFlow()}>
+        <ProviderSteps step={step()} editing={!!editing() && !created()} locked={updating() || pendingCreate()?.phase === "saving"}
+          onBack={() => back(true)} />
       </Show>
+      <div hidden={inFlow()} class="provider-primary">
+        <DefaultsEditor verifyFirstModel={supportsFirstRun()} onModelReady={props.onModelReady} />
+      </div>
 
       <Show when={!switchSaving() && (state().providerStatus === "idle" || state().providerStatus === "loading")}>
         <p role="status" class="text-xs text-muted-foreground">{text("loading_provider_settings_46da40c3")}</p>
@@ -533,13 +640,34 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
         </div>
       )}</Show>
       <Show when={adding() && (showProviderList() || !!pendingCreate())}>
-        <InstanceEditor instance={null} locked={providerActionsLocked() || (!!pendingCreate() && !resumingCreate())}
-          submitLabel={resumingCreate() ? text("provider_create_retry_original") : undefined}
-          onCancel={cancelCreate} onSave={createInstance} />
+        <Show when={step() === "library"} fallback={
+          <InstanceEditor instance={null} preset={preset()} step="connection"
+            locked={providerActionsLocked() || (!!pendingCreate() && !resumingCreate())}
+            submitLabel={resumingCreate() ? text("provider_create_retry_original") : undefined}
+            onCancel={() => back()} onSave={createInstance} />
+        }>
+          <ProviderLibrary locked={providerActionsLocked()} onChoose={(key) => { setPreset(key); setStep("connection") }} />
+        </Show>
+      </Show>
+      <Show when={!inFlow() && showProviderList()}>
+        <div class="provider-tools">
+          <h3 class="settings-subheading">{text("provider_flow_connections")}
+            <span class="ms-2 text-sm font-normal text-muted-foreground">{text("provider_flow_enabled", { n: instances().filter(item => item.enabled).length })}</span>
+          </h3>
+          <Show when={props.onOpenLimits}>
+            <Button size="sm" variant="outline" onClick={() => props.onOpenLimits?.()}><Gauge class="size-4" />{text("provider_flow_catalog")}</Button>
+          </Show>
+          <Show when={!createNotice() && !pendingCreate()}>
+            <Button ref={(element) => { addProviderButton = element }} size="sm" class="provider-add"
+              disabled={providerActionsLocked()} onClick={startAdd}>
+              <Plus class="size-4" />{text("add_0006d696")}
+            </Button>
+          </Show>
+        </div>
       </Show>
 
-      <Show when={showProviderList()}>
-        <ul ref={(element) => { providerList = element }} class="divide-y">
+      <Show when={showProviderList() && (!adding() || !!pendingCreate())}>
+        <ul ref={(element) => { providerList = element }} class="provider-cards">
           <For each={instances()} keyed={(instance) => instance.id}>{(instance) => {
             const id = () => instance().id
             const name = () => providerName(instance())
@@ -552,6 +680,8 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
               })
             })
             const protocol = () => {
+              if (instance().type === "anthropic") return "Messages"
+              if (instance().type === "gemini") return "GenerateContent"
               if (instance().type !== "openai") return
               const mode = openAiProtocol(instance().config.openai_wire_protocol)
               if (mode && capabilities.includes(openAiProtocolCapability)) return protocolLabel(mode, text)
@@ -570,49 +700,77 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
             const statusId = createUniqueId()
             const errorId = `${statusId}-error`
             return (
-              <li class="provider-connection py-2">
+              <li class="provider-connection" hidden={!!editing() && editing() !== id()}>
                 <Show when={editing() === id()} fallback={
-                  <div class="connection-row flex items-center gap-1">
+                  <div class="connection-row">
+                    <span class="provider-logo"><ProviderMark type={instance().type} url={instance().config.base_url} /></span>
                     <div class="min-w-0 flex-1">
                       <div class="flex items-center gap-1.5">
-                        <span class="truncate text-sm font-medium" title={name()}>{name()}</span>
+                        <span class="truncate text-[.9375rem] font-semibold" title={name()}>{name()}</span>
+                        <Show when={snapshot()?.defaults?.chat?.provider === id()}>
+                          <span class="provider-chat-tag">{text("provider_flow_active")}</span>
+                        </Show>
                         <Show when={!instance().enabled}>
                           <Badge variant="secondary" class="shrink-0 px-1.5 text-[10px]">{text("disabled_a8c3698b")}</Badge>
                         </Show>
                       </div>
                       <div class="text-xs text-muted-foreground">
-                        {duplicateContext() ?? providerType()}
-                        <Show when={protocol()}>{(label) => <span> · {label()}</span>}</Show>
+                        {duplicateContext() ?? protocol() ?? providerType()}
+                        <Show when={duplicateContext() && protocol()}>{(label) => <span> · {label()}</span>}</Show>
                       </div>
                     </div>
-                    <Switch checked={instance().enabled} readOnly={providerActionsLocked()}
+                    <Switch checked={instance().enabled} readOnly={providerActionsLocked() || adding()}
                       class={cn("shrink-0", providerActionsLocked() && "opacity-50")}
                       aria-label={switchName()}
                       aria-describedby={switchError() ? errorId : status() ? statusId : undefined}
                       onCheckedChange={(enabled) => void toggleEnabled(id(), enabled)} />
-                    <button type="button" disabled={providerActionsLocked() || !instance().enabled || fetchingId() !== null}
+                    <div class="provider-card-tools">
+                    <button type="button" disabled={providerActionsLocked() || adding()} data-provider-models={id()}
+                      onClick={() => editSavedInstance(id(), "models")}>
+                      <Layers class="size-4" />
+                      {text("provider_flow_count", { n: getRuntimeModelIds(instance(), snapshot()?.defaults).length })}
+                    </button>
+                    <button type="button" disabled={providerActionsLocked() || adding() || !instance().enabled || fetchingId() !== null}
                       aria-label={text("discover_models_22572a98")} title={text("discover_models_22572a98")}
                       class="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground disabled:opacity-50"
-                      onClick={() => { editSavedInstance(id()); void discover(instance()) }}>
+                      onClick={() => { editSavedInstance(id(), "models"); void discover(instance()) }}>
                       <RefreshCw class={cn("size-3.5", fetchingId() === id() && "animate-spin")} />
                     </button>
                     <button type="button" data-provider-edit={id()}
-                      aria-label={text("edit_05183656")} title={text("edit_05183656")} disabled={providerActionsLocked()}
+                      aria-label={text("edit_05183656")} title={text("edit_05183656")} disabled={providerActionsLocked() || adding()}
                       class="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground disabled:opacity-50"
                       onClick={() => {
                         editSavedInstance(id())
                         if (createNotice() && !pendingCreatedId()) setCreateNotice(null)
                       }}><Pencil class="size-3.5" /></button>
-                    <button type="button" aria-label={text("delete_2f9daa82")} title={text("delete_2f9daa82")} disabled={providerActionsLocked()}
+                    <button type="button" aria-label={text("delete_2f9daa82")} title={text("delete_2f9daa82")} disabled={providerActionsLocked() || adding()}
                       class="shrink-0 rounded p-1 text-muted-foreground hover:text-destructive disabled:opacity-50"
                       onClick={() => { setDeleteError(null); setDeleting(instance()) }}><Trash2 class="size-3.5" /></button>
+                    </div>
                   </div>
                 }>
                   <Show when={savedDisabledId() === id() && !instance().enabled}>
                     <p role="status" class="mb-2 text-xs text-muted-foreground">{text("provider_create_saved_disabled")}</p>
                   </Show>
+                  <Show when={partial()}><p role="status" class="mb-3 text-sm text-muted-foreground">{partial()}</p></Show>
                   <InstanceEditor
                     instance={instance()}
+                    step={step() === "models" ? "models" : "connection"}
+                    initialSource={source()}
+                    onStepChange={setStep}
+                    chatModel={chat()}
+                    modelsCommitted={!!partial()}
+                    chatSlot={(models) => <Show when={instance().enabled}>
+                      <ProviderChatChoice first={firstSetup()} current={snapshot()?.defaults?.chat?.model} models={models}
+                        selected={chat()} onChange={setChat} />
+                    </Show>}
+                    infoSlot={(model) => <Show when={props.onOpenLimits}>
+                      <button class="model-rate-link" type="button" onClick={() => setDetails({ provider: id(), model })}>
+                        {text("provider_flow_catalog")}
+                      </button>
+                    </Show>}
+                    modelSaveLabel={chat() ? text(firstSetup() ? "model_probe_and_use" : "provider_flow_save_chat") : undefined}
+                    disableModelSave={firstSetup() && instance().enabled && !chat()}
                     locked={providerActionsLocked()}
                     modelOptions={optionsForInstance(id())}
                     initialRuntimeModels={getRuntimeModelIds(instance(), snapshot()?.defaults)}
@@ -620,11 +778,8 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
                     onFetchModels={() => void discover(instance())}
                     fetchingModels={fetchingId() === id()}
                     fetchModelsNotice={fetchNotice()?.id === id() ? fetchNotice() ?? undefined : undefined}
-                    onCancel={() => {
-                      editSavedInstance(null)
-                      restoreEditFocus(id())
-                    }}
-                    onSave={(value) => updateInstance(id(), value)}
+                    onCancel={() => back()}
+                    onSave={(value, intent, preferred) => updateInstance(id(), value, intent, preferred)}
                   />
                 </Show>
                 <p id={statusId} role="status" class={status() ? "mt-2 text-xs text-muted-foreground" : "sr-only"}>
@@ -641,9 +796,41 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
           <p class="text-xs text-muted-foreground">{text("no_provider_instances_yet_click_add_to_create_one_9f673789")}</p>
         </Show>
       </Show>
-      <div hidden={adding() || !!editing()}>
-        <DefaultsEditor verifyFirstModel={supportsFirstRun()} onModelReady={props.onModelReady} />
+      <div class="provider-magpie" hidden={inFlow() && step() !== "library"}>
+      <Show when={capabilities.includes("magpie.handoff.v1")}>
+        <MagpieSetup disabled={providerActionsLocked() || editing() !== null || (adding() && step() !== "library")} onChanged={async () => {
+          await loadInstances()
+          if (getBackendStorageScope() !== scope) return
+          await providerStore.getState().loadCatalog()
+          if (getBackendStorageScope() !== scope) return
+          await appStore.getState().fetchModels()
+        }} />
+      </Show>
+
       </div>
+      <ResponsiveDialog open={!!details()} onOpenChange={open => {
+        if (!open && !limitSaving()) {
+          if (limitDirty()) setDiscardLimits(true)
+          else closeLimits()
+        }
+      }}>
+        <ResponsiveDialogContent class="gap-2 overflow-hidden px-5 pt-5 sm:max-w-2xl" dismissable={!limitSaving()}>
+          <ResponsiveDialogTitle class="me-7 break-all">{details()?.model}</ResponsiveDialogTitle>
+          <ResponsiveDialogDescription>{text("model_rates_scope")}</ResponsiveDialogDescription>
+          <div class="model-limit-scroll">
+            <Show when={details()} keyed>{target =>
+              <Loading fallback={<p role="status">{text("loading_4927a53b")}</p>}>
+                <SettingsModelLimits target={target} onDraft={(dirty, busy) => { setLimitDirty(dirty); setLimitSaving(busy) }} />
+              </Loading>
+            }</Show>
+          </div>
+        </ResponsiveDialogContent>
+      </ResponsiveDialog>
+      <Show when={discardLimits()}>
+        <ConfirmActionDialog open title={text("provider_discard_title")} description={text("provider_discard_hint")}
+          cancelLabel={text("continue_editing_fd4b9e3b")} confirmLabel={text("provider_discard_confirm")}
+          onClose={() => setDiscardLimits(false)} onConfirm={closeLimits} />
+      </Show>
       <ResponsiveDialog open={deleting() !== null} onOpenChange={(open) => { if (!open && !deleteBusy()) setDeleting(null) }}>
         <ResponsiveDialogContent class="gap-3 p-4">
           <ResponsiveDialogTitle>{text("delete_provider_instance_c190bd28")}</ResponsiveDialogTitle>

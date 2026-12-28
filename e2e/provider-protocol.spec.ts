@@ -47,13 +47,14 @@ async function setup(page: Page, supported: boolean) {
   await openProviders(page)
   const row = (label: string) => page.locator("li.provider-connection").filter({ hasText: label })
   const edit = (label: string) => row(label).getByRole("button", { name: "编辑", exact: true }).click()
-  const selector = page.getByRole("combobox", { name: "OpenAI 接口" })
+  const selector = page.getByRole("group", { name: "OpenAI 接口" })
   const select = async (name: string) => {
-    await selector.click()
-    await page.getByRole("option", { name, exact: true }).click()
+    const button = selector.getByRole("button", { name, exact: true })
+    await button.click()
+    await expect(button).toHaveAttribute("aria-pressed", "true")
   }
   const patterns = page.getByRole("textbox", { name: /Responses-only/ })
-  const save = () => settingsSurface(page).getByRole("button", { name: "保存", exact: true }).click()
+  const save = () => settingsSurface(page).locator('[data-provider-action="connection"]').click()
   return { row, edit, selector, select, patterns, save, writes }
 }
 
@@ -118,6 +119,7 @@ test("a reflected pin alone does not confirm protocol support", async ({ page })
 test("only OpenAI offers protocol selection when adding a provider", async ({ page }) => {
   const { selector, select } = await setup(page, true)
   await page.getByRole("button", { name: "新增", exact: true }).click()
+  await settingsSurface(page).locator('[data-provider-preset="anthropic"]').click()
   const type = page.getByRole("combobox", { name: "提供方类型", exact: true })
   await expect(selector).toHaveCount(0)
   await type.click()

@@ -1,16 +1,11 @@
 import { CalendarClock, Clock3, Play, Square } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from "solid-js"
 import type { SessionLoopCommand, SessionLoopStatus } from "@services/chat/sessionLoop"
-import { loopLabels } from "../../chat/status/SessionFeatureStatus"
-import type { SessionFeatureTools } from "../../chat/status/sessionFeatures"
+import { formatLoopInterval, intervalUnit, loopLabels, type SessionFeatureTools } from "../../chat/status/sessionFeatures"
 import { createUiLocale, createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
 
 type Schedule = Extract<SessionLoopCommand, { prompt: string }>
-
-function intervalUnit(seconds: number) {
-  return seconds % 3600 === 0 ? 3600 : seconds % 60 === 0 ? 60 : 1
-}
 
 export function LoopSettings(props: { sessionId: string; tools: SessionFeatureTools }) {
   const text = createUiText()
@@ -32,11 +27,7 @@ export function LoopSettings(props: { sessionId: string; tools: SessionFeatureTo
   const time = (value: string) => new Intl.DateTimeFormat(locale(), {
     month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
   }).format(new Date(value))
-  const repeat = (interval: number) => {
-    const divisor = intervalUnit(interval)
-    return new Intl.NumberFormat(locale(), { style: "unit", unitDisplay: "long",
-      unit: divisor === 3600 ? "hour" : divisor === 60 ? "minute" : "second" }).format(interval / divisor)
-  }
+  const repeat = (interval: number) => formatLoopInterval(interval, locale())
   let mounted = true
   onCleanup(() => { mounted = false })
   onSettled(() => { if (!confirmed()) props.tools.loop.inspect() })

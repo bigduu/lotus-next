@@ -1,3 +1,4 @@
+import { posix } from "node:path"
 import { settingsCss } from "./vite.settings-css.ts"
 import tailwindcss from "@tailwindcss/vite"
 import solid from "@solidjs/vite-plugin"
@@ -5,6 +6,25 @@ import { defineConfig, loadEnv, type ConfigEnv, type Plugin, type UserConfig } f
 import {
   assertSafePublicBuildEnvironment, bundleOwnershipPlugin, developmentProxy, packageNameFromModuleId, portableArtifactBase, sourceAliases,
 } from "./vite.shared.ts"
+
+// Keep retries relative to the importing chunk, including when the frontend is
+// mounted under a subpath. Rolldown resolves its hash placeholders after this hook.
+function retryUrl(directory: string, loader: string, feature: string): Plugin {
+  const source = "./" + feature + ".tsx"
+  const folder = "/src/solid/" + directory + "/"
+  return {
+    name: "lotus-next-retry-" + feature,
+    apply: "build",
+    renderChunk(code, chunk, _options, { chunks }) {
+      if (!chunk.moduleIds.some(id => id.endsWith(folder + loader + ".tsx"))) return
+      const target = chunk.dynamicImports.find(file =>
+        chunks[file]?.facadeModuleId?.endsWith(folder + feature + ".tsx"))
+      if (!target || !code.includes(source)) this.error("Missing dynamic retry entry for " + feature)
+      const relative = posix.relative(posix.dirname(chunk.fileName), target)
+      return code.replaceAll(source, "./" + relative)
+    },
+  }
+}
 
 function assertSolidRuntime(): Plugin {
   const reactRuntime = /^(?:(?:@[^/]+\/)?(?:react(?:-.*)?|.+-react)|streamdown|@streamdown\/[^/]+)$/
@@ -37,7 +57,12 @@ export function configureSolidApplication(
     cacheDir: application ? undefined : "node_modules/.vite-solid-preview",
     worker: { format: "es" },
     optimizeDeps: { entries },
-    plugins: [solid(), settingsCss(), tailwindcss(), assertSolidRuntime(), bundleOwnershipPlugin()],
+    plugins: [
+      solid(),
+      retryUrl("workspace", "LazyNewChatWorktreeControl", "NewChatWorktreeControl"),
+      retryUrl("workbench/browser", "LazyBrowserPaneView", "BrowserPane"),
+      settingsCss(), tailwindcss(), assertSolidRuntime(), bundleOwnershipPlugin(),
+    ],
     resolve: { alias: sourceAliases },
     server: {
       host: application ? true : "127.0.0.1",

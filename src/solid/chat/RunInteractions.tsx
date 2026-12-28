@@ -187,13 +187,28 @@ function ClarificationCard(props: {
   )
 }
 
+/** The chat and the authorized child's workbench act on the very same request. */
+export function childApprovalEntry(chat: Chat, text: Text) {
+  const request = chat.pendingApproval
+  if (!request || chat.approvalCompatibility.blocked) return
+  return {
+    key: JSON.stringify(["child-approval", request.childSessionId, request.requestId]),
+    childId: request.childSessionId,
+    afterMessageId: null,
+    attention: "approval" as const,
+    render: () => <Show when={chat.pendingApproval === request && !chat.approvalCompatibility.blocked}>
+      <ChildApprovalCard request={request} chat={chat} text={text} />
+    </Show>,
+  }
+}
+
 function ChildApprovalCard(props: { request: PendingApproval; chat: Chat; text: Text }) {
   const respond = (approved: boolean) => {
     if (props.chat.pendingApproval === props.request) void props.chat.respondApproval(approved)
   }
   return (
     <ApprovalPresentation title={props.text("subagent_approval_request_4321e83b")}
-      description={props.text("a_subagent_requests_approval_for_an_operation_940aa95b")}
+      description={props.request.resource ? undefined : props.text("a_subagent_requests_approval_for_an_operation_940aa95b")}
       disabled={props.chat.modelSelectionPending || props.chat.approvalSubmitting || props.chat.approvalCompatibility.blocked}
       actions={[
         { id: "deny", label: props.text("deny_136de7a8"), onSelect: () => respond(false) },
@@ -207,15 +222,15 @@ function ChildApprovalCard(props: { request: PendingApproval; chat: Chat; text: 
           <p role="alert" class="mt-3 text-sm text-destructive">{props.chat.approvalError}</p>
         </Show>
       </>}>
-      <div class="mt-3 space-y-1 py-2 text-sm">
+      <div class="flex flex-wrap gap-x-4 gap-y-2 text-xs">
+        <Show when={props.request.resource}>
+          <pre class="w-full overflow-auto rounded-lg border bg-background px-3 py-2 font-mono text-sm whitespace-pre-wrap wrap-anywhere"><span class="sr-only">{props.text("resource_05e94286")} </span>{props.request.resource}</pre>
+        </Show>
         <Show when={props.request.toolName}>
-          <div><span class="text-muted-foreground">{props.text("tool_3e990ad5")}</span> {props.request.toolName}</div>
+          <div class="wrap-anywhere"><span class="text-muted-foreground">{props.text("tool_3e990ad5")}</span> {props.request.toolName}</div>
         </Show>
         <Show when={props.request.permission}>
-          <div><span class="text-muted-foreground">{props.text("permission_5ab9623e")}</span> {props.request.permission}</div>
-        </Show>
-        <Show when={props.request.resource}>
-          <div class="break-all"><span class="text-muted-foreground">{props.text("resource_05e94286")}</span> {props.request.resource}</div>
+          <div class="wrap-anywhere"><span class="text-muted-foreground">{props.text("permission_5ab9623e")}</span> {props.request.permission}</div>
         </Show>
       </div>
     </ApprovalPresentation>
@@ -328,7 +343,7 @@ export function createRunInteractionTimeline(options: InteractionOwner): Accesso
     const answer = untrack(() => chat.answerQuestion)
     const retry = untrack(() => chat.retryQuestion)
     return {
-      key, afterMessageId: null,
+      key, afterMessageId: null, attention: "question",
       render: () => <Show when={clarificationKey() === key && clarification()}>{current => (
         <ClarificationCard question={current()} chat={chat} text={text}
           answer={choice => { void answer(choice) }} retry={() => { void retry() }} />
@@ -367,7 +382,7 @@ export function createRunInteractionTimeline(options: InteractionOwner): Accesso
             ? latest : null
         }
         cards.set(key, {
-          key, afterMessageId: anchors.get(key) ?? null,
+          key, afterMessageId: anchors.get(key) ?? null, attention: "approval",
           render: () => <Show when={question()}>{(current) => (
             <PermissionCard question={current()} workspace={options.workspace()} chat={chat} text={text}
               answer={(choice) => { void answer(choice) }} retry={() => { void retry() }} />
@@ -377,16 +392,8 @@ export function createRunInteractionTimeline(options: InteractionOwner): Accesso
     }
     const question = clarificationEntry()
     if (question) cards.set(question.key, question)
-    const approval = chat.pendingApproval
-    if (approval && !chat.approvalCompatibility.blocked) {
-      const key = JSON.stringify(["child-approval", approval.childSessionId, approval.requestId])
-      cards.set(key, {
-        key, afterMessageId: null,
-        render: () => <Show when={chat.pendingApproval === approval && !chat.approvalCompatibility.blocked}>
-          <ChildApprovalCard request={approval} chat={chat} text={text} />
-        </Show>,
-      })
-    }
+    const approval = childApprovalEntry(chat, text)
+    if (approval) cards.set(approval.key, approval)
     return [...cards.values()]
   })
 }
@@ -409,17 +416,6 @@ export function RunInteractions(props: { chat: Chat }) {
         <p class="px-3 pt-2 text-sm font-medium">{text("subagent_approval_request_4321e83b")}</p>
         <SessionCompatibilityNotice state={props.chat.approvalCompatibility} />
       </section>
-    </Show>
-    <Show when={pending()?.interaction_kind === "clarification"}>
-      <div role="status" class="chat-column flex shrink-0 justify-center">
-        <Button type="button" size="sm" variant="outline" onClick={event => {
-          const card = event.currentTarget.closest("[data-chat-layout]")?.querySelector<HTMLElement>("[data-clarification]")
-          card?.focus({ preventScroll: true })
-          card?.scrollIntoView({ block: "center", behavior: "instant" })
-        }}>
-          {text("jump_to_pending_question")}
-        </Button>
-      </div>
     </Show>
     <Show when={needsStandaloneError()}>
       <div role="alert" class="mx-4 mb-3 flex items-center gap-3 rounded-lg border p-3 text-sm">

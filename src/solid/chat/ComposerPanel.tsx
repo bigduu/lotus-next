@@ -17,6 +17,7 @@ import type { SideChatIntent } from "@/lib/sideChatIntent"
 import { createImageReview } from "./createImageReview"
 import { fileToAttachment, type ChatImageAttachment } from "@/lib/chatImageAttachments"
 import { peekPendingTemplatePrompt } from "@/lib/pendingTemplatePrompt"
+import { isDefaultSupervisor, sessionDisplayTitle } from "@/lib/supervisor"
 import { getRootModeFenceState } from "@/lib/rootModeTransitionState"
 import { cn } from "@/lib/utils"
 import { Button } from "../ui/button"
@@ -43,13 +44,12 @@ import { createDraftPrompt, NewChatProjectControl, NewChatPromptControl } from "
 import { ComposerInputHistory } from "./ComposerInputHistory"
 import { NewSessionPermissionControl, PermissionModeControl } from "./permissions/PermissionModeControl"
 import { createNewChatWorktree } from "../workspace/createNewChatWorktree"
-import { NewChatWorktreeControl } from "../workspace/NewChatWorktreeControl"
+import { LazyNewChatWorktreeControl } from "../workspace/LazyNewChatWorktreeControl"
 import { WorktreePreparationNotice } from "../workspace/WorktreePreparationNotice"
 import { ContextCompressionNotice } from "./compact/ContextCompressionNotice"
 import { ContextUsageRing } from "./compact/ContextUsageRing"
 import { ChatRunStatus } from "./status/ChatRunStatus"
 import { createSessionLoopStatus } from "./status/createSessionLoopStatus"
-import { SessionFeatureStatus } from "./status/SessionFeatureStatus"
 import type { SessionFeaturePage, SessionFeatureTools } from "./status/sessionFeatures"
 import { transcriptWorkWait } from "./status/transcriptWorkWait"
 import { createLiveBootstrapRetry } from "./status/live-retry/createLiveBootstrapRetry"
@@ -89,6 +89,12 @@ function ImageRouteStatus(props: { status: ImageRequestStatus }) {
   </p>
 }
 
+export type ComposerMounts = { activity: HTMLDivElement; progress: HTMLDivElement }
+export type ComposerDraftEditor = {
+  readonly hasDraft: boolean
+  insertIfEmpty: (sessionId: string, content: string) => boolean
+}
+
 export function ComposerPanel(props: {
   chat: Chat
   home?: HomeActions
@@ -115,7 +121,7 @@ export function ComposerPanel(props: {
   onOpenGoal: (sessionId: string) => void
   onOpenFeature?: (sessionId: string, page: SessionFeaturePage) => void
   registerFeatures?: (tools: SessionFeatureTools | undefined) => void
-  registerProgress?: (mount: HTMLDivElement | undefined) => void
+  registerProgress?: (mounts: ComposerMounts | undefined) => void
   onOpenUsage: (sessionId: string) => void
   onOpenWorkflowRuns: (sessionId: string) => void
   onOpenSideChat?: (intent?: SideChatIntent) => void
@@ -131,7 +137,7 @@ export function ComposerPanel(props: {
   onAttachmentsChange?: (attachments: readonly ChatImageAttachment[]) => void
   previewSupported?: boolean
   registerImageDrop?: (handler: ((files: FileList) => void) | null) => void
-  onEditorReadyChange?: (ready: boolean) => void
+  onEditorChange?: (editor: ComposerDraftEditor | null) => void
   onSubmitMessage?: () => void
   onModelFailureChange?: (active: boolean) => void
   pageVisible?: boolean
@@ -139,7 +145,8 @@ export function ComposerPanel(props: {
   const text = createUiText()
   const locale = createUiLocale()
   let column!: HTMLDivElement
-  let progressMount: HTMLDivElement | undefined
+  let progressMount!: HTMLDivElement
+  let activityMount!: HTMLDivElement
   let surface!: HTMLDivElement
   const [columnWidth, setColumnWidth] = createSignal(0)
   // A running turn also needs room for timing and Stop. Fold the delivery
@@ -409,7 +416,10 @@ export function ComposerPanel(props: {
   const setInputRef = (handle: ComposerInputHandle | null) => {
     input = handle
     commands.setInputRef(handle)
-    props.onEditorReadyChange?.(handle !== null)
+    props.onEditorChange?.(handle && {
+      get hasDraft() { return Boolean(value() || imageDraft()?.length || commands.selectedSkill) },
+      insertIfEmpty,
+    })
   }
   const featureSessionId = () => props.pageVisible !== false ? commands.ordinarySessionId : null
   const loopStatus = createSessionLoopStatus(featureSessionId, running,
@@ -418,7 +428,7 @@ export function ComposerPanel(props: {
     const register = props.registerFeatures
     const registerProgress = props.registerProgress
     register?.({ get sessionId() { return featureSessionId() }, loop: loopStatus, commands })
-    registerProgress?.(progressMount)
+    registerProgress?.({ activity: activityMount, progress: progressMount })
     return () => {
       register?.(undefined)
       registerProgress?.(undefined)
@@ -471,12 +481,26 @@ export function ComposerPanel(props: {
     else next.delete(key)
     setRecalledDrafts(next)
   }
-  const editDraft = (key: string, content: string) => {
+  // An empty editor may still own an original draft behind a recalled message.
+  // Keep its revision in sync for both typing and starter insertions.
+  const editDraft = (key: string, content: string, expectedRevision?: number) => {
     const store = appStore.getState()
     const saved = ownedRecall(key, store.inputStates[key]?.contentRevision ?? 0)
     draftRecovery.noteEditorInput(key, content)
-    store.setInputContent(key, content)
+    if (expectedRevision === undefined) store.setInputContent(key, content)
+    else if (!store.setInputContentIfRevision(key, expectedRevision, content)) return false
     if (saved) rememberDraft(key, { ...saved, revision: appStore.getState().getInputState(key).contentRevision })
+    return true
+  }
+  function insertIfEmpty(key: string, content: string) {
+    const store = appStore.getState()
+    if (!input || props.pageVisible === false || store.currentSessionId !== key || draftKey() !== key
+      || commands.selectedSkill || awaitingInteraction() || submissionPending()
+      || surface.querySelector('[data-composer-editor][data-composing="true"]')) return false
+    const draft = store.getInputState(key)
+    if (draft.content || draft.attachments.length || !editDraft(key, content, draft.contentRevision)) return false
+    focusEditor()
+    return true
   }
   const changeHistoryDraft = (identity: DraftIdentity, selection?: string): boolean => {
     if (draftIdentity() !== identity || surface.querySelector('[data-composer-editor][data-composing="true"]')) return false
@@ -735,7 +759,7 @@ export function ComposerPanel(props: {
     return () => props.registerQuick?.()
   })
   const inlineLocation = () => Boolean(props.projectId && !props.selectedWorktreePath)
-  const locationControl = () => <NewChatWorktreeControl projectId={props.projectId} workspacePath={props.workspacePath}
+  const locationControl = () => <LazyNewChatWorktreeControl focusEditor={focusEditor} projectId={props.projectId} workspacePath={props.workspacePath}
     inline={inlineLocation()} rootRevision={props.worktreeRootRevision}
     value={worktree.selection} onChange={worktree.select} automatic={worktree.automatic}
     disabled={worktree.locked || submitting() || props.chat.submissionPending}
@@ -861,8 +885,10 @@ export function ComposerPanel(props: {
           onStop={() => { void liveRetry.stop() }}
           onRefresh={() => { if (!rootControlsBlocked()) void liveRetry.refresh() }} />
       </Show>
-      <Show when={!props.semantic}>
-        <GuidanceQueueControls sessionId={queue.sessionId} queue={queue} onPreview={props.onPreviewImage} />
+      <Show when={!props.semantic && queue.error}>
+        <div role="alert" class="mx-auto mb-1 w-[calc(100%-1.5rem)] max-w-full rounded-lg border border-destructive/40 px-3 py-2 text-xs text-destructive">
+          {queue.error}
+        </div>
       </Show>
       <Show when={props.semantic && props.reference}>
         {(reference) => <div class="mx-2 mb-2 flex items-center gap-2 text-xs" data-testid="ticket-reference">
@@ -942,24 +968,6 @@ export function ComposerPanel(props: {
         busy={submissionPending()} canSave={canSave() && !desktop?.unavailable()} occupied={hasDraft()} onRestore={restoreDesktop}
         onCheck={() => { void checkDesktop() }} />}</Show>
       <Show when={desktop?.unavailable() && canSave()}><p role="alert" class="mx-2 text-xs">{text("desktop_save_failed")}</p></Show>
-      <div data-composer-status="">
-        <Show when={props.registerProgress}>
-          <div ref={element => { progressMount = element }} data-progress-mount="" />
-        </Show>
-        <Show when={featureSessionId()} keyed>
-          {(id) => <SessionFeatureStatus goldConfig={props.chat.currentChat?.config?.goldConfig}
-            goalState={props.chat.currentChat?.config?.goalState} loop={loopStatus.snapshot}
-            onOpenLoop={() => props.onOpenFeature?.(id, "loop")}
-            onOpenGoal={() => props.onOpenGoal(id)} loopControlUnavailable={commands.loopControlUnavailable}
-            onLoopControl={(action) => {
-              const requiredState = action === "resume" ? "paused" : "scheduled"
-              if (featureSessionId() !== id || loopStatus.snapshot?.stale || loopStatus.snapshot?.loop?.state !== requiredState) return
-              void commands.controlLoop(id, action).then((confirmed) => {
-                if (!confirmed) loopStatus.recheck(id)
-              })
-            }} />}
-        </Show>
-      </div>
       <Show when={props.onOpenFeature && featureSessionId() && /^\/loop\s+$/i.test(value())}>
         <Button type="button" size="sm" variant="ghost" class="mb-1 text-xs text-muted-foreground"
           onClick={commands.openLoopSetup}><Repeat2 aria-hidden="true" />{text("plans_loop_setup")}</Button>
@@ -1000,6 +1008,10 @@ export function ComposerPanel(props: {
             close={closePicker} />
         </Loading>}
       </Show>
+      <div data-composer-status="">
+        <div ref={element => { activityMount = element }} data-activity-mount="" />
+        <div ref={element => { progressMount = element }} data-progress-mount="" />
+      </div>
       <div ref={(element) => { surface = element }} data-composer-surface="" data-submitting={submitting() ? "" : undefined}
         class={cn("min-w-0 rounded-2xl border border-input bg-card p-1.5", draftKey() && "session-composer")}
         style={{ position: fileHover() ? "relative" : undefined }}>
@@ -1070,7 +1082,9 @@ export function ComposerPanel(props: {
               busy={submissionPending()}
               label={text("messages_4da199fa")}
               title={text("enter_to_send_shift_enter_for_a_new_line_b6153e81")}
-              placeholder={text(props.home ? "home_draft_hint" : !draftKey() ? "send_a_message_ae2f86f0" : sendLabels().placeholder)}
+              placeholder={text(props.home ? "home_draft_hint" : !draftKey() || (props.chat.currentChat
+                && isDefaultSupervisor(props.chat.currentChat) && !props.chat.messages.length && !running())
+                ? "send_a_message_ae2f86f0" : sendLabels().placeholder)}
               inputRef={setInputRef}
               mentionsEnabled={Boolean(mentionWorkspace())}
               mentionScope={mentionWorkspace()}
@@ -1099,7 +1113,7 @@ export function ComposerPanel(props: {
                   {text("local_chat_permissions_fixed")}
                 </span>
               }>
-                <PermissionModeControl sessionId={id} title={props.chat.currentChat?.title || id} />
+                <PermissionModeControl sessionId={id} title={sessionDisplayTitle(props.chat.currentChat, text("personal_bot_title")) || id} />
               </Show>}
             </Show>
             <Show when={props.chat.currentSessionId ? draftIdentity() : null} keyed>
@@ -1119,6 +1133,9 @@ export function ComposerPanel(props: {
             </Show>
             <Show when={draftKey()}>
               <Show when={compactToolbar()} fallback={secondaryControls()}>{toolsMenu()}</Show>
+            </Show>
+            <Show when={!props.semantic}>
+              <GuidanceQueueControls sessionId={queue.sessionId} queue={queue} onPreview={props.onPreviewImage} />
             </Show>
             <Show when={typeof props.chat.outputRate === "number"}>
               <span data-output-rate="" class="ml-auto max-w-full text-xs tabular-nums text-muted-foreground [overflow-wrap:anywhere]"

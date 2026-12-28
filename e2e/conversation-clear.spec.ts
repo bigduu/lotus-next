@@ -21,7 +21,7 @@ async function fixture(page: Page, failure: Failure = null, setup?: () => Promis
   let running = failure === "running"
   const newMessages: object[] = []
   const session = (id: string) => ({ id, kind: "root", title: id === supervisor ? "Supervisor" : "Clear fixture",
-    title_version: 1, pinned: false, root_session_id: id, parent_session_id: null, spawn_depth: 0,
+    title_version: id === supervisor ? 0 : 1, pinned: false, root_session_id: id, parent_session_id: null, spawn_depth: 0,
     model: "fixture-model", model_ref: { provider: "fixture-provider", model: "fixture-model" },
     created_at: stamp, updated_at: stamp, last_activity_at: stamp, message_count: cleared.has(id) ? newMessages.length : initialCount,
     has_attachments: false, is_running: running, has_pending_question: pendingEnabled,
@@ -126,7 +126,7 @@ async function openHeader(page: Page) {
 }
 async function openSupervisor(page: Page, phone: boolean) {
   if (phone) await page.getByRole("button", { name: "菜单", exact: true }).click()
-  const row = page.locator("aside").first().getByRole("button", { name: /^Supervisor/ }).locator("..")
+  const row = page.locator("aside").first().getByRole("button", { name: /^个人助手/ }).locator("..")
   await row.getByRole("button", { name: "会话操作", exact: true }).click()
   await page.getByRole("menuitem", { name: "清除会话消息", exact: true }).click()
   const dialog = page.getByRole("dialog", { name: "清除这个会话的消息？", exact: true })
@@ -188,7 +188,7 @@ test("Supervisor keeps retained children folded after sending and reloading", as
   Object.assign(snapshot.nodes[1], { title: "Retained child", logical_state: null, placement_class: null, activation: null })
   const f = await fixture(page, null, undefined, 1, snapshot)
   if (info.project.name === "phone-chromium") await page.getByRole("button", { name: "菜单", exact: true }).click()
-  await page.locator("aside").first().getByRole("button", { name: /^Supervisor/ }).click()
+  await page.locator("aside").first().getByRole("button", { name: /^个人助手/ }).click()
   const history = page.getByText(`Synthetic history ${supervisor}`, { exact: true })
   const child = page.locator('[data-subagent-id="actor-0"]')
   const fold = page.locator("[data-cleared-subagents-toggle]")
@@ -251,7 +251,7 @@ test("expanding historical children keeps the scrolled Supervisor transcript vis
       })) },
     }))
   }, 70, snapshot)
-  await page.locator("aside").first().getByRole("button", { name: /^Supervisor/ }).click()
+  await page.locator("aside").first().getByRole("button", { name: /^个人助手/ }).click()
   const scroll = page.locator("[data-message-list-content]").locator("..")
   const fold = page.locator("[data-cleared-subagents-toggle]")
   const childCards = page.locator("[data-subagent-id]")

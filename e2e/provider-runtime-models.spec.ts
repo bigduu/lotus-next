@@ -15,6 +15,11 @@ const openProviders = async (page: Page) => {
   else await page.getByRole("button", { name: "提供方", exact: true }).click()
 }
 
+const preset = (page: Page, name: string) => page.locator(`[data-provider-preset="${name}"]`)
+const stepAction = (page: Page, name: string) => page.locator(`[data-provider-action="${name}"]`)
+const chooseSource = (page: Page, name: "上游模型" | "自定义 ID") =>
+  page.getByTestId("runtime-models-editor").getByRole("button", { name, exact: true }).click()
+
 for (const action of ["add", "edit"] as const) {
   for (const outcome of ["success", "failure"] as const) {
     test(`provider save freezes the ${action} draft during a delayed ${outcome}`, async ({ page }) => {
@@ -80,35 +85,30 @@ for (const action of ["add", "edit"] as const) {
       const type = page.getByRole("combobox", { name: "提供方类型", exact: true })
       if (action === "add") {
         await page.getByRole("button", { name: "新增", exact: true }).click()
-        await type.click()
-        await page.getByRole("option", { name: "OpenAI", exact: true }).click()
+        await preset(page, "openai").click()
       } else {
         await editProvider(original.label).click()
+        await stepAction(page, "replace").click()
       }
 
       const name = page.getByRole("textbox", { name: "名称", exact: true })
       const baseUrl = page.getByRole("textbox", { name: "Base URL(可选)", exact: true })
       const apiKey = page.getByLabel("API Key", { exact: true })
       const enabled = page.getByRole("switch", { name: "启用该实例", exact: true })
-      const preset = page.getByRole("button", { name: /^厂商预设 / })
-      const customModel = page.getByRole("textbox", { name: "自定义模型 ID", exact: true })
-      const defaultModel = page.getByRole("combobox", { name: "默认模型(可选)", exact: true })
+      const vendor = page.getByRole("button", { name: /^厂商预设 / })
       const overrides = page.getByRole("textbox", { name: /^请求覆写/ })
-      const save = settingsSurface(page).getByRole("button", { name: "保存", exact: true })
-      const pending = page.getByRole("button", { name: "保存中…", exact: true })
+      const save = stepAction(page, action === "add" ? "discover" : "connection")
+      const pending = page.locator(".connection-editor [data-provider-saving]")
       const submittedLabel = "Submitted relay"
       const submittedBaseUrl = "https://relay.example.test/v1"
       const submittedKey = "fixture-provider-key"
-      const submittedModel = "local/fixture-model"
       const submittedOverrides = '{"common":{"headers":{"X-Fixture":"saved"}}}'
-      const otherFields = [baseUrl, apiKey, enabled, preset, customModel, defaultModel, overrides]
+      const otherFields = [baseUrl, apiKey, enabled, overrides, ...(action === "add" ? [vendor] : [])]
 
       await name.fill(submittedLabel)
       await baseUrl.fill(submittedBaseUrl)
       await apiKey.fill(submittedKey)
-      await customModel.fill(submittedModel)
-      await customModel.press("Enter")
-      await defaultModel.fill(submittedModel)
+      await expect(page.getByTestId("runtime-models-editor")).toHaveCount(0)
       await page.getByRole("button", { name: "高级设置", exact: true }).click()
       await overrides.fill(submittedOverrides)
       await save.focus()
@@ -116,15 +116,16 @@ for (const action of ["add", "edit"] as const) {
       try {
         await expect.poll(() => writes.length).toBe(1)
         expect(writes[0]).toMatchObject({ label: submittedLabel, config: {
-          base_url: submittedBaseUrl, model: submittedModel, request_overrides: JSON.parse(submittedOverrides),
+          base_url: submittedBaseUrl, request_overrides: JSON.parse(submittedOverrides),
         } })
+        if (action === "add") expect(writes[0].config.runtime_models).toEqual([])
+        else expect(writes[0].config).not.toHaveProperty("runtime_models")
         await expect(name).toBeDisabled({ timeout: 2_000 })
-        const cancel = page.getByRole("button", { name: "取消", exact: true })
-        await Promise.all([...otherFields, type, pending, cancel].map((control) => expect(control).toBeDisabled()))
-        await expect(page.getByRole("checkbox", { name: submittedModel, exact: true })).toBeDisabled()
-        await expect(page.getByRole("combobox", { name: `${submittedModel} 的 Vision 支持`, exact: true })).toBeDisabled()
+        const cancel = page.locator(".conn-actions").getByRole("button", { name: action === "add" ? "上一步" : "取消", exact: true })
+        await Promise.all([...otherFields, type, save, cancel].map((control) => expect(control).toBeDisabled()))
         if (action === "edit") await expect(page.getByRole("switch", { name: "LiteLLM 协议适配", exact: true })).toBeDisabled()
         await expect(pending).toBeFocused()
+        await expect(pending).toHaveText("保存中…")
         await page.keyboard.press("Enter")
         expect(writes).toHaveLength(1)
       } finally {
@@ -139,13 +140,12 @@ for (const action of ["add", "edit"] as const) {
         await expect(name).toHaveValue(submittedLabel)
         await expect(baseUrl).toHaveValue(submittedBaseUrl)
         await expect(apiKey).toHaveValue(submittedKey)
-        await expect(defaultModel).toHaveValue(submittedModel)
         await expect(overrides).toHaveValue(submittedOverrides)
         savedLabel = "Corrected relay"
         await name.fill(savedLabel)
         await save.click()
         await expect.poll(() => writes.length).toBe(2)
-        expect(writes[1]).toMatchObject({ label: savedLabel, config: { base_url: submittedBaseUrl, model: submittedModel } })
+        expect(writes[1]).toMatchObject({ label: savedLabel, config: { base_url: submittedBaseUrl } })
       }
       if (action === "edit") {
         try {
@@ -159,6 +159,8 @@ for (const action of ["add", "edit"] as const) {
         await editProvider(savedLabel).click()
       } else {
         await expect(page.getByRole("heading", { name: `编辑“${savedLabel}”`, exact: true })).toBeFocused()
+        await expect(page.getByTestId("runtime-models-editor")).toBeVisible()
+        await stepAction(page, "edit-connection").click()
       }
       await expect(name).toHaveValue(savedLabel)
       await expect(baseUrl).toHaveValue(submittedBaseUrl)
@@ -168,6 +170,116 @@ for (const action of ["add", "edit"] as const) {
     })
   }
 }
+
+test("a custom gateway skips discovery and keeps model selections through a failed save", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+  })
+  const observation = await installArtifactRuntime(page, standaloneScenario)
+  const original = {
+    id: "fixture-provider", type: "openai", label: "Configured provider", enabled: true,
+    config: { model: "fixture-model", runtime_models: ["fixture-model"] },
+  }
+  const baseUrl = "https://relay.example.test/v1"
+  const created = {
+    id: "custom-provider", type: "openai", label: "Custom gateway", enabled: true,
+    config: { base_url: baseUrl, api_key_configured: true, runtime_models: [] as string[] },
+  }
+  const custom = "relay/private-model"
+  let creates = 0
+  let discoveries = 0
+  const writes: Array<{ config: Record<string, unknown> }> = []
+  let release!: () => void
+  const firstSave = new Promise<void>((resolve) => { release = resolve })
+  const endpoint = "**/api/v1/bamboo/settings/provider-instances"
+  await page.route(endpoint, (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: {
+      default_provider_instance_id: original.id, instances: creates ? [original, created] : [original],
+      defaults: { chat: { provider: original.id, model: original.config.model } },
+      features: { provider_model_ref: true },
+    } })
+    expect(route.request().method()).toBe("POST")
+    expect(route.request().postDataJSON()).toMatchObject({
+      label: created.label, type: "openai", config: { base_url: baseUrl, runtime_models: [] },
+    })
+    creates += 1
+    return route.fulfill({ status: 201, json: created })
+  })
+  await page.route("**/api/v1/bamboo/provider-catalog/fetch-models", (route) => {
+    discoveries += 1
+    return route.fulfill({ json: { fetched: [] } })
+  })
+  await page.route(`${endpoint}/${created.id}`, async (route) => {
+    expect(route.request().method()).toBe("PUT")
+    const patch = route.request().postDataJSON()
+    writes.push(patch)
+    if (writes.length === 1) {
+      await firstSave
+      return route.fulfill({ status: 422, json: { error: "Fixture rejected the save" } })
+    }
+    created.config = { ...created.config, ...patch.config }
+    return route.fulfill({ json: created })
+  })
+
+  await page.goto(standaloneScenario.entryUrl)
+  await openProviders(page)
+  await page.getByRole("button", { name: "新增", exact: true }).click()
+  await preset(page, "custom").click()
+  await page.getByLabel("名称", { exact: true }).fill(created.label)
+  const address = page.getByLabel("Base URL", { exact: true })
+  await address.fill(`${baseUrl}/chat/completions`)
+  await page.getByRole("button", { name: "移除后缀", exact: true }).click()
+  await expect(address).toHaveValue(baseUrl)
+  await page.getByLabel("API Key", { exact: true }).fill("fixture-key")
+  await stepAction(page, "manual").click()
+
+  const editor = page.getByTestId("runtime-models-editor")
+  const customId = editor.getByRole("textbox", { name: "自定义模型 ID", exact: true })
+  const save = stepAction(page, "models")
+  await customId.fill(custom)
+  await customId.press("Enter")
+  await editor.locator("summary").filter({ hasText: "此连接的默认模型" }).click()
+  const model = editor.getByRole("combobox", { name: "默认模型(可选)", exact: true })
+  await model.fill(custom)
+  await customId.fill("second-draft")
+  await chooseSource(page, "上游模型")
+  await save.click()
+  await expect(customId).toBeFocused()
+  await expect(customId).toHaveValue("second-draft")
+  await expect(editor.getByRole("alert")).toContainText("请先添加或清空")
+  expect(writes).toHaveLength(0)
+  await customId.fill("")
+  const vision = editor.getByRole("combobox", { name: `${custom} 的 Vision 支持`, exact: true })
+  await vision.selectOption("true")
+  await save.focus()
+  await page.keyboard.press("Enter")
+  try {
+    await expect.poll(() => writes.length).toBe(1)
+    expect(writes[0].config).toMatchObject({ model: custom, runtime_models: [custom] })
+    const checkbox = editor.locator(`input[type="checkbox"][aria-label="${custom}"]`)
+    await Promise.all([customId, model, checkbox, vision, save].map((control) => expect(control).toBeDisabled()))
+    await expect(page.locator("[data-provider-saving]")).toBeFocused()
+    await page.keyboard.press("Enter")
+    expect(writes).toHaveLength(1)
+  } finally {
+    release()
+  }
+  await expect(editor.getByRole("alert")).toContainText("未能保存提供方")
+  await expect(save).toBeFocused()
+  await expect(customId).toBeEnabled()
+  await expect(model).toHaveValue(custom)
+  await expect(vision).toHaveValue("true")
+  await chooseSource(page, "上游模型")
+  await expect(editor.getByRole("checkbox", { name: custom, exact: true })).toBeChecked()
+  await save.click()
+  await expect(page.locator(`[data-provider-models="${created.id}"]`)).toBeVisible()
+  expect(creates).toBe(1)
+  expect(discoveries).toBe(0)
+  expect(writes).toHaveLength(2)
+  expect(created.config).toMatchObject({ model: custom, runtime_models: [custom] })
+  expect(observation.pageErrors).toEqual([])
+})
 
 test("new provider offers only the three general provider types", async ({ page }, testInfo) => {
   await page.addInitScript(() => {
@@ -179,6 +291,8 @@ test("new provider offers only the three general provider types", async ({ page 
   await openProviders(page)
 
   await page.getByRole("button", { name: "新增", exact: true }).click()
+  await expect(page.locator("[data-provider-preset]")).toHaveCount(10)
+  await preset(page, "custom").click()
   await page.getByRole("combobox", { name: "提供方类型", exact: true }).click()
   await expect(page.getByRole("listbox", { name: "提供方类型", exact: true }).getByRole("option"))
     .toHaveText(["Anthropic", "OpenAI", "Google Gemini"])
@@ -248,19 +362,20 @@ for (const [condition, code, guidance] of [
     await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
     await openProviders(page)
     await page.getByRole("button", { name: "新增", exact: true }).click()
-    await page.getByRole("combobox", { name: "提供方类型", exact: true }).click()
-    await page.getByRole("option", { name: "OpenAI", exact: true }).click()
+    await preset(page, "openai").click()
     await page.getByRole("textbox", { name: "名称", exact: true }).fill(created.label)
     await page.getByRole("textbox", { name: "Base URL(可选)", exact: true }).fill("https://relay.example.test/v1")
     await page.getByLabel("API Key", { exact: true }).fill("fixture-provider-key")
-    await settingsSurface(page).getByRole("button", { name: "保存", exact: true }).click()
+    await stepAction(page, "discover").click()
 
     await expect(page.getByRole("heading", { name: `编辑“${created.label}”`, exact: true })).toBeVisible()
     const editor = page.getByTestId("runtime-models-editor")
     const notice = editor.getByRole("status").filter({ hasText: guidance })
     const emptyState = editor.getByText("没有匹配的候选模型。请获取模型或添加自定义模型 ID。", { exact: true })
     await expect(notice).toHaveText(`实例已保存。${guidance}`)
-    await expect(editor.getByRole("textbox", { name: "自定义模型 ID", exact: true })).toBeVisible()
+    await editor.getByRole("button", { name: "手动添加", exact: true }).click()
+    await expect(editor.getByRole("textbox", { name: "自定义模型 ID", exact: true })).toBeFocused()
+    await chooseSource(page, "上游模型")
     await expect(emptyState).toHaveCount(0)
     await expect(page.locator("body")).not.toContainText(upstreamCanary)
     expect([writes, discoveries]).toEqual([1, 1])
@@ -348,6 +463,90 @@ test("first-run model verification returns to the original draft", async ({ page
   expect(observation.pageErrors).toEqual([])
 })
 
+for (const readback of ["match", "provider", "model", "missing"] as const) {
+  test(`first-run Chat Defaults confirms the verified pair on ${readback} readback`, async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name === "tablet-chromium", "desktop and phone first-send contract")
+    await page.addInitScript(() => {
+      localStorage.setItem("bodhi_onboarded_v1", "1")
+      localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+    })
+    const observation = await installArtifactRuntime(page, standaloneScenario)
+    const a = { provider: "provider-a", model: "fixture-model" }
+    const b = { ...a, provider: "provider-b" }
+    const other = { ...a, model: "other-model" }
+    const instances = [a, b].map(({ provider }) => ({
+      id: provider, type: "openai", label: provider, enabled: true,
+      config: { runtime_models: [a.model, other.model] },
+    }))
+    const probes: typeof a[] = []
+    const writes: typeof a[] = []
+    const sends: Record<string, unknown>[] = []
+    let chat: typeof a | undefined
+    await page.route("**/api/v1/bamboo/setup/status", route => route.fulfill({ json: {
+      is_complete: false, model_setup_in_app: true, has_proxy_config: false, has_proxy_env: false, message: "",
+    } }))
+    await page.route("**/api/v1/sessions?*", route => route.fulfill({ json: { sessions: [], total: 0, limit: 200, offset: 0 } }))
+    await page.route("**/api/v1/bamboo/settings/provider-instances", route => route.fulfill({ json: {
+      default_provider_instance_id: chat?.provider ?? a.provider, instances,
+      ...(chat ? { defaults: { chat } } : {}), features: { provider_model_ref: true },
+    } }))
+    await page.route("**/api/v1/bamboo/settings/provider-instances/*/probe", route => {
+      const provider = new URL(route.request().url()).pathname.split("/").at(-2)!
+      probes.push({ provider, model: route.request().postDataJSON().model })
+      return route.fulfill({ json: { status: "ready" } })
+    })
+    await page.route("**/api/v1/bamboo/config", route => {
+      if (route.request().method() !== "POST") return route.fallback()
+      const selected = route.request().postDataJSON().defaults.chat
+      writes.push(selected)
+      chat = writes.length === 1 ? { match: a, provider: b, model: other, missing: undefined }[readback] : selected
+      return route.fulfill({ json: {} })
+    })
+    await page.route("**/api/v1/chat", route => {
+      sends.push(route.request().postDataJSON())
+      return route.fulfill({ json: { session_id: "all-surface-session", status: "started" } })
+    })
+    await page.goto(standaloneScenario.entryUrl)
+    const editor = page.getByRole("textbox", { name: "消息", exact: true })
+    const send = page.getByRole("button", { name: "发送消息", exact: true })
+    const draft = "Keep this unsent draft"
+    await editor.fill(draft)
+    await expect(send).toBeDisabled()
+    await page.getByRole("button", { name: "配置模型", exact: true }).click()
+    const selectA = async () => {
+      await page.locator(".preference-model input").click()
+      await page.getByRole("option", { name: "fixture-model · provider-a", exact: true }).click()
+    }
+    await selectA()
+    const verify = page.getByRole("button", { name: "验证并使用模型", exact: true })
+    await verify.click()
+    await expect.poll(() => writes.length).toBe(1)
+    expect(probes).toEqual([a])
+    expect(writes).toEqual([a])
+    if (readback !== "match") {
+      await expect(page.getByRole("alert")).toContainText("无法确认默认模型")
+      await expect(editor).toBeHidden()
+      expect(sends).toEqual([])
+      expect(writes).toEqual([a])
+      // Accept the concurrent provider only after probing it. In the other
+      // cases explicitly select A again, with one intentional replacement.
+      if (readback !== "provider") await selectA()
+      await verify.click()
+    }
+    await expect(editor).toHaveText(draft)
+    await expect(send).toBeEnabled()
+    const expected = readback === "provider" ? b : a
+    expect(probes).toEqual(readback === "match" ? [a] : [a, expected])
+    expect(writes).toEqual(readback === "match" || readback === "provider" ? [a] : [a, a])
+    expect(sends).toEqual([])
+    expect(observation.httpRequests.some(({ method, url }) => method === "POST" && new URL(url).pathname === "/api/v1/sessions")).toBe(false)
+    await send.click()
+    await expect.poll(() => sends.length).toBe(1)
+    expect(sends[0]).toMatchObject({ model: expected.model, model_ref: expected })
+    expect(observation.pageErrors).toEqual([])
+  })
+}
+
 test("the LiteLLM experiment saves per provider and reloads with its effective state", async ({ page }, testInfo) => {
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
@@ -379,6 +578,7 @@ test("the LiteLLM experiment saves per provider and reloads with its effective s
     expect(route.request().method()).toBe("PUT")
     const patch = route.request().postDataJSON() as (typeof writes)[number]
     writes.push(patch)
+    if ("label" in patch && typeof patch.label === "string") instance.label = patch.label
     if (typeof patch.config.litellm_wire_types === "boolean") {
       liteLlmOverride = patch.config.litellm_wire_types
     }
@@ -387,7 +587,7 @@ test("the LiteLLM experiment saves per provider and reloads with its effective s
 
   const editProvider = (label: string) => page.locator("li")
     .filter({ hasText: label }).getByRole("button", { name: "编辑", exact: true })
-  const save = page.getByRole("button", { name: "保存", exact: true })
+  const save = stepAction(page, "connection")
   const experiment = page.getByRole("group", { name: "实验功能", exact: true })
   const toggle = experiment.getByRole("switch", { name: "LiteLLM 协议适配", exact: true })
 
@@ -406,8 +606,10 @@ test("the LiteLLM experiment saves per provider and reloads with its effective s
     body: await experiment.screenshot({ animations: "disabled" }),
     contentType: "image/png",
   })
+  // An unrelated update must not pin the experimental default in the configuration.
+  await page.getByRole("textbox", { name: "名称", exact: true }).fill("Updated Gemini")
   await save.click()
-  await expect(editProvider(instance.label)).toBeVisible()
+  await expect(editProvider("Updated Gemini")).toBeVisible()
   expect(writes).toHaveLength(1)
   expect(writes[0].config).not.toHaveProperty("litellm_wire_types")
 
@@ -574,8 +776,8 @@ test("discovery requires explicit admission and preserves custom models after re
   await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
   expect(discoveries, "normal chat must read runtime models without discovering upstream").toBe(0)
   await openProviders(page)
-  const row = page.locator("li").filter({ hasText: "Relay provider" }).first()
-  await row.getByRole("button", { name: "编辑", exact: true }).click()
+  const models = page.locator(`[data-provider-models="${instance.id}"]`)
+  await models.click()
   const editor = page.getByTestId("runtime-models-editor")
   await expect(editor).toBeVisible()
   const fetchModels = editor.getByRole("button", { name: "获取上游模型", exact: true })
@@ -590,8 +792,10 @@ test("discovery requires explicit admission and preserves custom models after re
   expect(writes).toHaveLength(0)
   expect(instance.config.runtime_models).toEqual(["fixture-model"])
   await editor.getByRole("checkbox", { name: chosen, exact: true }).check()
+  await chooseSource(page, "自定义 ID")
   await editor.getByRole("textbox", { name: "自定义模型 ID", exact: true }).fill(custom)
   await editor.getByRole("button", { name: "添加模型", exact: true }).click()
+  await chooseSource(page, "上游模型")
   await expect(editor.getByRole("checkbox", { name: custom, exact: true })).toBeChecked()
   await expect(editor.getByRole("combobox", { name: `${chosen} 的 Vision 支持`, exact: true })).toHaveValue("unknown")
   await expect(editor.getByRole("combobox", { name: `${custom} 的 Vision 支持`, exact: true })).toHaveValue("unknown")
@@ -612,13 +816,27 @@ test("discovery requires explicit admission and preserves custom models after re
   await expect(editor.getByRole("combobox", { name: `${custom} 的 Vision 支持`, exact: true })).toHaveValue("false")
   expect(writes).toHaveLength(0)
 
-  await editor.getByRole("searchbox", { name: "搜索候选模型", exact: true }).fill("usable")
+  const search = editor.getByRole("searchbox", { name: "搜索候选模型", exact: true })
+  await expect(editor.getByRole("checkbox", { name: "fixture-model", exact: true })).toBeDisabled()
+  await search.fill("relay-candidate-11")
+  const match = editor.getByRole("checkbox", { name: "relay-candidate-110", exact: true })
+  await editor.getByRole("button", { name: "全选", exact: true }).click()
+  await expect(match).toBeChecked()
+  await editor.getByRole("button", { name: "取消全选", exact: true }).click()
+  await expect(match).not.toBeChecked()
+  await search.fill("usable")
   await expect(editor.getByRole("checkbox", { name: chosen, exact: true })).toBeVisible()
-  await editor.getByRole("searchbox", { name: "搜索候选模型", exact: true }).fill("")
+  await search.fill("")
+  await expect(editor.getByRole("checkbox", { name: chosen, exact: true })).toBeChecked()
+  await expect(editor.getByRole("checkbox", { name: custom, exact: true })).toBeChecked()
   const screenshot = testInfo.outputPath(`runtime-model-selection-${testInfo.project.name}.png`)
   await page.screenshot({ path: screenshot, animations: "disabled" })
   await testInfo.attach("runtime-model-selection", { path: screenshot, contentType: "image/png" })
-  await editor.locator("xpath=ancestor::li[1]").getByRole("button", { name: "保存", exact: true }).click()
+  if (testInfo.project.name !== "desktop-chromium") {
+    await editor.getByRole("button", { name: "确认选择", exact: true }).click()
+    await expect(stepAction(page, "models")).toBeInViewport()
+  }
+  await stepAction(page, "models").click()
   await expect(editor).toHaveCount(0)
   expect(writes).toHaveLength(1)
   expect(writes[0]).toMatchObject({ config: { runtime_models: ["fixture-model", chosen, custom] } })
@@ -626,10 +844,10 @@ test("discovery requires explicit admission and preserves custom models after re
     [chosen]: { supports_vision: true }, [custom]: { supports_vision: false },
   } } })
 
-  await row.getByRole("button", { name: "编辑", exact: true }).click()
+  await models.click()
   await expect(editor.getByRole("combobox", { name: `${chosen} 的 Vision 支持`, exact: true })).toHaveValue("true")
   await expect(editor.getByRole("combobox", { name: `${custom} 的 Vision 支持`, exact: true })).toHaveValue("false")
-  await editor.locator("xpath=ancestor::li[1]").getByRole("button", { name: "取消", exact: true }).click()
+  await editor.getByRole("button", { name: "稍后设置", exact: true }).click()
   await page.getByRole("button", { name: "返回聊天", exact: true }).click()
   const modelButton = page.getByTestId("model-effort-picker")
   await modelButton.click()
@@ -642,7 +860,7 @@ test("discovery requires explicit admission and preserves custom models after re
   await page.reload()
   await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
   await openProviders(page)
-  await row.getByRole("button", { name: "编辑", exact: true }).click()
+  await models.click()
   await expect(editor.getByRole("checkbox", { name: custom, exact: true })).toBeChecked()
   await expect(editor.getByRole("checkbox", { name: chosen, exact: true })).toBeChecked()
   await expect(editor.getByRole("checkbox", { name: excluded, exact: true })).toHaveCount(0)
@@ -743,7 +961,9 @@ for (const action of ["add", "edit"] as const) {
     const logged: string[] = []
     page.on("console", (message) => { if (message.text().includes(canary)) logged.push(message.type()) })
     await open.click()
+    if (action === "add") await preset(page, "openai").click()
     const original = await name.inputValue()
+    const originalBase = await base.inputValue()
     await name.fill("Draft relay")
     await base.fill(draftUrl)
     await general()
@@ -788,8 +1008,9 @@ for (const action of ["add", "edit"] as const) {
     await search.fill("API key")
     await search.press("Enter")
     await open.click()
+    if (action === "add") await preset(page, "openai").click()
     await expect(name).toHaveValue(original)
-    await expect(base).toHaveValue("")
+    await expect(base).toHaveValue(originalBase)
     await expect(key).toHaveValue("")
     await key.fill(canary)
     await page.goBack()
@@ -819,6 +1040,7 @@ test("unsaved provider checks detach after Cancel and ignore pristine or reverte
   const chat = page.getByRole("textbox", { name: "消息", exact: true })
   const dialog = page.getByRole("dialog", { name: "放弃未保存的提供方更改？" })
   await add.click()
+  await preset(page, "openai").click()
   await name.press("Escape")
   await expect(chat).toBeVisible()
   await page.goForward()
@@ -831,13 +1053,15 @@ test("unsaved provider checks detach after Cancel and ignore pristine or reverte
   await expect(settings.getByRole("heading", { name: "通用", exact: true })).toBeVisible()
   await search.fill("Provider")
   await search.press("Enter")
+  await add.click()
+  await preset(page, "openai").click()
+  await settings.getByLabel("API Key", { exact: true }).fill("dummy-989")
+  await page.locator(".conn-actions").getByRole("button", { name: "上一步", exact: true }).click()
+  await dialog.getByRole("button", { name: "放弃更改", exact: true }).click()
+  await page.locator(".provider-steps").getByRole("button", { name: "提供方", exact: true }).click()
   await edit.click()
   await name.fill("retained edit")
-  await add.click()
-  const create = settings.getByRole("region", { name: "新增提供方", exact: true })
-  await create.getByLabel("API Key", { exact: true }).fill("dummy-989")
-  await create.getByRole("button", { name: "取消", exact: true }).click()
-  await expect(name).toHaveValue("retained edit")
+  await expect(add).toHaveCount(0)
   await name.press("Control+k")
   const command = page.getByPlaceholder("搜索会话或操作…")
   await command.fill("新建对话")
@@ -846,6 +1070,7 @@ test("unsaved provider checks detach after Cancel and ignore pristine or reverte
   await page.keyboard.press("Escape")
   await expect(name).toHaveValue("retained edit")
   await settings.getByRole("button", { name: "取消", exact: true }).click()
+  await dialog.getByRole("button", { name: "放弃更改", exact: true }).click()
   const model = settings.getByRole("combobox", { name: "对话(必填)模型", exact: true })
   const defaultModel = await model.inputValue()
   await model.fill("new-draft-model")
@@ -869,6 +1094,7 @@ test("direct provider discard focuses the destination so Escape still returns to
   await page.goto(standaloneScenario.entryUrl + "#settings/providers")
   const settings = settingsSurface(page)
   await settings.getByRole("button", { name: "新增", exact: true }).click()
+  await preset(page, "anthropic").click()
   await settings.getByLabel("名称", { exact: true }).fill("new draft")
   const categories = settings.locator("#settings-category")
   if (await categories.isVisible()) await categories.selectOption("general")
@@ -907,10 +1133,14 @@ test("provider editor never prefills or echoes an unexpected credential in a rea
   const row = page.locator("li").filter({ hasText: provider.label })
   await row.getByRole("button", { name: "编辑", exact: true }).click()
   const field = page.getByLabel("API Key", { exact: true })
+  await expect(field).toHaveCount(0)
+  await expect(page.getByText("已配置，保留原密钥", { exact: true })).toBeVisible()
+  await stepAction(page, "replace").click()
   await expect(field).toHaveValue("")
-  await expect(field).toHaveAttribute("placeholder", "已配置，留空保持不变")
+  await expect(field).not.toHaveAttribute("placeholder", "fixture-unmasked-response")
+  await expect(page.locator("body")).not.toContainText("fixture-unmasked-response")
   await page.getByRole("textbox", { name: "名称", exact: true }).fill("Renamed relay")
-  await settingsSurface(page).getByRole("button", { name: "保存", exact: true }).click()
+  await stepAction(page, "connection").click()
   await expect.poll(() => writes.length).toBe(1)
   expect(writes).toEqual([{ base: { type: provider.type, label: "Saved relay", config: {} }, label: "Renamed relay", config: {} }])
 })
@@ -950,14 +1180,16 @@ test("provider keys require explicit replacement on a new origin and explicit re
   await openProviders(page)
   const row = page.locator("li").filter({ hasText: relay.label })
   const edit = row.getByRole("button", { name: "编辑", exact: true })
-  const save = settingsSurface(page).getByRole("button", { name: "保存", exact: true })
+  const save = stepAction(page, "connection")
   const key = page.getByLabel("API Key", { exact: true })
   await edit.click()
-  await expect(key).toHaveValue("")
+  await expect(key).toHaveCount(0)
   await page.getByRole("textbox", { name: "Base URL(可选)", exact: true }).fill("https://second.example/v1")
   await save.click()
   await expect(page.getByText(/请为新地址输入/)).toBeVisible()
   expect(writes).toHaveLength(0)
+  await stepAction(page, "replace").click()
+  await expect(key).toHaveValue("")
   await key.fill("synthetic-rotation")
   await save.click()
   await expect(key).toBeHidden()
@@ -966,11 +1198,11 @@ test("provider keys require explicit replacement on a new origin and explicit re
     config: { base_url: "https://second.example/v1", credential_change: { action: "replace", value: "synthetic-rotation" } },
   }])
   await edit.click()
-  await expect(key).toHaveValue("")
+  await expect(key).toHaveCount(0)
   await page.getByLabel("保存时清除已存的 API 密钥").check()
-  await expect(key).not.toHaveAttribute("placeholder", "已配置，留空保持不变")
+  await expect(page.getByText("已配置，保留原密钥", { exact: true })).toHaveCount(0)
   await save.click()
-  await expect(key).toBeHidden()
+  await expect(edit).toBeVisible()
   expect(writes[1]).toEqual({ base: { type: relay.type, config: {} }, config: { credential_change: { action: "clear" } } })
   expect(outgoing.some((data) => data.includes("stale-browser-password"))).toBe(false)
 })

@@ -8,6 +8,7 @@ import { uiText } from "@shared/i18n/text"
 import type { ChatItem } from "@shared/types/chatMessages"
 import { surfaceMotion } from "@shared/theme/motion"
 import { setPendingTemplatePrompt } from "@/lib/pendingTemplatePrompt"
+import { sessionDisplayTitle } from "@/lib/supervisor"
 import { CATEGORY_LABELS, CATEGORY_ORDER, TASK_TEMPLATES, type TaskTemplate } from "@/lib/taskTemplates"
 import { cn } from "@/lib/utils"
 import { createUiLocale } from "../../shell/uiText"
@@ -44,13 +45,14 @@ function SessionShortcut(props: {
   text: typeof uiText
   onOpen: () => void
 }) {
-  return <button type="button" title={props.chat.title} onClick={props.onOpen}
+  const title = () => sessionDisplayTitle(props.chat, props.text("personal_bot_title"))
+  return <button type="button" title={title()} onClick={props.onOpen}
     class={cn(cardInteraction, "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-accent")}>
     <Switch fallback={<MessageSquare class="size-3.5 shrink-0 text-muted-foreground" />}>
       <Match when={props.chat.isRunning}><span class="activity-pulse" aria-hidden="true" /></Match>
       <Match when={props.chat.pinned}><Pin class="size-3.5 shrink-0 text-muted-foreground" /></Match>
     </Switch>
-    <span class="min-w-0 flex-1 truncate">{props.chat.title || props.text("new_session_c57c30bc")}</span>
+    <span class="min-w-0 flex-1 truncate">{title() || props.text("new_session_c57c30bc")}</span>
     <span class="shrink-0 text-[11px] text-muted-foreground">
       {relativeTime(props.chat.lastActivityAt ?? props.chat.updatedAt, props.locale, props.text)}
     </span>

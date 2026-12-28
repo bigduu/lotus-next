@@ -169,7 +169,7 @@ test("editing a second-based slash loop preserves its exact cadence", async ({ p
   await page.goto(standaloneScenario.entryUrl)
   await main.fill("/loop 90s " + task)
   await main.press("Enter")
-  await expect(page.locator("[data-session-loop-status]")).toHaveText("循环 · 已安排")
+  await expect(page.locator("[data-session-loop-status]")).toHaveText(/每 90\s*秒/)
   await expectComposerText(main, "")
   await open()
   await panel.getByRole("button", { name: /循环任务/ }).click()

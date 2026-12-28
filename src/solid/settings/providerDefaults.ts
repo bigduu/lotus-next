@@ -4,6 +4,7 @@ import {
   findProviderSnapshotRelationIssues,
   getRuntimeModelIds,
   parseProviderInstancesConfig,
+  resolveAdmittedModelRef,
   PROVIDER_DEFAULT_MODEL_REF_KEYS,
   type DefaultsConfig,
   type ProviderDefaultModelRefKey,
@@ -193,6 +194,19 @@ export function validateDefaults(
 export const sameRef = (a: DraftRef, b: DraftRef) =>
   a.provider === b.provider && a.model.trim() === b.model.trim() && a.reasoningEffort === b.reasoningEffort
 
+// Match the exact pair sent to Bamboo. A probe does not cover reasoning effort.
+export const confirmsModel = (confirmed: Pick<ProviderModelRef, "provider" | "model">, selected: DraftRef) =>
+  confirmed.provider === selected.provider && confirmed.model === selected.model.trim()
+
+// A watcher may supersede a foreground read. Only the active snapshot
+// determines what a new chat can actually use after setup.
+export function isActiveChat(selected: DraftRef) {
+  const { providerStatus, providerSnapshot } = providerStore.getState()
+  const chat = providerSnapshot?.defaults?.chat
+  return providerStatus === "ready" && !!chat && confirmsModel(chat, selected) &&
+    !!resolveAdmittedModelRef(providerSnapshot, chat)
+}
+
 export const withChat = (draft: DefaultsDraft, chat: DraftRef): DefaultsDraft =>
   ({ ...draft, roles: { ...draft.roles, chat } })
 
@@ -252,5 +266,22 @@ export async function saveDefaults(draft: DefaultsDraft, baseline: DefaultsDraft
   return {
     confirmed: draftFromDefaults(refreshed.defaults, refreshed.features?.chat_ultra_by_default === true),
     remainingIssues: findProviderSnapshotRelationIssues(refreshed),
+  }
+}
+
+const probeErrors = {
+  authentication_failed: "model_probe_auth_failed",
+  model_unavailable: "model_probe_unavailable",
+  timed_out: "model_probe_timed_out",
+  request_failed: "model_probe_request_failed",
+} as const
+
+export async function probeProviderModel(chat: DraftRef, text: UiText) {
+  const response = await apiClient.post<{ status: "ready" | keyof typeof probeErrors }>(
+    "bamboo/settings/provider-instances/" + encodeURIComponent(chat.provider) + "/probe",
+    { model: chat.model.trim() },
+  )
+  if (response.status !== "ready") {
+    throw new Error(text(probeErrors[response.status] ?? "model_probe_request_failed"))
   }
 }

@@ -500,7 +500,7 @@ test("Inspector keeps a saved Task status when an older live update arrives", as
   } }))
   await page.getByRole("button", { name: "Open side panel", exact: true }).click()
   await page.getByRole("button", { name: "Inspector View current session", exact: true }).click()
-  await page.locator("[data-inspector-tasks]").click()
+  await expect(page.locator("[data-inspector-tasks]")).toHaveAttribute("aria-expanded", "true")
   const item = page.getByRole("tabpanel", { name: "Inspector", exact: true })
     .getByRole("listitem").filter({ hasText: task.description })
   await expect(item).toHaveText(/^✓\s*Verify source evidence$/)
@@ -516,7 +516,7 @@ test("Inspector keeps a saved Task status when an older live update arrives", as
   await capture(f, "inspector-rejected-stale-task-progress")
 
   progress(49)
-  await expect(item).toHaveText(task.description)
+  await expect(item).toContainText(task.description)
   await expect(item.getByRole("img", { name: "In progress", exact: true })).toHaveClass(/activity-pulse/)
   await verifyIsolation(f)
 })
@@ -534,7 +534,7 @@ test("Inspector distinguishes an earlier evaluation from live Task progress", as
   await page.getByRole("button", { name: "Open side panel", exact: true }).click()
   await page.getByRole("button", { name: "Inspector View current session", exact: true }).click()
   const panel = page.getByRole("tabpanel", { name: "Inspector", exact: true })
-  await page.locator("[data-inspector-tasks]").click()
+  await expect(page.locator("[data-inspector-tasks]")).toHaveAttribute("aria-expanded", "true")
   const item = panel.getByRole("listitem").filter({ hasText: task.description })
   await expect(item.getByRole("img", { name: "In progress", exact: true })).toBeVisible()
 
@@ -558,7 +558,7 @@ test("Inspector distinguishes an earlier evaluation from live Task progress", as
   await expect(panel.getByText(earlierReason, { exact: true })).toBeVisible()
 
   await updateTask(50, "in_progress")
-  await expect(item).toHaveText(task.description)
+  await expect(item).toContainText(task.description)
   await expect(item.locator(".activity-pulse")).toBeVisible()
   await expect(item.getByRole("img", { name: "In progress", exact: true })).toBeVisible()
   await expect(earlierHeading).toBeVisible()
@@ -613,14 +613,14 @@ test("Inspector recovers a committed Task plan when live progress overtakes the 
   await page.getByRole("button", { name: "Open side panel", exact: true }).click()
   await page.getByRole("button", { name: "Inspector View current session", exact: true }).click()
   const panel = page.getByRole("tabpanel", { name: "Inspector", exact: true })
-  await page.locator("[data-inspector-tasks]").click()
+  await expect(page.locator("[data-inspector-tasks]")).toHaveAttribute("aria-expanded", "true")
   const reading = panel.getByRole("listitem").filter({ hasText: read.description })
   await expect.poll(() => requests).toBe(1)
   f.emit({
     type: "task_list_item_progress", session_id: primary, item_id: read.id,
     status: "in_progress", tool_calls_count: 2, version: 4,
   })
-  await expect(reading).toHaveText(read.description)
+  await expect(reading).toContainText(read.description)
   await expect(reading.getByRole("img", { name: "In progress", exact: true })).toHaveClass(/activity-pulse/)
   await expect(panel.getByText(report.description, { exact: true })).toHaveCount(0)
   release()

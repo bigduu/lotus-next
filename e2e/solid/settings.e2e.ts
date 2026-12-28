@@ -31,7 +31,7 @@ test("Solid Lotus keeps appearance and owner settings in the real application sh
   if (isMobile) await settings.getByRole("combobox", { name: "系统设置" }).selectOption("providers")
   else await settings.getByRole("button", { name: "提供方", exact: true }).click()
   await expect(settings.getByRole("heading", { name: "提供方", exact: true })).toBeVisible()
-  await expect(settings.getByText("Fixture provider", { exact: true }).first()).toBeVisible()
+  await expect(settings.locator("li.provider-connection").getByText("Fixture provider", { exact: true })).toBeVisible()
   await settings.getByRole("button", { name: "返回聊天", exact: true }).click()
   await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
   await expect(page.locator("html")).not.toHaveClass(/\bdark\b/)

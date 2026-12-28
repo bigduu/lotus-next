@@ -139,20 +139,49 @@ it("allows a verified historical session without transferring current ownership"
   expect(openSession).toHaveBeenCalledExactlyOnceWith({ assignment_id: collaborator.id, ...collaborator.runtime! })
 })
 
-it("rejects a late old-generation heartbeat while retaining its historical attempt", async () => {
+it("rejects a late old-generation process report and heartbeat while retaining its historical attempt", async () => {
   const old = attempt({ id: "assignment-old", generation: 1, runtime: { session_id: "session-old", run_id: "run-old" } })
   update({ attempts: read([old]), currentAssignmentId: old.id, generation: 1 })
   vi.spyOn(apiClient, "postOnce").mockResolvedValueOnce({
+    shadow_card: { assignment_state: "running", process: "running_reported" },
     scope: { ...scope, assignment_id: old.id, generation: 1 }, ticket_commit: target.snapshot.commit,
     state: "observed", started_at_ms: now - 1000, heartbeat_at_ms: now, progress: null, expected_wait: null, execution_outcome_unknown: false,
   })
-  const observation = await readRuntimeObservation({ ...target, mode: "active" }, signal())
+  const observation = await readRuntimeObservation({ ...target, mode: "active", assignmentState: "running" }, signal())
   expect(observation).toEqual({ status: "unknown" })
   update({ attempts: read([old, attempt()]), runtimeObservation: observation })
   expect(content("assignment-current")).toContain("session-current")
   expect(content("assignment-current")).not.toContain("session-old")
   expect(content("assignment-history")).toContain("session-old")
   expect(metric(copy.heartbeat)?.textContent).toBe(copy.unknown)
+  expect(content("assignment-observation")).not.toContain(copy.reportedRunning)
+})
+
+it.each(["user", "dependency", "running_tool"] as const)("compares the %s allowance at the saved check with an exclusive deadline", (kind) => {
+  const localized = makeAssignmentHealthCopy(uiText)
+  const label = "Diagnostic allowance at last check"
+  const wait = { kind, issuedAt: now - 3000, allowanceUntil: now - 1000 }
+  const runtimeObservation = sample({ wait })
+  for (const [lastCheck, expected] of [
+    [wait.issuedAt - 1, localized.unknown], [wait.issuedAt, "Within the allowance"],
+    [wait.allowanceUntil - 1, "Within the allowance"], [wait.allowanceUntil, "Allowance elapsed"],
+    [wait.allowanceUntil + 1, "Allowance elapsed"],
+  ] as const) {
+    update({ copy: localized, runtimeObservation, patrolStatus: { status: "available",
+      checkpoint: { ...checkpoint(), incident: null, lastCheck } } })
+    expect(metric(label)?.textContent).toBe(expected)
+    expect(metric(localized.waitReason)?.textContent).toBe(localized[kind])
+    expect(metric(localized.diagnosticAllowance)?.querySelector("time")?.dateTime).toBe(new Date(wait.allowanceUntil).toISOString())
+  }
+  for (const patrolStatus of [{ status: "stale", checkpoint: staleCheckpoint({}) }, { status: "not_checked" }, { status: "busy" }] as const) {
+    update({ copy: localized, runtimeObservation, patrolStatus })
+    expect(metric(label)?.textContent).toBe(localized.unknown)
+  }
+  update({ copy: localized, runtimeObservation: sample({ wait, outcomeUnknown: true }),
+    patrolStatus: { status: "available", checkpoint: checkpoint() } })
+  expect(metric(label)?.textContent).toBe(localized.unknown)
+  update({ copy: localized, runtimeObservation: sample() })
+  expect(metric(label)).toBeUndefined()
 })
 
 it("renders heartbeat, progress, waiting and block reasons as independent facts", () => {
@@ -194,6 +223,10 @@ it.each([
   expect(localized.noNewProgress).not.toBe("No new progress confirmed")
   expect(localized.progress_observed).not.toBe("Effective progress observed")
   expect(metric(localized.waitReason)?.textContent).toBe(waiting)
+  expect(metric(localized.allowanceAtCheck)?.textContent).toBe(localized.unknown)
+  expect(localized.allowanceAtCheck).not.toBe("Diagnostic allowance at last check")
+  expect(localized.withinAllowance).not.toBe("Within the allowance")
+  expect(localized.allowanceElapsed).not.toBe("Allowance elapsed")
   expect(new Set([localized.user, localized.dependency, localized.running_tool]).size).toBe(3)
 
   update({ locale, copy: localized, patrolStatus: { status: "busy" } })
@@ -369,6 +402,22 @@ it.each([
   expect(content("assignment-patrol")).toContain(label)
   update({ patrolStatus: { status: "available", checkpoint: checkpoint() } })
   expect(content("assignment-patrol")).not.toContain(label)
+})
+
+it("shows distinct current limits without rewriting saved counts or inferring a retry", () => {
+  const patrol = () => content("assignment-patrol")
+  const escalation = { reason: "uncertain", deliveries: 1, queued: true, nextDelivery: now }
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint({
+    diagnosticAttemptLimit: 3, escalation: { ...escalation, deliveryLimit: 2 },
+  }) } })
+  expect(patrol()).toContain("0 · current limit 3")
+  expect(patrol()).toContain("1 · current limit 2")
+  update({ patrolStatus: { status: "stale", checkpoint: staleCheckpoint({ attempts: 4, diagnosticAttemptLimit: 2, escalation }) } })
+  expect(patrol()).toContain("4 · current limit 2")
+  expect(patrol()).not.toContain("1 · current limit")
+  expect(patrol()).not.toContain(uiText("patrol_status_escalation_next"))
+  update({ patrolStatus: { status: "available", checkpoint: checkpoint({ attempts: 4, escalation }) } })
+  expect(patrol()).not.toContain("current limit")
 })
 
 it("stops showing a future delivery at the Host limit and clears the warning after a receipt", () => {

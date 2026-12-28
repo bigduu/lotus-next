@@ -4,12 +4,12 @@ import { selectSettingsCategory } from "./support/settingsNavigation.js"
 
 const labels = {
   "en-US": { settings: "System Settings", menu: "Menu", provider: "Provider", add: "Add", edit: "Edit",
-    save: "Save", cancel: "Cancel", baseUrl: "Base URL (optional)",
+    discard: "Discard changes", baseUrl: "Base URL (optional)",
     invalid: "Enter a valid absolute HTTP or HTTPS URL.",
     unsupported: "Remove the username, password, query parameters, and fragment from the Base URL.",
     rejected: "Could not save the provider. Check the settings and try again." },
   "zh-CN": { settings: "系统设置", menu: "菜单", provider: "提供方", add: "新增", edit: "编辑",
-    save: "保存", cancel: "取消", baseUrl: "Base URL(可选)",
+    discard: "放弃更改", baseUrl: "Base URL(可选)",
     invalid: "请输入有效的完整 HTTP 或 HTTPS URL。",
     unsupported: "请移除 Base URL 中的用户名、密码、查询参数及片段。",
     rejected: "未能保存提供方。请检查设置后重试。" },
@@ -61,11 +61,14 @@ for (const locale of ["en-US", "zh-CN"] as const) {
 
     for (const mode of ["add", "edit"] as const) {
       await settings.getByRole("button", { name: text[mode], exact: true }).click()
+      if (mode === "add") await settings.locator('[data-provider-preset="anthropic"]').click()
+      else await settings.locator('[data-provider-action="replace"]').click()
       const baseUrl = settings.getByRole("textbox", { name: text.baseUrl, exact: true })
       if (mode === "edit") await expect(baseUrl).toHaveValue(localUrl)
-      const save = settings.getByRole("button", { name: text.save, exact: true })
+      const save = settings.locator(mode === "add" ? '[data-provider-action="discover"]' : '[data-provider-action="connection"]')
       const alert = settings.getByRole("alert")
-      await settings.getByLabel("API Key", { exact: true }).fill("synthetic-provider-key")
+      const key = settings.getByLabel("API Key", { exact: true })
+      await key.fill("synthetic-provider-key")
       const before = writes.length
 
       await baseUrl.fill("not-a-url")
@@ -88,6 +91,8 @@ for (const locale of ["en-US", "zh-CN"] as const) {
       const validUrl = mode === "add" ? localUrl : remoteUrl
       rejection = knownRejection
       await baseUrl.fill(validUrl)
+      await expect(key).toHaveValue("")
+      await key.fill("synthetic-gateway-key")
       await expect(alert).toHaveCount(0)
       await save.click()
       await expect(baseUrl).toHaveAccessibleDescription(text.unsupported)
@@ -97,11 +102,14 @@ for (const locale of ["en-US", "zh-CN"] as const) {
 
       rejection = unknownRejection
       await baseUrl.clear()
+      await expect(key).toHaveValue("")
+      await key.fill("synthetic-default-key")
       await save.click()
       await expect(alert).toHaveText(text.rejected)
       await expect(baseUrl).not.toHaveAttribute("aria-invalid", "true")
       await expect(settings.getByText(secret, { exact: false })).toHaveCount(0)
-      await settings.getByRole("button", { name: text.cancel, exact: true }).click()
+      await settings.locator(".provider-steps").getByRole("button", { name: text.provider, exact: true }).click()
+      await page.getByRole("dialog").getByRole("button", { name: text.discard, exact: true }).click()
     }
 
     expect(writes).toEqual([

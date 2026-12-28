@@ -10,15 +10,33 @@ interface RuntimeFacts {
   outcomeUnknown: boolean
 }
 
+type ProcessReport = "running_reported" | "stopped" | "unknown"
+
 export type RuntimeObservationRead =
-  | { status: "terminal"; outcome: "accepted" | "cancelled" }
-  | { status: "sample"; facts: RuntimeFacts }
+  | { status: "terminal"; outcome: "accepted" | "cancelled"; process?: ProcessReport }
+  | { status: "sample"; facts: RuntimeFacts; process?: ProcessReport }
   | { status: "unknown" | "denied" | "unavailable" }
 
 export type RuntimeObservationMode = "active" | "yielded_question" | "outcome_unknown" | "accepted" | "cancelled"
 
 interface ObservationTarget extends PatrolReadTarget {
   mode: RuntimeObservationMode
+  assignmentState: string
+}
+
+// Older Hosts omit the card. A contradictory card cannot override independent
+// wait, progress or terminal proofs. The selector already checked stop evidence
+// on yielded questions and terminal attempts against the pinned inspector.
+function processReport(value: unknown, target: ObservationTarget, startedAt: number | null): { process?: ProcessReport } {
+  if (value === undefined) return {}
+  const card = object(value)
+  if (card && card.assignment_state === target.assignmentState) {
+    if (card.process === "running_reported" && target.mode === "active"
+      && target.assignmentState === "running" && startedAt !== null) return { process: "running_reported" }
+    if (card.process === "stopped" && (target.mode === "yielded_question"
+      || target.mode === "accepted" || target.mode === "cancelled")) return { process: "stopped" }
+  }
+  return { process: "unknown" }
 }
 
 function decode(value: unknown, target: ObservationTarget): RuntimeObservationRead {
@@ -51,7 +69,7 @@ function decode(value: unknown, target: ObservationTarget): RuntimeObservationRe
   // selector. A receipt, a stopped process or an old Host's empty sample cannot.
   if (target.mode === "accepted" || target.mode === "cancelled") {
     return data.state === "observed" && data.terminal_outcome === target.mode && !observed && !outcomeUnknown
-      ? { status: "terminal", outcome: target.mode } : { status: "unknown" }
+      ? { status: "terminal", outcome: target.mode, ...processReport(data.shadow_card, target, null) } : { status: "unknown" }
   }
   if (data.terminal_outcome !== undefined || data.state !== (observed ? "observed" : "unknown") || (outcomeUnknown && observed)
     || startedAt === 0
@@ -60,7 +78,7 @@ function decode(value: unknown, target: ObservationTarget): RuntimeObservationRe
     || (target.mode === "yielded_question" && (startedAt !== null || (wait && wait.kind !== "user")))
     || (wait?.kind === "user" && target.mode !== "yielded_question")
     || (target.mode === "outcome_unknown" && !outcomeUnknown)) return { status: "unknown" }
-  return { status: "sample", facts: { startedAt, heartbeatAt, progress, wait, outcomeUnknown } }
+  return { status: "sample", ...processReport(data.shadow_card, target, startedAt), facts: { startedAt, heartbeatAt, progress, wait, outcomeUnknown } }
 }
 
 export async function readRuntimeObservation(target: ObservationTarget, signal: AbortSignal): Promise<RuntimeObservationRead> {

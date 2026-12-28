@@ -1,21 +1,3 @@
-.thinking-orbit {
-  flex: none;
-  width: .875rem;
-  height: .875rem;
-  border-radius: 50%;
-  border: 1.5px solid var(--muted-foreground);
-  border-inline-start-color: transparent;
-}
-@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  body:not([data-vdi-safe="true"]) .thinking-orbit {
-    border-color: transparent;
-    background: radial-gradient(circle at 38% 28%, #fff, #90cdfb 19%, #5265bc 57%, #ad99ef 82%, #63739a) border-box;
-    box-shadow: inset 0 0 0 1px #5552;
-    animation: thinking-orbit calc(var(--motion-cycle) * 2 / 3) linear infinite;
-  }
-}
-@keyframes thinking-orbit { to { rotate: 1turn; } }
-
 /* The core stays still and readable. Only its soft outer ring breathes. */
 .activity-pulse, .task-flow {
   color: color-mix(in srgb, var(--activity-tone), #5295f4 72%);
@@ -76,8 +58,7 @@
     from { background-color: color-mix(in oklab, var(--primary) 15%, var(--card)); }
   }
 }
-body[data-motion-paused] :is(.thinking-orbit, .process-activity-shimmer, .task-flow),
-body[data-motion-paused] .activity-pulse::after,
-body [inert] .activity-pulse::after, body [inert] :is(.thinking-orbit, .process-activity-shimmer, .task-flow) {
+body[data-motion-paused] .task-flow, body [inert] .task-flow,
+body[data-motion-paused] .activity-pulse::after, body [inert] .activity-pulse::after {
   animation-play-state: paused;
 }

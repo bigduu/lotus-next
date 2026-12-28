@@ -58,6 +58,8 @@ export function PatrolStatusSummary(props: { read: PatrolStatusRead; locale?: st
   const format = createMemo(() => new Intl.DateTimeFormat(props.locale, { dateStyle: "medium", timeStyle: "long" }))
   const time = (at: number | null) => at === null ? uiText("assignment_health_unknown")
     : <time datetime={new Date(at).toISOString()}>{format().format(at)}</time>
+  const attempts = (count: number, limit?: number) =>
+    limit === undefined ? count : uiText("patrol_attempts_with_limit", { count, limit })
   const source = (point: { cursor: number; revision?: number }) =>
     <span class="block text-xs text-muted-foreground">{point.revision === undefined
       ? uiText("patrol_event", { cursor: point.cursor })
@@ -88,7 +90,7 @@ export function PatrolStatusSummary(props: { read: PatrolStatusRead; locale?: st
         ["patrol_status_incident_reason", uiText(reasons[incident.reason])],
         ["patrol_status_incident_phase", uiText(phases[incident.phase])],
         ["patrol_opened", <>{time(incident.opened?.at ?? null)}{incident.opened && source(incident.opened)}</>],
-        ["assignment_health_diagnosis_attempts", incident.attempts],
+        ["assignment_health_diagnosis_attempts", attempts(incident.attempts, incident.diagnosticAttemptLimit)],
         ["patrol_status_last_diagnosis", <>{time(incident.lastDiagnosis)}{assessment && source(assessment)}</>],
       ] as const : []),
       ...(assessment ? [
@@ -108,7 +110,7 @@ export function PatrolStatusSummary(props: { read: PatrolStatusRead; locale?: st
           {escalation.source && source(escalation.source)}
         </>],
         ["patrol_status_escalation_reason", escalationLabel ? uiText(escalationLabel) : <code>{escalation.reason}</code>],
-        ["patrol_status_escalation_attempts", escalation.deliveries],
+        ["patrol_status_escalation_attempts", attempts(escalation.deliveries, escalation.deliveryLimit)],
       ] as const : []),
       ...(pending && !exhausted ? [["patrol_status_escalation_next", time(escalation.nextDelivery)]] as const : []),
       ...(incident?.phase === "resolved" ? [

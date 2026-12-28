@@ -19,10 +19,13 @@ const heading = "mx-2 mb-1 mt-3 text-xs font-medium text-muted-foreground"
 
 export function SupervisorOverview(props: {
   controller: TicketWorkController
+  name?: string
   running: boolean
   onSelectWork: (workId: string | null) => void
 }) {
   const text = createUiText()
+  const name = () => props.name || text("personal_bot_title")
+  const overviewLabel = () => text("supervisor_overview_open", { name: name() })
   const locale = createUiLocale()
   const [open, setOpen] = createSignal(false)
   let navigating = false
@@ -85,7 +88,7 @@ export function SupervisorOverview(props: {
     <Popover open={open()} onOpenChange={(next) => { if (next) navigating = false; setOpen(next) }}
       placement="bottom-end" gutter={10} overflowPadding={12}>
       <PopoverTrigger as={Button} type="button" size="icon" variant="ghost" class="relative shrink-0"
-        data-testid="ticket-work-status" aria-label={`${text("supervisor_overview_open")} · ${label()}`}>
+        data-testid="ticket-work-status" aria-label={`${overviewLabel()} · ${label()}`}>
         <CircleDot aria-hidden="true" />
         <span class="sr-only">{label()}</span>
         <Show when={attention() > 0}>
@@ -94,13 +97,13 @@ export function SupervisorOverview(props: {
           </span>
         </Show>
       </PopoverTrigger>
-      <PopoverContent aria-label={text("supervisor_overview_open")} data-testid="supervisor-overview"
+      <PopoverContent aria-label={overviewLabel()} data-testid="supervisor-overview"
         style={{ "max-height": "min(32rem, var(--kb-popper-content-available-height, calc(100dvh - 1.5rem)))", width: "min(22rem, calc(100vw - 1.5rem))" }}
         class="overflow-y-auto rounded-2xl p-2.5 shadow-lg [overflow-wrap:anywhere]"
         onCloseAutoFocus={(event) => { if (navigating) event.preventDefault() }}>
         <div class="flex flex-wrap items-center gap-2 border-b px-2 pb-3 pt-1">
           <div class="min-w-0 flex-1">
-            <strong class="flex items-center gap-2 text-sm"><CircleDot class="size-4 text-primary" aria-hidden="true" />Supervisor</strong>
+            <strong class="flex items-center gap-2 text-sm"><CircleDot class="size-4 shrink-0 text-primary" aria-hidden="true" /><span class="truncate">{name()}</span></strong>
             <p class="mt-1 text-xs text-muted-foreground">{text(status())}</p>
           </div>
           <div class="text-right text-xs tabular-nums text-muted-foreground">

@@ -134,6 +134,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     let terminalReads = 0
     let statusReads = 0
     await page.route("**/api/v1/tickets/patrol/status", (route) => {
+      expect(route.request().headers()["x-bamboo-shadow-card"]).toBeUndefined()
       if (route.request().postDataJSON().work_id === stopped.work_id) {
         expect(route.request().postDataJSON()).toEqual(stopped)
         return route.fulfill({ json: { ...terminal, state: "not_checked", checkpoint: null,
@@ -152,6 +153,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         checkpoint: { version: 1, cursor: resolved ? 10 : 9, source_revision: stale ? 8 : 9, execution_facts_match: !stale,
           last_check_ms: resolved ? at : at - 2000, next_check_ms: at + 28_000, incident: {
             id, reason: "evidence_unknown", phase, attempts: 1,
+            ...(resolved ? {} : { diagnostic_attempt_limit: stale ? 1 : 3 }),
             opened: { at_ms: at - 8000, cursor: 8, source_revision: 7 },
             last_diagnosis_at_ms: at - 3000,
             last_diagnosis: { through_cursor: 8, source_revision: 8, advice: "observe", uncertain: true },
@@ -171,10 +173,12 @@ for (const colorScheme of ["light", "dark"] as const) {
     })
     let runtimeReads = 0
     await page.route("**/api/v1/tickets/patrol/observation", (route) => {
+      expect(route.request().headers()["x-bamboo-shadow-card"]).toBe("1")
       if (route.request().postDataJSON().work_id === stopped.work_id) {
         expect(route.request().postDataJSON()).toEqual(stopped)
         terminalReads++
         return route.fulfill({ json: { ...terminal, state: "observed", terminal_outcome: "cancelled",
+          shadow_card: { assignment_state: "cancelled", process: "stopped" },
           started_at_ms: null, heartbeat_at_ms: null, progress: null, expected_wait: null, execution_outcome_unknown: false } })
       }
       expect(route.request().method()).toBe("POST")
@@ -185,6 +189,9 @@ for (const colorScheme of ["light", "dark"] as const) {
         scope,
         ticket_commit: currentEnvelope().snapshot.commit, started_at_ms: questionSnapshot ? null : at - 1000,
         heartbeat_at_ms: questionSnapshot ? null : at,
+        shadow_card: questionSnapshot ? { assignment_state: "blocked", process: "stopped" }
+          : runtimeReads === 1 ? { assignment_state: "running", process: "running_reported" }
+          : runtimeReads === 2 ? { assignment_state: "blocked", process: "stopped" } : undefined,
         progress: runtimeReads === 2 || runtimeReads === 3 ? { sequence: 9, at_ms: at - 500 } : null,
         expected_wait: runtimeReads === 1 ? null : { kind: questionSnapshot ? "user" : "dependency",
           issued_at_ms: at, diagnostic_allowance_until_ms: at + 300_000 },
@@ -284,6 +291,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await pane.getByTestId("project-work-work-4").click()
     const outcome = pane.getByTestId("assignment-observation")
     await expect(outcome).toContainText("确认结果已取消")
+    await expect(outcome).toContainText("执行进程报告为已停止")
     await expect(outcome).toContainText("最后有效进展未知")
     await expect(pane.getByTestId("patrol-checkpoint-state")).toHaveText("尚无检查记录")
     await expect(pane.getByTestId("assignment-patrol")).not.toContainText("巡检记录为已解决")
@@ -318,6 +326,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     const patrolField = (label: string) => patrol.locator("dl > div")
       .filter({ has: page.getByText(label, { exact: true }) }).locator("dd")
     const escalationField = patrolField("升级状态")
+    await expect(patrolField("诊断次数")).toHaveText("1 · 当前上限 3")
+    await expect(patrolField("投递次数")).toHaveText("1 · 当前上限 2")
     await expect(escalationField).toContainText("事件 9 · 执行记录第 8 版")
     const expectSavedIncident = async () => {
       await expect(patrolField("项目 ID")).toHaveText(project.id)
@@ -334,6 +344,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       expect(await patrol.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1)
     }
     await expectSavedIncident()
+    await expect(fact("执行进程")).toHaveText("报告为运行中")
     await expect(fact("异常记录后的进展")).toHaveText("尚未确认新进展")
     for (const section of [runtime, patrol, pane.getByTestId("assignment-history")]) {
       await expect(section).toHaveCSS("border-top-width", "1px")
@@ -379,12 +390,16 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(fact("已核验进展序号")).toHaveText("9")
     await expect(fact("异常记录后的进展")).toHaveText("已观察到有效进展")
     await expect(fact("等待原因")).toHaveText("等待依赖项")
+    await expect(fact("上次巡检时的诊断宽限期")).toHaveText("未知")
     await expect(fact("巡检诊断宽限至").locator("time")).toHaveAttribute("datetime", new Date(at + 300_000).toISOString())
+    await expect(fact("执行进程")).toHaveText("未知")
     expect(runtimeReads).toBe(2)
     await expect(checkpointState).toHaveText("检查点已过期")
     await expect(position).toHaveText("事件位置 9")
     await expect(revision).toHaveText("巡检时的执行记录为第 8 版，当前为第 9 版。以下字段显示历史记录。")
     await expectSavedIncident()
+    await expect(patrolField("诊断次数")).toHaveText("1 · 当前上限 1")
+    await expect(patrolField("投递次数")).toHaveText(queued ? "1 · 当前上限 2" : "2 · 当前上限 2")
     await expect(patrol.getByText("每日 Token 预算不足", { exact: true })).toBeVisible()
     await expect(escalationField).toContainText("事件 9 · 执行记录第 8 版")
     await expect(patrolField("记录的下次投递")).toHaveCount(0)
@@ -406,6 +421,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(patrolField("记录的下次投递")).toHaveCount(0)
     await expect(patrol.getByText(delivery, { exact: true })).toBeVisible()
     await expect(escalationField).toHaveText(delivery)
+    await expect(patrolField("诊断次数")).toHaveText("1")
     await expect(patrolField("投递次数")).toHaveText(queued ? "1" : "2")
     await expect(patrolField("升级原因")).toHaveText("诊断结论不确定")
     await info.attach(`project-work-patrol-resolved-${colorScheme}`, { body: await patrol.screenshot(), contentType: "image/png" })
@@ -415,11 +431,15 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(patrol).not.toContainText("恢复成功")
     await expectSavedIncident()
     expect(statusReads).toBe(3)
+    await expect(fact("上次巡检时的诊断宽限期")).toHaveText("仍在宽限期内")
+    await info.attach(`project-work-allowance-${colorScheme}`, { body: await runtime.screenshot(), contentType: "image/png" })
+    await expect(fact("执行进程")).toHaveCount(0)
     expect(runtimeReads).toBe(3)
     await pane.getByRole("button", { name: "刷新", exact: true }).click()
     await expect(runtime.getByTestId("assignment-observation-status")).toHaveText("当前选择的运行时观测不可用。")
     await expect(fact("最后心跳")).toHaveText("未知")
     await expect(fact("最后有效进展")).toHaveText("未知")
+    await expect(fact("上次巡检时的诊断宽限期")).toHaveCount(0)
     expect(runtimeReads).toBe(4)
     await expect(checkpointState).toHaveText("检查点暂时忙碌")
     await expect(position).toHaveCount(0)
@@ -433,12 +453,14 @@ for (const colorScheme of ["light", "dark"] as const) {
     questionSnapshot = true
     await pane.getByRole("button", { name: "刷新", exact: true }).click()
     await expect(fact("等待原因")).toHaveText("等待用户输入")
+    await expect(fact("上次巡检时的诊断宽限期")).toHaveText("未知")
     await pane.getByText("待回答 · question").click()
     await expect(pane.getByText("Input needed", { exact: true })).toBeVisible()
     await expect(fact("巡检诊断宽限至").locator("time")).toHaveAttribute("datetime", new Date(at + 300_000).toISOString())
     await expect(fact("最后心跳")).toHaveText("未知")
     await expect(fact("最后有效进展")).toHaveText("未知")
     await expect(pane.getByTestId("assignment-owner-status")).toHaveText("当前无活跃认领引用")
+    await expect(fact("执行进程")).toHaveText("报告为已停止")
     expect(runtimeReads).toBe(5)
     await expect(checkpointState).toHaveText("尚无检查记录")
     expect(statusReads).toBe(5)

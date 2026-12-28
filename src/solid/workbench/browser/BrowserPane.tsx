@@ -16,6 +16,8 @@ import {
 } from "./browserAddressDrafts"
 import { createBrowserSession, type BrowserSession } from "./createBrowserSession"
 
+export { createBrowserSession }
+
 function canFocusBrowserControl(target: HTMLElement) {
   if (!target.isConnected || target.closest('[hidden], [inert], [aria-hidden="true"]')) return false
   const foregroundModal = target.ownerDocument.activeElement?.closest('[aria-modal="true"]')

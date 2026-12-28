@@ -27,6 +27,14 @@ export async function expectComposerText(editor: Locator, expected: string): Pro
   await expect.poll(() => composerText(editor)).toBe(expected)
 }
 
+/** Let ProseMirror own the selection when a history menu or dialog returns focus. */
+export async function clearComposerDraft(editor: Locator, expected: string): Promise<void> {
+  await editor.press("ControlOrMeta+a")
+  expect(await editor.evaluate(element => element.ownerDocument.getSelection()?.toString())).toBe(expected)
+  await editor.press("Delete")
+  await expectComposerText(editor, "")
+}
+
 /** Reveal low-frequency controls using the measured pane layout, not viewport breakpoints. */
 export async function revealComposerSettings(page: Page): Promise<void> {
   const column = page.locator("[data-composer-column]").first()

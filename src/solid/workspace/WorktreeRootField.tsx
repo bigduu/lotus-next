@@ -6,7 +6,7 @@ import { worktreeService, WORKTREE_ROOT_VALIDATION_FEATURE } from "@services/wor
 import { createExternalSnapshot } from "../chat/snapshots"
 import { createUiText } from "../shell/uiText"
 import { Input } from "../ui/input"
-import { HostFolderBrowseButton } from "./HostFolderBrowser"
+import { HostFolderBrowseButton } from "./HostFolderBrowseButton"
 
 export function WorktreeRootField(props: {
   id: string

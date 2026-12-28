@@ -29,7 +29,7 @@ vi.mock("./project-drag/SidebarProjectDrag", () => {
 vi.mock("@lucide/solid", () => {
   const Icon = () => <svg aria-hidden="true" />
   const glyphs = [
-    "Activity", "Clock3", "Moon", "Sun", "ListChecks", "GripVertical", "AlertCircle", "Archive", "ArchiveRestore", "CalendarDays", "CheckCheck", "ChevronDown", "ChevronRight", "Circle", "CircleHelp", "ShieldQuestionMark", "CircleDot", "Cog",
+    "Activity", "Clock3", "Moon", "Sun", "ListChecks", "GripVertical", "AlertCircle", "Archive", "ArchiveRestore", "CalendarDays", "CheckCheck", "ChevronDown", "ChevronRight", "Circle", "CircleHelp", "ShieldQuestionMark", "CircleDot", "Bot", "Cog",
     "FolderClosed", "FolderOpen", "GitBranch", "Hash", "Kanban", "List", "LoaderCircle", "MessageSquare", "MessageSquarePlus", "MoreHorizontal", "PanelLeftClose", "Pencil", "Pin",
     "PinOff", "Plus", "RotateCcw", "Search", "SquarePen", "Trash2", "X",
   ]
@@ -647,7 +647,7 @@ describe("Sidebar navigation hierarchy", () => {
     render({ chats: [chat("ordinary", 5, { title: "Supervisor" }), chat(DEFAULT_SUPERVISOR_SESSION_ID, 5, { kind: "child", parentSessionId: "ordinary" })] })
     expect(container.querySelectorAll('button[aria-current="page"]')).toHaveLength(0)
     expect(row("ordinary")).not.toBeNull()
-    expect(button("Supervisor").closest("[data-session]")).toBeNull()
+    expect(button("个人助手").closest("[data-session]")).toBeNull()
     render({ chats: [chat(DEFAULT_SUPERVISOR_SESSION_ID, 5)] })
     expect(container.querySelectorAll("[data-session]")).toHaveLength(0)
     expect(container.textContent).toContain("暂无会话")
@@ -655,18 +655,18 @@ describe("Sidebar navigation hierarchy", () => {
 
   it("keeps the empty Supervisor entry visible before load, after an empty refresh and after remount", async () => {
     render({ chats: [], booted: false })
-    expect(button("Supervisor").disabled).toBe(true)
-    expect(button("新建会话").compareDocumentPosition(button("Supervisor")) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+    expect(button("个人助手").disabled).toBe(true)
+    expect(button("新建会话").compareDocumentPosition(button("个人助手")) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
     render({ booted: true })
-    await settle(async () => button("Supervisor").click())
+    await settle(async () => button("个人助手").click())
     expect(props.onSelect).toHaveBeenCalledWith(DEFAULT_SUPERVISOR_SESSION_ID)
     expect(props.onNewChat).not.toHaveBeenCalled()
     render({ chats: [], currentSessionId: DEFAULT_SUPERVISOR_SESSION_ID })
-    expect(button("Supervisor").getAttribute("aria-current")).toBe("page")
+    expect(button("个人助手").getAttribute("aria-current")).toBe("page")
     expect(container.querySelectorAll("[data-session]")).toHaveLength(0)
     unmount()
     render({ currentSessionId: null })
-    expect(button("Supervisor").disabled).toBe(false)
+    expect(button("个人助手").disabled).toBe(false)
   })
 
   it("coalesces repeated opening clicks and keeps errors retryable", async () => {
@@ -675,19 +675,19 @@ describe("Sidebar navigation hierarchy", () => {
     const onSelect = vi.fn().mockReturnValueOnce(opening).mockRejectedValueOnce(new Error("offline"))
     render({ chats: [], onSelect })
     run(() => {
-      button("Supervisor").click()
-      button("Supervisor").click()
+      button("个人助手").click()
+      button("个人助手").click()
     })
     expect(onSelect).toHaveBeenCalledOnce()
-    expect(button("Supervisor").disabled).toBe(true)
+    expect(button("个人助手").disabled).toBe(true)
     await settle(async () => finish())
     expect(props.onClose).toHaveBeenCalledOnce()
-    expect(button("Supervisor").disabled).toBe(false)
-    await settle(async () => button("Supervisor").click())
+    expect(button("个人助手").disabled).toBe(false)
+    await settle(async () => button("个人助手").click())
     expect(container.querySelector('[role="alert"]')?.textContent).toBe("offline")
     expect(props.onClose).toHaveBeenCalledOnce()
-    expect(button("Supervisor").disabled).toBe(false)
-    await settle(async () => button("Supervisor").click())
+    expect(button("个人助手").disabled).toBe(false)
+    await settle(async () => button("个人助手").click())
     expect(container.querySelector('[role="alert"]')).toBeNull()
     expect(props.onClose).toHaveBeenCalledTimes(2)
   })

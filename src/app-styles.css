@@ -34,13 +34,13 @@
   --workspace-tint: var(--accent);
 }
 
-[data-slot="chat-shell"][data-neutral-accent] {
+[data-neutral-accent] {
   --workspace-accent: #087660;
   --workspace-accent-foreground: #fff;
   --workspace-tint: #e0f1eb;
 }
 
-.dark [data-slot="chat-shell"][data-neutral-accent] {
+.dark [data-neutral-accent] {
   --workspace-accent: #73d7b9;
   --workspace-accent-foreground: #191d21;
   --workspace-tint: #1e3a34;

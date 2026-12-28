@@ -2,11 +2,15 @@ import type { Message } from "@shared/types/chatMessages"
 import type { SubAgentCard } from "./actorInlineStatus"
 import { renderProbe } from "@/lib/renderProbe"
 import { compareRfc3339Instants } from "@shared/utils/compareRfc3339Instants"
+import { isReasoningEffort } from "@shared/utils/reasoningEffort"
 
 const subAgentTool = (name: unknown) => typeof name === "string" && name.toLowerCase().replace(/[_-]/g, "") === "subagent"
 
 type CreationField = "child_session_id" | "actor_id"
-const compactFields = new Set(["intent", "target", "role", "message", "reply_to"])
+const compactFields = new Set([
+  "intent", "target", "role", "message", "reply_to", "until",
+  "model", "reasoning_effort", "write_paths", "max_total_secs",
+])
 const omitted = (value: unknown) => value === undefined || value === null || value === ""
 
 // Existing SubAgent contracts: legacy create, or compact chat without a target
@@ -17,9 +21,23 @@ function creationField(value: unknown): CreationField | null {
   if (args.action === "create") return "child_session_id"
   if (Object.keys(args).some((key) => !compactFields.has(key))
     || args.intent !== undefined && args.intent !== "chat"
-    || !omitted(args.target) || !omitted(args.reply_to)
+    || !omitted(args.target) || !omitted(args.reply_to) || args.until != null
     || !omitted(args.role) && typeof args.role !== "string"
     || typeof args.message !== "string" || !args.message.trim()) return null
+
+  const { model, reasoning_effort: effort, write_paths: paths, max_total_secs: seconds } = args
+  if (!omitted(model)) {
+    if (typeof model !== "string" || !omitted(args.role)) return null
+    const separator = model.indexOf(":")
+    const provider = model.slice(0, separator)
+    const name = model.slice(separator + 1)
+    if (separator < 1 || !name || provider !== provider.trim() || name !== name.trim()) return null
+  }
+  if (!omitted(effort) && (omitted(model) || !isReasoningEffort(effort))) return null
+  if (paths != null && (!Array.isArray(paths) || !paths.length
+    || !paths.every((path) => typeof path === "string" && path.length > 0))) return null
+  if (seconds !== undefined && (typeof seconds !== "number" || !Number.isInteger(seconds)
+    || seconds < 1 || seconds > 4_294_967_295)) return null
   return "actor_id"
 }
 
