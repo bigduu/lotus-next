@@ -1,0 +1,124 @@
+.inspector-content, .file-browser {
+  --inspector-accent: var(--workspace-accent, var(--primary));
+  --inspector-added: #047653;
+  --inspector-removed: #ce3834;
+  --inspector-file: #245fb5;
+}
+.file-browser { container-type: inline-size; font-variant-numeric: tabular-nums; }
+.dark :is(.inspector-content, .file-browser) {
+  --inspector-added: #63d8ae;
+  --inspector-removed: #ff928c;
+  --inspector-file: #90bffe;
+}
+.inspector-file {
+  display: flex;
+  align-items: center;
+  width: calc(100% + 1rem);
+  margin-inline: -.5rem;
+  padding: .375rem .5rem;
+  min-height: 2.375rem;
+  border-radius: .5rem;
+  gap: .625rem;
+  text-align: start;
+  font-weight: 500;
+  font-size: .84375rem;
+  line-height: 1.5;
+}
+.inspector-file:enabled { cursor: pointer; }
+.inspector-file:enabled:is(:hover, :focus-visible) { background: var(--muted); }
+.inspector-file-type {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: 1.125rem;
+  height: 1.125rem;
+  padding-inline: .125rem;
+  border-radius: .25rem;
+  text-transform: uppercase;
+  font-size: .59375rem;
+  font-weight: 700;
+  color: var(--inspector-file);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.inspector-file-type svg { width: 1rem; height: 1rem; }
+.inspector-file-name { display: flex; flex: 1; min-width: 0; align-items: baseline; gap: .625rem; }
+.inspector-file-name > span { flex: 0 0 auto; max-width: 70%; }
+.inspector-file-name > span:only-child { max-width: 100%; }
+.inspector-file small { color: var(--muted-foreground); font-size: .75rem; font-weight: 400; }
+.inspector-file > small { max-width: 25%; text-align: end; }
+.inspector-delta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: 0 .5rem;
+  max-width: 45%;
+  margin-inline-start: auto;
+  font-size: .8125rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  text-align: end;
+}
+.inspector-delta span:first-child { color: var(--inspector-added); }
+.inspector-delta span:last-child { color: var(--inspector-removed); }
+.inspector-file .inspector-delta span { min-width: 1.5rem; }
+.file-search, .file-pager, .workbench-search { display: flex; min-width: 0; align-items: center; gap: .5rem; }
+.file-search { padding-block: .25rem .5rem; }
+.workbench-search {
+  flex: 1;
+  border-radius: .5rem;
+  padding-inline: .625rem;
+  min-height: 2.125rem;
+  background: var(--muted);
+  color: var(--muted-foreground);
+}
+.workbench-search:focus-within { outline: 2px solid var(--focus-ring, var(--primary)); }
+.workbench-search svg, .file-pager svg { width: 1rem; height: 1rem; flex: none; }
+.workbench-search input {
+  min-width: 0;
+  flex: 1;
+  color: var(--foreground);
+  background: transparent;
+  padding-block: .375rem;
+  font-size: .8125rem;
+  outline: none;
+  --focus-shadow: none;
+}
+.workbench-search input::placeholder { color: var(--muted-foreground); }
+.file-pager {
+  min-height: 2.375rem;
+  gap: .125rem;
+  color: var(--muted-foreground);
+  font-size: .75rem;
+}
+.file-pager span { margin-inline-end: auto; }
+.file-pager button, .file-search button {
+  display: inline-grid;
+  place-items: center;
+  min-width: 2rem;
+  min-height: 2rem;
+  border-radius: .5rem;
+  cursor: pointer;
+}
+.file-search button { padding-inline: .625rem; font-size: .75rem; font-weight: 500; }
+.file-pager button:disabled { opacity: .35; cursor: default; }
+.file-pager button:enabled:hover, .file-search button:hover { background: var(--muted); color: var(--foreground); }
+.file-search button[aria-pressed=true], .inspector-file[aria-current=true] {
+  color: var(--inspector-accent);
+  background: color-mix(in srgb, var(--inspector-accent) 10%, var(--background));
+}
+.inspector-file[aria-current=true] { box-shadow: inset 2px 0 var(--inspector-accent); }
+.inspector-file-name small { min-width: 0; }
+.file-browser[data-compact] { margin-bottom: .625rem; }
+.file-browser[data-compact] .inspector-file { min-height: 2rem; padding-block: .25rem; }
+@container (max-width: 26rem) {
+  .inspector-file { gap: .5rem; font-size: .8125rem; }
+  .inspector-file-name { flex-direction: column; gap: 0; }
+  .inspector-file-name > :is(span, small) { max-width: 100%; }
+  .inspector-file > small { font-size: .6875rem; }
+  .inspector-delta { gap: 0 .25rem; font-size: .75rem; }
+  .inspector-file .inspector-delta span { min-width: 1.25rem; }
+}
+@media (pointer: coarse) {
+  .file-browser .inspector-file, .file-pager button, .file-search button, .workbench-search { min-height: 2.75rem; }
+  .file-pager button { min-width: 2.5rem; }
+}

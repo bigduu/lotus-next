@@ -40,6 +40,10 @@ In a root chat with tasks, choose `/ui` and ask “Show progress and a Kanban bo
 
 **Follow a branch.** Open **Subagents** in the workbench. The tree initially shows all levels. Select a title to read that member’s messages. Use the chevrons or left and right arrow keys to fold and open branches. A folded row counts hidden members and shows how many are running. The workbench remembers your folds for this session. Search and filter changes are temporary.
 
+In **Inspector**, expand **Agent structure**. With more than four subagents you can search by title or ID and filter by status. Matches keep their path back to the root. Clear the search and filters to restore your folds.
+
+**File changes** starts collapsed when more than five files have changed. Expand it to browse five files at a time or search by file name, path or a subagent whose changes have loaded. Select a file to see its changes in **Review**. With more than eight files, use **Switch file** to reopen the list. Each file shows up to ten edits per page. If the totals are partial, expand the section for details or load the remaining subagent changes.
+
 **Compare contributions.** Expand **Team usage & contributions** to see current board entries such as findings and evidence beside the corresponding titles. A completed session alone does not confirm a result. The usage summary covers matching sessions among the latest 256 metrics records and excludes missing records from coverage.
 
 *Recorded in the Lotus Next web interface with simulated Bamboo events. The sample results and animation speed are illustrative.*
