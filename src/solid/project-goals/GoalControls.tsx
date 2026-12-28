@@ -1,6 +1,6 @@
 import { Check, Circle, CircleAlert, CircleCheck, CircleDot, CirclePause, Clock3, Play } from "@lucide/solid"
 import { createSignal, For, Show } from "solid-js"
-import { validTickets, type GoalAction, type ProjectGoal, type ProjectGoals } from "@services/projectGoals"
+import { validTickets, type GoalAction, type GoalEvidence, type GoalMode, type ProjectGoal, type ProjectGoals } from "@services/projectGoals"
 import { createUiLocale, createUiText } from "../shell/uiText"
 import type { GoalController } from "./controller"
 import type { GoalDraft } from "./launcher"
@@ -21,22 +21,25 @@ const statuses = {
 const reasons = {
   budget: "followups_reason_budget", model: "followups_reason_model", source: "followups_reason_source",
   owner: "followups_reason_owner", permission: "goals_permission", busy: "goals_busy",
-  stale: "goals_stale", capacity: "goals_capacity", cooldown: "goals_cooldown",
+  stale: "goals_stale", capacity: "goals_capacity", cooldown: "goals_cooldown", changes: "goals_changes",
 } as const
 
-function Consent(props: { submit: (manage: boolean, language: string) => void; disabled?: boolean }) {
+function Consent(props: { submit: (mode: GoalMode, language: string) => void; dispatchEnabled: boolean; disabled?: boolean }) {
   const text = createUiText()
   const locale = createUiLocale()
   // A new approval or revision always starts read-only. Never persist delegation with the draft.
   const [manage, setManage] = createSignal(false)
+  const mode = (): GoalMode => props.dispatchEnabled && manage() ? "manage" : "observe"
   return <>
     <p class="fu-consent">{text("goals_consent")}</p>
-    <label class="goal-consent">
-      <input type="checkbox" checked={manage()} onChange={event => setManage(event.currentTarget.checked)} />
-      <span>{text("goals_opt_in")}<small>{text("goals_manage_hint")}</small></span>
-    </label>
-    <button type="button" class="fu-primary" disabled={props.disabled} onClick={() => props.submit(manage(), locale())}>
-      <Play aria-hidden="true" />{text(manage() ? "goals_start_manage" : "goals_start_observe")}
+    <Show when={props.dispatchEnabled} fallback={<p>{text("goals_dispatch_off")}</p>}>
+      <label class="goal-consent">
+        <input type="checkbox" checked={manage()} onChange={event => setManage(event.currentTarget.checked)} />
+        <span>{text("goals_opt_in")}<small>{text("goals_manage_hint")}</small></span>
+      </label>
+    </Show>
+    <button type="button" class="fu-primary" disabled={props.disabled} onClick={() => props.submit(mode(), locale())}>
+      <Play aria-hidden="true" />{text(mode() === "manage" ? "goals_start_manage" : "goals_start_observe")}
     </button>
   </>
 }
@@ -48,7 +51,7 @@ export function goalTickets(draft: GoalDraft) {
   if (validTickets(ids)) return ids
 }
 
-function StartGoal(props: { c: GoalController; apply: Apply }) {
+function StartGoal(props: { c: GoalController; apply: Apply; dispatchEnabled: boolean }) {
   const text = createUiText()
   const [draft, setDraft] = createSignal<GoalDraft>(props.c.draft() ?? { objective: "", acceptance: "", tickets: "" })
   const update = (change: Partial<GoalDraft>) => {
@@ -74,24 +77,27 @@ function StartGoal(props: { c: GoalController; apply: Apply }) {
     <Show when={[...draft().objective.trim()].length > 500 || [...draft().acceptance.trim()].length > 1000 || !goalTickets(draft())}>
       <p role="alert" class="fu-warning">{text("goals_invalid")}</p>
     </Show>
-    <Consent disabled={!valid()} submit={(manage, language) => {
+    <Consent dispatchEnabled={props.dispatchEnabled} disabled={!valid()} submit={(mode, language) => {
       const ticket_ids = goalTickets(draft())
       if (valid() && ticket_ids) props.apply({ action: "start", objective: draft().objective.trim(),
-        acceptance: draft().acceptance.trim(), ticket_ids, mode: manage ? "manage" : "observe", language })
+        acceptance: draft().acceptance.trim(), ticket_ids, mode, language })
     }} />
   </section>
 }
 
-function GoalActions(props: { goal: ProjectGoal; paused: boolean; apply: Apply }) {
+function GoalActions(props: { goal: ProjectGoal; paused: boolean; apply: Apply; dispatchEnabled: boolean }) {
   const text = createUiText()
   const { id, status, mode } = props.goal
   const [confirm, setConfirm] = createSignal<"stop" | "complete">()
   const resumes = ["paused", "blocked", "review", "failed", "expired"].includes(status)
   return <>
     <Show when={status === "proposed" && !props.paused}>
-      <Consent submit={(manage, language) => props.apply({ action: "approve", id, mode: manage ? "manage" : "observe", language })} />
+      <Consent dispatchEnabled={props.dispatchEnabled} submit={(mode, language) => props.apply({ action: "approve", id, mode, language })} />
     </Show>
-    <Show when={resumes && !props.paused && mode === "manage"}><small>{text("goals_manage_hint")}</small></Show>
+    <Show when={mode === "manage" && status !== "proposed" && !props.dispatchEnabled}>
+      <p>{text("goals_dispatch_off")}<Show when={props.paused && status === "active"}> {text("goals_pause_first")}</Show></p>
+    </Show>
+    <Show when={resumes && !props.paused && mode === "manage" && props.dispatchEnabled}><small>{text("goals_manage_hint")}</small></Show>
     <Show when={confirm()} fallback={<div class="fu-line">
       <Show when={status === "review"}>
         <button type="button" class="fu-primary" onClick={() => setConfirm("complete")}>
@@ -124,10 +130,31 @@ function GoalActions(props: { goal: ProjectGoal; paused: boolean; apply: Apply }
   </>
 }
 
+export function EvidenceSummary(props: { evidence?: GoalEvidence | null; date: (at: string) => string }) {
+  const text = createUiText()
+  return <Show when={props.evidence} keyed>{e =>
+    <section class="goal-evidence">
+      <div class="fu-line">
+        <strong>{text("goals_snapshot")}</strong>
+        <time datetime={e.observed_at}>{props.date(e.observed_at)}</time>
+      </div>
+      <div class="fu-line">
+        <span>{text("goals_verified", { total: e.ticket_count, accepted: e.accepted_count })}</span>
+        <span>{text("goals_workers", { workers: e.worker_count })}</span>
+      </div>
+      <Show when={e.pending || e.needs_attention}><div class="fu-line">
+        <Show when={e.pending}><small>{text("goals_pending")}</small></Show>
+        <Show when={e.needs_attention}><strong>{text("goals_attention")}</strong></Show>
+      </div></Show>
+    </section>
+  }</Show>
+}
+
 export function GoalControls(props: GoalProps) {
   const text = createUiText()
   const { goal, activity } = props.data
   const paused = activity.paused || activity.needs_resume
+  const dispatchEnabled = props.data.dispatch_enabled !== false
   const ended = goal?.status === "completed" || goal?.status === "stopped"
   const [creating, setCreating] = createSignal(!goal || !!props.c.draft())
   return <>
@@ -145,6 +172,8 @@ export function GoalControls(props: GoalProps) {
     </div>
     <Show when={goal}>{item => {
       const g = item()
+      const waiting = !paused && g.status === "active" && g.next_check_at === null
+      const reason = g.reason === "changes" && !waiting ? null : g.reason
       return <article class="fu-card">
         <div class="fu-line">
           <span class="fu-tag">{text(statuses[g.status])}</span>
@@ -153,8 +182,10 @@ export function GoalControls(props: GoalProps) {
         <h3 class="goal-objective" dir="auto">{g.objective}</h3>
         <div><small>{text("goals_acceptance")}</small><p class="fu-report" dir="auto">{g.acceptance}</p></div>
         <div><small>{text("goals_scope")}</small><p dir="auto">{g.ticket_ids.length ? g.ticket_ids.join(" · ") : text("goals_board")}</p></div>
-        <Show when={g.progress}><div><strong>{text("goals_progress")}</strong><p class="fu-report" dir="auto">{g.progress}</p></div></Show>
+        <EvidenceSummary evidence={g.evidence} date={props.date} />
+        <Show when={g.progress}><div><strong>{text("goals_manager")}</strong><p class="fu-report" dir="auto">{g.progress}</p></div></Show>
         <Show when={g.steps?.length}>
+          <strong>{text("goals_plan")}</strong>
           <ol class="goal-steps" aria-label={text("goals_plan")}>
             <For each={g.steps}>{step => <li data-status={step.status}>
               <Show when={step.status === "done"} fallback={
@@ -173,19 +204,19 @@ export function GoalControls(props: GoalProps) {
             <Show when={g.next_reason}><p dir="auto">{g.next_reason}</p></Show>
           </div></div>
         }</Show>
-        <Show when={g.reason}>{reason => <p>{text(reasons[reason()])}</p>}</Show>
+        <Show when={reason}>{key => <p>{text(reasons[key()])}</p>}</Show>
         <Show when={g.last_check_at || (g.expires_at && !ended)}><div class="fu-line">
           <Show when={g.last_check_at}>{at => <small>{text("followups_last", { time: props.date(at()) })}</small>}</Show>
           <Show when={!ended && g.expires_at}>{at => <small>{text("followups_expiry", { time: props.date(at()) })}</small>}</Show>
         </div></Show>
-        <Show when={!ended}><GoalActions goal={g} paused={paused} apply={props.apply} /></Show>
+        <Show when={!ended}><GoalActions goal={g} paused={paused} apply={props.apply} dispatchEnabled={dispatchEnabled} /></Show>
       </article>
     }}</Show>
     <Show when={!paused && (!goal || ended)}>
       <Show when={creating()} fallback={<button type="button" class="fu-primary" onClick={() => setCreating(true)}>
         {text("goals_new")}
       </button>}>
-        <StartGoal c={props.c} apply={props.apply} />
+        <StartGoal c={props.c} apply={props.apply} dispatchEnabled={dispatchEnabled} />
       </Show>
     </Show>
   </>

@@ -3,7 +3,7 @@ import { createEffect, createSignal, For, Show } from "solid-js"
 import type { GoalAction, ProjectReports } from "@services/projectGoals"
 import { createUiLocale, createUiText } from "../shell/uiText"
 import { ResponsiveDialogDescription, ResponsiveDialogTitle } from "../ui/responsive-dialog"
-import { GoalControls } from "./GoalControls"
+import { EvidenceSummary, GoalControls } from "./GoalControls"
 import { createGoalController, goalScope } from "./controller"
 import type { GoalPanel } from "./launcher"
 import "../followups/followups.css"
@@ -38,10 +38,14 @@ function Reports(props: ViewProps & { data: ProjectReports; apply: (action: Goal
         <article class="fu-card" data-unread={!report.read}>
           <div class="fu-line">
             <strong>{text(reportLabels[report.kind])}</strong>
+            <Show when={report.origin}>{origin => <span class="fu-tag">
+              {text(origin() === "manager" ? "goals_manager" : "goals_host")}
+            </span>}</Show>
             <time datetime={report.created_at}>{props.date(report.created_at)}</time>
           </div>
           <Show when={inbox}><strong dir="auto">{props.panel.project(report.project_id)?.name}</strong></Show>
           <p class="fu-report" dir="auto">{report.text}</p>
+          <EvidenceSummary evidence={report.evidence} date={props.date} />
           <div class="fu-line">
             <Show when={!report.read}>
               <button type="button" onClick={() => props.apply({ action: "ack", ids: [report.id] })}>

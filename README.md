@@ -16,11 +16,11 @@ Quitting Bamboo stops checks. After you reopen it, choose **Resume checks**. Mis
 
 ## Project Manager
 
-With owner access on a compatible server, open **Project goal** in a Project Manager conversation or on the project's board. Set an objective and acceptance criteria. Enter ticket IDs, one per line, to limit the scope or leave the field empty for the entire board. You can also review a proposal made in chat.
+With owner access on a compatible server, open **Project goal** in a Project Manager conversation or on the project's board. Set an objective and acceptance criteria. Enter ticket IDs, one per line, to limit the scope. A blank field covers current and future board tickets and includes read-only checks of Worker status. You can also review a proposal made in chat.
 
-Start with monitoring only. To authorize dispatch, select **Allow automatic dispatch**. During the grant of up to 30 days, Bamboo may start eligible Ready tickets in scope, including rework, under normal Work rules. It cannot approve or accept tickets for you. Marking a goal complete leaves individual ticket acceptance to you.
+Start with monitoring only. If the host supports ticket dispatch, select **Allow automatic dispatch** to authorize it. During the grant of up to 30 days, Bamboo may start eligible Ready tickets in scope, including rework, under normal Work rules. It cannot approve or accept tickets for you. Accept each ticket and review current progress before confirming that the goal is complete.
 
-The panel shows progress, blockers and the next check. **Personal Bot → Project reports** brings important updates together. Only the unread count is fetched before you open it.
+The panel shows the manager’s assessment, plan, blockers and next check. When available, a separate Bamboo snapshot shows how many tickets were accepted out of the total and how many Workers were tracked at the time. While waiting for changes, Bamboo keeps the current grant and checks again when a ticket or run changes. It won’t call the model while waiting. **Personal Bot → Project reports** brings important updates together. Only the unread count is fetched before you open it.
 
 Quitting Bamboo stops project checks. Choose **Resume project** after restarting to resume eligible goals, previously enabled scans and automatic Worker wake-ups. Individually paused goals and scans stay paused. Pausing the project or ending a goal leaves Workers already running in place.
 

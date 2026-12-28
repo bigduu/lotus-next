@@ -24,6 +24,16 @@
 .project-goals .goal-consent input { margin-top: .15rem; }
 .project-goals .goal-consent small { display: block; margin-top: .25rem; font-weight: 400; }
 .project-goals .goal-objective { font-size: 1.0625rem; font-weight: 600; white-space: pre-wrap; }
+.project-goals .goal-evidence {
+  display: grid;
+  gap: .25rem;
+  border-radius: .75rem;
+  padding: .625rem .75rem;
+  background: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.project-goals .goal-evidence .fu-line { gap: .125rem .875rem; }
+.project-goals .goal-evidence time { margin-inline-start: 0; }
 .project-goals .goal-steps { display: grid; gap: .5rem; }
 .project-goals .goal-steps li, .project-goals .goal-blocker, .project-goals .goal-next {
   display: flex;

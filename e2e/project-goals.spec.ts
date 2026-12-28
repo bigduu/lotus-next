@@ -5,6 +5,9 @@ import { artifactFileForSource, installArtifactRuntime, standaloneScenario } fro
 const manager = "project-manager-alpha"
 const supervisor = "bamboo-default-supervisor"
 const now = "2026-12-28T09:00:00Z"
+const observed = {
+  ticket_count: 2, accepted_count: 1, worker_count: 1, pending: true, needs_attention: true, observed_at: now,
+}
 const project = (id: string, name: string, session: string) => ({
   id, name, project_manager_session_id: session, status: "active", revision: 1, resource_revision: 1,
   workspace_bindings: [], project_path: "/fixture/" + id, project_path_status: "configured", workspace_count: 0,
@@ -70,7 +73,10 @@ async function setup(page: Page, mode: "manager" | "reports" | "legacy" | "guest
   } }))
   const data: ProjectGoals = { project_id: "alpha", revision: "1", activity: { paused: false, needs_resume: false, scan_enabled: false },
     goal: initial, reports: [] }
-  const inbox = { revision: "1", reports: [report("alpha", "Windows 安装包等待签名。"), report("beta", "移动端专属报告正文")] }
+  const inbox = { revision: "1", reports: [
+    { ...report("alpha", "Windows 安装包等待签名。"), origin: "manager", evidence: observed },
+    { ...report("beta", "移动端专属报告正文"), kind: "completed", origin: "host", evidence: null },
+  ] }
   const calls = { reads: 0, reports: 0, counts: 0, posts: [] as GoalAction[], redirect: 0, fail: 0 }
   page.on("request", req => { if (req.url().endsWith("/replayed-post")) calls.redirect++ })
   await page.route("**/api/v1/personal/project-reports**", route => {
@@ -102,7 +108,7 @@ async function setup(page: Page, mode: "manager" | "reports" | "legacy" | "guest
       if (calls.fail) return route.fulfill({ status: calls.fail, json: { error: "private host error" } })
       data.revision += "1"
       switch (body.action) {
-        case "start": data.goal = { ...goal("active"), mode: body.mode, objective: body.objective,
+        case "start": data.goal = { ...goal("active"), mode: body.mode, objective: body.objective, evidence: { ...observed, worker_count: 0 },
           acceptance: body.acceptance, ticket_ids: body.ticket_ids }; break
         case "approve": data.goal = { ...goal("active"), mode: body.mode }; break
         case "pause": data.goal!.status = "paused"; break
@@ -136,12 +142,17 @@ test("a manager with history can delegate only after explicit consent and stop w
   await tickets.fill("work-12\nwork-12")
   await expect(button("仅跟进进度")).toBeDisabled()
   await tickets.fill("work-12\nwork-13")
+  await expect(dialog.getByText(/留空.*后续新增工单.*只读查看 Worker 状态/)).toBeVisible()
   await expect(dialog.getByRole("checkbox")).not.toBeChecked()
   await expect(dialog.getByText(/含返工.*不会派发其他工单.*审批或验收/)).toBeVisible()
   await dialog.getByRole("checkbox").check()
   await page.screenshot({ path: info.outputPath("goal-consent.png"), animations: "disabled" })
   await button("允许检查并自动派工").click()
   await expect(dialog.getByText("等待签名后的 Windows 安装包")).toBeVisible()
+  await expect(dialog.getByText("共 2 张工单，已验收 1 张")).toBeVisible()
+  await expect(dialog.getByText("跟进中的 Worker 0 个")).toBeVisible()
+  await expect(dialog.getByText("仍有工作待处理")).toBeVisible()
+  await expect(dialog.getByText("需要关注")).toBeVisible()
   await expect(dialog.getByText("核对升级日志")).toBeVisible()
   await expect(dialog.getByText(/下一个构建窗口/)).toBeVisible()
   await expect(dialog.getByText(/下次检查/)).toBeVisible()
@@ -155,6 +166,93 @@ test("a manager with history can delegate only after explicit consent and stop w
   await expect(button("设定新目标")).toBeVisible()
   expect(calls.posts.map(call => call.action)).toEqual(["start", "pause", "resume", "stop"])
   expect([calls.reports, calls.counts]).toEqual([0, 0])
+  expect(runtime.pageErrors).toEqual([])
+  expect(runtime.consoleErrors).toEqual([])
+})
+
+for (const action of ["start", "approve"] as const) {
+  test("a host without ticket dispatch allows observing only on " + action, async ({ page }) => {
+    const { entry, dialog, data, button, calls, runtime } = await setup(page, "manager", action === "start" ? null : goal("proposed"))
+    data.dispatch_enabled = action === "start"
+    await entry.click()
+    if (action === "start") {
+      await dialog.getByRole("textbox", { name: "项目要达成什么目标？" }).fill("发布")
+      await dialog.getByRole("textbox", { name: "验收标准" }).fill("测试通过")
+      await dialog.getByRole("checkbox").check()
+      data.dispatch_enabled = false
+      data.revision = "2"
+      await button("刷新").click()
+    }
+    await expect(dialog.getByText("此主机未开启工单派发。")).toBeVisible()
+    await expect(dialog.getByRole("checkbox")).toHaveCount(0)
+    await expect(button("允许检查并自动派工")).toHaveCount(0)
+    await button("仅跟进进度").click()
+    await button("暂停").click()
+    await button("继续跟进").click()
+    await expect(button("结束目标")).toBeVisible()
+    expect(calls.posts[0]).toMatchObject({ action, mode: "observe" })
+    expect(calls.posts.map(value => value.action)).toEqual([action, "pause", "resume"])
+    expect(runtime.pageErrors).toEqual([])
+    expect(runtime.consoleErrors).toEqual([])
+  })
+}
+
+test("a manager assessment cannot turn an empty board into verified acceptance", async ({ page }, info) => {
+  const { entry, dialog, runtime } = await setup(page, "manager", {
+    ...goal("active"), ticket_ids: [], progress: "所有工单已通过验收。", blocker: null,
+    evidence: { ticket_count: 0, accepted_count: 0, worker_count: 0, pending: false, needs_attention: false, observed_at: now },
+  })
+  await entry.click()
+  await expect(dialog.getByText("经理判断")).toBeVisible()
+  await expect(dialog.getByText(/整个项目看板.*后续新增工单/)).toBeVisible()
+  await expect(dialog.getByText("所有工单已通过验收。")).toBeVisible()
+  await expect(dialog.getByText("经理计划")).toBeVisible()
+  const summary = dialog.locator("section").filter({ hasText: "Bamboo 实测" })
+  await expect(summary).toContainText("共 0 张工单，已验收 0 张")
+  await expect(summary).toContainText("跟进中的 Worker 0 个")
+  await expect(summary.locator("time")).toHaveAttribute("datetime", now)
+  await expect(summary).not.toContainText("所有工单已通过验收")
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await page.screenshot({ path: info.outputPath("goal-evidence.png"), animations: "disabled" })
+  expect(runtime.pageErrors).toEqual([])
+  expect(runtime.consoleErrors).toEqual([])
+})
+
+test("waiting for changes preserves consent and explains when checks can restart", async ({ page }, info) => {
+  const { entry, dialog, data, button, calls, runtime } = await setup(page, "manager", {
+    ...goal("active"), mode: "manage", ticket_ids: [], reason: "changes", next_check_at: null, next_reason: null,
+    blocker: "等待工单验收", evidence: { ...observed, needs_attention: false },
+  })
+  data.dispatch_enabled = true
+  await entry.click()
+  const changeNotice = dialog.getByText(/状态变化.*自动复查.*不调用模型/)
+  await expect(changeNotice).toBeVisible()
+  await expect(dialog.getByText("跟进中的 Worker 1 个")).toBeVisible()
+  await expect(dialog.getByText(/下次检查/)).toHaveCount(0)
+  await expect(button("继续跟进")).toHaveCount(0)
+  await expect(button("暂停")).toBeEnabled()
+  await expect(button("结束目标")).toBeEnabled()
+  await changeNotice.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: info.outputPath("goal-changes.png"), animations: "disabled" })
+  await button("暂停项目").click()
+  await expect(button("恢复项目")).toBeVisible()
+  await expect(changeNotice).toHaveCount(0)
+  await button("恢复项目").click()
+  await expect(changeNotice).toBeVisible()
+  data.activity = { paused: true, needs_resume: true, scan_enabled: false }
+  data.dispatch_enabled = false
+  data.revision = "restarted"
+  await button("刷新").click()
+  await expect(dialog.getByText("重启后等待你恢复")).toBeVisible()
+  await expect(changeNotice).toHaveCount(0)
+  await expect(dialog.getByText(/未开启工单派发.*请先暂停此目标/)).toBeVisible()
+  await button("暂停").click()
+  await expect(dialog.getByText(/请先暂停此目标/)).toHaveCount(0)
+  await button("恢复项目").click()
+  await expect(button("继续跟进")).toBeVisible()
+  await expect(dialog.getByText("此主机未开启工单派发。")).toBeVisible()
+  await expect(changeNotice).toHaveCount(0)
+  expect(calls.posts.map(value => value.action)).toEqual(["pause_activity", "resume_activity", "pause", "resume_activity"])
   expect(runtime.pageErrors).toEqual([])
   expect(runtime.consoleErrors).toEqual([])
 })
@@ -182,14 +280,22 @@ test("Personal Bot opens cross-project reports only on demand and leaves other r
   await page.locator("[data-personal-bot-menu]").click()
   await page.getByRole("button", { name: /项目报告.*2 份未读报告/ }).click()
   await expect(dialog.getByText("移动端专属报告正文")).toBeVisible()
+  const managerReport = dialog.getByRole("article").filter({ hasText: "经理判断" })
+  await expect(managerReport).toContainText("Windows 安装包等待签名。")
+  await expect(managerReport).toContainText("共 2 张工单，已验收 1 张")
+  const hostReport = dialog.getByRole("article").filter({ hasText: "Bamboo 记录" })
+  await expect(hostReport).toContainText("移动端专属报告正文")
+  await expect(hostReport).not.toContainText("Bamboo 实测")
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
   await page.screenshot({ path: info.outputPath("project-reports.png"), animations: "disabled" })
   await button("标为已读").first().click()
   await expect(button("标为已读")).toHaveCount(1)
   await button("查看项目目标").first().click()
   await expect(button("确认达标")).toBeVisible()
   await expect(page.getByText("移动端专属报告正文")).toHaveCount(0)
+  await expect(dialog.getByText("Bamboo 实测")).toHaveCount(0)
   await button("确认达标").click()
-  await expect(dialog.getByText(/工单仍须单独验收/)).toBeVisible()
+  await expect(dialog.getByText(/先逐票验收.*只完成项目目标/)).toBeVisible()
   await button("确认完成目标").click()
   await expect(button("设定新目标")).toBeVisible()
   await button("项目报告").click()
@@ -210,6 +316,7 @@ for (const outcome of ["archived", "saved"] as const) {
     await button("暂停").click()
     await expect.poll(() => writes.length).toBe(1)
     await expect(dialog.getByText("正在保存…")).toBeVisible()
+    await expect(button("关闭")).toHaveCount(0)
     await page.keyboard.press("Escape")
     await expect(dialog.getByText("正在保存…")).toBeVisible()
     if (outcome === "archived") {
@@ -220,6 +327,10 @@ for (const outcome of ["archived", "saved"] as const) {
       await writes[0].fallback()
       await expect(button("继续跟进")).toBeVisible()
     }
+    await expect(button("关闭")).toBeVisible()
+    // The disabled or replaced action loses focus. Wait for the modal to regain
+    // keyboard focus before sending Escape, including after a project vanishes.
+    await expect(dialog.and(page.locator(":focus-within"))).toBeVisible()
     await page.keyboard.press("Escape")
     await expect(dialog).toHaveCount(0)
     if (outcome === "archived") await writes[0].abort()

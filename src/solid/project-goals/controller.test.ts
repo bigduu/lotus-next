@@ -2,7 +2,7 @@ import { createRoot, createSignal, flush } from "solid-js"
 import { afterEach, expect, it, vi } from "vitest"
 import { apiClient, ApiError } from "@services/api"
 import type { ProjectManifest } from "@services/project/types"
-import { projectGoalsApi, type ProjectGoals, validTickets } from "@services/projectGoals"
+import { projectGoalsApi, type ProjectGoal, type ProjectGoals, type ProjectReport, validTickets } from "@services/projectGoals"
 import { createGoalController, goalScope } from "./controller"
 import { createGoalLauncher, type GoalPanel } from "./launcher"
 
@@ -85,6 +85,7 @@ it("does not admit a cross-project snapshot, a foreign report or incomplete auth
   for (const result of [
     { ...state, project_id: "beta" },
     { ...state, activity: { paused: false } },
+    { ...state, dispatch_enabled: "false" },
     { ...state, reports: [{ id: "id", project_id: "beta", goal_id: "g", kind: "review",
       text: "private", created_at: "2026-01-01T00:00:00Z", read: false }] },
     { ...state, goal: { mode: "manage" } },
@@ -94,6 +95,38 @@ it("does not admit a cross-project snapshot, a foreign report or incomplete auth
   }
   await expect(projectGoalsApi.apply(null, action, "1", new AbortController().signal)).rejects.toThrow()
   expect(post).not.toHaveBeenCalled()
+})
+
+it("validates observed counts and report origin without inventing evidence for older hosts", async () => {
+  const at = "2026-01-01T00:00:00Z"
+  const report: ProjectReport = {
+    id: "id", project_id: "alpha", goal_id: "g", kind: "progress", text: "latest", created_at: at, read: false,
+  }
+  const goal: ProjectGoal = {
+    id: "g", objective: "ship", acceptance: "smoke tests", ticket_ids: [], mode: "observe", language: "en-US",
+    status: "active", created_at: at, expires_at: null, last_check_at: null, next_check_at: null, progress: "ready",
+    blocker: null, next_reason: null, reason: null,
+  }
+  const observed = { ticket_count: 1, accepted_count: 1, worker_count: 0, pending: false, needs_attention: false, observed_at: at }
+  const signal = new AbortController().signal
+  for (const evidence of [undefined, null, observed]) {
+    const response = { ...state, goal: { ...goal, evidence }, reports: [{ ...report, evidence }] }
+    get.mockResolvedValueOnce(response)
+    await expect(projectGoalsApi.load("alpha", signal)).resolves.toEqual(response)
+  }
+  for (const change of [
+    { ticket_count: -1 }, { ticket_count: Number.MAX_SAFE_INTEGER + 1 }, { accepted_count: -1 }, { accepted_count: 2 },
+    { worker_count: -1 }, { worker_count: 0.1 }, { accepted_count: "1" }, { observed_at: "invalid" },
+    { pending: "true" }, { needs_attention: undefined },
+  ]) {
+    const evidence = { ...observed, ...change }
+    get.mockResolvedValueOnce({ ...state, goal: { ...goal, evidence } })
+    await expect(projectGoalsApi.load("alpha", signal)).rejects.toThrow("Invalid project goal")
+    get.mockResolvedValueOnce({ revision: "1", reports: [{ ...report, origin: "manager", evidence }] })
+    await expect(projectGoalsApi.load(null, signal)).rejects.toThrow("Invalid project reports")
+  }
+  get.mockResolvedValueOnce({ revision: "1", reports: [{ ...report, origin: "unknown" }] })
+  await expect(projectGoalsApi.load(null, signal)).rejects.toThrow("Invalid project reports")
 })
 
 it("binds actions to one exact snapshot and never retries an ambiguous write", async () => {
