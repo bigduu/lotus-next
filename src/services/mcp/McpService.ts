@@ -336,7 +336,9 @@ export class McpService {
       ...config,
       id: serverId,
     };
-    return apiClient.put<McpActionResponse>(serverPath(serverId), serverMutation(payload));
+    // Saving an enabled app forces a runtime restart, even for an unchanged
+    // payload. A transport retry would replay the user's restart decision.
+    return apiClient.putOnce<McpActionResponse>(serverPath(serverId), serverMutation(payload));
   }
 
   async deleteServer(serverId: string): Promise<McpActionResponse> {
