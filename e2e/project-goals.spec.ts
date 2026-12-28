@@ -183,6 +183,8 @@ for (const action of ["start", "approve"] as const) {
       data.revision = "2"
       await button("刷新").click()
     }
+    await expect(dialog.getByText(/你确认后才开始跟进，授权最长 30 天/)).toBeVisible()
+    expect(calls.posts).toHaveLength(0)
     await expect(dialog.getByText("此主机未开启工单派发。")).toBeVisible()
     await expect(dialog.getByRole("checkbox")).toHaveCount(0)
     await expect(button("允许检查并自动派工")).toHaveCount(0)
