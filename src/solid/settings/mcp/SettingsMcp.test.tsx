@@ -303,6 +303,32 @@ describe("MCP edit confirmation", () => {
     expect(editMatches(edit, [{ ...row, id: "peer" }])).toBe(false)
   })
 
+  it("requires the submitted task tool permissions on the confirmation read", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    const server = record("local")
+    const withTools = (task_tools: string[]) => ({ ...server, config: { ...server.config, task_tools } })
+    get.mockResolvedValue({ servers: [withTools(["read", "list"])] })
+    put.mockImplementationOnce(() => {
+      get.mockResolvedValueOnce({ servers: [withTools(["write"])] })
+      return Promise.resolve({ server_id: "local" })
+    })
+    await mount()
+    await click("查看配置")
+    await click("编辑配置")
+    await click("保存")
+    expect(put.mock.calls[0][1].config.task_tools).toEqual(["read", "list"])
+    const warning = () => document.querySelector('[role="alert"]')?.textContent
+    expect(warning()).toContain("不一致")
+    get.mockResolvedValueOnce({ servers: [server] })
+    await settle(() => vi.advanceTimersByTimeAsync(10_000))
+    expect(warning()).toContain("不一致")
+    get.mockResolvedValueOnce({ servers: [withTools(["list", "read"])] })
+    await settle(() => document.querySelector<HTMLButtonElement>('button[aria-label="刷新 MCP 列表"]')!.click())
+    expect(warning()).toBeUndefined()
+    expect(put).toHaveBeenCalledOnce()
+    expect(post).not.toHaveBeenCalled()
+  })
+
   it("keeps an acknowledged edit visible through a slow read, a missing row and conflicting polls", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
     const server = record("remote", "streamable_http")

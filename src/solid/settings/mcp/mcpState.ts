@@ -5,14 +5,19 @@ import { isMcpServerPathId } from "@services/mcp/types"
 
 export class UnconfirmedEdit extends Error {}
 
+function editSettings(config: McpServerConfig) {
+  // The Host omits empty task permissions. Edits preserve these even though imports don't accept them.
+  return JSON.stringify({ ...observableMcpConfig(config), task_tools: [...new Set(config.task_tools)].sort() })
+}
+
 export function acknowledgedEdit(config: McpServerConfig) {
-  return { id: config.id, name: config.name ?? config.id, enabled: config.enabled, expected: JSON.stringify(observableMcpConfig(config)) }
+  return { id: config.id, name: config.name ?? config.id, enabled: config.enabled, expected: editSettings(config) }
 }
 
 export function editMatches(edit: ReturnType<typeof acknowledgedEdit>, servers: McpServer[]) {
   const app = servers.find((row) => row.id === edit.id)
   return app?.name === edit.name && app.enabled === edit.enabled &&
-    JSON.stringify(observableMcpConfig(app.config)) === edit.expected
+    editSettings(app.config) === edit.expected
 }
 
 export function canReconnect(server: McpServer) {

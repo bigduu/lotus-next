@@ -42,6 +42,7 @@ describe("McpService import/list contract", () => {
 
   it.each([{}, { servers: null }, { servers: {} }, { servers: [null] }, { servers: [{ id: "x" }] },
     { servers: [record("http")] }, { servers: [record("sse")] }, { servers: [record("sse", " ")] }, { servers: [record(), record()] },
+    { servers: [{ ...record(), config: { ...record().config, task_tools: "read" } }] },
     { servers: [{ ...record(), config: { id: "different", transport: record().config.transport } }] },
     { servers: [{ ...record(), config: { transport: { type: "sse", url: "https://example.test", headers: {} } } }] },
   ])("fails closed on malformed inventory rather than returning an empty/destructive preview", async (response) => {
