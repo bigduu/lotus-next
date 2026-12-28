@@ -124,12 +124,21 @@ export function createStickyHistoryFollow(startAtBottom: boolean) {
       touchY = next
     }, { passive: true, signal })
     element.addEventListener("keydown", (event) => {
+      if (event.defaultPrevented || event.isComposing) return
       if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable=true]")) return
       if (event.key === " ") {
         if (event.target instanceof Element && event.target.closest("button, [role=button]")) return
         read(event, !event.shiftKey)
-      } else if (["ArrowUp", "PageUp", "Home"].includes(event.key)) read(event, false)
-      else if (["ArrowDown", "PageDown", "End"].includes(event.key)) read(event, true)
+      } else if (["ArrowUp", "PageUp", "Home"].includes(event.key)) {
+        read(event, false)
+        // WebKit cancels the native Home animation when a row measurement
+        // adjusts scrollTop mid-flight. Only take over the viewport's own Home.
+        if (event.key === "Home" && event.target === element && element.scrollTop > 0 &&
+          !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+          event.preventDefault()
+          element.scrollTo({ top: 0, behavior: "instant" })
+        }
+      } else if (["ArrowDown", "PageDown", "End"].includes(event.key)) read(event, true)
     }, { signal })
     follow()
   }
