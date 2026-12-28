@@ -1,29 +1,16 @@
 import { createSignal, Errored, lazy, Loading, omit, Show } from "solid-js"
 import type { ComponentProps } from "@solidjs/web"
-import { importWithLocalPreloadRecovery } from "@/runtime/preloadErrorPolicy"
+import { createRetryableImport } from "@/runtime/createRetryableImport"
 import { createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
 import type { NewChatWorktreeControl } from "./NewChatWorktreeControl"
 
 type ControlModule = typeof import("./NewChatWorktreeControl")
 const selector = "./NewChatWorktreeControl.tsx"
-let active: Promise<ControlModule> | undefined
-let nextDownload = 0
-
-// Browsers remember failed module URLs for the document. Share a pending or
-// successful import across drafts and give each retry a fresh URL.
-function loadControl(): Promise<ControlModule> {
-  if (active) return active
-  const index = nextDownload++
-  active = importWithLocalPreloadRecovery<ControlModule>(() => index === 0
-    ? import("./NewChatWorktreeControl")
-    : import(/* @vite-ignore */ `${selector}?worktree-retry=${index}`))
-    .catch(error => {
-      active = undefined
-      throw error
-    })
-  return active
-}
+const loadControl = createRetryableImport<ControlModule>(
+  () => import("./NewChatWorktreeControl"),
+  index => import(/* @vite-ignore */ `${selector}?worktree-retry=${index}`),
+)
 
 export function LazyNewChatWorktreeControl(props: ComponentProps<typeof NewChatWorktreeControl> & { focusEditor: () => void }) {
   const text = createUiText()

@@ -193,9 +193,10 @@ export function ResizableLayout(props: ResizableLayoutProps) {
       <Show when={props.desktopSidebar}>{handle("sidebar")}</Show>
       <div id="chat-panel" class="flex min-h-0 min-w-0 flex-1 overflow-hidden touch-auto">
         {props.children}
-        <Show when={props.dock === "project-work"}>{handle("project-work")}</Show>
+        {/* Reserve the one-pixel divider with the board so chat resizes only once. */}
         <div class={props.dock === "project-work" ? "flex min-h-0 min-w-0 shrink-0" : "contents"}
-          style={{ width: props.dock === "project-work" ? `${visibleWidth("dock")}px` : undefined }}>
+          style={{ width: props.dock === "project-work" ? `${visibleWidth("dock") + 1}px` : undefined }}>
+          <Show when={props.dock === "project-work"}>{handle("project-work")}</Show>
           {props.projectWork}
         </div>
       </div>
