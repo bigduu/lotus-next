@@ -1,6 +1,6 @@
 import { ApiError } from "@services/api/errors"
 import { clearSessionCompatibilityObservations, observeSessionExecutionConflict } from "@services/chat/sessionExecutionCompatibility"
-import { createRoot, createSignal, flush, type Accessor } from "solid-js"
+import { createMemo, createRoot, createSignal, flush, type Accessor } from "solid-js"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import type { Message } from "@shared/types/chatMessages"
 import { createGuidanceQueue } from "./createGuidanceQueue"
@@ -84,6 +84,85 @@ it("retries uncertain text and image admission with the same identity after remo
   expect(vi.mocked(guidanceService.send).mock.calls[1]).toEqual(first)
   expect(sessionStorage.getItem("lotus-next.guidance-submission.s/1")).toBeNull()
 })
+async function loseAcknowledgement() {
+  vi.mocked(guidanceService.send).mockRejectedValueOnce(new Error("lost acknowledgement"))
+  await settle(async () => { expect((await queue.send("repeat")).kind).toBe("unconfirmed") })
+  expect(queue.hasUnconfirmed).toBe(true)
+  return vi.mocked(guidanceService.send).mock.calls.at(-1)![1]
+}
+
+it("sends identical guidance with a fresh ID after a successful withdrawal", async () => {
+  await mount()
+  const id = await loseAcknowledgement()
+  await settle(() => queue.cancel(id))
+  expect.soft(queue.hasUnconfirmed).toBe(false)
+  expect.soft(sessionStorage.getItem("lotus-next.guidance-submission.s/1")).toBeNull()
+  await settle(() => queue.send("repeat"))
+  expect(vi.mocked(guidanceService.send).mock.calls[1][1]).not.toBe(id)
+})
+
+it.each([true, false])("retires only successful after-run withdrawals during partial clear (matching success=%s)", async (success) => {
+  await mount()
+  await settle(() => queue.setMode("after_run"))
+  const id = await loseAcknowledgement()
+  vi.mocked(guidanceService.list).mockResolvedValueOnce({
+    messages: [id, "other"].map((key) => ({ id: key, text: "repeat", created_at: "", mode: "after_run" as const })),
+  })
+  vi.mocked(guidanceService.cancel).mockImplementation(async (_, key) => {
+    if ((key === id) !== success) throw new Error("claimed")
+  })
+  await mount()
+  await settle(() => queue.clearQueue())
+  expect(queue.pending.map((item) => item.id)).toEqual([success ? "other" : id])
+  expect(queue.hasUnconfirmed).toBe(!success)
+  await mount()
+  await settle(() => queue.send("repeat"))
+  expect(vi.mocked(guidanceService.send).mock.calls[1][1] === id).toBe(!success)
+})
+
+it.each([true, false])("finishes withdrawal across remount without losing a newer receipt (replacement=%s)", async (replacement) => {
+  await mount()
+  const id = await loseAcknowledgement()
+  let release!: () => void
+  vi.mocked(guidanceService.cancel).mockReturnValueOnce(new Promise<void>((resolve) => { release = resolve }))
+  const cancelling = queue.cancel(id)
+  await mount()
+  if (replacement) {
+    vi.mocked(guidanceService.send).mockRejectedValueOnce(new Error("lost acknowledgement"))
+    await settle(() => queue.send("different"))
+  }
+  await createRoot(async (cleanup) => {
+    try {
+      const unconfirmed = createMemo(() => queue.hasUnconfirmed)
+      expect(unconfirmed()).toBe(true)
+      release()
+      await settle(() => cancelling)
+      expect(unconfirmed()).toBe(replacement)
+    } finally {
+      cleanup()
+    }
+  })
+  await mount()
+  expect(queue.hasUnconfirmed).toBe(replacement)
+  await settle(() => queue.send(replacement ? "different" : "repeat"))
+  const calls = vi.mocked(guidanceService.send).mock.calls
+  expect(calls.at(-1)![1]).not.toBe(id)
+  if (replacement) expect(calls[2]).toEqual(calls[1])
+})
+
+it("keeps the in-memory retry ID until its own withdrawal succeeds without storage", async () => {
+  vi.stubGlobal("sessionStorage", undefined)
+  await mount()
+  const id = await loseAcknowledgement()
+  await settle(() => queue.cancel("other"))
+  expect(queue.hasUnconfirmed).toBe(true)
+  expect(await loseAcknowledgement()).toBe(id)
+  await settle(() => queue.cancel(id))
+  expect(queue.hasUnconfirmed).toBe(false)
+  await settle(() => queue.send("repeat"))
+  expect(vi.mocked(guidanceService.send).mock.calls.at(-1)![1]).not.toBe(id)
+})
+
 it("accepts an image-only message and assigns a new identity after acknowledgement", async () => {
   await mount()
   const images = [{ base64: "data:image/png;base64,aGVsbG8=" }]

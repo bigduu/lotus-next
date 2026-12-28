@@ -10,6 +10,8 @@ import type { SendSubmissionResult } from "../createChat"
 type Receipt = { id: string; fingerprint: string }
 export type QueuedGuidanceView = { message: UserMessage; mode: GuidanceMode }
 
+// An acknowledgement can arrive after a new queue has mounted in this tab.
+const [receiptRevision, bumpReceiptRevision] = createSignal(0)
 const receiptKey = (id: string) => `lotus-next.guidance-submission.${id}`
 const modeKey = (id: string) => `lotus-next.guidance-mode.${id}`
 const emptyMessages: PendingGuidance[] = []
@@ -143,6 +145,19 @@ export function createGuidanceQueue(
     } catch { /* Receipt lifetime is still preserved in memory. */ }
   }
 
+  const retireReceipt = (target: string, id: string) => {
+    if (receipts.get(target)?.id === id) {
+      receipts.delete(target)
+      if (mounted) setUncertain((current) => current === target ? null : current)
+    }
+    // A newer submission can own the stored receipt while a withdrawal is in flight.
+    try {
+      if (readReceipt(target)?.id !== id) return
+      sessionStorage.removeItem(receiptKey(target))
+      bumpReceiptRevision((value) => value + 1)
+    } catch { /* Keep an unreadable receipt. */ }
+  }
+
   const send = async (text: string, images: GuidanceImage[] = []): Promise<SendSubmissionResult> => {
     const target = sessionId()
     if (!target || (!text.trim() && !images.length)) return { kind: "ignored" }
@@ -189,12 +204,8 @@ export function createGuidanceQueue(
         ]))
       }
       recordSessionUserInput(target)
-      receipts.delete(target)
-      try {
-        if (readReceipt(target)?.id === receipt.id) sessionStorage.removeItem(receiptKey(target))
-      } catch { /* An acknowledgement may retire only its own stored receipt. */ }
+      retireReceipt(target, receipt.id)
       if (mounted && sessionId() === target) {
-        setUncertain(null)
         void refresh(target).catch(() => { /* Keep the acknowledged provisional row. */ })
       }
       return { kind: "accepted", operationId: 0, sessionId: target, navigated: false }
@@ -241,6 +252,7 @@ export function createGuidanceQueue(
           try {
             await guidanceService.cancel(target, id)
             removed.add(id)
+            retireReceipt(target, id)
           } catch { /* Never drop a row without a successful withdrawal. */ }
         }))
       }
@@ -282,6 +294,7 @@ export function createGuidanceQueue(
       const id = sessionId()
       // Busy changes after mutating the receipt, including a definitive refusal.
       busy()
+      receiptRevision()
       return !!id && (uncertain() === id || receipts.has(id) || !!readReceipt(id))
     },
   }

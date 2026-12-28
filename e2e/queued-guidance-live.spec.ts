@@ -93,6 +93,7 @@ test("queued guidance stays aligned and appears once through live delivery and h
     },
   ]
   let queued: { id: string; text: string; mode: string } | undefined
+  let loseFirstAck = true
   let withdrawnId: string | undefined
   let admitted = false
   let historyRequested = false
@@ -124,6 +125,10 @@ test("queued guidance stays aligned and appears once through live delivery and h
     if (route.request().method() === "POST") {
       const submission = route.request().postDataJSON() as NonNullable<typeof queued>
       queued = submission
+      if (loseFirstAck) {
+        loseFirstAck = false
+        return route.fulfill({ status: 202, json: {} })
+      }
       await route.fulfill({ status: 202, json: { id: submission.id, activation_pending: false } })
     } else {
       if (queued?.mode === "after_round") {
@@ -233,14 +238,27 @@ test("queued guidance stays aligned and appears once through live delivery and h
     await expect.poll(() => queued).toMatchObject({ text: guidanceText, mode })
   }
 
+  const withdrawAfterRun = async () => {
+    await page.locator("[data-composer-toolbar] [data-queue-toggle]").click()
+    await queue.getByRole("button", { name: "撤回", exact: true }).click()
+  }
+  // A missing acknowledgement leaves a retry receipt. After the listed
+  // message is withdrawn, an identical submission is a new delivery.
   await sendGuidance("after_run")
+  const uncertainId = queued!.id
+  const uncertainRow = transcript.locator(`[data-queued-guidance="${uncertainId}"]`)
+  await expect(uncertainRow).toBeVisible()
+  await withdrawAfterRun()
+  await expect.poll(() => withdrawnId).toBe(uncertainId)
+  await expect(uncertainRow).toHaveCount(0)
+  await sendGuidance("after_run")
+  expect(queued!.id).not.toBe(uncertainId)
   const withdrawn = queued!.id
   const withdrawnRow = transcript.locator(`[data-queued-guidance="${withdrawn}"]`)
   await expect(withdrawnRow).toContainText("队列中 · 本次运行结束后发送")
   await expect(rows).toHaveText([...initialRows, previousReply, guidanceText])
   await expectAlignedUserBubbles()
-  await page.locator("[data-composer-toolbar] [data-queue-toggle]").click()
-  await queue.getByRole("button", { name: "撤回", exact: true }).click()
+  await withdrawAfterRun()
   await expect.poll(() => withdrawnId).toBe(withdrawn)
   await expect(withdrawnRow).toHaveCount(0)
   await expect(rows).toHaveText([...initialRows, previousReply])
