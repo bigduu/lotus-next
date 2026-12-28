@@ -1,6 +1,6 @@
 import { LEDGER_FEATURE } from "@services/ledger"
 import { ChartColumn, BookText, Bot, ChevronLeft, Container, Download, FileDown, FolderClosed, ListChecks, Loader2, Maximize, MessageSquarePlus, Minimize, Monitor, MoreHorizontal, PanelLeftOpen, PanelRightClose, PanelRightOpen, RotateCcw, Server, Sparkles, WifiOff, Workflow } from "@lucide/solid"
-import { createEffect, createMemo, createSignal, Errored, lazy, Loading, onSettled, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, Errored, lazy, Loading, onSettled, Show, untrack } from "solid-js"
 import { Dynamic } from "@solidjs/web"
 import { agentClient } from "@services/chat/AgentService"
 import { feedConnectionIdentity } from "@services/chat/v2Stream"
@@ -39,6 +39,7 @@ import { Button } from "../ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu"
 import type { HistoryReadingAnchor } from "../history/VirtualHistory"
 import { ScheduleHistory } from "./ScheduleHistory"
+import { SkillDraftContext, type SkillDraft } from "../chat/skillDraft"
 import { createChat } from "../chat/createChat"
 import { createExternalSnapshot } from "../chat/snapshots"
 import { useBambooCapabilities } from "../bootstrap/Root"
@@ -266,7 +267,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     setSidebarOpen(false)
     setLedgerOpen(true)
   }
-  const chatPageVisible = () => !ledgerOpen() && !settingsOpen() && !projectWorkFull() && !activeDiscussion()
+  const chatPage = () => !ledgerOpen() && !projectWorkFull() && !activeDiscussion()
+  const chatPageVisible = () => !settingsOpen() && chatPage()
   const tabDrag = { current: null as WorkbenchTabDrag | null }
   let paletteReturnFocus = () => null as HTMLElement | null
   let paletteNavigationVersion = 0
@@ -1165,6 +1167,24 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   const closeSettings = () => {
     if (!settingsLeave.defer(leaveSettings)) leaveSettings()
+  }
+  // Keep a pending skill lookup bound to the chat that opened settings.
+  const skillOrigin = createMemo(() => settingsOpen() && chat.booted
+    ? untrack(() => ({ visit: sessionView(), epoch: draftEpoch() })) : null)
+  const skillTarget = () => {
+    const origin = skillOrigin()
+    if (!origin || origin.visit !== sessionView() || origin.epoch !== draftEpoch() || !chatPage()) return
+    return composerEditor()?.skillDraft
+  }
+  const skillDraft: SkillDraft = {
+    current: () => skillTarget()?.current(),
+    apply(skill) {
+      if (settingsTab() !== "skills" || !skillTarget()?.apply(skill)) return false
+      settingsReturnFocus = () => document.getElementById("lotus-message-input")
+      closeSettings()
+      return true
+    },
+    clear: id => composerEditor()?.skillDraft.clear(id),
   }
   const leaveSettings = () => {
     settingsHistory?.close()
@@ -2730,8 +2750,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               <SettingsLeaveContext value={settingsLeave}>
                 <MagpieStatus value={magpieStatus}>
                   <ModelVerificationContext value={verification}>
-                    <SettingsPage ownerAccess={props.ownerAccess} tab={settingsTab()} onTabChange={selectSettingsTab}
-                      onModelReady={() => { if (openedForModelSetup) closeSettings() }} />
+                    <SkillDraftContext value={skillDraft}>
+                      <SettingsPage ownerAccess={props.ownerAccess} tab={settingsTab()} onTabChange={selectSettingsTab}
+                        onModelReady={() => { if (openedForModelSetup) closeSettings() }} />
+                    </SkillDraftContext>
                   </ModelVerificationContext>
                 </MagpieStatus>
               </SettingsLeaveContext>
