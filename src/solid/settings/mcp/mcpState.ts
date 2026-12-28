@@ -1,6 +1,19 @@
 import { getApiErrorCode, isApiError } from "@services/api/errors"
-import { ServerStatus, type McpServer } from "@services/mcp"
+import { ServerStatus, type McpServer, type McpServerConfig } from "@services/mcp"
+import { observableMcpConfig } from "@services/mcp/importConfig"
 import { isMcpServerPathId } from "@services/mcp/types"
+
+export class UnconfirmedEdit extends Error {}
+
+export function acknowledgedEdit(config: McpServerConfig) {
+  return { id: config.id, name: config.name ?? config.id, enabled: config.enabled, expected: JSON.stringify(observableMcpConfig(config)) }
+}
+
+export function editMatches(edit: ReturnType<typeof acknowledgedEdit>, servers: McpServer[]) {
+  const app = servers.find((row) => row.id === edit.id)
+  return app?.name === edit.name && app.enabled === edit.enabled &&
+    JSON.stringify(observableMcpConfig(app.config)) === edit.expected
+}
 
 export function canReconnect(server: McpServer) {
   const status = server.runtime?.status

@@ -11,7 +11,10 @@ import { McpImportDialog, type McpImportCompletion } from "./McpImportDialog"
 import { McpServerFormDialog, type McpFormMode } from "./McpServerFormDialog"
 import { McpSkillSettings } from "./McpSkillSettings"
 import { McpAppRow } from "./McpAppRow"
-import { canReconnect, connection, initializationRejected, matchesFilter, type AppAction, type AppFilter, type AppTab } from "./mcpState"
+import {
+  acknowledgedEdit, canReconnect, connection, editMatches, initializationRejected, matchesFilter,
+  UnconfirmedEdit, type AppAction, type AppFilter, type AppTab,
+} from "./mcpState"
 import "./mcp.css"
 
 const filters = ["all", "ready", "attention", "off"] as const
@@ -38,6 +41,8 @@ export function SettingsMcp(props: { headingId?: string }) {
   const [inventory, setInventory] = createSignal<Inventory>({ servers: [], confirmed: false, revision: 0 })
   const [loading, setLoading] = createSignal(true)
   const [error, setError] = createSignal<string | null>(null)
+  const [checkingEdit, setCheckingEdit] = createSignal<string | null>(null)
+  const [edits, setEdits] = createSignal<ReturnType<typeof acknowledgedEdit>[]>([])
   const [form, setForm] = createSignal<Form | null>(null)
   const [deleting, setDeleting] = createSignal<McpServer | null>(null)
   const [deleteBusy, setDeleteBusy] = createSignal(false)
@@ -100,6 +105,7 @@ export function SettingsMcp(props: { headingId?: string }) {
     try {
       const list = await mcpService.getServers()
       if (!mounted || generation !== readGeneration) return null
+      setEdits((pending) => pending.filter((edit) => !editMatches(edit, list)))
       // Keep a confirmed rejection visible across silent polls until this row changes.
       const rejected = rejection()
       if (rejected) {
@@ -122,7 +128,7 @@ export function SettingsMcp(props: { headingId?: string }) {
       if (!mounted || generation !== readGeneration) return null
       setRejection(null)
       setInventory((previous) => ({ ...previous, confirmed: false, revision: previous.revision + 1 }))
-      if (!silent || inventory().servers.length) setError(text("the_mcp_server_list_could_not_be_confirmed_refresh_and__b682cec6"))
+      if (!edits().length && (!silent || inventory().servers.length)) setError(text("the_mcp_server_list_could_not_be_confirmed_refresh_and__b682cec6"))
       return null
     } finally {
       if (generation === readInFlight) readInFlight = null
@@ -270,23 +276,33 @@ export function SettingsMcp(props: { headingId?: string }) {
     try {
       const current = await reload(true)
       if (!current || !mounted) throw new Error("Unconfirmed MCP server list")
-      const existing = current.some((server) => server.id === config.id)
       if (target.mode === "edit") {
         const latest = current.find((server) => server.id === config.id)
         if (!latest || target.initial?.id !== config.id || reconnectConfig(target.initial) !== reconnectConfig({
           ...latest.config, name: latest.config.name ?? latest.name, enabled: latest.enabled,
         })) throw new Error(text("settings_field_conflict"))
-        confirmedMutation(config.id, await mcpService.updateServer(config.id, config))
-      } else {
-        if (existing) throw new Error("MCP server already exists")
-        confirmedMutation(config.id, await mcpService.addServer(config))
+        try {
+          confirmedMutation(config.id, await mcpService.updateServer(config.id, config))
+        } catch (failure) {
+          if (initializationRejected(failure)) throw failure
+          throw new UnconfirmedEdit()
+        }
+        if (!mounted) return
+        setCheckingEdit(config.id)
+        setEdits((pending) => [...pending.filter((edit) => edit.id !== config.id), acknowledgedEdit(config)])
+        setForm(null)
+        await reload(true)
+        if (mounted) setCheckingEdit(null)
+        return
       }
+      if (current.some((server) => server.id === config.id)) throw new Error("MCP server already exists")
+      confirmedMutation(config.id, await mcpService.addServer(config))
       if (!mounted) return
       setForm(null)
       const saved = (await reload(true))?.find((entry) => entry.id === config.id)
       if (!mounted) return
       if (!saved || saved.enabled !== config.enabled) setError(text("mcp_toggle_failed"))
-      else if (target.mode === "create") {
+      else {
         clearFilters()
         setExpanded(null)
         notify({ kind: "added", name: saved.name || saved.id })
@@ -310,6 +326,7 @@ export function SettingsMcp(props: { headingId?: string }) {
       confirmedMutation(target.id, await mcpService.deleteServer(target.id))
       if (!mounted) return
       setDeleting(null)
+      setEdits((pending) => pending.filter((edit) => edit.id !== target.id))
       await reload(true)
     } catch {
       if (mounted) setDeleteError(text("the_delete_result_could_not_be_confirmed_refresh_the_ac_3af86680"))
@@ -338,6 +355,11 @@ export function SettingsMcp(props: { headingId?: string }) {
           </Button>
         </div>
       </div>
+      <For each={edits()}>{(edit) =>
+        <p class="settings-help break-words" role="alert">
+          {text(!inventory().confirmed ? "mcp_edit_unreadable" : checkingEdit() === edit.id ? "mcp_edit_checking" : "mcp_edit_mismatch", { id: edit.id })}
+        </p>}
+      </For>
       <Show when={error()}>
         <div class="rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs break-all text-destructive" role="alert">{error()}</div>
       </Show>
