@@ -507,7 +507,7 @@ export function SettingsProviders(props: { onModelReady?: () => void; onOpenLimi
         try {
           if (attempt) await probeProviderModel(next, text)
           if (stale() || editing() !== id) return
-          const result = await saveDefaults(withChat(before, next), before, text, false, attempt?.isCurrent)
+          const result = await saveDefaults(withChat(before, next), before, text, false, attempt)
           if (!result || stale()) return
           if (!confirmsModel(result.confirmed.roles.chat, next)) {
             throw new Error(text(attempt ? "model_probe_unconfirmed" : "settings_field_conflict"))
@@ -525,11 +525,11 @@ export function SettingsProviders(props: { onModelReady?: () => void; onOpenLimi
       if (stale()) return
       await appStore.getState().fetchModels()
       if (next && attempt) {
-        if (!isActiveChat(next)) {
+        if (!isActiveChat(next) || !attempt.confirm()) {
           setListError(text("model_probe_unconfirmed"))
           return
         }
-        if (attempt.confirm()) props.onModelReady?.()
+        props.onModelReady?.()
       }
     } finally {
       setUpdating(false)

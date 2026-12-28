@@ -12,6 +12,7 @@ import {
   type ProviderInstance,
   type ProviderInstancesConfig,
 } from "@shared/types/providerConfig"
+import { createModelVerification } from "../shell/modelVerification"
 import { SettingsProviders } from "./SettingsProviders"
 import {
   ResponsiveDialog,
@@ -188,6 +189,7 @@ afterAll(() => {
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
   document.body.replaceChildren()
+  localStorage.clear()
   providerStore.setState(initialStore, true)
   vi.restoreAllMocks()
   vi.useRealTimers()
@@ -1157,6 +1159,7 @@ describe("Provider defaults authoritative refresh", () => {
       if (!probe) expect(get).toHaveBeenCalledWith("/bamboo/config", { cache: "no-store" })
       disposers.pop()!()
       await settle(release)
+      expect(createModelVerification().pending()).toBe(false)
       expect(post).toHaveBeenCalledTimes(1)
       expect(onModelReady).not.toHaveBeenCalled()
     },
@@ -1192,6 +1195,29 @@ describe("Provider defaults authoritative refresh", () => {
       defaults: expect.objectContaining({ chat }),
     }))
     expect(onModelReady).toHaveBeenCalledOnce()
+  })
+
+  it.each(["storage blocked", "response lost"])("protects the first-run write when %s", async failure => {
+    const admitted = { ...instance, config: { ...instance.config, runtime_models: ["new-chat"] } }
+    setStore({ providerSnapshot: { ...snapshot(), instances: [admitted], defaults: undefined } })
+    vi.spyOn(apiClient, "get").mockResolvedValue({})
+    let guardedAtDispatch = false
+    const post = vi.spyOn(apiClient, "post").mockResolvedValueOnce({ status: "ready" })
+      .mockImplementationOnce(async () => {
+        guardedAtDispatch = createModelVerification().pending()
+        throw new Error("response lost")
+      })
+    const onModelReady = vi.fn()
+    const container = await mount(() => <DefaultsEditor verifyFirstModel onModelReady={onModelReady} />)
+    if (failure === "storage blocked") {
+      vi.spyOn(localStorage, "setItem").mockImplementation(() => { throw new Error("blocked") })
+    }
+    await click([...container.querySelectorAll("button")].find(button => button.textContent === "验证并使用模型") ?? null)
+    expect(onModelReady).not.toHaveBeenCalled()
+    expect(post).toHaveBeenCalledTimes(failure === "storage blocked" ? 1 : 2)
+    expect(guardedAtDispatch).toBe(failure === "response lost")
+    expect(createModelVerification().pending()).toBe(failure === "response lost")
+    if (failure === "storage blocked") expect(container.querySelector('[role="alert"]')?.textContent).toContain("允许站点存储")
   })
 
   it.each(["replaced", "disabled", "removed", "loading"])(
