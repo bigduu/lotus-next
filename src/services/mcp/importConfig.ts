@@ -7,6 +7,7 @@ import {
   type McpImportRequest,
   type McpImportResult,
   type McpServer,
+  type McpServerConfig,
 } from "./types";
 
 import {
@@ -87,8 +88,8 @@ function comparableImportedServer(
   } };
 }
 
-function comparableActualServer(server: McpServer) {
-  const config = server.config;
+// List reads expose credential names only. Never retain or compare submitted values.
+export function observableMcpConfig(config: McpServerConfig) {
   const common = {
     name: typeof config.name === "string" ? config.name : null,
     enabled: config.enabled,
@@ -138,7 +139,7 @@ export function isMcpImportReflected(request: McpImportRequest, current: McpServ
     const raw = request.mcpServers[preview.id];
     const actual = currentById.get(preview.id);
     return isMcpRecord(raw) && actual !== undefined &&
-      JSON.stringify(comparableImportedServer(raw, preview)) === JSON.stringify(comparableActualServer(actual));
+      JSON.stringify(comparableImportedServer(raw, preview)) === JSON.stringify(observableMcpConfig(actual.config));
   });
 }
 

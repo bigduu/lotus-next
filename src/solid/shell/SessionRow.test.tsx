@@ -148,6 +148,27 @@ it("makes unassigned sessions draggable and suppresses post-drag pointer clicks,
   expect(select).toHaveBeenCalledTimes(1)
 })
 
+it("keeps keyboard focus on the menu trigger when the session updates during handoff", async () => {
+  const [item, setItem] = createSignal(chat("first", { isRunning: true }))
+  const view = mount(() => <SessionRow chat={item()} active unread={false} {...actions} />)
+  const menu = () => view.row("first").querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!
+  const initial = menu()
+  // jsdom does not model keyboard input modality.
+  const matches = initial.matches.bind(initial)
+  vi.spyOn(initial, "matches").mockImplementation(selector => selector === ":focus-visible" || matches(selector))
+  initial.focus()
+  setItem(chat("first", { title: "Updated title", isRunning: false }))
+  flush()
+  await Promise.resolve()
+  const trigger = menu()
+  expect(trigger).not.toBe(initial)
+  expect(document.activeElement).toBe(trigger)
+  setItem(chat("first", { title: "Another update" }))
+  flush()
+  expect(menu()).toBe(trigger)
+  expect(document.activeElement).toBe(trigger)
+})
+
 it("keeps selected-row emphasis and actions stable when a running session finishes", () => {
   const [running, setRunning] = createSignal(true)
   const view = mount(() => <>
