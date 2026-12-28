@@ -3,10 +3,12 @@ import { compareRfc3339Instants } from "@shared/utils/compareRfc3339Instants"
 import { apiClient } from "@services/api"
 import type { ActorTreeData, ActorTreeNode } from "./actorTreeView"
 
-export const ACTOR_SNAPSHOT_MAX_NODES = 256
-export const ACTOR_SNAPSHOT_MAX_BYTES = 256 * 1024
+const V1_MAX_NODES = 256
+const V1_MAX_BYTES = 256 * 1024
+export const ACTOR_SNAPSHOT_MAX_NODES = 1024
+export const ACTOR_SNAPSHOT_MAX_BYTES = 1024 * 1024
 export const ACTOR_SNAPSHOT_V2_MEDIA_TYPE = "application/vnd.bamboo.actor-snapshot.v2+json"
-export const ACTOR_SNAPSHOT_ACCEPT = `${ACTOR_SNAPSHOT_V2_MEDIA_TYPE}, application/json;q=0.9`
+export const ACTOR_SNAPSHOT_ACCEPT = `${ACTOR_SNAPSHOT_V2_MEDIA_TYPE};profile=inspector, ${ACTOR_SNAPSHOT_V2_MEDIA_TYPE}, application/json;q=0.9`
 
 /** Read-only evidence for this exact native Child activation; never control authority. */
 export interface PublicLocalTaskObservation {
@@ -163,7 +165,7 @@ export function parseActorSnapshot(value: unknown, rootId: string, subtreeId = r
   if ((version !== 1 && version !== 2) || response.root_actor_id !== rootId || response.subtree_actor_id !== subtreeId
     || typeof response.snapshot_id !== "string" || response.snapshot_id.length !== 68 || !new RegExp(`^as${version}-[0-9a-f]{64}$`).test(response.snapshot_id)
     || (response.stream_cursor !== null && !parseActorTreeCursor(response.stream_cursor)) || !Array.isArray(response.nodes)
-    || response.nodes.length === 0 || response.nodes.length > ACTOR_SNAPSHOT_MAX_NODES
+    || response.nodes.length === 0 || response.nodes.length > (version === 2 ? ACTOR_SNAPSHOT_MAX_NODES : V1_MAX_NODES)
     || version === 2 && response.refresh_after_ms !== null && (!safeInteger(response.refresh_after_ms)
       || response.refresh_after_ms < 1_000 || response.refresh_after_ms > 2_147_483_647)) return invalid()
 
@@ -252,11 +254,12 @@ export async function getActorSnapshot(rootId: string, subtreeId = rootId, signa
   try {
     const mediaType = response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase()
     if (mediaType !== "application/json" && mediaType !== ACTOR_SNAPSHOT_V2_MEDIA_TYPE) return invalid()
+    const maxBytes = mediaType === ACTOR_SNAPSHOT_V2_MEDIA_TYPE ? ACTOR_SNAPSHOT_MAX_BYTES : V1_MAX_BYTES
     while (true) {
       const chunk = await reader.read()
       if (chunk.done) break
       size += chunk.value.byteLength
-      if (size > ACTOR_SNAPSHOT_MAX_BYTES) return invalid()
+      if (size > maxBytes) return invalid()
       chunks.push(chunk.value)
     }
   } finally {
