@@ -49,6 +49,7 @@ export interface McpServerConfig {
   reconnect?: ReconnectConfig;
   allowed_tools: string[];
   denied_tools: string[];
+  task_tools?: string[];
 }
 
 export interface RuntimeInfo {
