@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page, type Route, type WebSocketRoute } from "@playwright/test"
 import type { GoalAction, ProjectGoal, ProjectGoals, ProjectReport } from "../src/services/projectGoals.js"
 import { artifactFileForSource, installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
@@ -31,13 +31,24 @@ async function setup(page: Page, mode: "manager" | "reports" | "legacy" | "guest
     localStorage.setItem("lotus_next_last_session", session)
     localStorage.setItem("lotus.sidebar.grouping-mode.v1", "project")
   }, id)
+  let feed: WebSocketRoute | undefined
   const runtime = await installArtifactRuntime(page, standaloneScenario,
     [{ id: "old", role: "user", content: "上次聊过发布计划", created_at: now }], {
       sessionId: id,
+      onFeedSubscribed(socket) { feed = socket },
       bootstrapCapabilities: mode === "legacy" ? ["supervisor.personal_ledger.v1"] : ["projects.manager_goals.v1"],
       bootstrapRequestState: mode === "guest" ? "unauthenticated" : "local_bypass",
     })
   const projects = [project("alpha", "桌面客户端", manager), project("beta", "移动应用", "project-manager-beta")]
+  async function changeProject(change: { status: "archived" } | { project_path: string }) {
+    await expect.poll(() => !!feed).toBe(true)
+    const current = Object.assign(projects[0], change)
+    const seq = current.revision++
+    feed!.send(JSON.stringify({ ch: "feed", seq, event: { seq, ts: now, event: {
+      type: current.status === "archived" ? "project_archived" : "project_updated",
+      project_id: current.id, revision: current.revision,
+    } } }))
+  }
   const sessions = [{
     id, title: personal ? "Supervisor" : "桌面客户端发布", title_version: personal ? 0 : 1, kind: "root", root_session_id: id,
     project_id: personal ? null : "alpha", model: "fixture-model", model_ref: { provider: "fixture-provider", model: "fixture-model" },
@@ -47,6 +58,7 @@ async function setup(page: Page, mode: "manager" | "reports" | "legacy" | "guest
   }]
   await page.route("**/api/v1/sessions?*", route => route.fulfill({ json: { sessions, total: 1, limit: 200, offset: 0 } }))
   await page.route("**/api/v1/sessions/" + id, route => route.fulfill({ json: { session: sessions[0] }, headers: { ETag: '"1"' } }))
+  await page.route("**/api/v1/supervisor/default/approvals", route => route.fulfill({ json: { approvals: [] } }))
   await page.route("**/api/v1/projects", route => route.fulfill({ json: { projects } }))
   await page.route("**/api/v1/projects/alpha", route => route.fulfill({ json: projects[0] }))
   await page.route("**/api/v1/projects/alpha/scan", route => route.fulfill({ status: 404, json: {} }))
@@ -109,7 +121,7 @@ async function setup(page: Page, mode: "manager" | "reports" | "legacy" | "guest
   const dialog = page.getByRole("dialog")
   const button = (name: string) => dialog.getByRole("button", { name, exact: true })
   await expect(page.locator("h1[data-session-title]")).toContainText(personal ? "个人助手" : "桌面客户端发布")
-  return { data, runtime, entry, button, dialog, calls }
+  return { data, runtime, entry, button, dialog, calls, changeProject }
 }
 
 test("a manager with history can delegate only after explicit consent and stop without a chat turn", async ({ page }, info) => {
@@ -144,6 +156,7 @@ test("a manager with history can delegate only after explicit consent and stop w
   expect(calls.posts.map(call => call.action)).toEqual(["start", "pause", "resume", "stop"])
   expect([calls.reports, calls.counts]).toEqual([0, 0])
   expect(runtime.pageErrors).toEqual([])
+  expect(runtime.consoleErrors).toEqual([])
 })
 
 test("project restart suspension does not opt a paused goal or scan back in", async ({ page }, info) => {
@@ -183,6 +196,52 @@ test("Personal Bot opens cross-project reports only on demand and leaves other r
   await expect(dialog.getByText("移动端专属报告正文")).toBeVisible()
   expect(calls.posts.map(item => item.action)).toEqual(["complete"])
   expect(runtime.pageErrors).toEqual([])
+  expect(runtime.consoleErrors).toEqual([])
+})
+
+for (const outcome of ["archived", "saved"] as const) {
+  test("a linked project write locks the Personal Bot dialog until " + outcome, async ({ page }) => {
+    const { dialog, button, changeProject, runtime } = await setup(page, "reports", goal("active"))
+    const writes: Route[] = []
+    await page.route("**/api/v1/projects/alpha/goals/actions", route => { writes.push(route) })
+    await page.locator("[data-personal-bot-menu]").click()
+    await page.getByRole("button", { name: /项目报告.*2 份未读报告/ }).click()
+    await button("查看项目目标").first().click()
+    await button("暂停").click()
+    await expect.poll(() => writes.length).toBe(1)
+    await expect(dialog.getByText("正在保存…")).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(dialog.getByText("正在保存…")).toBeVisible()
+    if (outcome === "archived") {
+      await changeProject({ status: "archived" })
+      await expect(dialog.getByRole("alert")).toContainText("你已无权查看")
+      await expect(dialog.getByText("等待签名后的 Windows 安装包")).toHaveCount(0)
+    } else {
+      await writes[0].fallback()
+      await expect(button("继续跟进")).toBeVisible()
+    }
+    await page.keyboard.press("Escape")
+    await expect(dialog).toHaveCount(0)
+    if (outcome === "archived") await writes[0].abort()
+    expect(writes).toHaveLength(1)
+    expect(runtime.pageErrors).toEqual([])
+    expect(runtime.consoleErrors).toEqual([])
+  })
+}
+
+test("moving a project invalidates its open draft and consent even with the same ID", async ({ page }) => {
+  const { dialog, entry, calls, changeProject, runtime } = await setup(page)
+  await entry.click()
+  const draft = dialog.getByRole("textbox", { name: "验收标准" })
+  await draft.fill("仅限旧目录")
+  await dialog.getByRole("checkbox").check()
+  await changeProject({ project_path: "/fixture/moved" })
+  await expect(draft).toHaveValue("")
+  await expect(dialog.getByRole("checkbox")).not.toBeChecked()
+  expect(calls.reads).toBe(2)
+  expect(calls.posts).toEqual([])
+  expect(runtime.pageErrors).toEqual([])
+  expect(runtime.consoleErrors).toEqual([])
 })
 
 test("a stale or redirected proposal approval cannot replay or keep authorization checked", async ({ page }) => {

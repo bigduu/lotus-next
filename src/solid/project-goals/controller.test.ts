@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest"
 import { apiClient, ApiError } from "@services/api"
 import type { ProjectManifest } from "@services/project/types"
 import { projectGoalsApi, type ProjectGoals, validTickets } from "@services/projectGoals"
-import { createGoalController } from "./controller"
+import { createGoalController, goalScope } from "./controller"
 import { createGoalLauncher, type GoalPanel } from "./launcher"
 
 const mock = vi.hoisted(() => ({ backend: "one" }))
@@ -38,7 +38,7 @@ async function settle() {
 async function mount(owner = panel(), id = "alpha") {
   const c = createRoot(cleanup => {
     dispose = cleanup
-    return createGoalController(owner, id)
+    return createGoalController(owner, id, goalScope(owner, id)!)
   })
   await settle()
   return c
@@ -145,6 +145,23 @@ it("clears private data after revocation and isolates drafts by project", async 
   expect(same.snapshot()).toBeUndefined()
   expect(same.draft()).toBeUndefined()
   expect(same.error()).toBe("goals_denied")
+})
+
+it("rejects stale actions and isolates drafts when the same project moves", async () => {
+  get.mockResolvedValue(state)
+  const owner = panel()
+  const manifest = { ...project("alpha"), project_path: "/old" }
+  owner.project = () => manifest
+  const before = await mount(owner)
+  before.saveDraft({ objective: "old workspace only", acceptance: "private", tickets: "" })
+  manifest.project_path = "/new"
+  await before.apply(state, action)
+  expect(post).not.toHaveBeenCalled()
+  expect(before.draft()).toBeUndefined()
+  dispose()
+  const moved = await mount(owner)
+  expect(moved.draft()).toBeUndefined()
+  expect(moved.snapshot()).toEqual(state)
 })
 
 it("rejects late reads and actions from a previous host", async () => {

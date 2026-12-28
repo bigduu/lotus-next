@@ -7,10 +7,14 @@ type Snapshot = ProjectReports | ProjectGoals
 type Notice = "followups_conflict" | "goals_rejected"
 type Problem = Notice | "goals_invalid" | "goals_denied" | "goals_unavailable" | "followups_uncertain"
 
-export function createGoalController(panel: GoalPanel, projectId: string | null) {
-  const scope = getBackendStorageScope()
+// Bind the open view, each request, and drafts to the same workspace as Bamboo.
+export function goalScope(panel: GoalPanel, projectId: string | null) {
   const project = projectId === null ? undefined : panel.project(projectId)
-  const draftKey = JSON.stringify([scope, projectId, project?.created_at])
+  if (projectId !== null && !project) return
+  return JSON.stringify([getBackendStorageScope(), projectId, project?.created_at, project?.project_path])
+}
+
+export function createGoalController(panel: GoalPanel, projectId: string | null, scope: string) {
   const [snapshot, render] = createSignal<Snapshot>()
   const [error, setError] = createSignal<Problem>()
   const [loading, setLoading] = createSignal(false)
@@ -22,15 +26,14 @@ export function createGoalController(panel: GoalPanel, projectId: string | null)
   // Changes to the Solid tree are batched. Invalidate the old form and
   // revision synchronously, including two clicks within a single batch.
   let displayed: Snapshot | undefined
-  const current = () => alive && panel.current() && getBackendStorageScope() === scope
-    && (projectId === null || (project && panel.project(projectId)?.created_at === project.created_at))
+  const current = () => alive && panel.current() && goalScope(panel, projectId) === scope
   function display(value?: Snapshot) {
     displayed = value
     render(value)
   }
   function revoke() {
     display()
-    panel.drafts.delete(draftKey)
+    panel.drafts.delete(scope)
     setError("goals_denied")
   }
   function cancelRead() {
@@ -78,7 +81,7 @@ export function createGoalController(panel: GoalPanel, projectId: string | null)
     try {
       const data = await projectGoalsApi.apply(projectId, action, source.revision, request.signal)
       if (!current() || write !== request) return
-      if (action.action === "start") panel.drafts.delete(draftKey)
+      if (action.action === "start") panel.drafts.delete(scope)
       display(data)
       setSaved(true)
     } catch (failure) {
@@ -115,8 +118,8 @@ export function createGoalController(panel: GoalPanel, projectId: string | null)
   return {
     snapshot, error, loading, writing, saved, busy: () => loading() || writing(),
     refresh: () => void load(), apply,
-    draft: () => panel.drafts.get(draftKey),
-    saveDraft: (draft: GoalDraft) => { if (current()) panel.drafts.set(draftKey, draft) },
+    draft: () => current() ? panel.drafts.get(scope) : undefined,
+    saveDraft: (draft: GoalDraft) => { if (current()) panel.drafts.set(scope, draft) },
   }
 }
 export type GoalController = ReturnType<typeof createGoalController>

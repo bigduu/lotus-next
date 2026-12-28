@@ -4,7 +4,7 @@ import type { GoalAction, ProjectReports } from "@services/projectGoals"
 import { createUiLocale, createUiText } from "../shell/uiText"
 import { ResponsiveDialogDescription, ResponsiveDialogTitle } from "../ui/responsive-dialog"
 import { GoalControls } from "./GoalControls"
-import { createGoalController } from "./controller"
+import { createGoalController, goalScope } from "./controller"
 import type { GoalPanel } from "./launcher"
 import "../followups/followups.css"
 import "./projectGoals.css"
@@ -15,12 +15,11 @@ const reportLabels = {
 } as const
 
 type DialogProps = { panel: GoalPanel; onWriting: (writing: boolean) => void }
-type Route = { projectId: string | null }
-type ViewProps = DialogProps & { route: Route; navigate: (to: Route) => void }
+type ViewProps = DialogProps & { projectId: string | null; scope: string; navigate: (id: string | null) => void }
 
 function Reports(props: ViewProps & { data: ProjectReports; apply: (action: GoalAction) => void; date: (at: string) => string }) {
   const text = createUiText()
-  const inbox = props.route.projectId === null
+  const inbox = props.projectId === null
   const reports = () => props.data.reports.filter(report => !!props.panel.project(report.project_id))
   const unread = () => reports().filter(report => !report.read)
   return <>
@@ -50,7 +49,7 @@ function Reports(props: ViewProps & { data: ProjectReports; apply: (action: Goal
               </button>
             </Show>
             <Show when={inbox}>
-              <button type="button" onClick={() => props.navigate({ projectId: report.project_id })}>
+              <button type="button" onClick={() => props.navigate(report.project_id)}>
                 {text("goals_open")}<ChevronRight aria-hidden="true" />
               </button>
             </Show>
@@ -64,9 +63,14 @@ function Reports(props: ViewProps & { data: ProjectReports; apply: (action: Goal
 function View(props: ViewProps) {
   const text = createUiText()
   const locale = createUiLocale()
-  const id = props.route.projectId
-  const c = createGoalController(props.panel, id)
-  createEffect(c.writing, props.onWriting)
+  const id = props.projectId
+  const c = createGoalController(props.panel, id, props.scope)
+  // The Personal Bot dialog can outlive a project archived during a write.
+  createEffect(c.writing, writing => {
+    if (!writing) return
+    props.onWriting(true)
+    return () => { props.onWriting(false) }
+  })
   const date = (at: string) => new Date(at).toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short" })
   return <>
     <header class="fu-header">
@@ -74,7 +78,7 @@ function View(props: ViewProps) {
         <Show when={id !== null && props.panel.projectId === null} fallback={
           <span class="fu-icon"><Show when={id} fallback={<Inbox aria-hidden="true" />}><Target aria-hidden="true" /></Show></span>
         }>
-          <button type="button" aria-label={text("goals_reports")} disabled={c.busy()} onClick={() => props.navigate({ projectId: null })}>
+          <button type="button" aria-label={text("goals_reports")} disabled={c.busy()} onClick={() => props.navigate(null)}>
             <ArrowLeft aria-hidden="true" />
           </button>
         </Show>
@@ -109,14 +113,11 @@ function View(props: ViewProps) {
 export function ProjectGoalDialog(props: DialogProps) {
   const text = createUiText()
   // Changing projects tears down the old reader, form, and private report content.
-  const [route, navigate] = createSignal<Route>({ projectId: props.panel.projectId })
-  const active = () => route().projectId === null || props.panel.project(route().projectId!)
-  return <Show when={active()} fallback={<div class="grid gap-3 p-5">
+  const [projectId, navigate] = createSignal(props.panel.projectId)
+  return <Show when={goalScope(props.panel, projectId())} keyed fallback={<div class="grid gap-3 p-5">
     <ResponsiveDialogTitle>{text("goals_title")}</ResponsiveDialogTitle>
     <p role="alert">{text("goals_denied")}</p>
   </div>}>
-    <Show when={route()} keyed>{target =>
-      <View {...props} route={target} navigate={navigate} />
-    }</Show>
+    {scope => <View {...props} projectId={projectId()} scope={scope} navigate={navigate} />}
   </Show>
 }
