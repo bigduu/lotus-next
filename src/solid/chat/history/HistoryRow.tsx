@@ -7,11 +7,11 @@ import { cn } from "@/lib/utils"
 import { agentClient } from "@services/chat/AgentService"
 import { validBackgroundCommandIdentity } from "@services/chat/backgroundCommand"
 import type { RuntimeNoticeInfo } from "@/lib/chat/runtimeNotices"
-import { isDeliveredMessage, type Message } from "@shared/types/chatMessages"
+import { isDeliveredMessage } from "@shared/types/chatMessages"
 
 import { createUiText } from "../../shell/uiText"
 import { ReplySource } from "../../markdown/library/bindings"
-import { MessageBody, userMessageLayout } from "../MessageBody"
+import { MessageBody } from "../MessageBody"
 import type { SideChatSources } from "./SideChatSourceActions"
 import type { createMessageActions } from "../message-actions/createMessageActions"
 import { MessageActions, MessageEdit } from "../message-actions/MessageActions"
@@ -31,7 +31,6 @@ type RowActions = {
   onOpenLink: (url: string) => void
   onPreviewImage: (url: string) => void
   sideChat?: SideChatSources
-  liveUserLayout?: (message: Message) => string
   messageActions?: ReturnType<typeof createMessageActions>
   afterProcess?: (key: string) => JSX.Element
   onInspectBackgroundCommand?: (notice: RuntimeNoticeInfo, trigger: HTMLButtonElement) => void
@@ -185,7 +184,7 @@ export function ProcessDetails(props: Pick<RowActions, "disclosure" | "onPreview
   )
 }
 
-function Process(props: RowActions & { item: ProcessItem; live?: boolean; deferDetails?: boolean }) {
+function Process(props: RowActions & { item: ProcessItem; deferDetails?: boolean }) {
   const contentId = createUniqueId()
   const open = () => props.disclosure.isOpen(props.item.key)
   const showDetails = createMemo<boolean>((mounted) => mounted || !props.deferDetails || open())
@@ -193,8 +192,7 @@ function Process(props: RowActions & { item: ProcessItem; live?: boolean; deferD
   const summary = createProcessSummary(props)
   const { count, label } = summary
   return (
-    <div data-process-activity="" data-expansion-key={props.item.key} class="process-activity"
-      data-live-tools={props.live && count() ? "" : undefined}>
+    <div data-process-activity="" data-expansion-key={props.item.key} class="process-activity">
       <Show when={props.item.parts.length} fallback={
         <div data-process-status="" role="status" class="process-activity-toggle cursor-default rounded-sm text-xs">
           <ProcessBrief summary={summary} />
@@ -301,23 +299,10 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
   const source = () => props.sideChat?.allows(key()) ? props.sideChat : undefined
   const target = () => props.messageActions?.target(key())
   const user = () => props.item.m.role === "user" && !isDeliveredMessage(props.item.m)
-  const rowLayout = () => {
-    if (user()) {
-      if (target()) return userMessageLayout(Boolean(source()))
-      if (props.liveUserLayout) return props.liveUserLayout(props.item.m)
-    }
-    if (props.item.m.role === "assistant" && (props.live || props.messageActions)) {
-      return props.item.resultSources ? "reply-with-results min-w-0" : "reply-row min-w-0"
-    }
-    return "min-w-0"
-  }
   const editing = () => {
     const draft = props.messageActions?.editing
     return user() && draft?.target.key === key() ? draft : null
   }
-  const actions = () => <Show when={target()}>
-    {(item) => <MessageActions controller={props.messageActions!} target={item()} sideChat={source()} />}
-  </Show>
   const runtimeNotice = createMemo(() => messageRuntimeNotice(props.item.m))
   const outputTruncated = () => {
     const message = props.item.m
@@ -337,8 +322,9 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
   return (
     <div data-message-row={props.item.m.id} data-message-occurrence={key()} tabindex={-1} class="group min-w-0 rounded-lg">
       <Show when={editing()} fallback={
-        <div class={rowLayout()}>
-          <div class="min-w-0 flex-1" data-side-chat-source={source() ? props.item.m.id : undefined}
+        <div class={cn("min-w-0", user() && (props.live || target()) && "user-row",
+          props.item.resultSources && "reply-with-results space-y-1")}>
+          <div class="min-w-0" data-side-chat-source={source() ? props.item.m.id : undefined}
             data-side-chat-occurrence={source() ? key() : undefined}>
             <Show when={runtimeNotice()} fallback={
               <ReplySource value={() => {
@@ -392,7 +378,7 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
             {(detail) => <div data-turn-stats="" class="mt-1 px-3.5 text-xs text-muted-foreground tabular-nums">{detail()}</div>}
           </Show>
           <Show when={outputTruncated()}>
-            <p role="note" class="col-span-2 mt-1 flex items-start gap-1.5 px-3.5 text-sm text-muted-foreground">
+            <p role="note" class="mt-1 flex items-start gap-1.5 px-3.5 text-sm text-muted-foreground">
               <Info aria-hidden="true" class="mt-0.5 size-4 shrink-0" />
               {text("reply_output_limit")}
             </p>
@@ -403,7 +389,9 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
                 disclosure={props.disclosure} rowKey={key()} onPreviewImage={props.onPreviewImage} />
             </Loading>}
           </Show>
-          {actions()}
+          <Show when={target()}>
+            {(item) => <MessageActions controller={props.messageActions!} target={item()} sideChat={source()} />}
+          </Show>
         </div>
       }>
         {(draft) => <MessageEdit controller={props.messageActions!} target={draft().target} />}

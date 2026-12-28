@@ -8,7 +8,7 @@ import { validBackgroundCommandIdentity, type BackgroundCommandRef } from "@serv
 import type { RuntimeNoticeInfo } from "@/lib/chat/runtimeNotices"
 import { appStore } from "@shared/store/appStore/state"
 import { isTerminalRunStatus } from "@shared/store/appStore/slices/executionStateSlice/reducer"
-import type { Message, UserMessage } from "@shared/types/chatMessages"
+import type { UserMessage } from "@shared/types/chatMessages"
 import { cn } from "@/lib/utils"
 import { renderProbe } from "@/lib/renderProbe"
 import { LiveSource } from "../markdown/library/bindings"
@@ -18,7 +18,7 @@ import { HISTORY_ROW_GAP, VirtualHistory, type HistoryReadingAnchor, type Scroll
 import { createUiText } from "../shell/uiText"
 import { NoticeActionButton } from "../shell/Toasts"
 import { ComparisonHandoff, createComparisonHandoff } from "../markdown/comparisonState"
-import { MessageBody, userMessageLayout } from "./MessageBody"
+import { MessageBody } from "./MessageBody"
 import { InlineActorGroup, InlineActorNotice, InlineActorPrefix } from "./actor-status/InlineActorStatus"
 import { createInlineActorStatus } from "./actor-status/createInlineActorStatus"
 import { RenderHistoryRow } from "./history/HistoryRow"
@@ -28,7 +28,7 @@ import { HistoryTimestamp, historyTimestamps } from "./history/HistoryTimestamp"
 import { createSideChatSources } from "./history/SideChatSourceActions"
 import { createHistoryReveal, type HistoryRevealRequest } from "./history/createHistoryReveal"
 import { createStickyHistoryFollow } from "./history/createStickyHistoryFollow"
-import { buildDisplayItems, buildHistoryEntries, buildLiveItems, buildRenderItems, collectSideChatSourceKeys, liveInterjectionMessage, renderItemKey, sideChatSourceText } from "./history/historyProjection"
+import { buildDisplayItems, buildHistoryEntries, buildLiveItems, buildRenderItems, collectSideChatSourceKeys, liveInterjectionMessage, renderItemKey } from "./history/historyProjection"
 import type { createChat } from "./createChat"
 import type { createGuidanceQueue } from "./guidance/createGuidanceQueue"
 import { createMessageActions, type MessageNotice } from "./message-actions/createMessageActions"
@@ -189,8 +189,6 @@ export function ChatViewport(props: {
       props.onAnswerRetryFocus?.()
     },
   })
-  const pendingUserLayout = (message: Message) =>
-    userMessageLayout(Boolean(props.onAskSideChat && sideChatSourceText(message)))
   const pending = createMemo(() => props.chat.pendingUserMessages.map((entry) => ({
     operationId: entry.operationId,
     message: {
@@ -260,7 +258,7 @@ export function ChatViewport(props: {
   })
 
   return (
-    <div class="relative flex min-h-0 min-w-0 flex-1" data-can-quote={props.onAskSideChat ? "" : undefined}>
+    <div class="relative flex min-h-0 min-w-0 flex-1">
       <LiveSource value={() => {
         const current = live()
         const session = props.chat.currentChat
@@ -366,8 +364,7 @@ export function ChatViewport(props: {
         after={
           <div class="w-full">
             <For each={pending()} keyed={(entry) => entry.operationId}>{(entry, index) => (
-              <div data-pending-user-message="" data-pending-operation={entry().operationId}
-                class={pendingUserLayout(entry().message)}
+              <div data-pending-user-message="" data-pending-operation={entry().operationId} class="user-row"
                 style={{ "padding-top": index() || timeline().entries.length ? `${HISTORY_ROW_GAP}px` : undefined }}>
                 <div class="min-w-0">
                   <MessageBody message={entry().message} theme={props.theme}
@@ -380,8 +377,7 @@ export function ChatViewport(props: {
               "padding-top": (transcript().length || providerConnection()) && (pending().length || timeline().entries.length) ? `${HISTORY_ROW_GAP}px` : undefined,
             }}>
               <For each={transcript()} keyed={renderItemKey}>{(item) => (
-                <RenderHistoryRow item={item()} disclosure={disclosure} theme={props.theme} live
-                  liveUserLayout={pendingUserLayout} afterProcess={afterProcess}
+                <RenderHistoryRow item={item()} disclosure={disclosure} theme={props.theme} live afterProcess={afterProcess}
                   onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} />
               )}</For>
             </div>
@@ -392,15 +388,16 @@ export function ChatViewport(props: {
             <For each={visibleQueue()} keyed={(entry) => entry.message.id}>{(entry) => {
               const sessionId = untrack(() => props.chat.currentSessionId)
               return (
-                <div data-queued-guidance={entry().message.id} class={pendingUserLayout(entry().message)}>
+                <div data-queued-guidance={entry().message.id} class="user-row">
                   <div class="min-w-0">
                     <MessageBody message={entry().message} theme={props.theme}
                       onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} />
                   </div>
-                  <div class="col-start-1 flex flex-wrap items-center justify-end gap-x-2 pr-3.5 text-right text-xs text-muted-foreground">
+                  <div class="flex flex-wrap items-center justify-end gap-x-2 text-right text-xs text-muted-foreground">
                     <span>{text(entry().mode === "after_run" ? "message_queue_after_run" : "message_queue_interject")}</span>
                     <Show when={props.canWithdrawGuidance && pendingInterjections().has(entry().message.id)}>
-                      <Button type="button" size="sm" variant="ghost" class="h-6 px-2 text-xs" disabled={queue.busy}
+                      <Button type="button" size="sm" variant="ghost" disabled={queue.busy}
+                        class="h-6 px-2 text-xs pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]"
                         onClick={() => {
                           const { id } = entry().message
                           if (props.canWithdrawGuidance && sessionId === props.chat.currentSessionId &&

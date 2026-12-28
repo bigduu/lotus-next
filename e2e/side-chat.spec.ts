@@ -53,6 +53,10 @@ test("selecting a Side Chat quote keeps user and assistant text in place", async
     await source.scrollIntoViewIfNeeded()
     await expect(source).toBeInViewport({ ratio: 0.98 })
     await expect(ask).toHaveCount(0)
+    const column = (await row.boundingBox())!
+    const message = (await body.boundingBox())!
+    expect(message.width).toBeCloseTo(column.width * (role === "user" ? 0.85 : 1), 0)
+    expect(message.x + message.width).toBeCloseTo(column.x + column.width, 0)
     const layout = () => source.evaluate(async (node) => {
       const scrollport = node.closest("[data-history-viewport]")!
       const view = node.ownerDocument.defaultView!
@@ -63,6 +67,7 @@ test("selecting a Side Chat quote keeps user and assistant text in place", async
       return {
         scrollTop: scrollport.scrollTop,
         bounds: geometry(node.getBoundingClientRect()),
+        rowHeight: node.closest("[data-message-row]")!.getBoundingClientRect().height,
         lines: Array.from(range.getClientRects(), geometry),
       }
     })

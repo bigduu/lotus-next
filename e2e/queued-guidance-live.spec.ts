@@ -106,7 +106,6 @@ test("queued guidance stays aligned and appears once through live delivery and h
     JSON.stringify({ ch: `agent.${session.id}`, seq: ++sequence, event }),
   )
 
-  // Exercise the optional quote slot as well as the narrower action column.
   const features = testInfo.project.name === "tablet-chromium" ? [] : ["session_side_chat"]
   await page.route("**/api/v1/sessions?*", (route) =>
     route.fulfill({ json: { sessions: [session], total: 1, limit: 200, offset: 0, features } }),
@@ -219,10 +218,13 @@ test("queued guidance stays aligned and appears once through live delivery and h
   const timing = page.getByRole("combobox", { name: "发送时机" })
   const queue = page.locator("[data-guidance-queue]")
   const expectAlignedUserBubbles = async () => {
-    const edges = await transcript.locator('[data-message-role="user"]').evaluateAll((bubbles) =>
-      bubbles.map((bubble) => bubble.getBoundingClientRect().right))
-    expect(edges).toHaveLength(3)
-    expect(Math.max(...edges) - Math.min(...edges)).toBeLessThanOrEqual(1)
+    const gaps = await transcript.evaluate((element) => {
+      const { right } = element.getBoundingClientRect()
+      return Array.from(element.querySelectorAll('[data-message-role="user"]'),
+        (bubble) => right - bubble.getBoundingClientRect().right)
+    })
+    expect(gaps).toHaveLength(3)
+    for (const gap of gaps) expect(Math.abs(gap)).toBeLessThanOrEqual(1)
   }
   const sendGuidance = async (mode: "after_run" | "after_round") => {
     await composer.fill(guidanceText)
