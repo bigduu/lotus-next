@@ -6,10 +6,9 @@ import {
 } from "./support/artifactRuntime.js"
 import { expectComposerText } from "./support/composer.js"
 
-test("queued guidance appears immediately and the live transcript hands off each message once", async ({
+test("queued guidance stays aligned and appears once through live delivery and history", async ({
   page,
 }, testInfo) => {
-  test.skip(testInfo.project.name !== "desktop-chromium", "one desktop transport regression is sufficient")
   await page.emulateMedia({ reducedMotion: "reduce" })
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
@@ -107,8 +106,10 @@ test("queued guidance appears immediately and the live transcript hands off each
     JSON.stringify({ ch: `agent.${session.id}`, seq: ++sequence, event }),
   )
 
+  // Exercise the optional quote slot as well as the narrower action column.
+  const features = testInfo.project.name === "tablet-chromium" ? [] : ["session_side_chat"]
   await page.route("**/api/v1/sessions?*", (route) =>
-    route.fulfill({ json: { sessions: [session], total: 1, limit: 200, offset: 0 } }),
+    route.fulfill({ json: { sessions: [session], total: 1, limit: 200, offset: 0, features } }),
   )
   await page.route("**/api/v1/sessions/all-surface-session", (route) =>
     route.fulfill({ json: { session }, headers: { ETag: '"1"' } }),
@@ -217,6 +218,12 @@ test("queued guidance appears immediately and the live transcript hands off each
   const composer = page.getByRole("textbox", { name: "消息", exact: true })
   const timing = page.getByRole("combobox", { name: "发送时机" })
   const queue = page.locator("[data-guidance-queue]")
+  const expectAlignedUserBubbles = async () => {
+    const edges = await transcript.locator('[data-message-role="user"]').evaluateAll((bubbles) =>
+      bubbles.map((bubble) => bubble.getBoundingClientRect().right))
+    expect(edges).toHaveLength(3)
+    expect(Math.max(...edges) - Math.min(...edges)).toBeLessThanOrEqual(1)
+  }
   const sendGuidance = async (mode: "after_run" | "after_round") => {
     await composer.fill(guidanceText)
     await timing.selectOption(mode)
@@ -229,6 +236,7 @@ test("queued guidance appears immediately and the live transcript hands off each
   const withdrawnRow = transcript.locator(`[data-queued-guidance="${withdrawn}"]`)
   await expect(withdrawnRow).toContainText("队列中 · 本次运行结束后发送")
   await expect(rows).toHaveText([...initialRows, previousReply, guidanceText])
+  await expectAlignedUserBubbles()
   await page.locator("[data-composer-toolbar] [data-queue-toggle]").click()
   await queue.getByRole("button", { name: "撤回", exact: true }).click()
   await expect.poll(() => withdrawnId).toBe(withdrawn)
@@ -248,6 +256,8 @@ test("queued guidance appears immediately and the live transcript hands off each
   releaseQueueRefresh()
   await expect(withdrawInterjection).toBeEnabled()
   await expect(queue).toHaveCount(0)
+  await expectAlignedUserBubbles()
+  await testInfo.attach("queued-interjection", { body: await page.screenshot(), contentType: "image/png" })
 
   const user = {
     id: queued!.id, role: "user", content: guidanceText,
@@ -268,6 +278,7 @@ test("queued guidance appears immediately and the live transcript hands off each
   const userRow = transcript.locator(`[data-message-row="${user.id}"]`)
   await expect(userRow).toBeVisible()
   await expect(queuedRow).toHaveCount(0)
+  await expectAlignedUserBubbles()
   const nextPrefix = "I will use"
   emit({ type: "token", content: nextPrefix })
   await expect(rows).toHaveText([...initialRows, previousReply, guidanceText, nextPrefix])
@@ -279,6 +290,7 @@ test("queued guidance appears immediately and the live transcript hands off each
   releaseHistory()
   await expect(transcript.locator(`[data-virtual-history] [data-message-row="${user.id}"]`)).toBeVisible()
   await expect(rows).toHaveText(settledRows)
+  await expectAlignedUserBubbles()
   expect(await userCounts()).toEqual([2])
   await expect(transcript.locator("[data-process-toggle]")).toHaveCount(1)
   await expect(page.getByRole("button", { name: "停止生成", exact: true })).toBeVisible()

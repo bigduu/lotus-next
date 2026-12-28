@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils"
 import { agentClient } from "@services/chat/AgentService"
 import { validBackgroundCommandIdentity } from "@services/chat/backgroundCommand"
 import type { RuntimeNoticeInfo } from "@/lib/chat/runtimeNotices"
-import { isDeliveredMessage } from "@shared/types/chatMessages"
+import { isDeliveredMessage, type Message } from "@shared/types/chatMessages"
 
 import { createUiText } from "../../shell/uiText"
 import { ReplySource } from "../../markdown/library/bindings"
@@ -31,6 +31,7 @@ type RowActions = {
   onOpenLink: (url: string) => void
   onPreviewImage: (url: string) => void
   sideChat?: SideChatSources
+  liveUserLayout?: (message: Message) => string
   messageActions?: ReturnType<typeof createMessageActions>
   afterProcess?: (key: string) => JSX.Element
   onInspectBackgroundCommand?: (notice: RuntimeNoticeInfo, trigger: HTMLButtonElement) => void
@@ -301,7 +302,10 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
   const target = () => props.messageActions?.target(key())
   const user = () => props.item.m.role === "user" && !isDeliveredMessage(props.item.m)
   const rowLayout = () => {
-    if (user() && target()) return userMessageLayout(Boolean(source()))
+    if (user()) {
+      if (target()) return userMessageLayout(Boolean(source()))
+      if (props.liveUserLayout) return props.liveUserLayout(props.item.m)
+    }
     if (props.item.m.role === "assistant" && (props.live || props.messageActions)) {
       return props.item.resultSources ? "reply-with-results min-w-0" : "reply-row min-w-0"
     }

@@ -8,7 +8,7 @@ import { validBackgroundCommandIdentity, type BackgroundCommandRef } from "@serv
 import type { RuntimeNoticeInfo } from "@/lib/chat/runtimeNotices"
 import { appStore } from "@shared/store/appStore/state"
 import { isTerminalRunStatus } from "@shared/store/appStore/slices/executionStateSlice/reducer"
-import type { UserMessage } from "@shared/types/chatMessages"
+import type { Message, UserMessage } from "@shared/types/chatMessages"
 import { cn } from "@/lib/utils"
 import { renderProbe } from "@/lib/renderProbe"
 import { LiveSource } from "../markdown/library/bindings"
@@ -28,7 +28,7 @@ import { HistoryTimestamp, historyTimestamps } from "./history/HistoryTimestamp"
 import { createSideChatSources } from "./history/SideChatSourceActions"
 import { createHistoryReveal, type HistoryRevealRequest } from "./history/createHistoryReveal"
 import { createStickyHistoryFollow } from "./history/createStickyHistoryFollow"
-import { buildDisplayItems, buildHistoryEntries, buildLiveItems, buildRenderItems, collectSideChatSourceKeys, liveInterjectionMessage, renderItemKey } from "./history/historyProjection"
+import { buildDisplayItems, buildHistoryEntries, buildLiveItems, buildRenderItems, collectSideChatSourceKeys, liveInterjectionMessage, renderItemKey, sideChatSourceText } from "./history/historyProjection"
 import type { createChat } from "./createChat"
 import type { createGuidanceQueue } from "./guidance/createGuidanceQueue"
 import { createMessageActions, type MessageNotice } from "./message-actions/createMessageActions"
@@ -189,6 +189,8 @@ export function ChatViewport(props: {
       props.onAnswerRetryFocus?.()
     },
   })
+  const pendingUserLayout = (message: Message) =>
+    userMessageLayout(Boolean(props.onAskSideChat && sideChatSourceText(message)))
   const pending = createMemo(() => props.chat.pendingUserMessages.map((entry) => ({
     operationId: entry.operationId,
     message: {
@@ -365,7 +367,7 @@ export function ChatViewport(props: {
           <div class="w-full">
             <For each={pending()} keyed={(entry) => entry.operationId}>{(entry, index) => (
               <div data-pending-user-message="" data-pending-operation={entry().operationId}
-                class={userMessageLayout(Boolean(props.onAskSideChat && entry().message.content.trim()))}
+                class={pendingUserLayout(entry().message)}
                 style={{ "padding-top": index() || timeline().entries.length ? `${HISTORY_ROW_GAP}px` : undefined }}>
                 <div class="min-w-0">
                   <MessageBody message={entry().message} theme={props.theme}
@@ -378,7 +380,8 @@ export function ChatViewport(props: {
               "padding-top": (transcript().length || providerConnection()) && (pending().length || timeline().entries.length) ? `${HISTORY_ROW_GAP}px` : undefined,
             }}>
               <For each={transcript()} keyed={renderItemKey}>{(item) => (
-                <RenderHistoryRow item={item()} disclosure={disclosure} theme={props.theme} live afterProcess={afterProcess}
+                <RenderHistoryRow item={item()} disclosure={disclosure} theme={props.theme} live
+                  liveUserLayout={pendingUserLayout} afterProcess={afterProcess}
                   onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} />
               )}</For>
             </div>
@@ -389,10 +392,12 @@ export function ChatViewport(props: {
             <For each={visibleQueue()} keyed={(entry) => entry.message.id}>{(entry) => {
               const sessionId = untrack(() => props.chat.currentSessionId)
               return (
-                <div data-queued-guidance={entry().message.id}>
-                  <MessageBody message={entry().message} theme={props.theme}
-                    onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} />
-                  <div class="mt-1 flex flex-wrap items-center justify-end gap-x-2 pr-3.5 text-right text-xs text-muted-foreground">
+                <div data-queued-guidance={entry().message.id} class={pendingUserLayout(entry().message)}>
+                  <div class="min-w-0">
+                    <MessageBody message={entry().message} theme={props.theme}
+                      onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} />
+                  </div>
+                  <div class="col-start-1 flex flex-wrap items-center justify-end gap-x-2 pr-3.5 text-right text-xs text-muted-foreground">
                     <span>{text(entry().mode === "after_run" ? "message_queue_after_run" : "message_queue_interject")}</span>
                     <Show when={props.canWithdrawGuidance && pendingInterjections().has(entry().message.id)}>
                       <Button type="button" size="sm" variant="ghost" class="h-6 px-2 text-xs" disabled={queue.busy}
