@@ -1,40 +1,25 @@
 import { observeSettings } from "@services/config/settingsChanges"
-import { createSignal, createUniqueId, For, Match, onSettled, Show, Switch as Conditions } from "solid-js"
-import { ChevronRight, Pencil, Plus, RefreshCw, Trash2, Upload } from "@lucide/solid"
-import { mcpService, ServerStatus, type McpActionResponse, type McpServer, type McpServerConfig, type TransportConfig } from "@services/mcp"
+import { createMemo, createSignal, For, Match, onSettled, Show, Switch as Conditions, untrack } from "solid-js"
+import { Plus, RefreshCw, Search, X } from "@lucide/solid"
+import { mcpService, ServerStatus, type McpActionResponse, type McpServer, type McpServerConfig } from "@services/mcp"
 import { isMcpImportReflected, McpImportFailure, mcpIdsKey, previewMcpImport } from "@services/mcp/importConfig"
-import { isMcpServerPathId, type McpImportRequest } from "@services/mcp/types"
-import { cn } from "@/lib/utils"
+import type { McpImportRequest } from "@services/mcp/types"
 import { createUiText } from "../../shell/uiText"
-import { Badge } from "../../ui/badge"
 import { Button } from "../../ui/button"
-import { Switch } from "../../ui/switch"
 import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogTitle } from "../../ui/responsive-dialog"
 import { McpImportDialog, type McpImportCompletion } from "./McpImportDialog"
 import { McpServerFormDialog, type McpFormMode } from "./McpServerFormDialog"
-import { createSkillOverMcp } from "./skillOverMcp"
-import { McpToolList } from "./McpToolList"
+import { McpSkillSettings } from "./McpSkillSettings"
+import { McpAppRow } from "./McpAppRow"
+import { canReconnect, connection, initializationRejected, matchesFilter, type AppAction, type AppFilter, type AppTab } from "./mcpState"
+import "./mcp.css"
 
+const filters = ["all", "ready", "attention", "off"] as const
+type Notice = { kind: "added"; name: string } | { kind: "disabled"; server: McpServer }
 const POLL_MS = 10_000
 type Inventory = { servers: McpServer[]; confirmed: boolean; revision: number }
 type Form = { mode: McpFormMode; initial: McpServerConfig | null }
 let mutationInFlight = false
-
-function transportSummary(transport: TransportConfig): string {
-  if (transport.type === "stdio") return `stdio · ${[transport.command, ...transport.args].filter(Boolean).join(" ")}`
-  try {
-    const url = new URL(transport.url)
-    return `Streamable HTTP · ${url.origin}${url.pathname}`
-  } catch {
-    return "Streamable HTTP"
-  }
-}
-
-function canReconnect(server: McpServer) {
-  const status = server.runtime?.status
-  return server.enabled && isMcpServerPathId(server.id) && (status == null ||
-    status === ServerStatus.Stopped || status === ServerStatus.Error || status === ServerStatus.Degraded)
-}
 
 // The server may serialize its environment map in a different key order.
 function reconnectConfig(config: McpServerConfig) {
@@ -44,67 +29,11 @@ function reconnectConfig(config: McpServerConfig) {
   return JSON.stringify({ ...config, transport: { ...transport, env } })
 }
 
-// MCP error payloads may contain credentials or remote response bodies. Map
-// known Bamboo categories to fixed messages. Never render the payload itself.
-function runtimeHint(server: McpServer) {
-  const runtime = server.runtime
-  if (!runtime || (runtime.status !== ServerStatus.Error && runtime.status !== ServerStatus.Degraded &&
-    !(server.enabled && runtime.status === ServerStatus.Stopped))) return
-  const error = runtime.last_error
-  if (!error) return runtime.status === ServerStatus.Error ? "mcp_no_error_detail" : undefined
-  if (error === "Max reconnection attempts reached") return "mcp_retry_limit"
-  if (error.startsWith("Timeout error:")) return "mcp_timeout"
-  if (error.startsWith("Invalid configuration:")) return "mcp_invalid_config"
-  if (error.startsWith("Transport error:") || error.startsWith("Connection error:")) return "mcp_transport_error"
-  return "the_server_is_unhealthy_error_details_are_hidden_to_pro_efc23f19"
-}
-
-function StatusBadge(props: { server: McpServer; connecting: boolean; confirmed: boolean }) {
-  const text = createUiText()
-  const status = () => props.server.runtime?.status ?? ServerStatus.Stopped
-  // Bamboo also returns stopped with empty history when no runtime is present.
-  const hasHistory = () => {
-    const runtime = props.server.runtime
-    return runtime?.connected_at || runtime?.disconnected_at || runtime?.last_ping_at || runtime?.restart_count || runtime?.last_error
-  }
-  const toolCount = () => text("count_tools", { count: props.server.runtime?.tool_count ?? 0 })
-  return (
-    <Conditions fallback={<Badge variant="outline">{text("stopped_f006455e")}</Badge>}>
-      <Match when={props.connecting}>
-        <Badge variant="warning">{text("connecting_a898478b")}</Badge>
-      </Match>
-      <Match when={!props.confirmed || status() === ServerStatus.Unknown}>
-        <Badge variant="outline">{text("mcp_status_unknown")}</Badge>
-      </Match>
-      <Match when={status() === ServerStatus.Stopped && !props.server.enabled}>
-        <Badge variant="outline">{text("disabled_bc5a87a7")}</Badge>
-      </Match>
-      <Match when={status() === ServerStatus.Stopped && !hasHistory()}>
-        <Badge variant="outline" class="max-w-full whitespace-normal">{text("mcp_enabled_idle")}</Badge>
-      </Match>
-      <Match when={status() === ServerStatus.Ready}>
-        <Badge variant="success">{text("connected_13bc0e73")} {toolCount()}</Badge>
-      </Match>
-      <Match when={status() === ServerStatus.Connecting}>
-        <Badge variant="warning">{text("connecting_a898478b")}</Badge>
-      </Match>
-      <Match when={status() === ServerStatus.Degraded}>
-        <Badge variant="warning">{text("degraded_ab342d36")} {toolCount()}</Badge>
-      </Match>
-      <Match when={status() === ServerStatus.Error}>
-        <Badge variant="destructive">{text("mcp_failed")}</Badge>
-      </Match>
-    </Conditions>
-  )
-}
-
 function confirmedMutation(id: string, result: McpActionResponse) {
   if (result?.server_id !== id || result.error) throw new Error("Unconfirmed MCP server mutation")
 }
 
-export function SettingsMcp() {
-  const skills = createSkillOverMcp()
-  const skillHelpId = createUniqueId()
+export function SettingsMcp(props: { headingId?: string }) {
   const text = createUiText()
   const [inventory, setInventory] = createSignal<Inventory>({ servers: [], confirmed: false, revision: 0 })
   const [loading, setLoading] = createSignal(true)
@@ -113,36 +42,87 @@ export function SettingsMcp() {
   const [deleting, setDeleting] = createSignal<McpServer | null>(null)
   const [deleteBusy, setDeleteBusy] = createSignal(false)
   const [deleteError, setDeleteError] = createSignal<string | null>(null)
-  const [refreshing, setRefreshing] = createSignal<string | null>(null)
-  const [connecting, setConnecting] = createSignal<string | null>(null)
-  const [expanded, setExpanded] = createSignal<Record<string, boolean>>({})
-  const [toolsVersion, setToolsVersion] = createSignal<Record<string, number>>({})
+  const [rejection, setRejection] = createSignal<{ id: string; message: string } | null>(null)
+  const [pending, setPending] = createSignal<{ id: string; action: AppAction } | null>(null)
+  const [expanded, setExpanded] = createSignal<{ id: string; tab: AppTab } | null>(null)
+  const [query, setQuery] = createSignal("")
+  const [filter, setFilter] = createSignal<AppFilter>("all")
+  const [notice, setNotice] = createSignal<Notice | null>(null)
+  let noticeTimer: number | undefined
+  let page: HTMLDivElement | undefined
+  const [toolsVersion, setToolsVersion] = createSignal(0)
   const [importOpen, setImportOpen] = createSignal(false)
   const [writing, setWriting] = createSignal(false)
-  let importTrigger: HTMLButtonElement | undefined
+  let addTrigger: HTMLButtonElement | undefined
   let readGeneration = 0
   let readInFlight: number | null = null
   let mounted = true
 
   const ids = () => inventory().servers.map((server) => server.id)
+  const locked = () => writing() || !inventory().confirmed
+  const counts = createMemo(() => {
+    const current = inventory()
+    const totals = { all: current.servers.length, ready: 0, attention: 0, off: 0, tools: 0, failed: 0 }
+    for (const server of current.servers) {
+      const state = connection(server, current.confirmed)
+      if (state === ServerStatus.Ready) {
+        totals.ready++
+        totals.tools += server.runtime?.tool_count ?? 0
+      } else if (state === "off") totals.off++
+      else if (matchesFilter(state, "attention")) {
+        totals.attention++
+        if (state === ServerStatus.Error) totals.failed++
+      }
+    }
+    return totals
+  })
+  const filterLabel = (key: AppFilter) => {
+    if (key === "ready") return text("mcp_connected")
+    if (key === "off") return text("mcp_disabled")
+    if (key === "attention") return text(counts().failed && counts().failed === counts().attention ? "mcp_failed" : "mcp_attention")
+    return text("mcp_all")
+  }
+  const visible = createMemo(() => {
+    const needle = query().trim().toLowerCase()
+    return inventory().servers.filter((server) =>
+      matchesFilter(connection(server, inventory().confirmed), filter()) &&
+      (!needle || server.id.toLowerCase().includes(needle) || server.name.toLowerCase().includes(needle)))
+  })
+  const clearFilters = () => { setFilter("all"); setQuery("") }
+  const notify = (value: Notice) => {
+    window.clearTimeout(noticeTimer)
+    setNotice(value)
+    noticeTimer = window.setTimeout(() => setNotice(null), 8000)
+  }
   const reload = async (silent = false): Promise<McpServer[] | null> => {
     const generation = ++readGeneration
     readInFlight = generation
     try {
       const list = await mcpService.getServers()
       if (!mounted || generation !== readGeneration) return null
+      // Keep a confirmed rejection visible across silent polls until this row changes.
+      const rejected = rejection()
+      if (rejected) {
+        const before = inventory().servers.find((app) => app.id === rejected.id)
+        const after = list.find((app) => app.id === rejected.id)
+        if (!silent || !before || !after || before.enabled !== after.enabled ||
+          connection(before, true) !== connection(after, true) ||
+          reconnectConfig(before.config) !== reconnectConfig(after.config)) setRejection(null)
+      }
       setInventory((previous) => ({
         servers: list,
         confirmed: true,
         revision: previous.revision + Number(!previous.confirmed ||
           mcpIdsKey(previous.servers.map((server) => server.id)) !== mcpIdsKey(list.map((server) => server.id))),
       }))
+      if (!list.some((entry) => entry.id === expanded()?.id)) setExpanded(null)
       setError(null)
       return list
     } catch {
       if (!mounted || generation !== readGeneration) return null
+      setRejection(null)
       setInventory((previous) => ({ ...previous, confirmed: false, revision: previous.revision + 1 }))
-      if (!silent) setError(text("the_mcp_server_list_could_not_be_confirmed_refresh_and__b682cec6"))
+      if (!silent || inventory().servers.length) setError(text("the_mcp_server_list_could_not_be_confirmed_refresh_and__b682cec6"))
       return null
     } finally {
       if (generation === readInFlight) readInFlight = null
@@ -166,11 +146,14 @@ export function SettingsMcp() {
       ++readGeneration
       stop()
       window.clearInterval(timer)
+      window.clearTimeout(noticeTimer)
     }
   })
 
   const takeMutation = () => {
     if (mutationInFlight || !mounted) return false
+    setNotice(null)
+    setRejection(null)
     mutationInFlight = true
     ++readGeneration
     setWriting(true)
@@ -180,13 +163,9 @@ export function SettingsMcp() {
     mutationInFlight = false
     if (mounted) setWriting(false)
   }
-  const refreshToolVersions = (serverIds: string[]) => {
-    if (!mounted) return
-    setToolsVersion((previous) => {
-      const next = { ...previous }
-      for (const id of serverIds) next[id] = (next[id] ?? 0) + 1
-      return next
-    })
+  const refreshVisibleTools = (serverIds: string[]) => {
+    const view = expanded()
+    if (mounted && view?.tab === "tools" && serverIds.includes(view.id)) setToolsVersion((v) => v + 1)
   }
 
   const submitImport = async (request: McpImportRequest, expectedIds: string[]): Promise<McpImportCompletion> => {
@@ -200,7 +179,8 @@ export function SettingsMcp() {
       if (!mounted) throw new McpImportFailure("list_unavailable")
       const result = await mcpService.importServers(request)
       const list = await reload(true)
-      refreshToolVersions(result.server_ids)
+      clearFilters()
+      refreshVisibleTools(result.server_ids)
       return { result, refreshed: list !== null }
     } catch (failure) {
       throw failure instanceof McpImportFailure ? failure : new McpImportFailure("uncertain")
@@ -217,7 +197,8 @@ export function SettingsMcp() {
       if (!isMcpImportReflected(request, current)) throw new McpImportFailure("not_applied")
       const serverIds = Object.keys(request.mcpServers).sort()
       const preview = previewMcpImport(serverIds, expectedIds, request.mode)
-      refreshToolVersions(serverIds)
+      clearFilters()
+      refreshVisibleTools(serverIds)
       return {
         result: { mode: request.mode, added: preview.added.length, updated: preview.updated.length, removed: preview.removed.length, server_ids: serverIds },
         refreshed: true, reconciled: true,
@@ -227,47 +208,56 @@ export function SettingsMcp() {
     }
   }
 
-  const rowMutation = async (server: McpServer, action: "enable" | "disable" | "refresh" | "reconnect") => {
+  const rowMutation = async (server: McpServer, action: AppAction) => {
     if (!inventory().confirmed || importOpen() || form() || deleting() || !takeMutation()) return
     const id = server.id
     let failed = false
+    let rejected = false
     let sent = false
     try {
-      if (action === "reconnect") {
-        // /connect also enables and force-restarts its target. Recheck before
-        // sending so a stale row cannot silently re-enable a disabled server.
+      if (action === "reconnect" || action === "undo") {
+        // /connect enables and force-restarts its target. Verify the state the user acted on.
         const current = (await reload(true))?.find((entry) => entry.id === id)
         if (!mounted) return
-        if (!current || !canReconnect(current) || reconnectConfig(current.config) !== reconnectConfig(server.config)) {
-          setError(text("mcp_reconnect_unconfirmed"))
+        if (!current || reconnectConfig(current.config) !== reconnectConfig(server.config) ||
+          (action === "undo" ? current.enabled : !canReconnect(current))) {
+          setError(text(action === "undo" ? "mcp_undo_stale" : "mcp_reconnect_unconfirmed"))
           return
         }
       }
       sent = true
+      setPending({ id, action })
       if (action === "refresh") {
-        setRefreshing(id)
         confirmedMutation(id, await mcpService.refreshTools(id))
-        refreshToolVersions([id])
+        refreshVisibleTools([id])
       } else if (action === "disable") {
         confirmedMutation(id, await mcpService.disconnectServer(id))
       } else {
-        setConnecting(id)
         confirmedMutation(id, await mcpService.connectServer(id))
-        refreshToolVersions([id])
+        refreshVisibleTools([id])
       }
-    } catch {
+    } catch (failure) {
       failed = true
+      rejected = initializationRejected(failure)
     } finally {
       if (mounted && sent) {
-        const latest = await reload(true)
+        const current = (await reload(true))?.find((entry) => entry.id === id)
         if (mounted) {
-          setRefreshing(null)
-          setConnecting(null)
-          if (action === "reconnect" && (failed || !latest?.some((entry) => entry.id === id && entry.enabled &&
-            (entry.runtime?.status === ServerStatus.Ready || entry.runtime?.status === ServerStatus.Connecting)))) {
+          setPending(null)
+          if (action === "refresh") {
+            if (failed || !current) setError(text("could_not_refresh_server_tools_check_the_server_state_e_9f6d5c48"))
+          } else if (rejected && current && reconnectConfig(current.config) === reconnectConfig(server.config) &&
+            (action === "reconnect" ? canReconnect(current) : (action === "enable" || action === "undo") && !current.enabled)) {
+            setRejection({ id, message: text(action === "reconnect" ? "mcp_reconnect_rejected" : "mcp_enable_rejected") })
+          } else if (action === "reconnect" && (failed || !current?.enabled ||
+              (current.runtime?.status !== ServerStatus.Ready && current.runtime?.status !== ServerStatus.Connecting))) {
             setError(text("mcp_reconnect_unconfirmed"))
-          } else if (failed) setError(text(action === "refresh" ? "could_not_refresh_server_tools_check_the_server_state_e_9f6d5c48"
-            : "could_not_change_the_server_s_enabled_state_check_the_a_e8ee44ca"))
+          } else if (failed || !current || current.enabled !== (action !== "disable")) {
+            setError(text("mcp_toggle_failed"))
+          } else {
+            if (!matchesFilter(connection(current, true), filter())) setFilter("all")
+            if (action === "disable") notify({ kind: "disabled", server: current })
+          }
         }
       }
       finishMutation()
@@ -293,8 +283,19 @@ export function SettingsMcp() {
       }
       if (!mounted) return
       setForm(null)
-      refreshToolVersions([config.id])
-      await reload(true)
+      const saved = (await reload(true))?.find((entry) => entry.id === config.id)
+      if (!mounted) return
+      if (!saved || saved.enabled !== config.enabled) setError(text("mcp_toggle_failed"))
+      else if (target.mode === "create") {
+        clearFilters()
+        setExpanded(null)
+        notify({ kind: "added", name: saved.name || saved.id })
+        requestAnimationFrame(() => {
+          const row = page?.querySelector<HTMLButtonElement>(`[data-server-id="${CSS.escape(saved.id)}"] .mcp-name`)
+          row?.focus({ preventScroll: true })
+          row?.scrollIntoView({ block: "nearest" })
+        })
+      }
     } finally {
       finishMutation()
     }
@@ -320,154 +321,109 @@ export function SettingsMcp() {
   const closeDelete = () => { if (!mutationInFlight) setDeleting(null) }
 
   return (
-    <div class="space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <p class="settings-help">{text("connect_mcp_tool_servers_using_stdio_sse_or_streamable__1a4a9aec")}</p>
-        <div class="flex flex-wrap gap-2">
-          <Button size="sm" variant="ghost" aria-label={text("refresh_mcp_list_7e60055b")}
-            onClick={() => { if (!mutationInFlight) void reload() }}><RefreshCw class="size-4" /></Button>
-          <Button ref={(element) => { importTrigger = element }} size="sm" variant="secondary"
-            disabled={!inventory().confirmed || loading() || writing()} onClick={() => setImportOpen(true)}>
-            <Upload class="size-4" />{text("import_json_8f6e8682")}
+    <div class="mcp-page" ref={(node) => { page = node }}>
+      <div class="mcp-header">
+        <h2 class="settings-title" id={props.headingId} tabindex={-1}>{text("mcp_apps")}</h2>
+        <p class="settings-panel-hint">
+          {inventory().confirmed && counts().all ? text("mcp_summary", { apps: counts().ready, tools: counts().tools }) : text("settings_hint_mcp")}
+        </p>
+        <div class="mcp-header-actions">
+          <Button size="icon" variant="ghost" aria-label={text("refresh_mcp_list_7e60055b")}
+            disabled={writing()} onClick={() => { if (!mutationInFlight) void reload() }}>
+            <RefreshCw aria-hidden="true" />
           </Button>
-          <Button size="sm" variant="secondary" disabled={!inventory().confirmed || writing()}
-            onClick={() => setForm({ mode: "create", initial: null })}><Plus class="size-4" />{text("add_0006d696")}</Button>
+          <Button ref={(node) => { addTrigger = node }} disabled={locked()}
+            onClick={() => setForm({ mode: "create", initial: null })}>
+            <Plus aria-hidden="true" />{text("mcp_add_app")}
+          </Button>
         </div>
       </div>
-      <Show when={skills.mode()}>{(mode) =>
-        <div class="flex items-start justify-between gap-4 py-3">
-          <div>
-            <p class="settings-field-label">Skill over MCP</p>
-            <p id={skillHelpId} class="settings-help mt-1">{text("mcp_skill_help")}</p>
-          </div>
-          <Switch checked={mode().enabled} aria-label="Skill over MCP" aria-describedby={skillHelpId} class="mt-0.5"
-            disabled={skills.busy() || skills.failed() || writing()}
-            onCheckedChange={(value) => { void skills.update(value) }} />
-        </div>
-      }</Show>
-      <Show when={skills.failed()}>
-        <div class="flex items-center justify-between gap-2 text-xs text-destructive" role="alert">
-          {text("mcp_skill_error")}
-          <Button size="sm" variant="ghost" onClick={() => { void skills.refresh() }}>{text("refresh_mcp_list_7e60055b")}</Button>
-        </div>
-      </Show>
       <Show when={error()}>
         <div class="rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs break-all text-destructive" role="alert">{error()}</div>
       </Show>
       <Conditions>
-        <Match when={loading()}><p role="status" class="text-xs text-muted-foreground">{text("loading_4927a53b")}</p></Match>
-        <Match when={inventory().servers.length === 0}>
-          <p class="text-xs text-muted-foreground">{text(inventory().confirmed ? "no_mcp_servers_yet_48ef8b92" : "server_list_unconfirmed_please_refresh_07249978")}</p>
+        <Match when={loading()}><p role="status" class="settings-help">{text("loading_4927a53b")}</p></Match>
+        <Match when={!counts().all}>
+          <p class="mcp-empty">{text(inventory().confirmed ? "mcp_empty_apps" : "server_list_unconfirmed_please_refresh_07249978")}</p>
         </Match>
         <Match when={true}>
-          <ul class="divide-y border-t">
-            <For each={inventory().servers} keyed={(server: McpServer) => server.id}>
-              {(server) => {
-                const nameId = createUniqueId()
-                const isOpen = () => Boolean(expanded()[server().id])
-                const title = () => transportSummary(server().config.transport)
-                const pending = () => connecting() === server().id
-                const hint = () => inventory().confirmed && !pending() && runtimeHint(server())
-                const controlsLocked = () => writing() || !inventory().confirmed || importOpen() || Boolean(form() || deleting())
-                return (
-                  <li class="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 py-3">
-                    <button type="button" onClick={() => {
-                      const id = server().id
-                      setExpanded((previous) => ({ ...previous, [id]: !previous[id] }))
-                    }}
-                      aria-label={text(isOpen() ? "collapse_tool_list_6bba8d4b" : "expand_tool_list_cc4cd445")}
-                      aria-expanded={isOpen() ? "true" : "false"}
-                      class="rounded p-1 text-muted-foreground hover:text-foreground">
-                      <ChevronRight class={cn("size-4 transition-transform", isOpen() && "rotate-90")} />
-                    </button>
-                    <div class="flex flex-wrap items-center gap-2">
-                      <div class="min-w-0 flex-1 basis-52">
-                        <div class="flex min-w-0 flex-wrap items-center gap-2">
-                          <span id={nameId} class="settings-field-label truncate" title={server().name || server().id}>{server().name || server().id}</span>
-                          <StatusBadge server={server()} connecting={pending()} confirmed={inventory().confirmed} />
-                        </div>
-                        <div class="truncate text-xs text-muted-foreground" title={title()}>{title()}</div>
-                      </div>
-                      <div class="ml-auto flex items-center gap-2">
-                        <Switch checked={server().enabled} disabled={controlsLocked()}
-                          aria-label={text(server().enabled ? "disable_4e6fd0e2" : "enable_action")}
-                          onCheckedChange={(enabled) => { void rowMutation(server(), enabled ? "enable" : "disable") }} />
-                        <button type="button" onClick={() => void rowMutation(server(), "refresh")}
-                          disabled={controlsLocked() || !server().enabled} aria-label={text("refresh_tools_6fd87b32")}
-                          title={text(server().enabled ? "reload_tools_551274c1" : "enable_the_server_first_d7458d83")}
-                          class="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground disabled:opacity-40">
-                          <RefreshCw class={cn("size-3.5", refreshing() === server().id && "animate-spin")} />
-                        </button>
-                        <button type="button" disabled={controlsLocked()}
-                          onClick={() => {
-                            const current = server()
-                            setForm({ mode: "edit", initial: { ...current.config, name: current.config.name ?? current.name, enabled: current.enabled } })
-                          }}
-                          aria-label={text("edit_05183656")} class="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground disabled:opacity-40">
-                          <Pencil class="size-3.5" />
-                        </button>
-                        <button type="button" disabled={controlsLocked()}
-                          onClick={() => { setDeleteError(null); setDeleting(server()) }}
-                          aria-label={text("delete_2f9daa82")} class="shrink-0 rounded p-1 text-muted-foreground hover:text-destructive disabled:opacity-40">
-                          <Trash2 class="size-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                    <Show when={skills.mode()}>{(mode) =>
-                      <div class="col-start-2 mt-3 flex items-start justify-between gap-2 text-sm text-muted-foreground">
-                        <span>
-                          {text("mcp_skill_use")}
-                          <Show when={!mode().enabled && mode().servers.includes(server().id)}>
-                            <span class="block">{text("mcp_skill_paused")}</span>
-                          </Show>
-                        </span>
-                        <Switch checked={mode().servers.includes(server().id)} class="mt-px"
-                          aria-label={text("mcp_skill_use") + " · " + server().id}
-                          disabled={!mode().enabled || skills.busy() || skills.failed() || controlsLocked()}
-                          onCheckedChange={(value) => { void skills.update(value, server().id) }} />
-                      </div>
-                    }</Show>
-                    <Show when={canReconnect(server()) || hint()}>
-                      <div class="col-start-2 mt-2 flex flex-wrap items-center justify-end gap-2">
-                        <Show when={hint()}>{(key) => <p class="min-w-0 flex-1 basis-48 text-xs text-destructive">{text(key())}</p>}</Show>
-                        <Show when={canReconnect(server())}>
-                          <Button type="button" variant="secondary" size="sm" aria-describedby={nameId} disabled={controlsLocked()}
-                            onClick={() => void rowMutation(server(), "reconnect")}>{text("mcp_reconnect")}</Button>
-                        </Show>
-                      </div>
-                    </Show>
-                    <Show when={isOpen()}>
-                      <div class="col-start-2 mt-3"><McpToolList serverId={server().id} version={toolsVersion()[server().id] ?? 0} /></div>
-                    </Show>
-                  </li>
-                )
-              }}
-            </For>
-          </ul>
+          <div class="mcp-toolbar">
+            <div class="mcp-filters">
+              <For each={filters}>{(key) => (
+                <button type="button" aria-pressed={filter() === key ? "true" : "false"} onClick={() => setFilter(key)}>
+                  {filterLabel(key)}<span>{counts()[key]}</span>
+                </button>
+              )}</For>
+            </div>
+            <label class="mcp-search">
+              <Search aria-hidden="true" />
+              <input type="search" value={query()} placeholder={text("mcp_search_apps")} aria-label={text("mcp_search_apps")}
+                onInput={(event) => setQuery(event.currentTarget.value)} />
+            </label>
+          </div>
+          <Show when={visible().length} fallback={
+            <div class="mcp-empty"><p>{text("mcp_no_matches")}</p>
+              <Button variant="link" onClick={clearFilters}>{text("mcp_reset_filters")}</Button>
+            </div>
+          }>
+            <div class="mcp-list">
+              <div class="mcp-columns mcp-labels" aria-hidden="true">
+                <span>{text("mcp_app_name")}</span><span>{text("mcp_transport")}</span>
+                <span>{text("mcp_state")}</span><span>{text("mcp_actions")}</span><span>{text("enabled_f4f0ead1")}</span>
+              </div>
+              <ul aria-label={text("mcp_apps")}>
+                <For each={visible()} keyed={(app: McpServer) => app.id}>{(app) => {
+                  const id = untrack(app).id
+                  return <McpAppRow server={app()} confirmed={inventory().confirmed} locked={locked()}
+                    rejection={rejection()?.id === id ? rejection()?.message : undefined}
+                    pending={pending()?.id === id ? pending()?.action : undefined}
+                    version={toolsVersion()}
+                    tab={expanded()?.id === id ? expanded()?.tab : undefined}
+                    onTab={(tab) => setExpanded(tab ? { id, tab } : null)}
+                    onAction={(action) => void rowMutation(app(), action)}
+                    onEdit={() => setForm({ mode: "edit", initial: {
+                      ...app().config, name: app().config.name ?? app().name, enabled: app().enabled,
+                    } })}
+                    onDelete={() => { setDeleteError(null); setDeleting(app()) }} />
+                }}</For>
+              </ul>
+            </div>
+          </Show>
         </Match>
       </Conditions>
-
+      <McpSkillSettings servers={inventory().servers} locked={locked()} />
+      <Show when={notice()} keyed>{(value) =>
+        <div role="status" class="mcp-notice">
+          <span>{value.kind === "added" ? text("mcp_connection_saved", { name: value.name })
+            : text("mcp_disabled_notice", { name: value.server.name || value.server.id })}</span>
+          {value.kind === "disabled" && <button type="button" disabled={locked()}
+            onClick={() => void rowMutation(value.server, "undo")}>{text("mcp_undo")}</button>}
+          <button type="button" aria-label={text("close_3fd47edc")} onClick={() => setNotice(null)}><X aria-hidden="true" class="size-4" /></button>
+        </div>
+      }</Show>
       <Show when={importOpen()}>
         <McpImportDialog existingIds={ids()} listConfirmed={inventory().confirmed} listRevision={inventory().revision}
-          onClose={() => setImportOpen(false)} onReturnFocus={() => importTrigger?.focus()}
+          onClose={() => setImportOpen(false)} onReturnFocus={() => addTrigger?.focus()}
           onImport={submitImport} onReconcile={reconcileImport} onReload={async () => (await reload()) !== null} />
       </Show>
       <Show when={form()} keyed>
         {(target) => <McpServerFormDialog mode={target.mode} initial={target.initial} existingIds={ids()}
-          onCancel={() => setForm(null)} onSubmit={submitForm} />}
+          onImport={() => { setForm(null); setImportOpen(true) }}
+          onCancel={() => {
+            setForm(null)
+            if (target.mode === "create") queueMicrotask(() => addTrigger?.focus())
+          }} onSubmit={submitForm} />}
       </Show>
       <Show when={deleting()} keyed>
         {(target) => <ResponsiveDialog open onOpenChange={(open) => { if (!open) closeDelete() }}>
           <ResponsiveDialogContent showCloseButton={false} dismissable={!deleteBusy()} class="p-5">
-            <ResponsiveDialogTitle>{text("delete_mcp_server_16db2934")}</ResponsiveDialogTitle>
-            <p class="mt-2 text-sm leading-relaxed text-muted-foreground">
-              {text("delete_72f49a52")}{target.name || target.id}{text("connected_sessions_will_lose_access_to_its_tools_this_c_cab6e03c")}
-            </p>
+            <ResponsiveDialogTitle class="[overflow-wrap:anywhere]">{text("mcp_remove_confirm", { name: target.name || target.id })}</ResponsiveDialogTitle>
+            <p class="mt-2 text-sm leading-relaxed text-muted-foreground">{text("mcp_remove_warning")}</p>
             <Show when={deleteError()}><p class="mt-2 text-xs break-all text-destructive" role="alert">{deleteError()}</p></Show>
             <div class="mt-5 flex justify-end gap-2">
               <Button size="sm" variant="secondary" onClick={closeDelete} disabled={deleteBusy()}>{text("cancel_2cd0f3be")}</Button>
               <Button size="sm" variant="destructive" onClick={() => void confirmDelete()} disabled={deleteBusy()}>
-                {text(deleteBusy() ? "deleting_5e8e7af5" : "delete_2f9daa82")}
+                {text(deleteBusy() ? "deleting_5e8e7af5" : "mcp_remove_app")}
               </Button>
             </div>
           </ResponsiveDialogContent>

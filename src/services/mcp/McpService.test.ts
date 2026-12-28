@@ -14,7 +14,7 @@ beforeEach(() => {
   get.mockReset(); post.mockReset(); put.mockReset().mockResolvedValue(undefined);
   vi.spyOn(apiClient, "get").mockImplementation(get);
   vi.spyOn(apiClient, "post").mockImplementation(post);
-  vi.spyOn(apiClient, "put").mockImplementation(put);
+  vi.spyOn(apiClient, "putOnce").mockImplementation(put);
 });
 
 describe("McpService import/list contract", () => {
@@ -26,6 +26,18 @@ describe("McpService import/list contract", () => {
     if (server.config.transport.type !== "stdio") expect(server.config.transport).toMatchObject({ url: "https://example.test/mcp", connect_timeout_ms: 1234, headers: [{ name: "Authorization", value: "" }] });
     await service.updateServer(server.id, server.config);
     expect(put).toHaveBeenCalledExactlyOnceWith("mcp/servers/remote", expect.objectContaining({ config: expect.objectContaining({ transport: expect.objectContaining({ type: expected }) }) }));
+  });
+
+  it("submits a forced restart once and retains Bamboo's typed rejection", async () => {
+    const service = new McpService();
+    get.mockResolvedValue({ servers: [record()] });
+    const [app] = await service.getServers();
+    const failure = new ApiError("Rejected", 500, "", JSON.stringify({
+      error: { code: "mcp_initialization_failed" },
+    }));
+    put.mockRejectedValueOnce(failure);
+    await expect(service.updateServer(app.id, { ...app.config, enabled: true })).rejects.toBe(failure);
+    expect(put).toHaveBeenCalledOnce();
   });
 
   it.each([{}, { servers: null }, { servers: {} }, { servers: [null] }, { servers: [{ id: "x" }] },
