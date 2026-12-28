@@ -1,5 +1,5 @@
 import { ChartColumn, ChevronDown, RefreshCw } from "@lucide/solid"
-import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from "solid-js"
 import type { ActorTreeData } from "@services/chat/actorTreeView"
 import { contributionKinds, getTeamOverview, type TeamOverviewData } from "@services/chat/teamOverview"
 import { createUiLocale, createUiText } from "../../shell/uiText"
@@ -11,6 +11,7 @@ interface Props {
   unconfirmed?: boolean
   approvalId?: string
   topology: ActorTreeData
+  onContributions?: (entries: ReadonlyMap<string, string> | undefined) => void
   onSelect: (id: string) => void
 }
 
@@ -56,6 +57,22 @@ function TeamDetails(props: Props) {
   // Tree status can change rapidly. Refresh costs separately from lifecycle events.
   const scope = createMemo(() => JSON.stringify(Object.values(props.topology.byId).map(n => [n.actorId, n.parentActorId])))
   const current = () => report()?.scope === scope() ? report()?.data : undefined
+  // Share only the already authorized, categorized board counts. Neither an
+  // activation outcome nor the presence of a member is evidence of a result.
+  const labels = createMemo(() => {
+    const entries = new Map<string, string>()
+    for (const member of current()?.members ?? []) {
+      const summary = contributionKinds.flatMap(kind => {
+        const n = member.contribution?.counts[kind]
+        return n ? [text(`team_${kind}`, { n })] : []
+      }).join(" · ")
+      if (summary) entries.set(member.id, summary)
+    }
+    return entries
+  })
+  createEffect(() => props.unconfirmed || hidden() || loading() ? undefined : labels(),
+    entries => { props.onContributions?.(entries) })
+  onCleanup(() => props.onContributions?.(undefined))
   createEffect(() => [scope(), revision(), props.unconfirmed || hidden()] as const, ([key, , paused]) => {
     if (paused) return
     const controller = new AbortController()
@@ -102,10 +119,6 @@ function TeamDetails(props: Props) {
               const node = () => props.topology.byId[row().id]
               const parent = () => node().parentActorId
               const notes = () => row().contribution
-              const labels = () => contributionKinds.flatMap(kind => {
-                const n = notes()?.counts[kind]
-                return n ? [text(`team_${kind}`, { n })] : []
-              })
               return (
                 <li class="space-y-1 py-2">
                   <div class="flex items-baseline justify-between gap-2">
@@ -128,7 +141,7 @@ function TeamDetails(props: Props) {
                     <Show when={parent()}>{id => <span class="truncate">· {text("team_parent", { parent: actorTitle(props.topology.byId[id()], text) })}</span>}</Show>
                   </p>
                   <Show when={report().boardAvailable}>
-                    <p class="text-muted-foreground">{notes() ? labels().join(" · ") || text("team_empty") : text("team_board_missing")}</p>
+                    <p class="text-muted-foreground">{notes() ? labels().get(row().id) ?? text("team_empty") : text("team_board_missing")}</p>
                   </Show>
                 </li>
               )

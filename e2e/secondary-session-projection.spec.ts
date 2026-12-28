@@ -103,6 +103,69 @@ async function prepare(page: Page, legacyTarget?: string, content: "short" | "hi
 
 const frame = (value: unknown) => value as { type?: string; ch?: string }
 
+test("shows nested work and confirmed board counts without preloading messages", async ({ page }, info) => {
+  const { projected, observation } = await prepare(page, undefined, "history")
+  const snapshot = actorSnapshotFixture(rootId, 6)
+  const titles = ["发布检查", "检查支付链路", "验证重试策略", "核对回归结果", "校验超时边界", "检查发布环境", "复查告警规则"]
+  const parents = [null, rootId, "actor-0", "actor-1", "actor-0", rootId, rootId]
+  for (const [i, node] of snapshot.nodes.entries()) {
+    node.title = titles[i]
+    if (!i) continue
+    node.parent_actor_id = parents[i]
+    node.depth = [0, 1, 2, 3, 2, 1, 1][i]
+    node.logical_state = i < 3 ? "active" : i === 6 ? "failed" : "cold"
+    node.placement_class = "local"
+    node.revision.actor_directory_revision = 2
+    node.activation = { activation_id: i.toString().repeat(32), attempt: 1,
+      status: i < 3 ? "running" : i === 6 ? "failed" : "succeeded" }
+  }
+  let reads = 0
+  await page.route(`**/api/v1/actors/${rootId}/snapshot?*`, route => route.fulfill({ json: snapshot }))
+  await page.route(`**/api/v1/subagents/team/${rootId}`, route => {
+    reads++
+    return route.fulfill({ json: { contributions: [
+      { session_id: "actor-0", counts: { claim: 1 } },
+      { session_id: "actor-1", counts: { finding: 2 } },
+      { session_id: "actor-2", counts: { evidence: 3 }, content: "hidden board details" },
+      { session_id: "actor-3", counts: { finding: 1 } },
+      { session_id: "actor-4", counts: { evidence: 1 } },
+      { session_id: "actor-5", counts: { blocker: 1 } },
+    ] } })
+  })
+  await page.route("**/api/v1/metrics/sessions?limit=256", route => route.fulfill({ json: [] }))
+  await page.getByRole("button", { name: "查看子代理树", exact: true }).click()
+  const pane = page.locator("[data-subagents-pane]")
+  const tree = pane.getByRole("tree")
+  const branch = tree.getByRole("treeitem", { name: /检查支付链路/ })
+  const child = tree.getByRole("treeitem", { name: /核对回归结果/ })
+  await expect(child).toHaveAttribute("aria-level", "4")
+  await expect(tree).not.toContainText("验证证据")
+  expect(reads).toBe(0)
+  await tree.press("Home")
+  await tree.press("ArrowDown")
+  await tree.press("ArrowLeft")
+  await expect(branch).toHaveAttribute("aria-expanded", "false")
+  await expect(branch).toContainText("已折叠 3 名 · 运行中 1")
+  await expect(child).toHaveCount(0)
+  await pane.screenshot({ path: info.outputPath("folded.png"), animations: "disabled" })
+  await tree.press("ArrowRight")
+  await expect(child).toBeVisible()
+  await pane.getByRole("button", { name: /^团队用量与贡献/ }).click()
+  await expect(child).toContainText("验证证据 3")
+  await expect(pane).not.toContainText("hidden board details")
+  expect(await tree.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  expect(await pane.locator("[data-subagents-list] h2, [data-actor-title], .subagent-row-status .truncate")
+    .evaluateAll(nodes => nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.textContent))).toEqual([])
+  expect(projected).toEqual([])
+  expect(observation.httpRequests.some(({ url }) => /sessions\/actor-\d+\/history/.test(url))).toBe(false)
+  expect(observation.pageErrors).toEqual([])
+  await info.attach("Nested assignments and contributions", { body: await pane.screenshot({
+    path: info.outputPath("nested.png"), animations: "disabled",
+  }), contentType: "image/png" })
+  await pane.getByRole("button", { name: /^团队用量与贡献/ }).click()
+  await expect(child).not.toContainText("验证证据")
+})
+
 test("a restored nested Child returns to its immediate parent in the main transcript", async ({ page }) => {
   const { observation, projected, releaseNested } = await prepare(page, undefined, "short", nestedId)
   releaseNested()
@@ -211,7 +274,13 @@ test("restores the subagent view, expansion and reading anchor with its own sess
   const switcher = panel.getByRole("button", { name: "切换子代理", exact: true })
 
   await openTree()
+  await expect(nested).toHaveAttribute("aria-level", "3")
   await branch.locator("[data-actor-toggle]").click()
+  await expect(nested).toHaveCount(0)
+  await expect(branch).toContainText("已折叠 1 名")
+  await page.reload({ waitUntil: "domcontentloaded" })
+  await expect(branch).toHaveAttribute("aria-expanded", "false")
+  await panel.getByRole("button", { name: "展开全部" }).click()
   await nested.click()
   await expect(transcript.getByText(/Nested writer message 63/)).toBeVisible()
   await transcript.hover()
@@ -261,7 +330,7 @@ test("narrow tree and transcript fit the workbench while wide blocks scroll loca
     await expect.poll(async () => (await panel.boundingBox())!.width).toBeCloseTo(page.viewportSize()!.width, 0)
   }
   const tree = panel.getByRole("tree")
-  await tree.getByRole("treeitem", { name: /Search branch/ }).locator("[data-actor-toggle]").click()
+  await expect(tree.getByRole("treeitem", { name: /Search branch/ })).toHaveAttribute("aria-expanded", "true")
   await tree.getByRole("treeitem", { name: /Nested writer/ }).click()
   const transcript = panel.locator("[data-subagent-transcript-pane]")
   await expect(transcript.getByText(/Reading a narrow transcript/)).toBeVisible()
