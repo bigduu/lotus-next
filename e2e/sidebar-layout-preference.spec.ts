@@ -74,11 +74,26 @@ test("the narrow sidebar keeps creation, search and keyboard actions within reac
   await search.fill("All-surface")
   const session = sidebar.getByRole("button", { name: "All-surface acceptance", exact: true })
   await expect(session).toBeInViewport({ ratio: 1 })
+  // Measure the first paint after Tab even when the lazy trigger replaces the initial button.
+  const firstFrame = await session.evaluateHandle((button) => ({
+    opacity: new Promise<string | undefined>(resolve => {
+      button.addEventListener("keydown", () => requestAnimationFrame(() => {
+        const action = button.closest("[data-sidebar-session]")?.querySelector('[aria-haspopup="menu"]:focus-visible')
+        resolve(action ? getComputedStyle(action).opacity : undefined)
+      }), { once: true })
+    }),
+  }))
   await session.press("Tab")
   const menu = sidebar.getByRole("button", { name: "会话操作", exact: true }).last()
   await expect(menu).toBeFocused()
   await expect(menu).toHaveCSS("opacity", "1")
   await expect(sidebar).toHaveJSProperty("scrollWidth", 220)
+  expect(await firstFrame.evaluate(frame => frame.opacity)).toBe("1")
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("menuitem", { name: "复制会话 ID", exact: true })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(menu).toBeFocused()
+  await expect(menu).toHaveCSS("opacity", "1")
 })
 
 test("compact navigation expands on desktop and yields to the mobile drawer", async ({ page }) => {

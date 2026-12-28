@@ -24,7 +24,7 @@ import { WorktreeStateBadge, worktreeStateLabel } from "./WorktreeStateBadge"
 
 const actionsButtonClass = [
   "session-action mr-1 shrink-0 rounded p-1 text-muted-foreground outline-none feedback-motion transition-opacity",
-  "hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+  "hover:bg-accent hover:text-foreground focus-visible:transition-none focus-visible:ring-2 focus-visible:ring-ring",
 ].join(" ")
 
 export function SidebarUnreadDot(props: { besideIcon?: boolean }) {
