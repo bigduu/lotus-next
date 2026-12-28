@@ -328,7 +328,7 @@ export function SubagentsPane(props: SubagentsPaneProps) {
           </Show>
           <ActorTree topology={list().tree} selectedActorId={child()?.actorId ?? props.rootId}
             workbench={{ running: order.running(), approvalId: approvalId(), filtered: list().narrowed,
-              branches: branches(), contributions: contributions() }} unconfirmed={!motionReady()}
+              branches: branches(), statusReady: statusReady(), contributions: contributions() }} unconfirmed={!motionReady()}
             fillHeight revealSelected={!reading()} externalHeading expansion={{ ids: expandedIds(), update: updateExpansion }} onSelectActor={readFromList}
             error={snapshot() ? null : state().error} onRetry={() => void refresh()} retryable={state().retryable}
             class="mx-2 flex-1" />

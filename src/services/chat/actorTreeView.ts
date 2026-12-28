@@ -1,5 +1,7 @@
 import type { ActorLifecycle, ActorHealth, ActorPlacement } from "./actorTopology"
 
+export const ACTOR_SNAPSHOT_MAX_NODES = 1024
+
 /** Public visual fields; snapshot views need no event sequence or global revision. */
 export interface ActorTreeNode {
   actorId: string

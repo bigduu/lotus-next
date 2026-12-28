@@ -135,6 +135,15 @@ describe("session workbench persistence", () => {
     expect(readWorkbenchState(key)).toMatchObject({ open: false, tools: ["review"], tab: null, order: ["tool:review"], subagents: { childId: null, view: "tree" }, browserActiveId: null })
   })
 
+  it.each(["explicit", "legacy"])("restores over 256 %s branch choices in a v2 tree", mode => {
+    const key = workbenchStorageKey(endpoint, "a")!
+    const exceptions = Array.from({ length: 257 }, (_, i) => "actor-" + i)
+    const subagents = mode === "legacy" ? { expandedActorIds: exceptions }
+      : { branchExpansion: { defaultExpanded: true, exceptions } }
+    localStorage.setItem(key, JSON.stringify({ version: 2, state: { subagents } }))
+    expect(readWorkbenchState(key).subagents.branchExpansion).toEqual({ defaultExpanded: mode !== "legacy", exceptions })
+  })
+
   it("preserves a legacy expanded list as a closed default with explicit exceptions", () => {
     const key = workbenchStorageKey(endpoint, "a")!
     localStorage.setItem(key, JSON.stringify({ version: 2, state: {

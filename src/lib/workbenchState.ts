@@ -1,3 +1,4 @@
+import { ACTOR_SNAPSHOT_MAX_NODES } from "@services/chat/actorTreeView"
 import { sessionLayoutStorageKey } from "@/lib/sessionLayoutStorage"
 import { workbenchToolTabs as tools, type RightWorkbenchTab, type WorkbenchToolTab } from "@/lib/workbenchTabTypes"
 
@@ -46,7 +47,7 @@ export function readWorkbenchState(key: string | null): WorkbenchState {
     // user chooses a different default with Expand all or Fold branches.
     const expansion = item.subagents?.branchExpansion
     const legacy = item.subagents?.expandedActorIds
-    const ids = (values: unknown[]) => [...new Set(values.filter(identifier))].slice(0, 256)
+    const ids = (values: unknown[]) => [...new Set(values.filter(identifier))].slice(0, ACTOR_SNAPSHOT_MAX_NODES)
     const branchExpansion = typeof expansion?.defaultExpanded === "boolean" && Array.isArray(expansion.exceptions)
       ? { defaultExpanded: expansion.defaultExpanded, exceptions: ids(expansion.exceptions) }
       : Array.isArray(legacy) ? { defaultExpanded: false, exceptions: ids(legacy) } : undefined

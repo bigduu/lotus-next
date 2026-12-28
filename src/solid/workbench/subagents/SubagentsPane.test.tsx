@@ -27,11 +27,12 @@ const transcript = vi.fn()
 const [authorized, setAuthorized] = createSignal(true)
 const [snapshot, setSnapshot] = createSignal(fixture)
 const [ready, setReady] = createSignal(true)
+const [motion, setMotion] = createSignal(true)
 vi.mock("./createActorSnapshot", () => ({
   createActorSnapshot: (_root: unknown, _active: unknown, interest: () => string | null) => ({
     state: () => ({ snapshot: snapshot(), loading: false, error: null }),
     authorizedActor: () => authorized() ? interest() : null,
-    showRefresh: () => true, statusReady: ready, motionReady: ready,
+    showRefresh: () => true, statusReady: ready, motionReady: () => ready() && motion(),
   }),
 }))
 vi.mock("./SubagentTranscriptPane", () => ({
@@ -49,6 +50,7 @@ afterEach(() => {
   setAuthorized(true)
   setSnapshot(fixture)
   setReady(true)
+  setMotion(true)
   vi.restoreAllMocks()
   transcript.mockClear()
 })
@@ -144,6 +146,15 @@ it("keeps each explicit fold through a temporary leaf and resets the default wit
   click("[data-branch-toggle]")
   expect(selection().branchExpansion).toEqual({ defaultExpanded: true, exceptions: [] })
   expect(host.querySelector(nested)).not.toBeNull()
+  expect(transcript).not.toHaveBeenCalled()
+})
+
+it("shows a confirmed hidden approval after a reread even while replay motion is suppressed", () => {
+  setMotion(false)
+  mount()
+  expect(host.querySelector(branch)?.textContent).toContain("待授权 1")
+  expect(host.querySelector(branch)?.getAttribute("aria-label")).toContain("待授权 1")
+  expect(host.querySelector(nested)).toBeNull()
   expect(transcript).not.toHaveBeenCalled()
 })
 
