@@ -90,13 +90,12 @@ function GoalActions(props: { goal: ProjectGoal; paused: boolean; apply: Apply; 
   const { id, status, mode } = props.goal
   const [confirm, setConfirm] = createSignal<"stop" | "complete">()
   const resumes = ["paused", "blocked", "review", "failed", "expired"].includes(status)
+  const dispatchRevoked = mode === "manage" && !props.dispatchEnabled
   return <>
     <Show when={status === "proposed" && !props.paused}>
       <Consent dispatchEnabled={props.dispatchEnabled} submit={(mode, language) => props.apply({ action: "approve", id, mode, language })} />
     </Show>
-    <Show when={mode === "manage" && status !== "proposed" && !props.dispatchEnabled}>
-      <p>{text("goals_dispatch_off")}<Show when={props.paused && status === "active"}> {text("goals_pause_first")}</Show></p>
-    </Show>
+    <Show when={resumes && dispatchRevoked}><p>{text("goals_dispatch_off")}</p></Show>
     <Show when={resumes && !props.paused && mode === "manage" && props.dispatchEnabled}><small>{text("goals_manage_hint")}</small></Show>
     <Show when={confirm()} fallback={<div class="fu-line">
       <Show when={status === "review"}>
@@ -110,7 +109,7 @@ function GoalActions(props: { goal: ProjectGoal; paused: boolean; apply: Apply; 
         </button>
       </Show>
       <Show when={resumes && !props.paused}>
-        <button type="button" onClick={() => props.apply({ action: "resume", id })}>
+        <button type="button" disabled={dispatchRevoked} onClick={() => props.apply({ action: "resume", id })}>
           <Play aria-hidden="true" />{text(status === "expired" ? "goals_renew" : "followups_resume")}
         </button>
       </Show>
@@ -155,6 +154,8 @@ export function GoalControls(props: GoalProps) {
   const { goal, activity } = props.data
   const paused = activity.paused || activity.needs_resume
   const dispatchEnabled = props.data.dispatch_enabled !== false
+  // Resuming a project re-authorizes only its active goal. A paused goal stays paused.
+  const activeDispatchRevoked = goal?.status === "active" && goal.mode === "manage" && !dispatchEnabled
   const ended = goal?.status === "completed" || goal?.status === "stopped"
   const [creating, setCreating] = createSignal(!goal || !!props.c.draft())
   return <>
@@ -163,8 +164,11 @@ export function GoalControls(props: GoalProps) {
         <strong>{text(activity.needs_resume ? "goals_restart" : paused ? "goals_paused" : "goals_enabled")}</strong>
         <p>{text(paused ? "goals_resume_hint" : "goals_activity_hint")}</p>
         <Show when={paused}><p>{text(activity.scan_enabled ? "goals_scan_on" : "goals_scan_off")}</p></Show>
+        <Show when={activeDispatchRevoked}>
+          <p>{text("goals_dispatch_off")}<Show when={paused}> {text("goals_pause_first")}</Show></p>
+        </Show>
       </div>
-      <button type="button" class={paused ? "fu-primary" : ""}
+      <button type="button" class={paused ? "fu-primary" : ""} disabled={paused && activeDispatchRevoked}
         onClick={() => props.apply({ action: paused ? "resume_activity" : "pause_activity" })}>
         <Show when={paused} fallback={<CirclePause aria-hidden="true" />}><Play aria-hidden="true" /></Show>
         {text(paused ? "goals_resume_activity" : "goals_pause_activity")}
