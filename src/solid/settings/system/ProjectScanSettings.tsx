@@ -51,7 +51,7 @@ export function ProjectScanSettings() {
           </div>
           <Show when={scan.status()}>{(value) => {
             const primary = () => primaryControls[value().mode]
-            const canEnable = () => value().available && !needsModel()
+            const canEnable = () => value().available && !needsModel() && !value().activity_paused
             return (
               <div class="flex flex-wrap items-center gap-2" aria-busy={scan.sending() ? "true" : "false"}>
                 <Badge variant={value().mode === "enabled" ? "secondary" : "outline"} role="status">
@@ -70,6 +70,9 @@ export function ProjectScanSettings() {
         </div>
         <Show when={scan.status()}>{(value) => (
           <>
+            <Show when={value().activity_paused}>
+              <p class="settings-help">{text("goals_scan_paused")}</p>
+            </Show>
             <Show when={needsModel()}>
               <p class="settings-help">{text("project_scan_model_required")}</p>
             </Show>
