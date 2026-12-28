@@ -53,12 +53,12 @@ export class MetricsService {
     return apiClient.get<MetricsSummary>(`metrics/summary${query}`);
   }
 
-  async getByModel(range: MetricsDateRange = {}): Promise<ModelMetrics[]> {
+  async getByModel(range: MetricsDateRange = {}, signal?: AbortSignal): Promise<ModelMetrics[]> {
     const query = buildQueryString({
       start_date: range.startDate,
       end_date: range.endDate,
     });
-    return apiClient.get<ModelMetrics[]>(`metrics/by-model${query}`);
+    return apiClient.get<ModelMetrics[]>(`metrics/by-model${query}`, { signal });
   }
 
   async getSessions(query: MetricsSessionQuery = {}, signal?: AbortSignal): Promise<SessionMetrics[]> {
@@ -130,7 +130,7 @@ export class MetricsService {
     );
   }
 
-  async getForwardRequests(query: ForwardMetricsQuery = {}): Promise<ForwardRequestMetrics[]> {
+  async getForwardRequests(query: ForwardMetricsQuery = {}, signal?: AbortSignal): Promise<ForwardRequestMetrics[]> {
     const queryString = buildQueryString({
       start_date: query.startDate,
       end_date: query.endDate,
@@ -138,7 +138,7 @@ export class MetricsService {
       model: query.model,
       limit: query.limit,
     });
-    return apiClient.get<ForwardRequestMetrics[]>(`metrics/forward/requests${queryString}`);
+    return apiClient.get<ForwardRequestMetrics[]>(`metrics/forward/requests${queryString}`, { signal });
   }
 
   async getMemorySummary(query: MemoryMetricsQuery = {}): Promise<MemoryMetricsSummary> {

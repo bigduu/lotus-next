@@ -1,8 +1,8 @@
 import { createMemo, For, Show } from "solid-js"
+import type { MetricsUsageBreakdownResponse, ModelMetrics } from "@services/metrics"
 import { createUiText } from "../../shell/uiText"
-import type { MetricsUsageBreakdownResponse } from "@services/metrics"
-import { Badge } from "../../ui/badge"
 import { createMetricFormatters } from "./format"
+import { ModelMark } from "./ModelMark"
 
 interface UsageRow {
   category: string
@@ -11,104 +11,101 @@ interface UsageRow {
   count: number
 }
 
-const TOP_N = 5
+function CallTotals(props: { entries: { label: string; count: number; model?: string }[]; total: number }) {
+  const { exact } = createMetricFormatters()
+  return (
+    <ul class="mx-calls">
+      <For each={props.entries}>{(row) => (
+        <li>
+          <span title={row.label}>
+            <Show when={row.model}>{(model) => <ModelMark model={model()} size={16} />}</Show>
+            <span class="truncate">{row.label}</span>
+          </span>
+          <span class="mx-track">
+            <span style={{ width: props.total ? Math.min(100, 100 * row.count / props.total) + "%" : "0%" }} />
+          </span>
+          <b>{exact(row.count)}</b>
+        </li>
+      )}</For>
+    </ul>
+  )
+}
 
-/** Usage breakdown: summary chips + a merged top-usage table with inline proportion bars. */
+export function ToolTotals(props: { usage: MetricsUsageBreakdownResponse }) {
+  const t = createUiText()
+  const { exact, compact } = createMetricFormatters()
+  const entries = createMemo(() => [
+    { label: t("core_tools_a833e5af"), count: props.usage.core_tool_calls },
+    { label: t("skill_loads_a0e4cc4e"), count: props.usage.skill_load_calls },
+    { label: t("mcp_calls_c237aee5"), count: props.usage.mcp_calls },
+  ])
+  return (
+    <>
+      <div class="mb-2 flex flex-wrap items-baseline gap-x-3">
+        <strong class="text-2xl font-semibold">{exact(props.usage.total_tool_calls)}</strong>
+        <Show when={props.usage.total_sessions > 0}>
+          <span class="text-xs text-muted-foreground">{t("metrics_per_session", {
+            v0: compact(props.usage.total_tool_calls / props.usage.total_sessions),
+          })}</span>
+        </Show>
+      </div>
+      <CallTotals entries={entries()} total={props.usage.total_tool_calls} />
+    </>
+  )
+}
+
+export function CallsByModel(props: { models: ModelMetrics[] }) {
+  const t = createUiText()
+  const entries = createMemo(() => props.models.map((item) => ({
+    label: item.model || t("metrics_unknown_model"), model: item.model, count: item.tool_calls,
+  })).sort((a, b) => b.count - a.count))
+  const total = createMemo(() => entries().reduce((sum, item) => sum + item.count, 0))
+  return (
+    <Show when={entries().length} fallback={<p class="mx-caption">{t("no_model_usage_in_this_range_2b5f1863")}</p>}>
+      <CallTotals entries={entries()} total={total()} />
+    </Show>
+  )
+}
+
 export function UsageBreakdown(props: { usage: MetricsUsageBreakdownResponse }) {
-  const uiText = createUiText()
-  const { compact, exact } = createMetricFormatters()
-  const rows = createMemo<UsageRow[]>(() => {
-    const core = props.usage.top_core_tools.slice(0, TOP_N).map((item) => ({
-      category: uiText("core_tools_a833e5af"),
-      label: item.name,
-      count: item.count,
-    }))
-    const skills = props.usage.top_skills.slice(0, TOP_N).map((item) => ({
-      category: uiText("skills_99aea2f9"),
-      label: item.skill_id,
-      count: item.count,
-    }))
-    const mcp = props.usage.top_mcp_tools.slice(0, TOP_N).map((item) => ({
-      category: "MCP",
-      label: item.tool_name,
-      detail: item.server_id,
-      count: item.count,
-    }))
-    return [...core, ...skills, ...mcp]
-  })
-
-  const maxCount = createMemo(() => rows().reduce((acc, row) => Math.max(acc, row.count), 0))
-
-  const chips = createMemo(() => [
-    { label: uiText("total_tool_calls_422aab04"), value: props.usage.total_tool_calls },
-    { label: uiText("core_tools_a833e5af"), value: props.usage.core_tool_calls },
-    { label: uiText("skill_loads_a0e4cc4e"), value: props.usage.skill_load_calls },
-    { label: uiText("mcp_calls_c237aee5"), value: props.usage.mcp_calls },
+  const t = createUiText()
+  const { exact, share } = createMetricFormatters()
+  const rows = createMemo<UsageRow[]>(() => [
+    ...props.usage.top_core_tools.map((item) => ({
+      category: t("core_tools_a833e5af"), label: item.name, count: item.count,
+    })),
+    ...props.usage.top_skills.map((item) => ({
+      category: t("skills_99aea2f9"), label: item.skill_id, count: item.count,
+    })),
+    ...props.usage.top_mcp_tools.map((item) => ({
+      category: "MCP", label: item.tool_name, detail: item.server_id, count: item.count,
+    })),
   ])
 
   return (
-    <div class="space-y-3">
-      <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <For each={chips()}>{(chip) => (
-          <div class="py-2 text-center">
-            <div class="text-sm font-semibold" title={exact(chip.value)}>
-              {compact(chip.value)}
-            </div>
-            <div class="text-xs text-muted-foreground">{chip.label}</div>
-          </div>
-        )}</For>
-      </div>
-
-      <Show when={rows().length} fallback={
-        <p class="text-xs text-muted-foreground">{uiText("no_tool_skill_or_mcp_usage_records_in_this_range_47e6bd78")}</p>
-      }>
-        <div class="max-h-64 overflow-auto">
-          <table class="w-full min-w-[440px] text-xs">
-            <thead class="sticky top-0 z-10 bg-background text-muted-foreground">
-              <tr class="[&>th]:px-2 [&>th]:py-1.5 [&>th]:font-medium">
-                <th class="text-left">{uiText("category_0d12cbd6")}</th>
-                <th class="text-left">{uiText("name_d44e9b3d")}</th>
-                <th class="w-24 text-right">{uiText("count_05c518eb")}</th>
-                <th class="w-28 text-left">{uiText("share_cc87b27b")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <For each={rows()}>{(row) => (
-                <tr class="border-t [&>td]:px-2 [&>td]:py-1.5">
-                  <td>
-                    <Badge variant="outline" class="px-1.5 py-0 text-[10px] font-normal">
-                      {row.category}
-                    </Badge>
-                  </td>
-                  <td class="max-w-48 truncate" title={row.detail ? `${row.label} · ${row.detail}` : row.label}>
-                    {row.label}
-                    {row.detail ? (
-                      <span class="ml-1 text-muted-foreground">({row.detail})</span>
-                    ) : null}
-                  </td>
-                  <td class="text-right tabular-nums">{exact(row.count)}</td>
-                  <td>
-                    <div
-                      class="h-1.5 w-full rounded-full"
-                      style={{
-                        background: "color-mix(in srgb, var(--mx-chat) 14%, transparent)",
-                      }}
-                    >
-                      <div
-                        class="h-full rounded-full"
-                        style={{
-                          width: `${maxCount() > 0 ? Math.max((row.count / maxCount()) * 100, 1.5) : 0}%`,
-                          background: "var(--mx-chat)",
-                        }}
-                      />
-                    </div>
-                  </td>
-                </tr>
-              )}</For>
-            </tbody>
-          </table>
-        </div>
-      </Show>
-    </div>
+    <Show when={rows().length} fallback={
+      <p class="mx-caption">{t("no_tool_skill_or_mcp_usage_records_in_this_range_47e6bd78")}</p>
+    }>
+      <table class="mx-data mx-tool-table">
+        <thead>
+          <tr>
+            <th>{t("name_d44e9b3d")}</th>
+            <th>{t("category_0d12cbd6")}</th>
+            <th>{t("count_05c518eb")}</th>
+            <th>{t("share_cc87b27b")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <For each={rows()}>{(row) => (
+            <tr>
+              <td>{row.label}<Show when={row.detail}>{(detail) => <span class="ml-1 text-muted-foreground">({detail()})</span>}</Show></td>
+              <td>{row.category}</td>
+              <td>{exact(row.count)}</td>
+              <td>{share(row.count, props.usage.total_tool_calls)}</td>
+            </tr>
+          )}</For>
+        </tbody>
+      </table>
+    </Show>
   )
 }
