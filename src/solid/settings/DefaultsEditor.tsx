@@ -509,7 +509,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
     const invalid = validateDefaults(current, selected, state().providerRepairIssues, text)
     if (invalid) { setRoutesOpen(true); setError(invalid); return }
 
-    const confirmSetup = firstSetup() ? verification.begin() : undefined
+    const attempt = firstSetup() ? verification.begin() : undefined
     const sync = compatibilitySync()
     setSaving(true)
     setError(null)
@@ -517,13 +517,14 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
     setSaved(false)
     clearTimeout(savedTimer)
     try {
-      if (confirmSetup) {
+      if (attempt) {
         await probeProviderModel(selected.roles.chat, text)
-        if (disposed) return
+        if (!attempt.isCurrent()) return
       }
-      const { confirmed, remainingIssues } = await saveDefaults(selected, previous, text, sync)
-      if (disposed) return
-      if (confirmSetup && (!confirmsModel(confirmed.roles.chat, selected.roles.chat) || !isActiveChat(selected.roles.chat))) {
+      const result = await saveDefaults(selected, previous, text, sync, attempt?.isCurrent)
+      if (!result || disposed || (attempt && !attempt.isCurrent())) return
+      const { confirmed, remainingIssues } = result
+      if (attempt && (!confirmsModel(confirmed.roles.chat, selected.roles.chat) || !isActiveChat(selected.roles.chat))) {
         const { providerSnapshot, providerRepairSnapshot } = providerStore.getState()
         const active = providerSnapshot ?? providerRepairSnapshot
         displayed = draftFromDefaults(active?.defaults, active?.features?.chat_ultra_by_default === true)
@@ -541,7 +542,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
       } else {
         setSaved(true)
         savedTimer = setTimeout(() => setSaved(false), 2500)
-        if (confirmSetup?.()) props.onModelReady?.()
+        if (attempt?.confirm()) props.onModelReady?.()
       }
     } catch (caught) {
       if (!disposed) {
