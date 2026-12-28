@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type WebSocketRoute } from "@playwright/test"
+import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 import { expectComposerText } from "./support/composer.js"
 
@@ -95,11 +95,11 @@ test("selecting a Side Chat quote keeps user and assistant text in place", async
   }
 })
 
-test("keeps the selected quote when the main composer has a pending focus update", async ({ page }) => {
+async function prepareSideChat(page: Page) {
   const quote = "lockfile mismatch"
   const content = `Bamboo reported a ${quote} during the build.`
   await page.addInitScript(() => localStorage.setItem("bodhi_onboarded_v1", "1"))
-  await installArtifactRuntime(page, standaloneScenario, [
+  const observation = await installArtifactRuntime(page, standaloneScenario, [
     { id: "draft-quote", role: "assistant", content, created_at: "2026-09-03T00:00:01Z" },
   ], { sessionFeatures: ["session_side_chat"] })
   await page.route("**/api/v1/sessions/all-surface-session/side-chat", (route) =>
@@ -109,7 +109,59 @@ test("keeps the selected quote when the main composer has a pending focus update
   const source = page.locator('[data-message-row="draft-quote"] .assistant-streamdown p')
   const main = page.getByRole("textbox", { name: "消息", exact: true })
   await expect(source).toHaveText(content)
-  await expect(page.getByRole("button", { name: "打开侧聊", exact: true })).toBeVisible()
+  const open = page.getByRole("button", { name: "打开侧聊", exact: true })
+  await expect(open).toBeVisible()
+  return { quote, source, main, open, observation }
+}
+
+test("opening Side Chat reserves the dock and its divider in one resize", async ({ page }, info) => {
+  const { open, source, observation } = await prepareSideChat(page)
+  const docked = info.project.name === "desktop-chromium"
+  const panel = page.getByRole("region", { name: "侧聊", exact: true })
+  const divider = page.locator('[data-resize-panel="workbench"]')
+  const chat = page.locator("#chat-panel")
+  const widths = docked && await chat.evaluateHandle((element) => {
+    const full = element.clientWidth
+    const seen = new Set([full])
+    const observer = new ResizeObserver(([entry]) => seen.add(Math.round(entry.contentRect.width)))
+    observer.observe(element)
+    return () => {
+      observer.disconnect()
+      return { full, seen: [...seen] }
+    }
+  })
+  let openWidth = 0
+  for (let visit = 0; visit < 2; visit++) {
+    await open.click()
+    await expect(panel.getByRole("textbox")).toBeVisible()
+    await expect(divider).toHaveCount(docked ? 1 : 0)
+    if (docked) {
+      await expect(source).toBeVisible()
+      const column = (await chat.boundingBox())!
+      const handle = (await divider.boundingBox())!
+      const pane = (await page.locator("#workbench-panel").boundingBox())!
+      expect(handle.width).toBe(1)
+      expect(handle.x).toBeCloseTo(column.x + column.width, 0)
+      expect(pane.x).toBeCloseTo(handle.x + handle.width, 0)
+      expect(pane.width).toBeCloseTo(Number(await divider.getAttribute("aria-valuenow")), 0)
+      openWidth = Math.round(column.width)
+    }
+    await page.getByRole("button", { name: "收起工作面板", exact: true }).click()
+    await expect(divider).toHaveCount(0)
+    await expect(source).toBeVisible()
+  }
+  if (widths) {
+    const { full, seen } = await widths.evaluate(finish => finish())
+    expect(openWidth).toBeLessThan(full)
+    expect(seen).toEqual([full, openWidth])
+    expect(await chat.evaluate(element => element.clientWidth)).toBe(full)
+  }
+  expect(observation.pageErrors).toEqual([])
+  expect(observation.errorResponses).toEqual([])
+})
+
+test("keeps the selected quote when the main composer has a pending focus update", async ({ page }) => {
+  const { main, source, quote } = await prepareSideChat(page)
   await main.fill("主会话已有草稿")
   await expectComposerText(main, "主会话已有草稿")
   await main.blur()
