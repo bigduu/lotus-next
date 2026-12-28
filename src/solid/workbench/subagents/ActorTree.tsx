@@ -201,6 +201,7 @@ function observeTreeRect(instance: TreeVirtualizer, callback: (rect: Rect) => vo
 export type UpdateExpansion = (previous: ReadonlySet<string>) => ReadonlySet<string>
 
 interface ActorBranches {
+  statusReady: boolean
   running: ReadonlySet<string>
   branches: ReadonlyMap<string, BranchSummary>
   approvalId?: string
@@ -388,6 +389,7 @@ export function ActorTree(props: ActorTreeProps) {
               <ActorRow
                 workbench={props.workbench}
                 branches={context()?.branches}
+                branchStatusReady={context()?.statusReady ?? !props.unconfirmed}
                 pending={context()?.approvalId === rows()[item().index]?.node.actorId}
                 item={item}
                 row={() => rows()[item().index]}
@@ -425,6 +427,7 @@ function ActorRow(props: {
   active: boolean
   selected: boolean
   expanded: ReadonlySet<string>
+  branchStatusReady: boolean
   runningSubtrees: ReadonlySet<string>
   unconfirmed?: boolean
   unreadIds?: ReadonlySet<string>
@@ -438,8 +441,14 @@ function ActorRow(props: {
       const branch = !expanded() && props.branches?.get(node().actorId)
       if (!branch) return
       const count = text("subagent_hidden_count", { n: branch.count })
-      if (props.unconfirmed) return count + " · " + text("unconfirmed_c098e854")
-      return branch.running ? count + " · " + text("running_1f0eb99b") + " " + branch.running : count
+      if (!props.branchStatusReady) return count + " · " + text("unconfirmed_c098e854")
+      // Put actionable descendants first even when a narrow row truncates the caption.
+      return [
+        branch.approvals && text("subagent_pending_approval") + " " + branch.approvals,
+        branch.attention && text("subagent_attention") + " " + branch.attention,
+        count,
+        branch.running && text("running_1f0eb99b") + " " + branch.running,
+      ].filter(Boolean).join(" · ")
     }
     const contribution = () => props.unconfirmed ? undefined : props.workbench?.contributions?.get(node().actorId)
     const unread = () => props.unreadIds?.has(node().actorId) ?? false

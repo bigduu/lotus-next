@@ -1,11 +1,11 @@
 import { uiText } from "@shared/i18n/text"
 import { compareRfc3339Instants } from "@shared/utils/compareRfc3339Instants"
 import { apiClient } from "@services/api"
-import type { ActorTreeData, ActorTreeNode } from "./actorTreeView"
+import { ACTOR_SNAPSHOT_MAX_NODES, type ActorTreeData, type ActorTreeNode } from "./actorTreeView"
 
 const V1_MAX_NODES = 256
 const V1_MAX_BYTES = 256 * 1024
-export const ACTOR_SNAPSHOT_MAX_NODES = 1024
+export { ACTOR_SNAPSHOT_MAX_NODES }
 export const ACTOR_SNAPSHOT_MAX_BYTES = 1024 * 1024
 export const ACTOR_SNAPSHOT_V2_MEDIA_TYPE = "application/vnd.bamboo.actor-snapshot.v2+json"
 export const ACTOR_SNAPSHOT_ACCEPT = `${ACTOR_SNAPSHOT_V2_MEDIA_TYPE};profile=inspector, ${ACTOR_SNAPSHOT_V2_MEDIA_TYPE}, application/json;q=0.9`

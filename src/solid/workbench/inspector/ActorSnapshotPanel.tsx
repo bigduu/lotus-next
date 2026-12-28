@@ -109,7 +109,7 @@ export function ActorSnapshotPanel(props: {
         </Show>
         <Show when={rootId()} keyed fallback={<p class="px-3 py-4 text-sm text-muted-foreground">{text("select_a_root_session_to_load_agent_structure_abe1ec98")}</p>}>
           {(_root) => <ActorTree externalHeading topology={list().tree}
-            inspector={{ running: order.running(), branches: branches(), approvalId: approvalId() }}
+            inspector={{ running: order.running(), branches: branches(), statusReady: statusReady(), approvalId: approvalId() }}
             class={list().narrowed && !list().matches.length && state().snapshot ? "hidden" : undefined}
             expansion={list().narrowed ? {
               ids: revealed(),
