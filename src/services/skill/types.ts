@@ -28,7 +28,16 @@ export interface SkillSuggestion {
   location?: string;
 }
 
+export const isSkillAppId = (id: unknown): id is string =>
+  typeof id === "string" && /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(id);
+
+export const skillSources = ["builtin", "user", "workspace", "project", "plugin"] as const;
+export type SkillSource = typeof skillSources[number] | "unknown";
+
 export interface ManagedSkill extends Pick<SkillDefinition, "id" | "name" | "description" | "license" | "compatibility"> {
+  source: SkillSource;
+  appId?: string;
+  prompt?: string;
   tool_refs?: string[];
   availability: "ready" | "retained" | "view_only";
   score: number | null;

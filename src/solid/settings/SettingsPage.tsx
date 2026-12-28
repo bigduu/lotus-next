@@ -84,7 +84,7 @@ const renderTab: Record<SettingsTab, (owner: boolean, onModelReady: (() => void)
   "model-limits": () => <SettingsModelLimits />,
   retry: () => <SettingsRetry />,
   mcp: (_owner, _onModelReady, _choose, headingId) => <SettingsMcp headingId={headingId} />,
-  skills: () => <SettingsSkills />,
+  skills: (_owner, _onModelReady, choose, headingId) => <SettingsSkills headingId={headingId} onMcp={() => choose("mcp")} />,
   permissions: (owner) => <SettingsPermissions ownerAccess={owner} />,
   env: () => <SettingsEnv />,
   masking: () => <SettingsMasking />,
@@ -315,7 +315,7 @@ export function SettingsPage(props: {
       <div class="settings-scroll" ref={(node) => { content = node }}>
         <SettingsTasks value={props.ownerAccess ? tasks : null}>
           <Show when={current()} keyed>{(tab) => <div role="region" aria-labelledby={headingId} class={`settings-panel${tab.id === "model-limits" || tab.id === "metrics" ? " settings-panel-wide" : ""}`}>
-            <Show when={tab.id !== "mcp" || gated(tab)}><div class="settings-panel-heading">
+            <Show when={(tab.id !== "mcp" && tab.id !== "skills") || gated(tab)}><div class="settings-panel-heading">
               <Show when={tab.id === "model-limits"}>
                 <button class="mb-3 flex min-h-8 items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
                   type="button" onClick={() => choose("providers")}>
