@@ -465,6 +465,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     && chat.pendingUserImages.length === 0 && chat.pendingUserMessages.length === 0
   const providerSettings = createStoreSelector(providerStore, (state) => state.providerSnapshot)
   const verification = createModelVerification()
+  onSettled(verification.observe)
   const needsModelSetup = () => {
     const snapshot = providerSettings()
     return props.ownerAccess && chat.booted && snapshot && !snapshot.defaults?.chat

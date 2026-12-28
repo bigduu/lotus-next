@@ -404,6 +404,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     "model_probe_unavailable": "找不到模型或推論端點。請檢查模型 ID 與 Base URL。",
     "model_probe_timed_out": "模型回應逾時。請檢查 Base URL 與連線後重試。",
     "model_probe_request_failed": "測試請求失敗。請檢查模型與提供方設定。",
+    "model_probe_storage": "請允許網站儲存資料，以便重新載入後繼續驗證，然後再次驗證模型。預設模型未變更。",
     "model_probe_unconfirmed": "無法確認已驗證的提供方和模型是否設為預設值。請核對目前選擇並再次驗證。",
     "provider_picker_upstream": "上游模型",
     "provider_picker_manual": "自訂 ID",

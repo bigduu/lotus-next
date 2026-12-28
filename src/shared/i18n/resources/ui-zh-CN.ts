@@ -2705,6 +2705,7 @@ export const uiZhCn = {
   "model_probe_unavailable": "找不到模型或推理地址。请检查模型 ID 和 Base URL。",
   "model_probe_timed_out": "模型响应超时。请检查 Base URL 和网络连接，再试一次。",
   "model_probe_request_failed": "模型未能完成测试请求。请检查模型和提供方设置。",
+  "model_probe_storage": "请允许站点存储，以便重新加载后继续验证，然后再次验证模型。默认模型未更改。",
   "model_probe_unconfirmed": "无法确认默认模型与刚才验证的选择一致。请核对提供方和模型，再次验证。",
   "retry_max_attempts": "最大尝试次数",
   "retry_max_attempts_hint": "含首次在内的总尝试次数，1–12。填 1 表示不重试。",
