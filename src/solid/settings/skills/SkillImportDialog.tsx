@@ -250,13 +250,17 @@ export function SkillImportDialog(props: {
             {(skill) => <>
               <div class="space-y-1 [overflow-wrap:anywhere]">
                 <h3 class="font-semibold">{skill().name}</h3>
-                <code class="text-xs text-muted-foreground">{skill().id}</code>
+                <Show when={skill().name !== skill().id}>
+                  <code class="text-xs text-muted-foreground">{skill().id}</code>
+                </Show>
                 <p>{skill().description}</p>
               </div>
               <div class="flex flex-wrap items-center gap-1.5 text-xs">
                 <span class="text-muted-foreground">{text("skill_import_tools")}</span>
                 <For each={skill().tool_refs} fallback={<span>{text("none_484d5561")}</span>}>
-                  {(tool) => <code class="break-all rounded bg-muted px-1.5 py-1">{tool}</code>}
+                  {tool => <code title={tool} class="break-all rounded bg-muted px-1.5 py-1">
+                    {server() ? tools().find(item => item.alias === tool)?.label ?? tool : tool}
+                  </code>}
                 </For>
               </div>
               <pre class="max-h-60 overflow-y-auto rounded-lg border bg-muted/40 p-3 text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{skill().prompt}</pre>

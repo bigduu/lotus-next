@@ -279,11 +279,13 @@ test("An app skill is previewed, added off, enabled, applied to the draft and re
   expect(markdown).not.toContain("private-command");
   await dialog.getByRole("button", { name: "预览" }).click();
   await expect(dialog.getByRole("checkbox", { name: "添加后启用" })).not.toBeChecked();
+  await expect(dialog.getByText("read", { exact: true })).toHaveAttribute("title", "mcp__docs__read");
   expect(installed).toBe(false);
   await dialog.getByRole("button", { name: "添加", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(detail.getByRole("heading", { name: app.id, exact: true })).toBeVisible();
   await expect(apply).toBeDisabled();
+  await expect(detail.getByText("read", { exact: true })).toHaveAttribute("title", "mcp__docs__read");
   expect(imports).toEqual([{ id: app.id, markdown }, { id: app.id, markdown, enabled: false }]);
   await detail.getByRole("button", { name: "指令原文" }).click();
   await expect(detail.locator("pre")).toHaveText(app.prompt);

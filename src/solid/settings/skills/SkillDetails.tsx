@@ -14,8 +14,8 @@ const tabs = ["skill_tab_usage", "skill_tab_instructions", "skill_tab_quality"] 
 export function SkillDetails(props: {
   skill: ManagedSkill
   enabled: boolean
-  loading: boolean
-  saving: boolean
+  unavailable: boolean
+  busy: boolean
   canApply: boolean
   attached: boolean
   onApply: () => void
@@ -57,7 +57,7 @@ export function SkillDetails(props: {
         </p>
       </div>
       <Show when={!viewOnly()}>
-        <Button size="sm" disabled={!props.enabled || !props.canApply || props.saving || props.loading} onClick={props.onApply}>
+        <Button size="sm" disabled={!props.enabled || !props.canApply || props.busy || props.unavailable} onClick={props.onApply}>
           <MessageSquare />{text(props.attached ? "skill_view_draft" : "skill_apply_chat")}
         </Button>
       </Show>
@@ -73,8 +73,8 @@ export function SkillDetails(props: {
           <p>{text(!props.enabled ? "skill_scope_off" : props.canApply ? "skill_scope_on" : "skill_apply_unavailable")}</p>
         </div>
         <span data-on={props.enabled ? "true" : "false"}>{text(statusKeys[props.enabled ? "enabled" : "disabled"])}</span>
-        <Switch checked={props.enabled} disabled={props.loading} readOnly={props.saving}
-          class={props.saving ? "opacity-50" : undefined} aria-label={text("enable_57077dfa", { v0: props.skill.name })}
+        <Switch checked={props.enabled} disabled={props.unavailable} readOnly={props.busy}
+          class={props.busy ? "opacity-50" : undefined} aria-label={text("enable_57077dfa", { v0: props.skill.name })}
           onCheckedChange={props.onToggle} />
       </div>
     </Show>
@@ -94,8 +94,9 @@ export function SkillDetails(props: {
           <div class="skill-tools">
             <For each={props.skill.tool_refs} fallback={<span>{text("skill_no_tools")}</span>}>
               {tool => <div>
-                <CodeXml aria-hidden="true" /><code>{tool}</code>
-                <Show when={toolNames().get(tool) !== tool}><span>{toolNames().get(tool)}</span></Show>
+                <CodeXml aria-hidden="true" />
+                <code title={tool}>{toolNames().get(tool) ?? tool}</code>
+                <Show when={toolNames().has(tool)}><span>{props.skill.appId}</span></Show>
               </div>}
             </For>
           </div>
