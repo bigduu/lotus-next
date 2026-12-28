@@ -10,6 +10,7 @@ import { getRuntimeModelIds, type ProviderDefaultModelRefKey, type ProviderInsta
 import type { ProviderModelDescriptor } from "@shared/types/providerModelRef"
 import { cn } from "@/lib/utils"
 import { createStoreSelector } from "../state/createStoreSelector"
+import { useModelVerification } from "../shell/modelVerification"
 import { watchProviderDraft } from "../shell/settingsLeave"
 import { createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
@@ -405,9 +406,9 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
   let disposed = false
 
   // A concurrent default is valid Host state, but this setup has not probed it.
-  const [verifyAgain, setVerifyAgain] = createSignal(false)
-  const firstSetup = () => props.verifyFirstModel === true && (verifyAgain() || !snapshot()?.defaults?.chat)
-  const canRecheck = () => verifyAgain() && !!draft().roles.chat.model
+  const verification = useModelVerification()
+  const firstSetup = () => verification.pending() || (props.verifyFirstModel === true && !snapshot()?.defaults?.chat)
+  const canRecheck = () => verification.pending() && !!draft().roles.chat.model
   const dirty = createMemo(() => JSON.stringify(draft()) !== JSON.stringify(baseline()))
   // A first-run suggestion can enable Save without being a user edit.
   let displayed = untrack(draft)
@@ -434,7 +435,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
       return
     }
     setBaseline(next)
-    const candidates = setup ? value.instances.filter((instance) => instance.enabled)
+    const candidates = setup && !value.defaults?.chat ? value.instances.filter((instance) => instance.enabled)
       .flatMap((instance) => getRuntimeModelIds(instance).map((model) => ({ provider: instance.id, model }))) : []
     displayed = candidates.length === 1
       ? { ...next, roles: { ...next.roles, chat: { ...candidates[0], reasoningEffort: "" } } }
@@ -508,7 +509,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
     const invalid = validateDefaults(current, selected, state().providerRepairIssues, text)
     if (invalid) { setRoutesOpen(true); setError(invalid); return }
 
-    const verify = firstSetup()
+    const attempt = firstSetup() ? verification.begin() : undefined
     const sync = compatibilitySync()
     setSaving(true)
     setError(null)
@@ -516,19 +517,19 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
     setSaved(false)
     clearTimeout(savedTimer)
     try {
-      if (verify) {
+      if (attempt) {
         await probeProviderModel(selected.roles.chat, text)
-        if (disposed) return
+        if (!attempt.isCurrent()) return
       }
-      const { confirmed, remainingIssues } = await saveDefaults(selected, previous, text, sync)
-      if (disposed) return
-      if (verify && (!confirmsModel(confirmed.roles.chat, selected.roles.chat) || !isActiveChat(selected.roles.chat))) {
+      const result = await saveDefaults(selected, previous, text, sync, attempt?.isCurrent)
+      if (!result || disposed || (attempt && !attempt.isCurrent())) return
+      const { confirmed, remainingIssues } = result
+      if (attempt && (!confirmsModel(confirmed.roles.chat, selected.roles.chat) || !isActiveChat(selected.roles.chat))) {
         const { providerSnapshot, providerRepairSnapshot } = providerStore.getState()
         const active = providerSnapshot ?? providerRepairSnapshot
         displayed = draftFromDefaults(active?.defaults, active?.features?.chat_ultra_by_default === true)
         setDraft(displayed)
         setBaseline(displayed)
-        setVerifyAgain(true)
         setError(text("model_probe_unconfirmed"))
         return
       }
@@ -541,10 +542,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
       } else {
         setSaved(true)
         savedTimer = setTimeout(() => setSaved(false), 2500)
-        if (verify) {
-          setVerifyAgain(false)
-          props.onModelReady?.()
-        }
+        if (attempt?.confirm()) props.onModelReady?.()
       }
     } catch (caught) {
       if (!disposed) {

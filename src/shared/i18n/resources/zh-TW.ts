@@ -559,6 +559,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     "assignment_health_task_entry": "任務開始執行時間",
     "assignment_health_progress_sequence": "已確認的進展序號",
     "assignment_health_incident_progress": "異常記錄後的進展",
+    "assignment_health_diagnosis_progress": "上次診斷後的進展",
     "assignment_health_no_new_progress": "尚未確認新進展",
     "assignment_health_progress_observed": "已觀察到有效進展",
     "assignment_health_wait_issued": "等待登記時間",

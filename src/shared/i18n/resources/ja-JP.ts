@@ -559,6 +559,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     "assignment_health_task_entry": "タスクの実行開始時刻",
     "assignment_health_progress_sequence": "確認済みの進捗番号",
     "assignment_health_incident_progress": "インシデント記録後の進捗",
+    "assignment_health_diagnosis_progress": "記録された診断後の進捗",
     "assignment_health_no_new_progress": "新たな進捗は未確認です",
     "assignment_health_progress_observed": "有効な進捗を確認しました",
     "assignment_health_wait_issued": "待機の登録時刻",
