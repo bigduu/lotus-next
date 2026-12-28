@@ -12,7 +12,7 @@ import { Button } from "../../ui/button"
 import { Input } from "../../ui/input"
 import { Textarea } from "../../ui/textarea"
 import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogTitle } from "../../ui/responsive-dialog"
-import { initializationRejected } from "./mcpState"
+import { initializationRejected, UnconfirmedEdit } from "./mcpState"
 
 export type McpFormMode = "create" | "edit"
 type Entry = { key: string; value: string; saved?: string }
@@ -168,6 +168,7 @@ export function McpServerFormDialog(props: {
     catch (failure) {
       setError(initializationRejected(failure)
         ? text(props.mode === "create" && enabled ? "mcp_add_rejected" : "mcp_edit_rejected")
+        : failure instanceof UnconfirmedEdit ? text("mcp_edit_uncertain")
         : text("could_not_save_please_try_again_f42a1238"))
     }
     finally { saving = false; setBusy(false) }
