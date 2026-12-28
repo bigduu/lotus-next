@@ -217,13 +217,18 @@ const changedRef = (value: DraftRef, previous: DraftRef) => ({
   ...(!value.reasoningEffort && previous.reasoningEffort ? { reasoning_effort: null } : {}),
 })
 
-export async function saveDefaults(draft: DefaultsDraft, baseline: DefaultsDraft, text: UiText, compatibilitySync: boolean) {
+export async function saveDefaults(
+  draft: DefaultsDraft, baseline: DefaultsDraft, text: UiText, compatibilitySync: boolean,
+  isCurrent?: () => boolean,
+) {
   // Read the canonical binding even if the handoff poll has not run yet.
   // Bamboo rewrites model_limits.json on older hosts, so carry that sidecar.
   const [current, providers] = await Promise.all([
     apiClient.get<{ model_limits?: unknown }>("/bamboo/config", { cache: "no-store" }),
     settingsService.getProviderInstances(),
   ])
+  // A first-run editor can be discarded while either preflight read is pending.
+  if (isCurrent && !isCurrent()) return
   const latest = parseProviderInstancesConfig(providers)
   const chat = copyRef(latest.defaults?.chat)
   const editedChat = !sameRef(draft.roles.chat, baseline.roles.chat)
