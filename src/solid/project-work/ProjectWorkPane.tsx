@@ -5,6 +5,7 @@ import { Dynamic } from "@solidjs/web"
 import { isCommandComposing } from "@/lib/commandComposition"
 import { createRetryableImport } from "@/runtime/createRetryableImport"
 import { createUiText } from "../shell/uiText"
+import { GoalButton } from "../project-goals/LazyProjectGoals"
 import { Button } from "../ui/button"
 import type { ProjectWorkBoard, ProjectWorkBoardProps } from "./ProjectWorkBoard"
 
@@ -19,6 +20,7 @@ interface ProjectWorkPaneProps extends Omit<ProjectWorkBoardProps, "project"> {
   project: ProjectWorkBoardProps["project"] | null
   docked: boolean
   onClose: () => void
+  onGoals?: (button: HTMLElement) => void
   metadataError?: string | null
   loadBoard?: BoardLoader
 }
@@ -82,6 +84,7 @@ export function ProjectWorkPane(props: ProjectWorkPaneProps) {
             <span class="font-normal text-muted-foreground" title={name()}>{` · ${name()}`}</span>
           )}</Show>
         </h2>
+        <Show when={props.onGoals}>{open => <GoalButton open={open()} />}</Show>
         <p id="project-work-description" class="sr-only">{text(props.executionSession ? "project_work_bind_session" : "project_work_readonly")}</p>
       </header>
       <Show when={props.metadataError}><p role="alert" class="px-4 pt-3 text-sm text-destructive">{props.metadataError}</p></Show>
