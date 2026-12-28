@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onSettled, untrack } from "solid-js"
+import { createEffect, createMemo, createSignal, onSettled, untrack } from "solid-js"
 import { createThresholdSweep } from "./createThresholdSweep"
 import { metricsService } from "@services/metrics"
 import type {
@@ -13,10 +13,17 @@ import type {
   UnifiedTimelinePoint,
 } from "@services/metrics"
 
-interface MetricsFilters extends MetricsDateRange {
+interface MetricsFilters extends Required<MetricsDateRange> {
   days: number
 }
 
+interface MetricsDrilldown {
+  day: string | null
+  model: string | null
+}
+
+const SESSION_LIMIT = 20
+const FORWARD_LIMIT = 50
 const POLL_INTERVAL_MS = 30_000
 
 function fetchSections({ days, startDate, endDate }: MetricsFilters) {
@@ -27,9 +34,9 @@ function fetchSections({ days, startDate, endDate }: MetricsFilters) {
     metricsService.getUnifiedTimeline(trend),
     metricsService.getByModel(range),
     metricsService.getUsageBreakdown(range),
-    metricsService.getSessions({ ...range, limit: 20 }),
+    metricsService.getSessions({ ...range, limit: SESSION_LIMIT }),
     metricsService.getForwardByEndpoint(range),
-    metricsService.getForwardRequests({ ...range, limit: 50 }),
+    metricsService.getForwardRequests({ ...range, limit: FORWARD_LIMIT }),
     metricsService.getMemoryTimeline(trend),
   ] as const
 }
@@ -101,15 +108,56 @@ type SettledSectionStatus = "available" | "stale" | "unavailable"
 export type MetricsSectionStatus = "loading" | SettledSectionStatus
 
 interface DashboardSnapshot {
+  range?: MetricsFilters
+  sourceRanges: Partial<Record<keyof DashboardData, MetricsFilters>>
   data: DashboardData
   statuses: Partial<Record<keyof DashboardData, SettledSectionStatus>>
   errors: SectionError[]
   lastUpdated: number | null
 }
 
-export function createMetricsDashboard(filters: () => MetricsFilters) {
+function createScopedSection<Query, Row>(
+  query: () => Query | null,
+  read: (query: Query, signal: AbortSignal) => Promise<Row[]>,
+) {
+  const [result, setResult] = createSignal<{ query: Query; data: Row[]; status: SettledSectionStatus }>()
+  let request: AbortController | undefined
+
+  async function load(next: Query | null, automatic = false) {
+    if (!next || (automatic && request)) return
+    request?.abort()
+    const controller = new AbortController()
+    request = controller
+    try {
+      const data = await read(next, controller.signal)
+      if (!controller.signal.aborted) setResult({ query: next, data, status: "available" })
+    } catch {
+      if (controller.signal.aborted) return
+      setResult((previous) => previous?.query === next && previous.status !== "unavailable"
+        ? { ...previous, status: "stale" }
+        : { query: next, data: [], status: "unavailable" })
+    } finally {
+      if (request === controller) request = undefined
+    }
+  }
+
+  createEffect(query, (next) => {
+    void load(next)
+    return () => { request?.abort(); request = undefined }
+  })
+
+  const state = createMemo(() => {
+    const active = query()
+    if (!active) return null
+    const value = result()
+    return value?.query === active ? value : { data: [], status: "loading" as const }
+  })
+  return { state, refresh: (automatic: boolean) => load(untrack(query), automatic) }
+}
+
+export function createMetricsDashboard(filters: () => MetricsFilters, drilldown?: () => MetricsDrilldown) {
   const [snapshot, setSnapshot] = createSignal<DashboardSnapshot>({
-    data: EMPTY_DATA, statuses: {}, errors: [], lastUpdated: null,
+    data: EMPTY_DATA, statuses: {}, sourceRanges: {}, errors: [], lastUpdated: null,
   })
   const [refreshing, setRefreshing] = createSignal(true)
 
@@ -133,11 +181,13 @@ export function createMetricsDashboard(filters: () => MetricsFilters) {
     lastAttemptFinishedAt = completedAt
     setSnapshot((previous) => {
       const statuses = { ...previous.statuses }
+      const sourceRanges = { ...previous.sourceRanges }
       const errors: SectionError[] = []
       results.forEach((result, index) => {
         const [section, label] = SECTIONS[index]
         if (result.status === "fulfilled") {
           statuses[section] = "available"
+          sourceRanges[section] = range
           return
         }
 
@@ -147,6 +197,7 @@ export function createMetricsDashboard(filters: () => MetricsFilters) {
         errors.push({ label, message: reason instanceof Error ? reason.message : String(reason) })
       })
       return {
+        range, sourceRanges,
         data: mergeSections(results, previous.data),
         statuses,
         errors,
@@ -156,8 +207,48 @@ export function createMetricsDashboard(filters: () => MetricsFilters) {
     setRefreshing(false)
   }
 
-  const refresh = () => load(untrack(filters))
-  const poll = () => load(untrack(filters), true)
+  const day = createMemo(() => drilldown?.().day ?? null)
+  const model = createMemo(() => drilldown?.().model ?? null)
+  const dayRange = createMemo(() => {
+    const date = day()
+    if (!date || (date === filters().startDate && date === filters().endDate)) return null
+    return { startDate: date, endDate: date }
+  })
+  const sessionQuery = createMemo(() => {
+    const range = dayRange()
+    const selected = model()
+    if (!range && !selected) return null
+    const { startDate, endDate } = range ?? filters()
+    return { startDate, endDate, model: selected ?? undefined, limit: SESSION_LIMIT }
+  })
+  const scoped = {
+    models: createScopedSection(dayRange, (range, signal) => metricsService.getByModel(range, signal)),
+    sessions: createScopedSection(sessionQuery, (query, signal) => metricsService.getSessions(query, signal)),
+    forwardRequests: createScopedSection(dayRange, (range, signal) =>
+      metricsService.getForwardRequests({ ...range, limit: FORWARD_LIMIT }, signal)),
+  }
+  const scopedData = createMemo(() => ({
+    models: scoped.models.state()?.data ?? snapshot().data.models,
+    sessions: scoped.sessions.state()?.data ?? snapshot().data.sessions,
+    forwardRequests: scoped.forwardRequests.state()?.data ?? snapshot().data.forwardRequests,
+  }))
+  const sectionStatus = (section: keyof DashboardData): MetricsSectionStatus => {
+    const current = snapshot()
+    if (current.range?.startDate !== filters().startDate || current.range?.endDate !== filters().endDate) return "loading"
+    return current.statuses[section] ?? "loading"
+  }
+  const sourceRange = (section: keyof DashboardData) => snapshot().sourceRanges[section] ?? filters()
+  const scopedStatus = (section: keyof typeof scoped): MetricsSectionStatus =>
+    scoped[section].state()?.status ?? sectionStatus(section)
+
+  async function reload(automatic: boolean) {
+    await Promise.all([
+      load(untrack(filters), automatic),
+      ...Object.values(scoped).map((section) => section.refresh(automatic)),
+    ])
+  }
+  const refresh = () => reload(false)
+  const poll = () => reload(true)
   createEffect(filters, (range) => {
     void load(range)
     return () => { generation += 1; sweep.cancel() }
@@ -183,7 +274,10 @@ export function createMetricsDashboard(filters: () => MetricsFilters) {
     sweep: sweep.state,
     data: () => snapshot().data,
     errors: () => snapshot().errors,
-    sectionStatus: (section: keyof DashboardData): MetricsSectionStatus => snapshot().statuses[section] ?? "loading",
+    sectionStatus,
+    sourceRange,
+    scopedData,
+    scopedStatus,
     lastUpdated: () => snapshot().lastUpdated,
     refreshing,
     refresh,
