@@ -149,7 +149,7 @@ test("one native Child: real Actor/tree invalidation, isolated history and hones
       if (expectedKind === "tokio") expect(childNode(initial)?.local_task).toMatchObject({ state: "running", reason: null })
       else expect(childNode(initial)?.local_task).toBeNull()
       expect(snapshotNegotiation[0]).toMatchObject({ schema_version: 2,
-        accept: "application/vnd.bamboo.actor-snapshot.v2+json, application/json;q=0.9" })
+        accept: "application/vnd.bamboo.actor-snapshot.v2+json;profile=inspector, application/vnd.bamboo.actor-snapshot.v2+json, application/json;q=0.9" })
       expect(snapshotNegotiation[0].content_type.split(";", 1)[0]).toBe("application/vnd.bamboo.actor-snapshot.v2+json")
     }
     expect(initial.root_actor_id).toBe(root)
@@ -277,7 +277,7 @@ test("one native Child: real Actor/tree invalidation, isolated history and hones
       // from before the cold restart cannot stand in for persisted evidence.
       const reopened = await page.evaluate(async (url) => {
         const response = await fetch(url, { cache: "no-store",
-          headers: { Accept: "application/vnd.bamboo.actor-snapshot.v2+json, application/json;q=0.9" } })
+          headers: { Accept: "application/vnd.bamboo.actor-snapshot.v2+json;profile=inspector, application/vnd.bamboo.actor-snapshot.v2+json, application/json;q=0.9" } })
         if (!response.ok) throw new Error(`snapshot status ${response.status}`)
         return { body: await response.json() as ActorSubtreeSnapshot, contentType: response.headers.get("content-type") }
       }, fixture.api + `/actors/${root}/snapshot?subtree_id=${root}`)
