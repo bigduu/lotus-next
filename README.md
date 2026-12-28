@@ -20,7 +20,9 @@ With owner access on a compatible server, open **Project goal** in a Project Man
 
 Start with monitoring only. If the host supports ticket dispatch, select **Allow automatic dispatch** to authorize it. During the grant of up to 30 days, Bamboo may start eligible Ready tickets in scope, including rework, under normal Work rules. It cannot approve or accept tickets for you. Accept each ticket and review current progress before confirming that the goal is complete.
 
-The panel shows the manager’s assessment, plan, blockers and next check. When available, a separate Bamboo snapshot shows how many tickets were accepted out of the total and how many Workers were tracked at the time. While waiting for changes, Bamboo keeps the current grant and checks again when a ticket or run changes. It won’t call the model while waiting. **Personal Bot → Project reports** brings important updates together. Only the unread count is fetched before you open it.
+Check the blocker and next review first. Compare the manager’s plan with the acceptance criteria and Bamboo’s snapshot. The bar shows the share of accepted tickets in that snapshot. An empty board has no bar. While waiting for a ticket or run to change, Bamboo keeps the grant and makes no model calls.
+
+Open **Personal Bot → Project reports** to see updates across projects. Choose **Unread** to work through new reports. Marking a report as read leaves the filter in place. Choose **All** to see it again. Only the unread count is fetched before you open the list.
 
 Quitting Bamboo stops project checks. Choose **Resume project** after restarting to resume eligible goals, previously enabled scans and automatic Worker wake-ups. Individually paused goals and scans stay paused. Pausing the project or ending a goal leaves Workers already running in place.
 
