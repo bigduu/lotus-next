@@ -1,73 +1,44 @@
-import { createMemo, For, Show } from "solid-js"
+import { ArrowLeftRight, ChevronRight, CircleCheck, Layers, Wrench } from "@lucide/solid"
 import type { UnifiedSummary } from "@services/metrics"
 import { createUiText } from "../../shell/uiText"
+import { ProviderLandscape } from "../ProviderArt"
 import { createMetricFormatters } from "./format"
 
-export function MetricOverview(props: { summary: UnifiedSummary }) {
-  const uiText = createUiText()
+export function MetricOverview(props: {
+  summary: UnifiedSummary
+  days: number
+  onMetric: (metric: "tokens" | "requests") => void
+  onIssues: () => void
+  onTools: () => void
+}) {
+  const t = createUiText()
   const { compact, exact, percent } = createMetricFormatters()
-  const tiles = createMemo(() => {
-    const { chat, forward, combined, memory } = props.summary
-    return [
-      {
-        label: uiText("total_requests_ddde16f8"),
-        value: compact(combined.total_requests),
-        sub: uiText("sessions_forward_292dc01e", { v0: compact(chat.total_sessions), v1: compact(forward.total_requests) }),
-        title: exact(combined.total_requests),
-      },
-      {
-        label: uiText("total_tokens_660bf040"),
-        value: compact(combined.total_tokens),
-        title: exact(combined.total_tokens),
-      },
-      {
-        label: uiText("success_rate_47d2ca13"),
-        value: percent(combined.success_rate),
-        sub: uiText("failed_canceled_e9608c9f", { v0: compact(combined.total_errors) }),
-      },
-      {
-        label: uiText("active_sessions_1bd6d27c"),
-        value: compact(chat.active_sessions),
-        sub: uiText("completed_e0dae796", { v0: compact(chat.completed_sessions ?? 0) }),
-        title: exact(chat.active_sessions),
-      },
-      {
-        label: uiText("tool_calls_a8ca3c13"),
-        value: compact(chat.total_tool_calls),
-        title: exact(chat.total_tool_calls),
-      },
-      {
-        label: uiText("tokens_saved_by_compression_78843369"),
-        value: compact(chat.total_tokens_saved ?? 0),
-        sub: uiText("compression_events_400e2333", { v0: compact(chat.total_compression_events ?? 0) }),
-        title: exact(chat.total_tokens_saved ?? 0),
-      },
-      {
-        label: uiText("forward_requests_549199b5"),
-        value: compact(forward.total_requests),
-        sub: uiText("failed_233d8a20", { v0: compact(forward.failed_requests) }),
-        title: exact(forward.total_requests),
-      },
-      {
-        label: uiText("memory_entries_1c21bf72"),
-        value: compact(memory.total_memories),
-        sub: uiText("pending_cleanup_7af3da03", { v0: compact(memory.stale_candidate_count) }),
-        title: exact(memory.total_memories),
-      },
-    ]
-  })
-
+  const total = () => props.summary.combined
+  const chat = () => props.summary.chat
+  const average = () => chat().total_sessions ? compact(chat().total_tool_calls / chat().total_sessions) : "—"
   return (
-    <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
-      <For each={tiles()}>{(tile) => (
-        <div class="py-2" title={tile.title}>
-          <div class="text-lg font-semibold leading-tight">{tile.value}</div>
-          <div class="text-xs text-muted-foreground">{tile.label}</div>
-          <Show when={tile.sub}>
-            <div class="mt-0.5 text-[11px] text-muted-foreground/80">{tile.sub}</div>
-          </Show>
-        </div>
-      )}</For>
+    <div class="mx-hero">
+      <div class="mx-scene"><ProviderLandscape /></div>
+      <button type="button" onClick={() => props.onMetric("tokens")}>
+        <span><Layers />{t("metrics_total_tokens")}</span>
+        <strong title={exact(total().total_tokens)}>{compact(total().total_tokens)}</strong>
+        <small>{t("metrics_daily_average", { v0: compact(Math.round(total().total_tokens / props.days)) })}</small>
+      </button>
+      <button type="button" onClick={() => props.onMetric("requests")}>
+        <span><ArrowLeftRight />{t("total_requests_ddde16f8")}</span>
+        <strong>{exact(total().total_requests)}</strong>
+        <small>{t("sessions_forward_292dc01e", { v0: exact(chat().total_sessions), v1: exact(props.summary.forward.total_requests) })}</small>
+      </button>
+      <button type="button" aria-haspopup="dialog" onClick={props.onIssues}>
+        <span><CircleCheck />{t("success_rate_47d2ca13")}</span>
+        <strong>{percent(total().success_rate)}</strong>
+        <small>{t("failed_canceled_e9608c9f", { v0: exact(total().total_errors) })}<ChevronRight size={13} /></small>
+      </button>
+      <button type="button" onClick={props.onTools}>
+        <span><Wrench />{t("tool_calls_a8ca3c13")}</span>
+        <strong>{exact(chat().total_tool_calls)}</strong>
+        <small>{t("metrics_per_session", { v0: average() })}</small>
+      </button>
     </div>
   )
 }
