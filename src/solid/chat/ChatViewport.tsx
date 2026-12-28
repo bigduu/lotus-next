@@ -18,7 +18,7 @@ import { HISTORY_ROW_GAP, VirtualHistory, type HistoryReadingAnchor, type Scroll
 import { createUiText } from "../shell/uiText"
 import { NoticeActionButton } from "../shell/Toasts"
 import { ComparisonHandoff, createComparisonHandoff } from "../markdown/comparisonState"
-import { MessageBody, userMessageLayout } from "./MessageBody"
+import { MessageBody } from "./MessageBody"
 import { InlineActorGroup, InlineActorNotice, InlineActorPrefix } from "./actor-status/InlineActorStatus"
 import { createInlineActorStatus } from "./actor-status/createInlineActorStatus"
 import { RenderHistoryRow } from "./history/HistoryRow"
@@ -258,7 +258,7 @@ export function ChatViewport(props: {
   })
 
   return (
-    <div class="relative flex min-h-0 min-w-0 flex-1" data-can-quote={props.onAskSideChat ? "" : undefined}>
+    <div class="relative flex min-h-0 min-w-0 flex-1">
       <LiveSource value={() => {
         const current = live()
         const session = props.chat.currentChat
@@ -364,8 +364,7 @@ export function ChatViewport(props: {
         after={
           <div class="w-full">
             <For each={pending()} keyed={(entry) => entry.operationId}>{(entry, index) => (
-              <div data-pending-user-message="" data-pending-operation={entry().operationId}
-                class={userMessageLayout(Boolean(props.onAskSideChat && entry().message.content.trim()))}
+              <div data-pending-user-message="" data-pending-operation={entry().operationId} class="user-row"
                 style={{ "padding-top": index() || timeline().entries.length ? `${HISTORY_ROW_GAP}px` : undefined }}>
                 <div class="min-w-0">
                   <MessageBody message={entry().message} theme={props.theme}
@@ -389,13 +388,16 @@ export function ChatViewport(props: {
             <For each={visibleQueue()} keyed={(entry) => entry.message.id}>{(entry) => {
               const sessionId = untrack(() => props.chat.currentSessionId)
               return (
-                <div data-queued-guidance={entry().message.id}>
-                  <MessageBody message={entry().message} theme={props.theme}
-                    onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} />
-                  <div class="mt-1 flex flex-wrap items-center justify-end gap-x-2 pr-3.5 text-right text-xs text-muted-foreground">
+                <div data-queued-guidance={entry().message.id} class="user-row">
+                  <div class="min-w-0">
+                    <MessageBody message={entry().message} theme={props.theme}
+                      onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} />
+                  </div>
+                  <div class="flex flex-wrap items-center justify-end gap-x-2 text-right text-xs text-muted-foreground">
                     <span>{text(entry().mode === "after_run" ? "message_queue_after_run" : "message_queue_interject")}</span>
                     <Show when={props.canWithdrawGuidance && pendingInterjections().has(entry().message.id)}>
-                      <Button type="button" size="sm" variant="ghost" class="h-6 px-2 text-xs" disabled={queue.busy}
+                      <Button type="button" size="sm" variant="ghost" disabled={queue.busy}
+                        class="h-6 px-2 text-xs pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]"
                         onClick={() => {
                           const { id } = entry().message
                           if (props.canWithdrawGuidance && sessionId === props.chat.currentSessionId &&
