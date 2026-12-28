@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
-import { settingsSurface } from "./support/settingsNavigation.js"
+import { selectSettingsCategory, settingsSurface } from "./support/settingsNavigation.js"
 
 const openProviders = async (page: Page) => {
   const settings = page.getByRole("button", { name: "系统设置", exact: true })
@@ -463,7 +463,7 @@ test("first-run model verification returns to the original draft", async ({ page
   expect(observation.pageErrors).toEqual([])
 })
 
-for (const readback of ["match", "provider", "model", "missing"] as const) {
+for (const readback of ["match", "provider", "model", "missing", "instance"] as const) {
   test(`first-run Chat Defaults confirms the verified pair on ${readback} readback`, async ({ page }, testInfo) => {
     test.skip(testInfo.project.name === "tablet-chromium", "desktop and phone first-send contract")
     await page.addInitScript(() => {
@@ -476,7 +476,7 @@ for (const readback of ["match", "provider", "model", "missing"] as const) {
     const other = { ...a, model: "other-model" }
     const instances = [a, b].map(({ provider }) => ({
       id: provider, type: "openai", label: provider, enabled: true,
-      config: { runtime_models: [a.model, other.model] },
+      config: { api_key: "****...****", runtime_models: [a.model, other.model] },
     }))
     const probes: typeof a[] = []
     const writes: typeof a[] = []
@@ -499,7 +499,7 @@ for (const readback of ["match", "provider", "model", "missing"] as const) {
       if (route.request().method() !== "POST") return route.fallback()
       const selected = route.request().postDataJSON().defaults.chat
       writes.push(selected)
-      chat = writes.length === 1 ? { match: a, provider: b, model: other, missing: undefined }[readback] : selected
+      chat = writes.length === 1 ? { match: a, provider: b, model: other, missing: undefined, instance: b }[readback] : selected
       return route.fulfill({ json: {} })
     })
     await page.route("**/api/v1/chat", route => {
@@ -517,27 +517,54 @@ for (const readback of ["match", "provider", "model", "missing"] as const) {
       await page.locator(".preference-model input").click()
       await page.getByRole("option", { name: "fixture-model · provider-a", exact: true }).click()
     }
-    await selectA()
     const verify = page.getByRole("button", { name: "验证并使用模型", exact: true })
+    if (readback === "instance") {
+      await page.locator('[data-provider-models="provider-a"]').click()
+      await page.locator("[data-provider-chat]").selectOption(a.model)
+    } else {
+      await selectA()
+    }
     await verify.click()
     await expect.poll(() => writes.length).toBe(1)
     expect(probes).toEqual([a])
     expect(writes).toEqual([a])
     if (readback !== "match") {
-      await expect(page.getByRole("alert")).toContainText("无法确认默认模型")
+      if (readback === "instance") {
+        await expect(page.getByRole("status").filter({ hasText: "默认模型尚未确认" })).toBeVisible()
+      } else {
+        await expect(page.getByRole("alert")).toContainText("无法确认默认模型")
+      }
       await expect(editor).toBeHidden()
       expect(sends).toEqual([])
       expect(writes).toEqual([a])
+      if (readback === "provider") {
+        const settings = settingsSurface(page)
+        await selectSettingsCategory(settings, "general", "通用")
+        await expect(verify).toBeHidden()
+        await selectSettingsCategory(settings, "providers", "提供方")
+        await expect(verify).toBeEnabled()
+      }
+      await page.getByRole("button", { name: "返回聊天", exact: true }).click()
+      if (readback === "instance") {
+        await page.getByRole("dialog").getByRole("button", { name: "放弃更改" }).click()
+      }
+      await expect(editor).toHaveText(draft)
+      await expect(send).toBeDisabled()
+      if (readback !== "missing") await expect(page.getByText(/无法确认默认模型/)).toBeVisible()
+      await editor.press("Enter")
+      await expect(editor).toHaveText(draft)
+      expect(sends).toEqual([])
+      await page.getByRole("button", { name: "配置模型", exact: true }).click()
       // Accept the concurrent provider only after probing it. In the other
       // cases explicitly select A again, with one intentional replacement.
-      if (readback !== "provider") await selectA()
+      if (readback === "missing" || readback === "model") await selectA()
       await verify.click()
     }
     await expect(editor).toHaveText(draft)
     await expect(send).toBeEnabled()
-    const expected = readback === "provider" ? b : a
+    const expected = readback === "provider" || readback === "instance" ? b : a
     expect(probes).toEqual(readback === "match" ? [a] : [a, expected])
-    expect(writes).toEqual(readback === "match" || readback === "provider" ? [a] : [a, a])
+    expect(writes).toEqual(readback === "match" || expected === b ? [a] : [a, a])
     expect(sends).toEqual([])
     expect(observation.httpRequests.some(({ method, url }) => method === "POST" && new URL(url).pathname === "/api/v1/sessions")).toBe(false)
     await send.click()
