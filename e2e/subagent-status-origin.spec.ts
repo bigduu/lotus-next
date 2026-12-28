@@ -987,7 +987,7 @@ test("a child approval stays with its selected transcript across split and compa
   await expect(tree.getByRole("treeitem", { name: /缓存检查/ })).toHaveCount(0)
   expect(state.requests.some(url => /sessions\/actor-\d+\/history/.test(url))).toBe(false)
   await pane.locator("[data-search-toggle]").click()
-  await tree.locator('[data-actor-id="actor-0"] [data-actor-toggle]').click()
+  await expect(tree.locator('[data-actor-id="actor-0"]')).toHaveAttribute("aria-expanded", "true")
   await row.click()
   const card = detail.locator("[data-subagent-approval]")
   await expect(detail).toContainText("Transcript for actor-1")
