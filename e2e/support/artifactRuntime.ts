@@ -1,7 +1,7 @@
 import { readFile, stat } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import type { Page } from "@playwright/test"
+import type { Page, WebSocketRoute } from "@playwright/test"
 import { actorSnapshotFixture } from "../../src/test/fixtures/actorSnapshot.js"
 
 const DIST_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../dist")
@@ -44,6 +44,7 @@ export interface ArtifactRuntimeOptions {
   readonly providerInstancesResponse?: unknown
   readonly bootstrapRequestState?: "local_bypass" | "authenticated" | "unauthenticated"
   readonly bootstrapCapabilities?: readonly string[]
+  readonly onFeedSubscribed?: (socket: WebSocketRoute) => void
   readonly serverVersion?: string
   readonly sessionId?: string
   readonly sessionWorkspacePath?: string
@@ -463,8 +464,9 @@ export const installArtifactRuntime = async (
         frame,
       })
 
-      if (isFrameType(frame, "subscribe") && !welcomeSent) {
-        observation.protocolErrors.push("client sent subscribe before exact welcome")
+      if (isFrameType(frame, "subscribe")) {
+        if (!welcomeSent) observation.protocolErrors.push("client sent subscribe before exact welcome")
+        else if ((frame as { ch?: unknown }).ch === "feed") options.onFeedSubscribed?.(webSocket)
       }
 
       if (isExactHello(frame) && !welcomeSent) {
