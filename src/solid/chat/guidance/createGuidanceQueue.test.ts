@@ -121,12 +121,7 @@ it.each([true, false])("retires only successful after-run withdrawals during par
 })
 
 it.each([true, false])("finishes withdrawal across remount without losing a newer receipt (replacement=%s)", async (replacement) => {
-  await mount()
-  const id = await loseAcknowledgement()
-  let release!: () => void
-  vi.mocked(guidanceService.cancel).mockReturnValueOnce(new Promise<void>((resolve) => { release = resolve }))
-  const cancelling = queue.cancel(id)
-  await mount()
+  const { id, finish } = await remountDuringWithdrawal()
   if (replacement) {
     vi.mocked(guidanceService.send).mockRejectedValueOnce(new Error("lost acknowledgement"))
     await settle(() => queue.send("different"))
@@ -135,8 +130,7 @@ it.each([true, false])("finishes withdrawal across remount without losing a newe
     try {
       const unconfirmed = createMemo(() => queue.hasUnconfirmed)
       expect(unconfirmed()).toBe(true)
-      release()
-      await settle(() => cancelling)
+      await finish()
       expect(unconfirmed()).toBe(replacement)
     } finally {
       cleanup()
@@ -148,6 +142,57 @@ it.each([true, false])("finishes withdrawal across remount without losing a newe
   const calls = vi.mocked(guidanceService.send).mock.calls
   expect(calls.at(-1)![1]).not.toBe(id)
   if (replacement) expect(calls[2]).toEqual(calls[1])
+})
+
+async function remountDuringWithdrawal() {
+  await mount()
+  const id = await loseAcknowledgement()
+  let release!: () => void
+  vi.mocked(guidanceService.cancel).mockReturnValueOnce(new Promise<void>((resolve) => { release = resolve }))
+  const cancelling = queue.cancel(id)
+  await mount()
+  return { id, finish: async () => {
+    release()
+    await settle(() => cancelling)
+  } }
+}
+
+it("retires a matching retry in the new queue when the old withdrawal succeeds", async () => {
+  const { id, finish } = await remountDuringWithdrawal()
+  expect(await loseAcknowledgement()).toBe(id)
+  await finish()
+  expect(queue.error).toBeNull()
+  expect(queue.hasUnconfirmed).toBe(false)
+  await settle(() => queue.send("repeat"))
+  expect(vi.mocked(guidanceService.send).mock.calls.at(-1)![1]).not.toBe(id)
+})
+
+it("never restores withdrawn guidance when a different submission is refused", async () => {
+  const { id, finish } = await remountDuringWithdrawal()
+  vi.mocked(guidanceService.send).mockImplementationOnce(async () => {
+    await finish()
+    throw versionRefusal()
+  })
+  await settle(async () => { expect((await queue.send("different")).kind).toBe("blocked") })
+  expect(sessionStorage.getItem("lotus-next.guidance-submission.s/1")).toBeNull()
+  expect(queue.hasUnconfirmed).toBe(false)
+  clearSessionCompatibilityObservations()
+  await settle(() => queue.send("repeat"))
+  expect(vi.mocked(guidanceService.send).mock.calls.at(-1)![1]).not.toBe(id)
+})
+
+it.each([false, true])("ignores a matching retry that settles after withdrawal (acknowledged=%s)", async (acknowledged) => {
+  const { id, finish } = await remountDuringWithdrawal()
+  vi.mocked(guidanceService.send).mockImplementationOnce(async () => {
+    await finish()
+    if (!acknowledged) throw new Error("lost acknowledgement")
+    return { id, activation_pending: false }
+  })
+  await settle(() => queue.send("repeat"))
+  expect(queue.hasUnconfirmed).toBe(false)
+  expect(queue.transcript).toEqual([])
+  await settle(() => queue.send("repeat"))
+  expect(vi.mocked(guidanceService.send).mock.calls.at(-1)![1]).not.toBe(id)
 })
 
 it("keeps the in-memory retry ID until its own withdrawal succeeds without storage", async () => {
