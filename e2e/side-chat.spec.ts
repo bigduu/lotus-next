@@ -38,8 +38,7 @@ test("selecting a Side Chat quote keeps user and assistant text in place", async
   await expect.poll(bottomGap).toBeLessThanOrEqual(2)
   if (await viewport.evaluate((node) => node.scrollTop > 2)) {
     // A reader scrolls up before selecting older text while the chat follows the latest message.
-    await viewport.hover()
-    await page.mouse.wheel(0, -64)
+    await viewport.press("PageUp")
     await expect(page.getByRole("button", { name: "滚动到底部", exact: true })).toBeVisible()
     await expect.poll(bottomGap).toBeGreaterThan(2)
   }
