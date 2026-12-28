@@ -78,12 +78,12 @@ function foldedGroups() {
 }
 const normalize = (value: string) => value.toLowerCase().replace(/[\s_-]+/g, "")
 
-const renderTab: Record<SettingsTab, (owner: boolean, onModelReady: (() => void) | undefined, choose: (tab: SettingsTab) => void) => JSX.Element> = {
+const renderTab: Record<SettingsTab, (owner: boolean, onModelReady: (() => void) | undefined, choose: (tab: SettingsTab) => void, headingId: string) => JSX.Element> = {
   general: (owner, _onModelReady, choose) => <SettingsGeneral ownerAccess={owner} onProviders={() => choose("providers")} />,
   providers: (_owner, onModelReady, choose) => <SettingsProviders onModelReady={onModelReady} onOpenLimits={() => choose("model-limits")} />,
   "model-limits": () => <SettingsModelLimits />,
   retry: () => <SettingsRetry />,
-  mcp: () => <SettingsMcp />,
+  mcp: (_owner, _onModelReady, _choose, headingId) => <SettingsMcp headingId={headingId} />,
   skills: () => <SettingsSkills />,
   permissions: (owner) => <SettingsPermissions ownerAccess={owner} />,
   env: () => <SettingsEnv />,
@@ -315,7 +315,7 @@ export function SettingsPage(props: {
       <div class="settings-scroll" ref={(node) => { content = node }}>
         <SettingsTasks value={props.ownerAccess ? tasks : null}>
           <Show when={current()} keyed>{(tab) => <div role="region" aria-labelledby={headingId} class={`settings-panel${tab.id === "model-limits" || tab.id === "metrics" ? " settings-panel-wide" : ""}`}>
-            <div class="settings-panel-heading">
+            <Show when={tab.id !== "mcp" || gated(tab)}><div class="settings-panel-heading">
               <Show when={tab.id === "model-limits"}>
                 <button class="mb-3 flex min-h-8 items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
                   type="button" onClick={() => choose("providers")}>
@@ -325,13 +325,13 @@ export function SettingsPage(props: {
               <h2 ref={(node) => { if (tab.id === "jiandu") tasks.arrive("memory", node) }} id={headingId} tabindex={-1} class="settings-title">{label(tab)}</h2>
               <p class="settings-panel-hint">{tab.id === "system" && !props.ownerAccess ? text("settings_scope_device") : text(`settings_hint_${tab.id}`)}</p>
               <Show when={tab.id === "permissions"}><TaskLink task="access" /></Show>
-            </div>
+            </div></Show>
             <Show when={!gated(tab)} fallback={
               <button type="button" class="rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground"
                 onClick={() => choose(tab.id)}>{action(tab)}</button>
             }>
               <Loading fallback={<p role="status">{text("loading_4927a53b")}</p>}>
-                {renderTab[tab.id](props.ownerAccess, props.onModelReady, choose)}
+                {renderTab[tab.id](props.ownerAccess, props.onModelReady, choose, headingId)}
               </Loading>
             </Show>
           </div>}</Show>

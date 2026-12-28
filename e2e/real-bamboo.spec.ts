@@ -2528,12 +2528,13 @@ test("MCP JSON import merges, replaces, rolls back and survives a real restart",
     const settings = settingsSurface(page);
     await expect(settings).toBeVisible();
     await selectSettingsCategory(settings, "mcp", "MCP");
-    await expect(settings.getByRole("button", { name: "导入 JSON", exact: true })).toBeEnabled();
+    await expect(settings.getByRole("button", { name: "添加应用", exact: true })).toBeEnabled();
     return settings;
   };
   const importDialog = (page: Page): Locator => page.getByRole("dialog", { name: "导入 MCP JSON", exact: true });
   const openImport = async (page: Page, settings: Locator): Promise<Locator> => {
-    await settings.getByRole("button", { name: "导入 JSON", exact: true }).click();
+    await settings.getByRole("button", { name: "添加应用", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "导入 JSON", exact: true }).click();
     const dialog = importDialog(page);
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("radio", { name: "Merge（按 ID 合并）", exact: true })).toBeChecked();
@@ -2580,8 +2581,8 @@ test("MCP JSON import merges, replaces, rolls back and survives a real restart",
   const readyWithTool = async (page: Page, settings: Locator, origin: string, id: string): Promise<void> => {
     await expect.poll(async () => (await readServers(origin)).find((server) => server.id === id)?.status).toBe("ready");
     const serverRow = row(page, settings, id);
-    await expect(serverRow.getByText("已连接 · 1 工具", { exact: true })).toBeVisible();
-    await serverRow.getByRole("button", { name: "展开工具列表", exact: true }).click();
+    await expect(serverRow.getByText("已连接", { exact: true })).toBeVisible();
+    await serverRow.getByRole("button", { name: "1 个工具", exact: true }).click();
     await expect(serverRow.getByText("import_probe", { exact: true })).toBeVisible();
     const tools = await fetchDocument(origin, `/api/v1/mcp/servers/${id}/tools`);
     expect(tools.tools).toEqual([expect.objectContaining({ server_id: id, original_name: "import_probe" })]);
@@ -2653,7 +2654,7 @@ test("MCP JSON import merges, replaces, rolls back and survives a real restart",
       expect(["streamable_http", "streamablehttp"]).toContain(transport?.type);
       expect(transport?.headers).toEqual([{ name: "Authorization", configured: true }]);
     }
-    await expect(row(page, settings, "lotus-import-http").getByText(/Streamable HTTP/)).toBeVisible();
+    await expect(row(page, settings, "lotus-import-http").getByText("远程 HTTP", { exact: true })).toBeVisible();
     await capture(page, "desktop-merged-runtime");
     expect(postCount()).toBe(2);
 
@@ -2751,7 +2752,7 @@ test("MCP JSON import merges, replaces, rolls back and survives a real restart",
     await capture(phone, "phone-replace-confirmation");
     await dialog.getByRole("button", { name: "取消", exact: true }).press("Enter");
     await expect(dialog).toHaveCount(0);
-    await expect(settings.getByRole("button", { name: "导入 JSON", exact: true })).toBeFocused();
+    await expect(settings.getByRole("button", { name: "添加应用", exact: true })).toBeFocused();
     expect(phoneObservation.requests.filter((request) => request.method === "POST" && new URL(request.url).pathname === importPath)).toEqual([]);
     await assertNoBrowserSecrets(phone);
     await phone.waitForLoadState("networkidle");
