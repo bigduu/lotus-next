@@ -59,6 +59,7 @@ export function configureSolidApplication(
     optimizeDeps: { entries },
     plugins: [
       solid(),
+      retryUrl("project-work", "ProjectWorkPane", "ProjectWorkBoard"),
       retryUrl("workspace", "LazyNewChatWorktreeControl", "NewChatWorktreeControl"),
       retryUrl("workbench/browser", "LazyBrowserPaneView", "BrowserPane"),
       settingsCss(), tailwindcss(), assertSolidRuntime(), bundleOwnershipPlugin(),
