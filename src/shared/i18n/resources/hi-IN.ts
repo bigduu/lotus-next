@@ -559,6 +559,7 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     "assignment_health_task_entry": "कार्य शुरू होने का समय",
     "assignment_health_progress_sequence": "प्रगति का पुष्ट क्रमांक",
     "assignment_health_incident_progress": "घटना दर्ज होने के बाद की प्रगति",
+    "assignment_health_diagnosis_progress": "दर्ज किए गए निदान के बाद की प्रगति",
     "assignment_health_no_new_progress": "नई प्रगति की पुष्टि नहीं हुई है",
     "assignment_health_progress_observed": "वास्तविक प्रगति दर्ज हुई है",
     "assignment_health_wait_issued": "प्रतीक्षा दर्ज होने का समय",

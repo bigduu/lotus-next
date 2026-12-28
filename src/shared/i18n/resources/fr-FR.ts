@@ -559,6 +559,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     "assignment_health_task_entry": "Début de l’exécution de la tâche",
     "assignment_health_progress_sequence": "Numéro de progression vérifié",
     "assignment_health_incident_progress": "Progression depuis le début de l’incident",
+    "assignment_health_diagnosis_progress": "Progression depuis le diagnostic enregistré",
     "assignment_health_no_new_progress": "Aucune nouvelle progression confirmée",
     "assignment_health_progress_observed": "Progression effective observée",
     "assignment_health_wait_issued": "Début d’attente enregistré",
