@@ -82,6 +82,7 @@ import { childApprovalEntry, createRunInteractionTimeline, createTaskPermissionR
 import { SessionVersionMigrationGate } from "../chat/status/version-migration/SessionVersionMigrationAction"
 import { createStoreSelector } from "../state/createStoreSelector"
 import type { SettingsTab } from "./settingsSections"
+import { createModelVerification, ModelVerificationContext } from "./modelVerification"
 import { createSettingsLeave, SettingsLeaveContext } from "./settingsLeave"
 import { MagpieStatus } from "./magpieStatus"
 import type { MagpieHandoff } from "@services/config/magpieProtocol"
@@ -461,11 +462,13 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const showHome = () => !currentSession() && !chat.sending && !chat.pendingUserText
     && chat.pendingUserImages.length === 0 && chat.pendingUserMessages.length === 0
   const providerSettings = createStoreSelector(providerStore, (state) => state.providerSnapshot)
+  const verification = createModelVerification()
   const needsModelSetup = () => {
     const snapshot = providerSettings()
     return props.ownerAccess && chat.booted && snapshot && !snapshot.defaults?.chat
       && !snapshot.instances.some((instance) => instance.enabled && typeof instance.config.model === "string" && instance.config.model.trim())
   }
+  const needsFirstModel = () => needsModelSetup() || verification.pending()
   let openedForModelSetup = false
   const focusComposer = () => document.getElementById("lotus-message-input")?.focus()
   const rootAuthority = createRootModeAuthority(currentSession, () => chat.currentChat?.kind)
@@ -2052,7 +2055,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                   canRefresh={tickets.canRefresh} onRefresh={() => { void tickets.refresh() }}
                   canInitialize={tickets.canInitialize} initializing={tickets.initializing}
                   initializationError={tickets.initializationError} onInitialize={() => { void tickets.initialize() }}
-                  onConfigureModel={needsModelSetup() ? openModelSetup : undefined}
+                  onConfigureModel={needsFirstModel() ? openModelSetup : undefined}
                   onManageProjects={props.ownerAccess && !Object.values(projects()).some((project) => project.project_path)
                     ? openProjects : undefined} />
               }>
@@ -2593,15 +2596,18 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           <Show when={currentSession()} keyed>
             {(sessionId) => <SessionVersionMigrationGate sessionId={sessionId} state={chat.executionCompatibility} />}
           </Show>
-          <Show when={showHome() && needsModelSetup() && visibleOnboardingStep() !== "conversation"}>
+          <Show when={showHome() && needsFirstModel() && visibleOnboardingStep() !== "conversation"}>
             <div class="chat-column flex shrink-0 items-center justify-between gap-3 border-t py-2">
-              <p class="text-sm text-muted-foreground">{text("model_setup_for_first_message")}</p>
+              <p class="text-sm text-muted-foreground">
+                {text(verification.pending() && providerSettings()?.defaults?.chat
+                  ? "model_probe_unconfirmed" : "model_setup_for_first_message")}
+              </p>
               <Button size="sm" onClick={openModelSetup}>{text("model_setup_open")}</Button>
             </div>
           </Show>
           <Show when={visibleOnboardingStep()}>
             {(step) => <Onboarding step={step()} composerReady={composerReady()} hasSession={Boolean(currentSession())}
-              needsModelSetup={Boolean(needsModelSetup())} onConfigureModel={openModelSetup}
+              needsModelSetup={Boolean(needsFirstModel())} onConfigureModel={openModelSetup}
               onShowComposer={() => {
                 setOnboardingStep("conversation")
                 focusComposer()
@@ -2654,7 +2660,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             imageHandoff={imageHandoff()} onMoveImages={moveImages} onReturnImages={returnImages}
             home={showHome() && !reviewingImages() ? homeActions() : undefined} chat={chat} running={composerRunning()} guidanceQueue={guidanceQueue}
             inputId="lotus-message-input" workspacePath={displayWorkspace()} worktreeRootRevision={worktreeRootRevision()}
-            setupNeedsModel={!currentSession() && Boolean(needsModelSetup())}
+            setupNeedsModel={!currentSession() && Boolean(needsFirstModel())}
             projectId={!currentSession() && !imageHandoff() ? newSession()?.projectId ?? null : null} onSelectProject={selectDraftProject}
             quick={!imageHandoff() && quickSupported && newSession()?.quick ? quick : undefined}
             onQuickBusy={setQuickBusy} registerQuick={(send) => { submitQuick = send }}
@@ -2708,8 +2714,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             <Loading fallback={<p role="status" class="px-4 py-3">{text("loading_settings_69ede7ee")}</p>}>
               <SettingsLeaveContext value={settingsLeave}>
                 <MagpieStatus value={magpieStatus}>
-                  <SettingsPage ownerAccess={props.ownerAccess} tab={settingsTab()} onTabChange={selectSettingsTab}
-                    onModelReady={() => { if (openedForModelSetup) closeSettings() }} />
+                  <ModelVerificationContext value={verification}>
+                    <SettingsPage ownerAccess={props.ownerAccess} tab={settingsTab()} onTabChange={selectSettingsTab}
+                      onModelReady={() => { if (openedForModelSetup) closeSettings() }} />
+                  </ModelVerificationContext>
                 </MagpieStatus>
               </SettingsLeaveContext>
             </Loading>
