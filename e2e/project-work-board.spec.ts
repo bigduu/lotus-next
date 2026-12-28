@@ -129,6 +129,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     // Exercise both delivery outcomes across refreshes at every viewport.
     const queued = colorScheme === "light"
     const diagnosing = colorScheme === "dark"
+    // Both writes follow the incident, only the light fixture's write follows the diagnosis.
+    const progressAt = colorScheme === "dark" ? at - 3500 : at - 500
     const stopped = { project_id: project.id, work_id: "work-4", assignment_id: "stopped" }
     const terminal = { scope: { ...stopped, generation: 1, authority_epoch: 1 }, ticket_commit: snapshot.commit }
     let terminalReads = 0
@@ -187,12 +189,12 @@ for (const colorScheme of ["light", "dark"] as const) {
       if (runtimeReads === 4) return route.fulfill({ status: 404, json: { error: "Legacy route" } })
       return route.fulfill({ json: { state: "observed",
         scope,
-        ticket_commit: currentEnvelope().snapshot.commit, started_at_ms: questionSnapshot ? null : at - 1000,
+        ticket_commit: currentEnvelope().snapshot.commit, started_at_ms: questionSnapshot ? null : at - 9000,
         heartbeat_at_ms: questionSnapshot ? null : at,
         shadow_card: questionSnapshot ? { assignment_state: "blocked", process: "stopped" }
           : runtimeReads === 1 ? { assignment_state: "running", process: "running_reported" }
           : runtimeReads === 2 ? { assignment_state: "blocked", process: "stopped" } : undefined,
-        progress: runtimeReads === 2 || runtimeReads === 3 ? { sequence: 9, at_ms: at - 500 } : null,
+        progress: runtimeReads === 2 || runtimeReads === 3 ? { sequence: 9, at_ms: progressAt } : null,
         expected_wait: runtimeReads === 1 ? null : { kind: questionSnapshot ? "user" : "dependency",
           issued_at_ms: at, diagnostic_allowance_until_ms: at + 300_000 },
         execution_outcome_unknown: false,
@@ -346,6 +348,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expectSavedIncident()
     await expect(fact("执行进程")).toHaveText("报告为运行中")
     await expect(fact("异常记录后的进展")).toHaveText("尚未确认新进展")
+    await expect(fact("上次诊断后的进展")).toHaveText("尚未确认新进展")
     for (const section of [runtime, patrol, pane.getByTestId("assignment-history")]) {
       await expect(section).toHaveCSS("border-top-width", "1px")
       await expect(section).toHaveCSS("border-left-width", "0px")
@@ -381,14 +384,16 @@ for (const colorScheme of ["light", "dark"] as const) {
       await pane.getByTestId("project-work-work-1").click()
       await expectSavedIncident()
       await expect(fact("异常记录后的进展")).toHaveText("尚未确认新进展")
+      await expect(fact("上次诊断后的进展")).toHaveText("尚未确认新进展")
       await expect(fact("最后心跳").locator("time")).toHaveAttribute("datetime", new Date(at).toISOString())
       expect(statusReads).toBe(1)
       expect(runtimeReads).toBe(1)
     }
     await pane.getByRole("button", { name: "刷新", exact: true }).click()
-    await expect(fact("最后有效进展").locator("time")).toHaveAttribute("datetime", new Date(at - 500).toISOString())
+    await expect(fact("最后有效进展").locator("time")).toHaveAttribute("datetime", new Date(progressAt).toISOString())
     await expect(fact("已核验进展序号")).toHaveText("9")
     await expect(fact("异常记录后的进展")).toHaveText("已观察到有效进展")
+    await expect(fact("上次诊断后的进展")).toHaveText(colorScheme === "dark" ? "尚未确认新进展" : "已观察到有效进展")
     await expect(fact("等待原因")).toHaveText("等待依赖项")
     await expect(fact("上次巡检时的诊断宽限期")).toHaveText("未知")
     await expect(fact("巡检诊断宽限至").locator("time")).toHaveAttribute("datetime", new Date(at + 300_000).toISOString())
@@ -428,6 +433,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(patrol).not.toContainText("巡检用量待对账")
     await expect(patrol).not.toContainText("等待服务提供方返回用量")
     await expect(fact("异常记录后的进展")).toHaveCount(0)
+    await expect(fact("上次诊断后的进展")).toHaveCount(0)
     await expect(patrol).not.toContainText("恢复成功")
     await expectSavedIncident()
     expect(statusReads).toBe(3)

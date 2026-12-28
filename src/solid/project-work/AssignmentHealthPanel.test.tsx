@@ -535,6 +535,66 @@ it("compares live progress with the incident opening independently of queue deli
   }
 })
 
+it("distinguishes progress before the recorded diagnosis from progress after it", () => {
+  const localized = makeAssignmentHealthCopy(uiText)
+  const label = "Progress after the recorded diagnosis"
+  const incident = {
+    opened: { at: now - 8000, cursor: 8, revision: 16 },
+    attempts: 1, lastDiagnosis: now - 3000,
+    diagnosis: { cursor: 12, revision: 18, advice: "observe" as const, uncertain: true },
+    escalation: { reason: "uncertain", deliveries: 1, queued: true, nextDelivery: now },
+  }
+  const show = (progress: RuntimeFacts["progress"], status: "available" | "stale" = "available") =>
+    update({
+      copy: localized,
+      patrolStatus: { status, checkpoint: status === "available" ? checkpoint(incident) : staleCheckpoint(incident) },
+      runtimeObservation: sample({ startedAt: now - 9000, heartbeatAt: now, progress }),
+    })
+  show(null)
+  expect(metric(label)?.textContent).toBe(localized.noNewProgress)
+  show({ sequence: 12, at: now - 4000 })
+  expect(metric(localized.incidentProgress)?.textContent).toBe(localized.progress_observed)
+  expect(metric(label)?.textContent).toBe(localized.noNewProgress)
+  show({ sequence: 13, at: incident.lastDiagnosis })
+  expect(metric(label)?.textContent).toBe(localized.noNewProgress)
+  show({ sequence: 13, at: incident.lastDiagnosis + 1 }, "stale")
+  expect(metric(label)?.textContent).toBe(localized.progress_observed)
+  expect(content("assignment-patrol")).not.toContain(uiText("patrol_status_resolved"))
+  show({ sequence: 12, at: now })
+  expect(metric(label)?.textContent).toBe(localized.unknown)
+  show({ sequence: 14, at: now + 1 })
+  expect(metric(label)?.textContent).toBe(localized.unknown)
+})
+
+it("keeps missing diagnosis evidence unknown and drops the comparison on refresh", () => {
+  const localized = makeAssignmentHealthCopy(uiText)
+  const label = "Progress after the recorded diagnosis"
+  const incident = {
+    opened: { at: now - 8000, cursor: 8, revision: 16 },
+    attempts: 1, lastDiagnosis: now - 3000,
+    diagnosis: { cursor: 12, revision: 18, advice: "observe" as const, uncertain: false },
+  }
+  const runtimeObservation = sample({ startedAt: now - 9000, progress: { sequence: 13, at: now - 1000 } })
+  const show = (change: Parameters<typeof checkpoint>[0], observation = runtimeObservation) =>
+    update({ copy: localized, patrolStatus: { status: "available", checkpoint: checkpoint({ ...incident, ...change }) }, runtimeObservation: observation })
+  show({})
+  expect(metric(label)?.textContent).toBe(localized.progress_observed)
+  for (const change of [{ diagnosis: null }, { lastDiagnosis: now + 1 }, { opened: null }]) {
+    show(change)
+    expect(metric(label)?.textContent).toBe(localized.unknown)
+  }
+  for (const observation of [sample(), sample({ startedAt: now + 1 }), sample({ outcomeUnknown: true }),
+    { status: "unavailable" } as const]) {
+    show({}, observation)
+    expect(metric(label)?.textContent).toBe(localized.unknown)
+  }
+  for (const change of [{ lastDiagnosis: null, diagnosis: null }, { generation: 1 }, { assignmentId: "other" },
+    { workId: "another" }, { phase: "resolved" }] as const) {
+    show(change)
+    expect(metric(label)).toBeUndefined()
+  }
+})
+
 it("shows the saved event position without an incident and clears it on refresh", async () => {
   const position = () => host.querySelector('[data-testid="patrol-checkpoint-cursor"]')?.textContent
   const saved = { ...checkpoint(), incident: null }
