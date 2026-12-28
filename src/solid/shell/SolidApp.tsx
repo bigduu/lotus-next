@@ -471,7 +471,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     return props.ownerAccess && chat.booted && snapshot && !snapshot.defaults?.chat
       && !snapshot.instances.some((instance) => instance.enabled && typeof instance.config.model === "string" && instance.config.model.trim())
   }
-  const needsFirstModel = () => needsModelSetup() || verification.pending()
+  // Only owners can open the provider editor and resolve their setup attempt.
+  const needsFirstModel = () => needsModelSetup() || (props.ownerAccess && verification.pending())
   let openedForModelSetup = false
   const focusComposer = () => document.getElementById("lotus-message-input")?.focus()
   const rootAuthority = createRootModeAuthority(currentSession, () => chat.currentChat?.kind)

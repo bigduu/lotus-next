@@ -473,7 +473,8 @@ for (const [readback, reload] of [
       localStorage.setItem("bodhi_onboarded_v1", "1")
       localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
     })
-    const observation = await installArtifactRuntime(page, standaloneScenario)
+    const auth: { bootstrapRequestState: "local_bypass" | "unauthenticated" } = { bootstrapRequestState: "local_bypass" }
+    const observation = await installArtifactRuntime(page, standaloneScenario, [], auth)
     const a = { provider: "provider-a", model: "fixture-model" }
     const b = { ...a, provider: "provider-b" }
     const other = { ...a, model: "other-model" }
@@ -571,6 +572,14 @@ for (const [readback, reload] of [
       await expect(editor).toHaveText(draft)
       await expect(send).toBeDisabled()
       if (reload) {
+        if (readback === "instance") {
+          // A guest on the same endpoint cannot open the owner's provider settings.
+          auth.bootstrapRequestState = "unauthenticated"
+          await reloadAndType()
+          await expect(send).toBeEnabled()
+          await expect(page.getByRole("button", { name: "配置模型", exact: true })).toHaveCount(0)
+          auth.bootstrapRequestState = "local_bypass"
+        }
         await reloadAndType()
         await editor.press("Enter")
         await expect(send).toBeDisabled()
