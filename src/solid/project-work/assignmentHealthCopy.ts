@@ -14,6 +14,7 @@ export const makeAssignmentHealthCopy = (uiText: ReturnType<typeof createUiText>
   taskEntry: uiText("assignment_health_task_entry"),
   progressSequence: uiText("assignment_health_progress_sequence"),
   incidentProgress: uiText("assignment_health_incident_progress"),
+  diagnosisProgress: uiText("assignment_health_diagnosis_progress"),
   noNewProgress: uiText("assignment_health_no_new_progress"),
   waitIssued: uiText("assignment_health_wait_issued"),
   diagnosticAllowance: uiText("assignment_health_diagnostic_allowance"),
