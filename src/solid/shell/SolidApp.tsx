@@ -2173,8 +2173,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 onMissingChild={(id) => workbench.capture().update((state) => state.subagents.childId === id ? {
                   ...state, subagents: { ...state.subagents, childId: null, view: "tree" },
                 } : state)}
-                onExpandedChange={(expandedActorIds) => workbench.capture().update((state) => ({
-                  ...state, subagents: { ...state.subagents, expandedActorIds },
+                onExpandedChange={(branchExpansion) => workbench.capture().update((state) => ({
+                  ...state, subagents: { ...state.subagents, branchExpansion },
                 }))} />}
               taskDag={dagSession() ? () => <SessionTaskDag sessionId={dagSession()!} expanded={expanded()}
                 selections={taskSelections} scopeKey={workbench.key()}

@@ -439,7 +439,13 @@ function ActorRow(props: {
       if (!branch) return
       const count = text("subagent_hidden_count", { n: branch.count })
       if (props.unconfirmed) return count + " · " + text("unconfirmed_c098e854")
-      return branch.running ? count + " · " + text("running_1f0eb99b") + " " + branch.running : count
+      // Put actionable descendants first even when a narrow row truncates the caption.
+      return [
+        branch.approvals && text("subagent_pending_approval") + " " + branch.approvals,
+        branch.attention && text("subagent_attention") + " " + branch.attention,
+        count,
+        branch.running && text("running_1f0eb99b") + " " + branch.running,
+      ].filter(Boolean).join(" · ")
     }
     const contribution = () => props.unconfirmed ? undefined : props.workbench?.contributions?.get(node().actorId)
     const unread = () => props.unreadIds?.has(node().actorId) ?? false

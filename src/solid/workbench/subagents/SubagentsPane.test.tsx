@@ -53,14 +53,14 @@ afterEach(() => {
   transcript.mockClear()
 })
 
-function mount(initial: WorkbenchSubagents = { view: "tree", childId: null, expandedActorIds: ["root"] }) {
+function mount(initial: WorkbenchSubagents = { view: "tree", childId: null, branchExpansion: { defaultExpanded: false, exceptions: ["root"] } }) {
   document.body.append(host)
   const [selection, select] = createSignal<WorkbenchSubagents>(initial)
   dispose = render(() =>
     <SubagentsPane rootId="root" active descendantCount={9} selection={selection()}
       onSelectChild={id => select(s => ({ ...s, view: "messages", childId: id }))}
       onShowTree={() => select(s => ({ ...s, view: "tree" }))}
-      onExpandedChange={expandedActorIds => select(s => ({ ...s, expandedActorIds }))}
+      onExpandedChange={branchExpansion => select(s => ({ ...s, branchExpansion }))}
       onMissingChild={vi.fn()} expandedChildren={new Set()} readingAnchors={new Map()}
       approval={{ childId: "actor-8", render: () => null }} />, host)
   flush()
@@ -96,20 +96,24 @@ it("reveals live branches by default without saving, then keeps an explicit fold
   setSnapshot(fixture)
   flush()
   expect(host.querySelector(nested)?.getAttribute("aria-level")).toBe("3")
-  expect(selection().expandedActorIds).toBeUndefined()
+  expect(selection().branchExpansion).toBeUndefined()
   click(branch + " [data-actor-toggle]")
-  expect(selection().expandedActorIds).toEqual(["root"])
+  expect(selection().branchExpansion).toEqual({ defaultExpanded: true, exceptions: ["actor-0"] })
   expect(host.querySelector(nested)).toBeNull()
   expect(host.querySelector(branch)?.getAttribute("aria-label")).toContain("已折叠 1 名")
   const next = actorSnapshotFixture("root", 10)
   Object.assign(next.nodes[10], { parent_actor_id: "actor-8", depth: 3, logical_state: "active", activation: next.nodes[1].activation })
   setSnapshot(next)
   flush()
+  expect(host.querySelector(branch)?.textContent).toContain("待授权 1")
+  expect(host.querySelector(branch)?.getAttribute("aria-label")).toContain("待授权 1")
   expect(host.querySelector(branch)?.textContent).toContain("已折叠 2 名")
   expect(host.querySelector(branch)?.textContent).toContain("运行中 1")
   expect(host.querySelector(nested)).toBeNull()
   setReady(false)
   flush()
+  expect(host.querySelector(branch)?.textContent).not.toContain("待授权")
+  expect(host.querySelector(branch)?.getAttribute("aria-label")).not.toContain("待授权")
   expect(host.querySelector(branch)?.textContent).not.toContain("运行中")
   expect(host.querySelector(branch)?.getAttribute("aria-label")).not.toContain("运行中")
   setReady(true)
@@ -117,12 +121,34 @@ it("reveals live branches by default without saving, then keeps an explicit fold
   click("[data-branch-toggle]")
   expect(host.querySelector('[data-actor-id="actor-9"]')?.getAttribute("aria-level")).toBe("4")
   click("[data-branch-toggle]")
-  expect(selection().expandedActorIds).toEqual(["root"])
+  expect(selection().branchExpansion).toEqual({ defaultExpanded: false, exceptions: ["root"] })
+  expect(transcript).not.toHaveBeenCalled()
+})
+
+it("keeps each explicit fold through a temporary leaf and resets the default with Expand all", () => {
+  const selection = mount({ view: "tree", childId: null })
+  click(branch + " [data-actor-toggle]")
+  const next = actorSnapshotFixture("root", 10)
+  Object.assign(next.nodes[9], { parent_actor_id: "actor-1" })
+  Object.assign(next.nodes[10], { parent_actor_id: "actor-1", logical_state: "failed" })
+  setSnapshot(next)
+  flush()
+  const sibling = '[data-actor-id="actor-1"]'
+  click(sibling + " [data-actor-toggle]")
+  expect(host.querySelector(sibling)?.textContent).toContain("需处理 1")
+  expect(host.querySelector(sibling)?.textContent).toContain("待授权 1")
+  setSnapshot(fixture)
+  flush()
+  expect(host.querySelector(nested)).toBeNull()
+  expect(host.querySelector(branch)?.textContent).toContain("待授权 1")
+  click("[data-branch-toggle]")
+  expect(selection().branchExpansion).toEqual({ defaultExpanded: true, exceptions: [] })
+  expect(host.querySelector(nested)).not.toBeNull()
   expect(transcript).not.toHaveBeenCalled()
 })
 
 it("restores a collapsed branch even when its previously selected child is hidden", () => {
-  mount({ view: "tree", childId: "actor-8", expandedActorIds: ["root"] })
+  mount({ view: "tree", childId: "actor-8", branchExpansion: { defaultExpanded: false, exceptions: ["root"] } })
   expect(host.querySelector(nested)).toBeNull()
   click("[data-subagents-filter=attention]")
   expect(host.querySelector(nested)).not.toBeNull()
@@ -130,7 +156,7 @@ it("restores a collapsed branch even when its previously selected child is hidde
   expect(host.querySelector(nested)).toBeNull()
 })
 
-it("counts arrivals under another branch after folding, without leaking them into filtered counts", () => {
+it("expands new sibling branches and keeps filtered folds separate", () => {
   const selection = mount({ view: "tree", childId: null })
   click(branch + " [data-actor-toggle]")
   const next = actorSnapshotFixture("root", 11)
@@ -140,13 +166,18 @@ it("counts arrivals under another branch after folding, without leaking them int
   setSnapshot(next)
   flush()
   expect(host.querySelector(branch)?.textContent).toContain("已折叠 1 名")
-  expect(host.querySelector(sibling)?.textContent).toContain("已折叠 2 名 · 运行中 1")
+  expect(host.querySelector(sibling)?.getAttribute("aria-expanded")).toBe("true")
+  expect(host.querySelector('[data-actor-id="actor-9"]')).not.toBeNull()
   click("[data-subagents-filter=running]")
   click(sibling + " [data-actor-toggle]")
   expect(host.querySelector(sibling)?.textContent).toContain("已折叠 1 名 · 运行中 1")
   click("[data-subagents-filter=all]")
-  expect(selection().expandedActorIds).toEqual(["root"])
-  expect(host.querySelector(sibling)?.textContent).toContain("已折叠 2 名")
+  expect(selection().branchExpansion).toEqual({ defaultExpanded: true, exceptions: ["actor-0"] })
+  expect(host.querySelector(sibling)?.getAttribute("aria-expanded")).toBe("true")
+  expect(host.querySelector('[data-actor-id="actor-10"]')).not.toBeNull()
+  click(sibling + " [data-actor-toggle]")
+  expect(host.querySelector(sibling)?.textContent).toContain("已折叠 2 名 · 运行中 1")
+  expect(host.querySelector(sibling)?.textContent).not.toContain("待授权")
 })
 
 it("projects only confirmed board counts onto matching titles while the report is open", async () => {
@@ -157,7 +188,7 @@ it("projects only confirmed board counts onto matching titles while the report i
     { session_id: "foreign", counts: { finding: 8 } },
   ] })
   vi.spyOn(metricsService, "getSessions").mockResolvedValue([])
-  mount({ view: "tree", childId: null, expandedActorIds: ["root", "actor-0"] })
+  mount({ view: "tree", childId: null, branchExpansion: { defaultExpanded: false, exceptions: ["root", "actor-0"] } })
   expect(board).not.toHaveBeenCalled()
   expect(host.querySelector(nested)?.textContent).toContain("Nested review")
   expect(host.querySelector(nested)?.textContent).not.toContain("发现")
@@ -216,7 +247,7 @@ it("shows genuine approvals and search results without selecting a child or savi
   search.dispatchEvent(new Event("input", { bubbles: true }))
   flush()
   expect(host.querySelector('[data-actor-id="actor-8"]')).toBeTruthy()
-  expect(selection()).toEqual({ view: "tree", childId: null, expandedActorIds: ["root"] })
+  expect(selection()).toEqual({ view: "tree", childId: null, branchExpansion: { defaultExpanded: false, exceptions: ["root"] } })
   expect(transcript).not.toHaveBeenCalled()
   click('[data-actor-id="actor-8"]')
   click("[data-return-to-tree]")

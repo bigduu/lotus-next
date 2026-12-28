@@ -1,10 +1,12 @@
 import { sessionLayoutStorageKey } from "@/lib/sessionLayoutStorage"
 import { workbenchToolTabs as tools, type RightWorkbenchTab, type WorkbenchToolTab } from "@/lib/workbenchTabTypes"
 
+export type BranchExpansion = { defaultExpanded: boolean; exceptions: string[] }
+
 export type WorkbenchSubagents = {
   childId: string | null
   view: "tree" | "messages"
-  expandedActorIds?: string[]
+  branchExpansion?: BranchExpansion
 }
 
 export interface WorkbenchState {
@@ -40,8 +42,15 @@ export function readWorkbenchState(key: string | null): WorkbenchState {
       item.tools.map(migrateTab).filter((tool: unknown): tool is WorkbenchToolTab => tools.includes(tool as WorkbenchToolTab)),
     )] : []
     const tab = migrateTab(item.tab)
-    // Both old and new stored IDs are only candidates until the current actor
-    // snapshot proves the child belongs to this session's root.
+    // Older saves contain only an allowlist. Preserve that view until the
+    // user chooses a different default with Expand all or Fold branches.
+    const expansion = item.subagents?.branchExpansion
+    const legacy = item.subagents?.expandedActorIds
+    const ids = (values: unknown[]) => [...new Set(values.filter(identifier))].slice(0, 256)
+    const branchExpansion = typeof expansion?.defaultExpanded === "boolean" && Array.isArray(expansion.exceptions)
+      ? { defaultExpanded: expansion.defaultExpanded, exceptions: ids(expansion.exceptions) }
+      : Array.isArray(legacy) ? { defaultExpanded: false, exceptions: ids(legacy) } : undefined
+    // Stored IDs are only candidates until the current snapshot proves membership.
     const childId = value.version === 1 ? item.secondSid : item.subagents?.childId
     return {
       open: item.open === true,
@@ -57,9 +66,7 @@ export function readWorkbenchState(key: string | null): WorkbenchState {
       subagents: {
         childId: identifier(childId) ? childId : null,
         view: identifier(childId) && (value.version === 1 || item.subagents?.view === "messages") ? "messages" : "tree",
-        ...(Array.isArray(item.subagents?.expandedActorIds)
-          ? { expandedActorIds: [...new Set<string>(item.subagents.expandedActorIds.filter(identifier))].slice(0, 256) }
-          : {}),
+        ...(branchExpansion && { branchExpansion }),
       },
       reviewTarget: identifier(item.reviewTarget) ? item.reviewTarget : null,
       browserActiveId: identifier(item.browserActiveId) ? item.browserActiveId : null,
