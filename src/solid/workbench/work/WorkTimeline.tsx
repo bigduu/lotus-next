@@ -29,12 +29,10 @@ function ExecutionRecord(props: { view: WorkView }) {
   </dl>
 }
 
-function WorkRecord(props: { view: WorkView; controller: TicketWorkController; onDownload: TimelineProps["onDownload"] }) {
+function WorkRecord(props: { view: WorkView; focused: boolean; controller: TicketWorkController; onDownload: TimelineProps["onDownload"] }) {
   const text = createUiText()
   const view = () => props.view
   return <>
-    <p class="mt-1 whitespace-pre-wrap break-words">{view().ticket.contract.objective}</p>
-    <ExecutionRecord view={view()} />
     <Show when={view().ticket.blocked}><p class="mt-1 text-muted-foreground">{view().ticket.blocked?.reason}</p></Show>
     <For each={view().submissions.filter((submission) => submission.id === view().ticket.accepted_submission || submission.id === view().ticket.current_submission)} keyed={(submission) => submission.id}>{(submission) =>
       <div class="mt-2">
@@ -42,8 +40,10 @@ function WorkRecord(props: { view: WorkView; controller: TicketWorkController; o
         <p class="mt-1 text-xs text-muted-foreground">{text("supervisor_work_result_count", { count: submission().artifacts.length })}</p>
         <div class="flex flex-wrap gap-2">
           <For each={submission().artifacts} keyed={(artifact) => artifact.sha256}>{(artifact, index) =>
-            <button type="button" class="underline" onClick={() => void props.onDownload(artifact().sha256, artifact().uri)}>
-              {text("ticket_artifact_label", { number: index() + 1 })}
+            <button type="button" class="min-w-0 text-left text-primary underline" onClick={() => void props.onDownload(artifact().sha256, artifact().uri)}>
+              {props.focused
+                ? text("supervisor_work_result_link", { number: index() + 1, title: view().ticket.contract.title })
+                : text("ticket_artifact_label", { number: index() + 1 })}
             </button>
           }</For>
         </div>
@@ -57,9 +57,11 @@ function WorkRecord(props: { view: WorkView; controller: TicketWorkController; o
     <Show when={view().ticket.kind === "work"}>
       <SupervisorSubmission view={view()} controller={props.controller} />
     </Show>
+    <p class="mt-2 whitespace-pre-wrap break-words">{view().ticket.contract.objective}</p>
     <details class="mt-2 text-xs text-muted-foreground">
       <summary class="cursor-pointer">{text("supervisor_work_diagnostics")}</summary>
       <p class="mt-1 break-all font-mono">{view().ticket.id}</p>
+      <ExecutionRecord view={view()} />
     </details>
   </>
 }
@@ -268,7 +270,11 @@ function WorkRow(props: { row: Row; timeline: TimelineProps; holdFocus: HoldDeci
       }</For>
       <div class="work-record" hidden={!focused() && !!timeline.onSelectWork && requests().length > 0
         && ticket().state === "blocked" && !ticket().current_submission && !ticket().accepted_submission}>
-        <WorkRecord view={props.row.view} controller={timeline.controller} onDownload={timeline.onDownload} />
+        <Show when={focused() && ticket().state === "accepted" && !requests().length
+          && timeline.state.current.complete && timeline.controller.connected && !timeline.controller.error}>
+          <p class="text-sm text-muted-foreground">{text("supervisor_work_no_decision")}</p>
+        </Show>
+        <WorkRecord view={props.row.view} focused={focused()} controller={timeline.controller} onDownload={timeline.onDownload} />
       </div>
     </div>
   </section>

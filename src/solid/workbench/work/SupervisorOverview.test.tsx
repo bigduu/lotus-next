@@ -33,14 +33,16 @@ let dispose: () => void
 beforeEach(() => { host = document.body.appendChild(document.createElement("div")) })
 afterEach(() => { dispose?.(); host.remove() })
 
-it("prefers actionable Work and suppresses stale, partial or unconfirmed destinations", () => {
+it("only features outstanding decisions from a confirmed board beside the conversation", () => {
   const snapshot = ticketSnapshot()
   const [active, blocked, accepted, archived, goal] = snapshot.views
   active.ticket.state = "active"
+  active.requests = []
   active.ticket.updated_seq = 10
   archived.ticket.archived = true
   goal.ticket.kind = "goal"
   accepted.ticket.state = "accepted"
+  accepted.requests = []
   accepted.ticket.accepted_submission = "published"
   accepted.submissions = [{ id: "published", work_id: accepted.ticket.id, contract_revision: 1, generation: 1,
     stale: false, artifacts: [{ uri: "output", sha256: "hash" }], evidence: [], updated_seq: 7 }]
@@ -52,9 +54,16 @@ it("prefers actionable Work and suppresses stale, partial or unconfirmed destina
   snapshot.complete = false
   expect(read()).toBeUndefined()
   snapshot.complete = true
-  blocked.ticket.state = "cancelled"
-  expect(read()).toBe(active.ticket.id)
-  active.ticket.state = "draft"
+  blocked.requests[0].generation++
+  expect(read()).toBeUndefined()
+  blocked.requests = []
+  expect(read()).toBeUndefined()
+  accepted.ticket.state = "submitted"
+  accepted.ticket.current_submission = "published"
+  accepted.ticket.accepted_submission = null
+  expect(read()).toBeUndefined()
+  accepted.ownerDecisions = [{ target_kind: "ticket", target_id: accepted.ticket.id, display: "Accept",
+    action: "accept", responsible: "user", allowed: true, reason: null }]
   expect(read()).toBe(accepted.ticket.id)
   accepted.submissions[0].stale = true
   expect(read()).toBeUndefined()
