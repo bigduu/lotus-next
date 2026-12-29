@@ -99,6 +99,11 @@ function Rooms(props: { chat: Host }) {
     members = signal<Member[]>([]),
     messages = signal<RoomMessage[]>([])
   const active = computed(() => rows().find((b) => b.group_id === chosen()))
+  // A controlled value alone leaves the previous room's native Undo stack intact.
+  const editorRoom = computed(() => {
+    const room = active()
+    return room ? [room] : []
+  })
   const archive = signal(false),
     roster = signal(false),
     menu = signal(false),
@@ -844,25 +849,33 @@ function Rooms(props: { chat: Host }) {
                       </Each>
                     </View>
                   </If>
-                  <DiscussionInput
-                    id="room-body"
-                    label={text("discussion_message")}
-                    placeholder={l(
-                      "发送消息，输入 @ 提及成员",
-                      "Write a message, use @ to mention a member",
-                      "傳送訊息，輸入 @ 提及成員",
-                      "メッセージを入力。@ でメンバーを指定",
-                      "Écrire un message, @ pour mentionner un membre",
-                      "संदेश लिखें, सदस्य को टैग करने के लिए @ लिखें",
+                  <Each of={editorRoom()} key={draftKey}>
+                    {(room) => (
+                      <DiscussionInput
+                        id="room-body"
+                        label={text("discussion_message")}
+                        placeholder={l(
+                          "发送消息，输入 @ 提及成员",
+                          "Write a message, use @ to mention a member",
+                          "傳送訊息，輸入 @ 提及成員",
+                          "メッセージを入力。@ でメンバーを指定",
+                          "Écrire un message, @ pour mentionner un membre",
+                          "संदेश लिखें, सदस्य को टैग करने के लिए @ लिखें",
+                        )}
+                        readonly={!canEdit() || room() !== active()}
+                        value={editor().text}
+                        selected={editor().ids}
+                        members={labeledMembers().filter((member) => member.id !== room().member.id)}
+                        multiple={api.has("multi_mentions")}
+                        onChange={(value, ids) => {
+                          if (room() === active()) revise(value, ids)
+                        }}
+                        send={() => {
+                          if (room() === active()) void send()
+                        }}
+                      />
                     )}
-                    readonly={!canEdit()}
-                    value={editor().text}
-                    selected={editor().ids}
-                    members={labeledMembers().filter((member) => member.id !== active()?.member.id)}
-                    multiple={api.has("multi_mentions")}
-                    onChange={revise}
-                    send={() => void send()}
-                  />
+                  </Each>
                   <View class={control}>
                     <SelectField
                       id="room-mention"

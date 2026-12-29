@@ -150,6 +150,38 @@ test("switching rooms keeps separate drafts and leaving asks before discard", as
   await app.press("id:cancel")
   expect(app.value("id:room-body")).toBe("不要丢失")
 })
+test("undo history stays with its discussion even when two rooms have the same title", async () => {
+  const field = "id:room-body", key = "lotus.discussion.drafts.v1"
+  const saved = { origin: "http://127.0.0.1:19321", resource: room.group_id, actor: primary.id, at: Date.now() - 100,
+    value: { text: "private to the first room", ids: [] } }
+  const app = await start({
+    [list]: { body: [room, { ...second, title: room.title }] },
+    [list + "/second"]: { body: { ...page, group_id: "second", messages: [], last_sequence: 0 } },
+  }, 1180, { [key]: JSON.stringify([saved]) })
+  await app.waitFor("id:room-message-1")
+  expect(app.value(field)).toBe(saved.value.text)
+  await app.type(field, "x")
+  await app.keyboard.press("meta+a")
+  await app.keyboard.press("backspace")
+  expect(app.value(field)).toBe("")
+  await app.press("id:room-second")
+  await app.waitFor("text:还没有消息，发送第一条消息开始讨论。")
+  expect(app.value(field)).toBe("")
+  await app.type(field, "second draft")
+  await app.waitUntil(() => app.storage()[key]?.includes("second draft") === true)
+  // Only a native text field has an Undo stack. The layout runtime ignores Cmd+Z.
+  const native = await app.screenshot().then(() => true, e => {
+    if (!String(e).includes("a screenshot needs a real platform")) throw e
+    return false
+  })
+  await app.keyboard.press("meta+z")
+  expect(app.value(field)).toBe(native ? "" : "second draft")
+  await app.keyboard.press("meta+z")
+  expect(app.value(field)).toBe(native ? "" : "second draft")
+  if (native) await app.waitUntil(() => !app.storage()[key]?.includes("second draft"))
+  expect(app.storage()[key]?.includes(saved.value.text) ?? false).toBe(false)
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+})
 test("multiple recipients and an ambiguous send use one operation ID through explicit retry", async () => {
   let attempts = 0,
     previous = ""
