@@ -385,6 +385,184 @@ test("member management excludes the primary and validates member session birth"
   await app.waitFor("id:discussion-error")
   expect(app.count("text:chat s2")).toBe(0)
 })
+const accessKey = "lotus.discussion.drafts.v1"
+const original = { text: "待核对的原稿", mention: "agent", operation_id: "3430bb9e-1dd3-11b2-b498-002100010010" }
+const edited = { text: "尚未发送的补充", ids: ["visitor"] }
+function unresolved(origin = "http://127.0.0.1:19321") {
+  return {
+    origin, resource: room.group_id, actor: primary.id, at: Date.now() - 100,
+    value: { text: original.text, ids: [original.mention], pending: original, edit: edited },
+  }
+}
+for (const outcome of ["same member", "different member", "revoked owner", "unauthorized", "unavailable"]) {
+  test("room access after a refused invitation · " + outcome, async () => {
+    const invite = group + "/guest-invites"
+    const raw = JSON.stringify([unresolved()])
+    let denied = false, retry = false
+    const app = await start({
+      [api + "bootstrap"]: () => denied && outcome === "unavailable" && !retry ? { status: 503 } : ({
+        body: denied && outcome === "revoked owner"
+          ? { ...owner, auth: { ...owner.auth, request_state: "unauthenticated" } } : owner,
+      }),
+      [list]: () => ({ body: [denied && outcome === "different member" ? { ...room, member: agent } : room, second] }),
+      [list + "/second"]: { body: { ...page, group_id: second.group_id, title: second.title, messages: [], last_sequence: 0 } },
+      ["POST " + invite]: () => {
+        denied = true
+        return { status: outcome === "unauthorized" ? 401 : 403 }
+      },
+    }, 1180, { [accessKey]: raw })
+    await app.waitFor("id:room-review")
+    await app.press("id:room-roster")
+    await app.press("id:room-invite")
+    await app.press("id:confirm")
+    await app.waitUntil(() => denied && !app.shows("id:modal"))
+    if (outcome === "same member") {
+      await app.waitFor("text:无法创建来宾邀请。请检查远程访问和密码设置。")
+      expect(app.requests().filter((r) => r.url === list).length).toBe(2)
+      expect(app.value("id:room-body")).toBe(edited.text)
+      await app.press("id:room-second")
+      await app.waitFor("text:还没有消息，发送第一条消息开始讨论。")
+      await app.press("id:room-room")
+      await app.waitFor("id:room-review")
+      expect(app.value("id:room-body")).toBe(edited.text)
+      expect(app.enabled("id:room-send")).toBe(false)
+      expect(app.storage()[accessKey]).toBe(raw)
+    } else if (outcome === "different member") {
+      await app.waitFor("text:找不到对应的讨论或成员。请回到设置查看已保存的草稿。")
+      expect(app.shows("id:room-body")).toBe(false)
+      expect(app.requests().filter((r) => r.url === group).length).toBe(1)
+      await app.press("id:room-room")
+      await app.waitFor("id:room-message-1")
+      expect(app.shows("id:room-review")).toBe(false)
+      expect(app.value("id:room-body")).toBe("")
+      expect(app.storage()[accessKey]).toBe(raw)
+      await app.type("id:room-body", "新成员的草稿")
+      await app.waitUntil(() => app.storage()[accessKey]?.includes("新成员的草稿") === true)
+      await app.press("id:discussion-back")
+      await app.press("id:confirm")
+      await app.waitFor("text:chat s1")
+      await app.waitUntil(() => !app.storage()[accessKey]?.includes("新成员的草稿"))
+      expect(app.storage()[accessKey]).toBe(raw)
+    } else {
+      await app.waitFor("id:discussion-error")
+      expect(app.shows("id:room-room")).toBe(false)
+      expect(app.shows("id:room-body")).toBe(false)
+      expect(app.shows("id:room-message-1")).toBe(false)
+      expect(app.requests().filter((r) => r.url === list).length).toBe(1)
+      if (outcome === "unavailable") {
+        expect(app.storage()[accessKey]).toBe(raw)
+        retry = true
+        await app.press("id:discussion-refresh")
+        await app.waitFor("id:room-review")
+        expect(app.value("id:room-body")).toBe(edited.text)
+      }
+    }
+    const checks = outcome === "unauthorized" ? 2 : retry ? 4 : 3
+    expect(app.requests().filter((r) => r.url === api + "bootstrap").length).toBe(checks)
+    expect(app.requests().filter((r) => r.method === "POST").map((r) => r.url)).toEqual([invite])
+  })
+}
+test("room access revoked during the invitation preflight hides the dialog without writing", async () => {
+  let checks = 0
+  const app = await start({ [api + "bootstrap"]: () => ++checks === 1 ? { body: owner } : { status: 403 } },
+    1180, { [accessKey]: JSON.stringify([unresolved()]) })
+  await app.waitFor("id:room-review")
+  await app.press("id:room-roster")
+  await app.press("id:room-invite")
+  await app.press("id:confirm")
+  await app.waitUntil(() => app.shows("id:discussion-error") || app.shows("id:room-editor-error"))
+  expect(app.shows("id:modal")).toBe(false)
+  expect(app.shows("id:room-room")).toBe(false)
+  expect(app.shows("id:room-body")).toBe(false)
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+})
+test("room access does not show a saved post while the history request can still deny access", async () => {
+  const app = await start({ [group]: { status: 403, delay: 850 } }, 1180, {
+    [accessKey]: JSON.stringify([unresolved()]),
+  })
+  await app.waitUntil(() => app.requests().some((r) => r.url === group))
+  expect(app.shows("id:discussion-error")).toBe(false)
+  expect(app.shows("id:room-review")).toBe(false)
+  expect(app.value("id:room-body")).toBe("")
+  await app.waitFor("id:discussion-error")
+  expect(app.shows("id:room-room")).toBe(false)
+  expect(app.shows("id:room-body")).toBe(false)
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+})
+test("room access survives a 404 while archived, then an acknowledged delete clears only that room", async () => {
+  const saved = unresolved(), other = { ...saved, resource: second.group_id, value: { text: "另一讨论", ids: [] } }
+  const previous = { ...saved, actor: agent.id, value: { text: "上一位成员的记录", ids: [] } }
+  let restored = false, deleted = false
+  const app = await start({
+    [list]: () => ({ body: deleted ? [second] : [restored ? { ...room, revision: 5 } : room, second] }),
+    [group]: () => restored ? { body: page } : { status: 404 },
+    [list + "/second"]: { body: { ...page, group_id: second.group_id, title: second.title } },
+    [list + "/archived"]: { body: [{ ...room, revision: 4, archived: true }] },
+    ["POST " + group + "/manage"]: (r) => {
+      const { revision, operation } = JSON.parse(r.body!)
+      if (operation.action === "restore") {
+        expect(revision).toBe(4)
+        restored = true
+        return { body: { ...room, revision: 5, archived: false } }
+      }
+      expect(revision).toBe(5)
+      expect(operation).toEqual({ action: "delete", confirm_title: room.title })
+      deleted = true
+      return { body: "null" }
+    },
+  }, 1180, { [accessKey]: JSON.stringify([saved, other, previous]) })
+  await app.waitFor("id:discussion-error")
+  expect(app.shows("id:room-body")).toBe(false)
+  await app.press("id:discussion-archive")
+  await app.waitFor("id:room-restore")
+  expect(JSON.parse(app.storage()[accessKey])).toEqual([saved, other, previous])
+  await app.press("id:room-restore")
+  await app.press("id:confirm")
+  await app.waitFor("id:room-message-1")
+  expect(app.shows("id:room-review")).toBe(true)
+  expect(app.value("id:room-body")).toBe(edited.text)
+  await app.press("id:room-menu")
+  await app.press("id:room-actions-delete")
+  await app.type("id:room-title", room.title)
+  await app.press("id:confirm")
+  await app.waitUntil(() => deleted && !app.shows("id:room-room") &&
+    app.shows("id:room-body") && app.value("id:room-body") === other.value.text)
+  expect(JSON.parse(app.storage()[accessKey])).toEqual([other, previous])
+  expect(app.requests().some((r) => r.url === messages)).toBe(false)
+})
+test("room access after external deletion still permits local draft review and return without a resend", async () => {
+  const origin = "http://127.0.0.1:49562", base = origin + "/api/v1/", groups = base + "discussions"
+  const key = accessKey + "." + "a".repeat(32)
+  const app = await open("./ReturnDraftFixture.tsx", {
+    platform: "macos", width: 930, height: 980, storage: { [key]: JSON.stringify([unresolved(origin)]) },
+    network: {
+      [base + "bootstrap"]: { body: owner },
+      [groups]: { body: [room] },
+      [groups + "/room"]: { status: 404 },
+    },
+  })
+  await app.waitFor("id:return-draft-open-0")
+  await app.press("id:render-rooms")
+  await app.press("id:return-draft-open-0")
+  await app.waitFor("id:discussion-error")
+  await app.press("id:discussion-back")
+  await app.waitFor("id:discussion-keep")
+  await app.press("id:discussion-keep")
+  await app.waitFor("id:return-draft-pending-0")
+  await app.press("id:return-draft-view-0")
+  await app.waitFor("text:" + original.text)
+  await app.press("id:return-draft-accept-0")
+  expect(app.enabled("id:transfer-return")).toBe(false)
+  await app.press("id:return-draft-view-1")
+  await app.waitFor("text:" + edited.text)
+  await app.press("id:return-draft-accept-1")
+  await app.press("id:transfer-return")
+  await app.press("id:transfer-stop")
+  await app.waitFor("id:transfer-saved")
+  expect(app.shows("text:stops-1")).toBe(true)
+  expect(JSON.parse(app.storage()[key])[0].value.pending.operation_id).toBe(original.operation_id)
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+})
 test("guest invitation rejects an insecure remote URL without exposing the code", async () => {
   const secret = "b".repeat(64)
   const app = await start({

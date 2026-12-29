@@ -66,8 +66,19 @@ export function discussionRecovery(origin: string, enabled: boolean) {
   return {
     enabled,
     async hydrate(list: Binding[], local: Map<string, RoomDraft>, seen: Map<string, number>) {
+      if (enabled && !current()) return false
+      // A replacement member cannot keep or discard the previous member's
+      // drafts. Leave their saved records intact for the original identity.
+      const members = new Map(list.map((room) => [room.group_id, room.member.id]))
+      for (const [key, previous] of slots) {
+        const member = members.get(previous.resource)
+        if (member !== undefined && member !== previous.actor) {
+          slots.delete(key)
+          local.delete(key)
+          seen.delete(key)
+        }
+      }
       if (!enabled) return true
-      if (!current()) return false
       const [values, reads] = await Promise.all([drafts.list(origin), markers.list(origin)])
       // Unreadable storage is not an empty draft list. Let people read
       // history, but never replace a delivery record we could not restore.
@@ -105,10 +116,10 @@ export function discussionRecovery(origin: string, enabled: boolean) {
       return true
     },
     save(room: Binding, value: RoomDraft, allow?: () => boolean) {
+      const target = scope(room)
+      slots.set(draftKey(room), target)
       if (!current() || !readable) return
-      const key = draftKey(room)
-      slots.set(key, scope(room))
-      return drafts.retain([{ scope: scope(room), value: content(value) }], () => current() && readable && (!allow || allow()))
+      return drafts.retain([{ scope: target, value: content(value) }], () => current() && readable && (!allow || allow()))
     },
     async keep(local: Map<string, RoomDraft>) {
       if (!current() || !readable) return
@@ -124,9 +135,12 @@ export function discussionRecovery(origin: string, enabled: boolean) {
       if (current()) void markers.put(scope(room), value)
     },
     forget(room?: Binding) {
+      if (room) slots.delete(draftKey(room))
+      else slots.clear()
       if (!current() || !readable) return
-      void drafts.remove(origin, room?.group_id)
-      void markers.remove(origin, room?.group_id)
+      const include = room ? (actor: string) => actor === room.member.id : undefined
+      void drafts.remove(origin, room?.group_id, include)
+      void markers.remove(origin, room?.group_id, include)
     },
     discard() {
       if (current() && readable) void drafts.retain(Array.from(slots.values(), (scope) => ({ scope })))

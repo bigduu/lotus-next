@@ -1,5 +1,6 @@
 import { sendRequest } from "./Transport"
 import { checkOwner } from "./settingsCatalog"
+import { BambooResponseError } from "./BambooSession"
 import { ensure, safeId, supervisorId, type ProjectSummary, type ProjectSession } from "./ProjectService"
 
 // Wire fields follow services/discussions and services/discussionGuests. No browser or Node dependencies.
@@ -155,7 +156,10 @@ export function discussionService(base: string, features: string[], alive: () =>
   }
   async function verify() {
     current()
-    admitted = await checkOwner(base)
+    admitted = await checkOwner(base).catch((e) => {
+      if (e instanceof BambooResponseError && (e.status === 401 || e.status === 403)) return false
+      throw e
+    })
     current()
     if (!admitted) throw Error("lost")
   }
@@ -178,6 +182,10 @@ export function discussionService(base: string, features: string[], alive: () =>
     current()
     if ([401, 403].includes(result.status)) {
       admitted = false
+      // Bamboo also refuses guest invitations when remote access has no
+      // password. The caller must recheck ownership and the room binding.
+      if (result.status === 403 && method === "POST" && /^discussions\/[^/]+\/guest-invites$/.test(path))
+        throw Error("inviteDenied")
       throw Error("lost")
     }
     if (

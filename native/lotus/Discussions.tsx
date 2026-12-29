@@ -222,22 +222,50 @@ function Rooms(props: { chat: Host }) {
     last = 0
     draft.set(empty())
   }
+  function suspend() {
+    reset()
+    rows.set([])
+    chosen.set("")
+    dialog.set(null)
+    leaving.set(null)
+    activity.set([])
+  }
+  function denied(e: Error) {
+    const choice = dialog()
+    if (!valid() || !choice) return
+    const room = choice.room
+    if (e.message !== "inviteDenied" || choice.action !== "invite" || !room) {
+      fail(e)
+      return
+    }
+    suspend()
+    void run(async () => {
+      await refresh(room.group_id, false, { resource: room.group_id, actor: room.member.id })
+      if (valid() && active())
+        error.set(l(
+          "无法创建来宾邀请。请检查远程访问和密码设置。",
+          "Could not create a guest invitation. Check remote access and password settings.",
+          "無法建立來賓邀請。請檢查遠端存取和密碼設定。",
+          "ゲストを招待できません。リモートアクセスとパスワードの設定を確認してください。",
+          "Impossible d’inviter un participant. Vérifiez les paramètres d’accès à distance et de mot de passe.",
+          "अतिथि का आमंत्रण नहीं बन सका। रिमोट एक्सेस और पासवर्ड की सेटिंग जाँचें।",
+        ))
+    })
+  }
   function fail(e: unknown, write = false) {
     if (!valid()) return
     if (e instanceof Error && e.message === "missing") {
       const room = active()
       if (room) {
-        drafts.delete(draftKey(room))
-        recovery.forget(room)
+        // An archived room also returns 404. Only an acknowledged delete
+        // can remove the saved post and its separate edit.
         reset()
         chosen.set("")
         rows.update((list) => list.filter((r) => r.group_id !== room.group_id))
       }
     }
     if (e instanceof Error && e.message === "lost") {
-      reset()
-      rows.set([])
-      chosen.set("")
+      suspend()
       drafts.clear()
       recovery.forget()
     }
@@ -271,8 +299,10 @@ function Rooms(props: { chat: Host }) {
       messages.set([...older, ...messages()])
     } else {
       members.set(result.members)
-      if (mode === "initial") messages.set(result.messages)
-      else if (result.messages.length) messages.set([...messages(), ...result.messages])
+      if (mode === "initial") {
+        draft.set(drafts.get(draftKey(room)) ?? empty())
+        messages.set(result.messages)
+      } else if (result.messages.length) messages.set([...messages(), ...result.messages])
       confirmed.set(true)
     }
     if (recovered() && received(draft(), room.member.id, result.messages)) {
@@ -286,13 +316,10 @@ function Rooms(props: { chat: Host }) {
     chosen.set(id)
     const room = active()
     if (!room) return
-    draft.set(drafts.get(draftKey(room)) ?? empty())
     await read("initial")
   }
   async function refresh(id = chosen(), past = archive(), review?: { resource: string; actor: string }) {
-    reset()
-    rows.set([])
-    chosen.set("")
+    suspend()
     archive.set(past)
     const list = await api.rooms(past)
     if (!valid()) return
@@ -922,6 +949,7 @@ function Rooms(props: { chat: Host }) {
           choice={dialog()!}
           current={c.selected()}
           close={() => dialog.set(null)}
+          denied={denied}
           finish={finish}
         />
       </If>
