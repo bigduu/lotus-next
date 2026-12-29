@@ -127,6 +127,9 @@ export const canReuseSessionListChat = (prev: ChatItem, next: ChatItem): boolean
     prev.createdAt === next.createdAt &&
     prev.createdAtExact === next.createdAtExact &&
     prev.pinned === next.pinned &&
+    prev.pinPending === next.pinPending &&
+    prev.serverPin?.pinned === next.serverPin?.pinned &&
+    prev.serverPin?.updatedAt === next.serverPin?.updatedAt &&
     prev.messages === next.messages &&
     areChatConfigsEquivalent(prev.config, next.config)
   );
