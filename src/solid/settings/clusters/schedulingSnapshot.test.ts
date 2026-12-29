@@ -10,6 +10,14 @@ const delivered = {
 const snapshot = { observed_at, pool_bindings: { reviewer: "build" }, last_decision: delivered }
 
 describe("operator scheduling snapshot", () => {
+  it("explains excluded members even when no worker was eligible", () => {
+    const blockers = ["paused", "cluster_membership", "permission_mode"]
+    const rejected = { ...delivered, candidates: 4, eligible: 0, dispatched: false, blockers, missing_tools: [] }
+    expect(readScheduling({ ...snapshot, last_decision: rejected }, 0)?.decision).toMatchObject({
+      candidates: 4, eligible: 0, blockers, dispatched: false,
+    })
+  })
+
   it("keeps role mappings separate from a missing or obsolete decision", () => {
     expect(readScheduling(undefined, 0)).toBeUndefined()
     expect(readScheduling({ observed_at }, 0)?.bindings).toBeUndefined()

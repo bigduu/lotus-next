@@ -25,6 +25,14 @@ export interface TailscaleAccessStatus {
 
 export type TailscaleAccessAction = "connect" | "enable" | "disable";
 
+export type PairingMode = "plan" | "default" | "acceptEdits" | "bypassPermissions";
+export type PairingCommand =
+  | { action: "invite"; address: string; cluster: string; advertise: boolean }
+  | { action: "join"; link: string; fingerprint?: string; label: string; workspace: string; mode: PairingMode; allow_bypass?: true }
+  | { action: "approve"; id: string; code: string }
+  | { action: "revoke"; id: string }
+  | { action: "stop" | "cancel" | "leave" };
+
 // ── Fetch Models response types ─────────────────────────────────
 
 export interface ProviderFetchResult {
@@ -406,6 +414,20 @@ export class SettingsService {
 
   placementDecision(signal: AbortSignal) {
     return apiClient.getOnce<unknown>("/bamboo/settings/placement-decision", { signal, cache: "no-store" });
+  }
+
+  pairingStatus(signal: AbortSignal) {
+    return apiClient.getOnce<unknown>("/bamboo/settings/pairing", { signal, cache: "no-store" });
+  }
+
+  discoverPairingHosts(signal: AbortSignal) {
+    return apiClient.postOnce<unknown>("/bamboo/settings/pairing/discover", {}, { signal, logicalTimeoutMs: 10_000 });
+  }
+
+  updatePairing({ action, ...request }: PairingCommand, revision: string, signal: AbortSignal) {
+    return apiClient.postOnce<unknown>(`/bamboo/settings/pairing/${action}`, {
+      ...request, expected_revision: revision,
+    }, { signal, logicalTimeoutMs: 15_000 });
   }
 
   async listNodes() {
