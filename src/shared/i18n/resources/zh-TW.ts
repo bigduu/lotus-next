@@ -35,6 +35,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     "skill_view_draft": "查看草稿",
     "skill_retained_help": "新版載入失敗，目前沿用上一版，仍可正常啟用和使用。",
     "skill_empty_detail": "選取技能以查看詳細資訊",
+    "skill_outside_filter": "此技能已不符合目前的篩選條件，仍保留其詳細資訊。",
     "skill_source_label": "來源",
     "skill_import_title": "新增技能",
     "skill_import_app": "從應用程式新增",
