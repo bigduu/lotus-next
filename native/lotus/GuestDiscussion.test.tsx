@@ -153,6 +153,47 @@ test("guest read changes immediately hide messages and recipients, then revoke a
   expect(app.shows("text:粘贴邀请链接")).toBe(true)
   expect(app.count("id:guest-body")).toBe(0)
 })
+for (const addressed of [true, false]) {
+  test("a guest retains both versions when only read access changes, original mention=" + addressed, async () => {
+    let read = true
+    const app = await start({
+      [identity]: () => ({ body: { ...profile, permissions: { read, post: true, invite: false } } }),
+      [post]: { status: 503 },
+    })
+    await join(app)
+    await app.waitFor("text:消息 1")
+    const mention = async () => {
+      await app.press("id:guest-mention")
+      await app.press("role:option[@助手]")
+    }
+    if (addressed) await mention()
+    await app.type("id:guest-body", "原请求")
+    await app.press("id:guest-send")
+    await app.waitFor("id:guest-error")
+    if (addressed) await app.press("id:guest-remove-model")
+    else await mention()
+    await app.type("id:guest-body", "另有补充")
+    read = false
+    await app.press("id:guest-refresh")
+    await app.waitFor("text:查看消息需要群主授权。")
+    expect(app.value("id:guest-body")).toBe("原请求另有补充")
+    expect(app.count("id:guest-remove-model")).toBe(0)
+    expect(app.enabled("id:guest-send")).toBe(false)
+    await app.press("id:guest-review")
+    await app.waitFor("text:原请求")
+    expect(app.texts().join("").includes("@model")).toBe(false)
+    expect(app.texts().join("").includes("@助手")).toBe(false)
+    await app.press("id:cancel")
+    read = true
+    await app.press("id:guest-refresh")
+    await app.waitFor("text:消息 1")
+    expect(app.count("id:guest-remove-model")).toBe(addressed ? 0 : 1)
+    expect(app.enabled("id:guest-send")).toBe(false)
+    expect(app.requests().filter((r) => r.url.endsWith("/messages")).length).toBe(1)
+    expect(JSON.stringify(app.storage()).includes("原请求")).toBe(false)
+  })
+}
+
 test("guest retries preserve the operation and selected recipient until a matching receipt", async () => {
   let operation = "",
     count = 0

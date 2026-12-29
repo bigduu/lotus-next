@@ -6,6 +6,7 @@ import { Button, Card, IconButton, Modal, SelectField, TextField, ToggleRow } fr
 import { Clipboard, Scroll, Text, View, cleanup, computed, signal, type ScrollRef } from "nsh"
 import { fits, postFor, targets, type Member, type RoomMessage } from "./DiscussionService"
 import { guestService, GuestRefusal, invitation, validName, type Membership } from "./GuestService"
+import { handoffText } from "./locales/handoff"
 import { text, localize as l } from "./preferences"
 
 const muted = "text-sm text-muted-foreground"
@@ -73,8 +74,8 @@ export function GuestDiscussion(props: { close: () => void }) {
     loaded.set(false)
     last = 0
     following = true
-    // Never silently turn an uncertain mention into an unaddressed retry.
-    if (ids().length || local().ids.length) clearDraft()
+    // The same post-only guest still owns both drafts. Hide the recipients
+    // and prohibit addressed submissions until read access is restored.
   }
   function update(next: Membership) {
     room.set(next)
@@ -446,7 +447,11 @@ export function GuestDiscussion(props: { close: () => void }) {
                   if (pending() && !busy() && !dialog()) dialog.set("review")
                 }} />
               </If>
-              <If when={!!ids().length}>
+              <If when={!canRead() && !!ids().length}>
+                <Button compact variant="outline" id="guest-clear-mentions" label={handoffText("clearHiddenMentions")}
+                  disabled={busy() || !!dialog()} onPress={() => revise(draft(), [])} />
+              </If>
+              <If when={canRead() && !!ids().length}>
                 <View class="flex-row flex-wrap gap-1">
                   <Each of={ids()} key={(id) => id}>
                     {(id) => (
@@ -530,6 +535,7 @@ export function GuestDiscussion(props: { close: () => void }) {
       <If when={dialog() === "review" && !!pending() && canPost()}>
         <DeliveryReview
           draft={local()}
+          hideRecipients={!canRead()}
           name={toName}
           disabled={busy()}
           cancel={() => dialog.set(null)}

@@ -33,13 +33,17 @@ const labels = {
     "尚未確認送達。請核對討論記錄，避免重複傳送。", "配信未確認です。再送前にディスカッションを確認してください。",
     "Envoi non confirmé. Vérifiez la discussion avant tout nouvel envoi.", "डिलीवरी की पुष्टि नहीं हुई। दोबारा भेजने से पहले चर्चा जाँचें।",
   ],
+  clearHiddenMentions: [
+    "移除已隐藏的提及对象", "Remove hidden mentions", "移除已隱藏的提及對象", "非表示のメンションを削除",
+    "Retirer les mentions masquées", "छिपाए गए उल्लेख हटाएँ",
+  ],
   roomReview: [
     "核对上一条", "Review previous send", "核對上一則", "前の送信を確認", "Vérifier l’envoi", "पिछला संदेश जाँचें",
   ],
   roomReviewHint: [
-    "请先查看讨论记录。确认后会移除下方消息的本机待核对记录。后续编辑会保留在草稿中，不会自动发送。",
-    "Check the discussion first. Confirming clears the local record of the message below. Later edits stay in the draft. Nothing will be sent.",
-    "請先查看討論記錄。確認後會移除下方訊息的本機待核對記錄。後續編輯會保留在草稿中，不會自動傳送。",
+    "请先核对送达情况。确认后会移除下方消息的本机待核对记录。后续编辑会保留在草稿中，不会自动发送。",
+    "Verify delivery first. Confirming clears the local record of the message below. Later edits stay in the draft. Nothing will be sent.",
+    "請先核對送達情況。確認後會移除下方訊息的本機待核對記錄。後續編輯會保留在草稿中，不會自動傳送。",
     "先にディスカッションを確認してください。確定すると下のメッセージの未確認記録がこの端末から削除されます。後の編集は下書きに残り、送信されません。",
     "Vérifiez d’abord la discussion. La confirmation efface le suivi local du message ci-dessous. Vos modifications restent dans le brouillon. Aucun envoi ne sera effectué.",
     "पहले चर्चा देखें। पुष्टि करने पर नीचे दिए संदेश का स्थानीय रिकॉर्ड हट जाएगा। बाद के बदलाव ड्राफ़्ट में रहेंगे। कोई संदेश नहीं भेजा जाएगा।",

@@ -14,6 +14,7 @@ export function DeliveryNotice(props: { id: string; disabled: boolean; review: (
 
 export function DeliveryReview(props: {
   draft: RoomDraft | null
+  hideRecipients?: boolean
   name: (id: string) => string | undefined
   disabled: boolean
   cancel: () => void
@@ -23,7 +24,7 @@ export function DeliveryReview(props: {
     <Modal
       title={t("roomReview")}
       description={t("roomReviewHint")}
-      subject={props.draft?.ids.map((id) => "@" + (props.name(id) || id)).join(" ")}
+      subject={props.hideRecipients ? undefined : props.draft?.ids.map((id) => "@" + (props.name(id) || id)).join(" ")}
       detail={props.draft?.pending?.text}
       action={t("roomReviewed")}
       danger
