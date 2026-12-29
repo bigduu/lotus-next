@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError, RequestTimeoutError } from "@services/api/errors";
 import { createStore } from "zustand/vanilla";
 import { DEFAULT_SUPERVISOR_SESSION_ID } from "@/lib/supervisor";
 import {
@@ -260,32 +261,59 @@ describe("session pin persistence", () => {
     const store = chatStore();
     const initial = sessionSummaryToChatItem({ ...summary("root"), pinned });
     store.setState({ chats: [initial], currentSessionId: "root" });
-    const first = deferred<void>();
+    const first = deferred<{ session: SessionSummary }>();
     const patch = vi.spyOn(agentClient, "patchSession").mockReturnValueOnce(first.promise);
     return { store, initial, first, patch };
   };
+
+  it.each([true, false])("accepts a matching event before a lost response for pinned=%s", async (pinned) => {
+    const { store, first, patch } = setup(!pinned);
+    const read = vi.spyOn(agentClient, "getSession").mockRejectedValue(new ApiError("denied", 403, "Forbidden"));
+    const toggle = pinned ? store.getState().pinSession : store.getState().unpinSession;
+    const pending = toggle("root");
+    await Promise.resolve();
+    store.getState().applyServerPinned("root", pinned, "2099-10-01T00:00:00Z");
+    first.reject(new RequestTimeoutError());
+    await expect(pending).resolves.toBe(true);
+    expect(store.getState().chats[0].pinned).toBe(pinned);
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("checks the saved pin after a lost response without an event for pinned=%s", async (pinned) => {
+    const { store, first, patch } = setup(!pinned);
+    const session = { ...summary("root"), pinned, updated_at: "2026-10-01T00:00:00Z" };
+    const read = vi.spyOn(agentClient, "getSession").mockResolvedValue({ session });
+    const toggle = pinned ? store.getState().pinSession : store.getState().unpinSession;
+    const pending = toggle("root");
+    first.reject(new RequestTimeoutError());
+    await expect(pending).resolves.toBe(true);
+    expect(read).toHaveBeenCalledExactlyOnceWith("root");
+    expect(patch).toHaveBeenCalledExactlyOnceWith("root", { pinned });
+    expect(store.getState().chats[0]).toMatchObject({ pinned, updatedAt: session.updated_at });
+  });
 
   it.each([true, false])("restores pinned=%s and its timestamp on failure", async (pinned) => {
     const { store, initial, first, patch } = setup(pinned);
     const toggle = pinned ? store.getState().unpinSession : store.getState().pinSession;
     const pending = toggle("root");
     expect(store.getState().chats[0].pinned).toBe(!pinned);
-    first.reject(new Error("offline"));
-    await expect(pending).rejects.toThrow("offline");
+    first.reject(new ApiError("denied", 403, "Forbidden"));
+    await expect(pending).rejects.toThrow("denied");
     expect(patch.mock.calls).toEqual([["root", { pinned: !pinned }]]);
     expect(store.getState().chats[0]).toEqual(initial);
   });
 
   it.each([true, false])("serializes clicks and restores the last save when first success is %s", async (saved) => {
     const { store, first, patch } = setup();
-    patch.mockRejectedValueOnce(new Error("unpin failed"));
+    patch.mockRejectedValueOnce(new ApiError("unpin failed", 403, "Forbidden"));
     const pin = store.getState().pinSession("root");
     const unpin = store.getState().unpinSession("root");
     expect(store.getState().chats[0].pinned).toBe(false);
     await Promise.resolve();
     expect(patch.mock.calls).toEqual([["root", { pinned: true }]]);
-    if (saved) first.resolve();
-    else first.reject(new Error("pin failed"));
+    if (saved) first.resolve({ session: { ...summary("root"), pinned: true, updated_at: "2099-10-01T00:00:00Z" } });
+    else first.reject(new ApiError("pin failed", 403, "Forbidden"));
     await expect(pin).resolves.toBe(false);
     await expect(unpin).rejects.toThrow("unpin failed");
     expect(patch).toHaveBeenLastCalledWith("root", { pinned: false });
@@ -294,12 +322,12 @@ describe("session pin persistence", () => {
 
   it("keeps a newer click visible when the first confirmation arrives", async () => {
     const { store, first, patch } = setup();
-    patch.mockResolvedValueOnce(undefined);
+    patch.mockResolvedValueOnce({ session: { ...summary("root"), updated_at: "2099-10-02T00:00:00Z" } });
     const pin = store.getState().pinSession("root");
     const unpin = store.getState().unpinSession("root");
     store.getState().applyServerPinned("root", true, "2099-10-01T00:00:00Z");
     expect(store.getState().chats[0].pinned).toBe(false);
-    first.resolve();
+    first.resolve({ session: { ...summary("root"), pinned: true, updated_at: "2099-10-01T00:00:00Z" } });
     await expect(pin).resolves.toBe(false);
     await expect(unpin).resolves.toBe(true);
     expect(store.getState().chats[0].pinned).toBe(false);
@@ -308,11 +336,112 @@ describe("session pin persistence", () => {
   it("preserves a newer server confirmation when a save response fails", async () => {
     const { store, first } = setup();
     const pin = store.getState().pinSession("root");
-    const updatedAt = "2099-10-01T00:00:00Z";
+    await Promise.resolve();
+    const updatedAt = "2026-11-01T00:00:00.123456Z";
     store.getState().applyServerPinned("root", true, updatedAt);
     first.reject(new Error("offline"));
-    await expect(pin).rejects.toThrow("offline");
+    await expect(pin).resolves.toBe(true);
     expect(store.getState().chats[0]).toMatchObject({ pinned: true, updatedAt });
+  });
+
+  it("checks an inconsistent receipt and keeps a fresher event during the read", async () => {
+    const { store, first, patch } = setup();
+    const reading = deferred<{ session: SessionSummary }>();
+    const read = vi.spyOn(agentClient, "getSession").mockReturnValueOnce(reading.promise);
+    const pin = store.getState().pinSession("root");
+    first.resolve({ session: summary("root") });
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    const updatedAt = "2026-10-01T00:00:00.000002Z";
+    store.getState().applyServerPinned("root", true, updatedAt);
+    reading.resolve({ session: { ...summary("root"), updated_at: "2026-10-01T00:00:00.000001Z" } });
+    await expect(pin).resolves.toBe(true);
+    expect(store.getState().chats[0]).toMatchObject({ pinned: true, updatedAt });
+    expect(patch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { id: "other" }, { created_at: "2026-09-16T00:00:00.000001Z", updated_at: "2026-10-01T00:00:00Z" },
+    { updated_at: "2026-09-15T00:00:00Z" }, { updated_at: "bad" },
+  ])("does not confirm from mismatched evidence %o and can recheck without writing", async (fields) => {
+    const { store, initial, first, patch } = setup();
+    const read = vi.spyOn(agentClient, "getSession")
+      .mockResolvedValueOnce({ session: { ...summary("root"), pinned: true, ...fields } })
+      .mockResolvedValueOnce({ session: { ...summary("root"), pinned: true, updated_at: "2026-10-01T00:00:00Z" } });
+    const pin = store.getState().pinSession("root");
+    first.reject(new RequestTimeoutError());
+    await expect(pin).resolves.toBe("unconfirmed");
+    expect(store.getState().chats[0]).toEqual(initial);
+    await expect(store.getState().refreshSessionPin(initial)).resolves.toBe(true);
+    expect(store.getState().chats[0].pinned).toBe(true);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(patch).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps newer list evidence even if both the acknowledgement and detail read fail", async () => {
+    const { store, first } = setup();
+    const read = vi.spyOn(agentClient, "getSession").mockRejectedValue(new Error("offline"));
+    const pin = store.getState().pinSession("root");
+    await Promise.resolve();
+    const updatedAt = "2099-01-01T00:00:00Z";
+    applySessionsList([{ ...summary("root"), pinned: true, updated_at: updatedAt }], store.setState);
+    first.reject(new RequestTimeoutError());
+    await expect(pin).resolves.toBe(true);
+    expect(store.getState().chats[0]).toMatchObject({ pinned: true, updatedAt });
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("keeps a local edit without using its clock to reject a successful receipt", async () => {
+    const { store, first, initial } = setup();
+    const edit = { title: "New title", updatedAt: "2099-10-01T00:00:00Z" };
+    store.setState({ chats: [{ ...initial, ...edit }] });
+    const read = vi.spyOn(agentClient, "getSession").mockRejectedValue(new Error("offline"));
+    const pin = store.getState().pinSession("root");
+    first.resolve({ session: { ...summary("root"), pinned: true, updated_at: "2026-11-01T00:00:00Z" } });
+    await expect(pin).resolves.toBe(true);
+    expect(store.getState().chats[0]).toMatchObject({ ...edit, pinned: true });
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("does not treat a receipt for a different session as confirmation", async () => {
+    const { store, first, patch, initial } = setup();
+    vi.spyOn(agentClient, "getSession").mockRejectedValueOnce(new Error("offline"));
+    const pin = store.getState().pinSession("root");
+    first.resolve({ session: { ...summary("other"), pinned: true } });
+    await expect(pin).resolves.toBe("unconfirmed");
+    expect(store.getState().chats[0]).toEqual(initial);
+    store.getState().applyServerPinned("root", true, "2026-10-01T00:00:00Z");
+    expect(store.getState().chats[0].pinned).toBe(true);
+    expect(patch).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a slow recheck after a newer click has already finished", async () => {
+    const { store, first, initial, patch } = setup();
+    const reading = deferred<{ session: SessionSummary }>();
+    vi.spyOn(agentClient, "getSession").mockReturnValueOnce(reading.promise);
+    const refresh = store.getState().refreshSessionPin(initial);
+    const pin = store.getState().pinSession("root");
+    first.resolve({ session: { ...summary("root"), pinned: true } });
+    await expect(pin).resolves.toBe(true);
+    reading.resolve({ session: summary("root") });
+    await expect(refresh).resolves.toBe(false);
+    expect(store.getState().chats[0].pinned).toBe(true);
+    expect(patch).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the latest click visible across an earlier ambiguous read", async () => {
+    const { store, first, patch } = setup();
+    const reading = deferred<{ session: SessionSummary }>();
+    const read = vi.spyOn(agentClient, "getSession").mockReturnValueOnce(reading.promise);
+    patch.mockResolvedValueOnce({ session: { ...summary("root"), updated_at: "2026-10-02T00:00:00Z" } });
+    const pin = store.getState().pinSession("root");
+    first.reject(new RequestTimeoutError());
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    const unpin = store.getState().unpinSession("root");
+    reading.resolve({ session: { ...summary("root"), pinned: true, updated_at: "2026-10-01T00:00:00Z" } });
+    await expect(pin).resolves.toBe(false);
+    await expect(unpin).resolves.toBe(true);
+    expect(store.getState().chats[0].pinned).toBe(false);
+    expect(patch).toHaveBeenCalledTimes(2);
   });
 
   it("preserves unrelated edits during rollback", async () => {
@@ -320,8 +449,8 @@ describe("session pin persistence", () => {
     const pin = store.getState().pinSession("root");
     const edit = { title: "New title", updatedAt: "2099-10-01T00:00:00Z" };
     store.setState({ chats: [{ ...store.getState().chats[0], ...edit }] });
-    first.reject(new Error("offline"));
-    await expect(pin).rejects.toThrow("offline");
+    first.reject(new ApiError("denied", 403, "Forbidden"));
+    await expect(pin).rejects.toThrow("denied");
     expect(store.getState().chats[0]).toMatchObject({ ...edit, pinned: false });
   });
 
@@ -331,7 +460,7 @@ describe("session pin persistence", () => {
     await Promise.resolve();
     const replacement = { ...initial, pinned: true, createdAtExact: "2099-10-01T00:00:00Z" };
     store.setState({ chats: [replacement] });
-    first.reject(new Error("offline"));
+    first.reject(new ApiError("denied", 403, "Forbidden"));
     await expect(pin).resolves.toBe(false);
     expect(store.getState().chats[0]).toBe(replacement);
   });
