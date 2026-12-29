@@ -35,6 +35,7 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     "skill_view_draft": "ड्राफ़्ट देखें",
     "skill_retained_help": "नया संस्करण लोड नहीं हुआ। पिछला संस्करण अब भी उपलब्ध है।",
     "skill_empty_detail": "विवरण देखने के लिए कोई स्किल चुनें",
+    "skill_outside_filter": "यह स्किल अब मौजूदा फ़िल्टर से मेल नहीं खाती। इसके विवरण अभी भी खुले हैं।",
     "skill_source_label": "स्रोत",
     "skill_import_title": "स्किल जोड़ें",
     "skill_import_app": "ऐप से जोड़ें",
