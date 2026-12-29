@@ -29,6 +29,7 @@ export const uiZhCn = {
   "skill_view_draft": "查看草稿",
   "skill_retained_help": "新版加载失败，当前沿用上一版。仍可正常启用和使用。",
   "skill_empty_detail": "选择技能查看详情",
+  "skill_outside_filter": "此技能已不符合当前筛选条件，仍保留其详情。",
   "skill_source_label": "来源",
   "skill_import_title": "添加技能",
   "skill_import_app": "从应用添加",
