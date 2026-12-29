@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js"
 import type { JSX } from "@solidjs/web"
-import { ArrowRight, Copy, FileDiff, Folder, FolderGit2, Pencil, SlidersHorizontal, X } from "@lucide/solid"
+import { ArrowRight, Copy, Folder, FolderGit2, Pencil, SlidersHorizontal, X } from "@lucide/solid"
 import { uiList } from "@shared/i18n/text"
 import { appStore, selectCurrentChat } from "@shared/store/appStore/state"
 import { isBusyPhase } from "@shared/store/appStore/slices/executionStateSlice"
@@ -8,7 +8,7 @@ import { providerStore } from "@shared/store/appStore/slices/providerState"
 import { cn } from "@/lib/utils"
 import { isDefaultSupervisor } from "@/lib/supervisor"
 import { collectSessionFileChanges, groupSessionFileChanges, summarizeSessionFileChangeGroups, type SessionFileChangeGroup } from "@/lib/sessionFileChanges"
-import { displayFileChangePath } from "@/lib/chat/fileChangePresentation"
+import { ChangeCounts, FileBrowser, FILE_PREVIEW_SIZE } from "../review/FileBrowser"
 
 import { createUiText } from "../../shell/uiText"
 import { createStoreSelector } from "../../state/createStoreSelector"
@@ -38,14 +38,16 @@ export interface InspectorProps extends OrganizationActions {
   workspace?: string | null
   fileChangeGroups?: readonly SessionFileChangeGroup[]
   historyStatus?: string | null
+  incomplete?: boolean
   status?: JSX.Element
   onIncludeChildren?: () => void
   onEditWorkspace?: () => void
-  onOpenReview?: (fileId?: string) => void
+  onOpenReview?: (fileId?: string, changeId?: string) => void
   onRevealSource?: (session: string, id: string) => void
   onCopySessionId: (sessionId: string) => void
   onSelectActor?: (actorId: string) => void
   selectedActorId?: string | null
+  approvalId?: string
 }
 
 const taskStatus = {
@@ -112,6 +114,11 @@ function InspectorContent(props: InspectorProps) {
     collectSessionFileChanges(sessionId() ? chat()?.messages ?? [] : []), props.workspace ?? undefined,
   ))
   const fileSummary = createMemo(() => summarizeSessionFileChangeGroups(groups()))
+  const fitsPreview = createMemo(() => groups().length <= FILE_PREVIEW_SIZE)
+  const [filesOpen, setFilesOpen] = createSignal(() => {
+    void sessionId()
+    return fitsPreview()
+  })
   const canReviewSubagents = () => Boolean(props.onOpenReview && chat()?.kind === "root" && descendants())
   const actorSessionId = () => {
     const session = chat()
@@ -123,7 +130,7 @@ function InspectorContent(props: InspectorProps) {
 
   const Actors = (input: { active: boolean }) => <ActorSnapshotPanel rootId={rootId()} active={input.active && props.open}
     initiallyCollapsed={!isSupervisor() && (!props.selectedActorId || props.selectedActorId === rootId())}
-    selectedActorId={props.selectedActorId ?? sessionId()} descendantCountHint={descendants()} onSelectActor={(id) => props.onSelectActor?.(id)} />
+    selectedActorId={props.selectedActorId ?? sessionId()} approvalId={props.approvalId} descendantCountHint={descendants()} onSelectActor={(id) => props.onSelectActor?.(id)} />
   const tasks = createMemo(() => taskList()?.items ?? [])
   const [tasksOpen, setTasksOpen] = createSignal(true)
   createEffect(sessionId, () => { setTasksOpen(true) })
@@ -171,6 +178,46 @@ function InspectorContent(props: InspectorProps) {
       )}</Show>
       <SessionRuntime metrics={metrics} currentTask={tasks().find(task => task.status === "in_progress")?.description}
         goalRequest={props.goalRequest} usageRequest={props.usageRequest} />
+      <Show when={!isSupervisor() && actorSessionId() && JSON.stringify([sessionId(), rootId()])} keyed>
+        {(_scope) => <Actors active />}
+      </Show>
+      <Show when={props.historyStatus || groups().length || canReviewSubagents() || props.onIncludeChildren}>
+        <section class="inspector-row inspector-section inspector-changes">
+          <Show when={groups().length && (sessionId() ?? true)} keyed fallback={<h3 class="inspector-label">{text("file_changes_4d016b2f")}</h3>}>
+            <details class="inspector-files" open={filesOpen()} onToggle={event => setFilesOpen(event.currentTarget.open)}>
+              <summary>
+                <span class="truncate">{text("file_changes_4d016b2f")}</span>
+                <span class="inspector-file-count" title={text("count_files", { count: fileSummary().fileCount })}>{fileSummary().fileCount}</span>
+                <Show when={props.historyStatus || props.incomplete || props.onIncludeChildren}>
+                  <small class="inspector-partial" title={text("inspector_partial_changes")}>{text("conversation_partial")}</small>
+                </Show>
+                <ChangeCounts added={fileSummary().addedLines} removed={fileSummary().removedLines} />
+              </summary>
+              <Show when={filesOpen()}>
+                <FileBrowser sessionId={sessionId()} workspace={props.workspace} groups={groups()} onSelect={props.onOpenReview} />
+              </Show>
+            </details>
+          </Show>
+          <div class="inspector-file-status">
+            <Show when={props.historyStatus}><p role="status" class="text-xs text-muted-foreground">{props.historyStatus}</p></Show>
+            {props.status}
+            <Show when={props.onIncludeChildren}>
+              <button type="button" class="text-start text-xs text-primary hover:underline"
+                onClick={() => props.onIncludeChildren?.()}>{text("inspector_include_children")}</button>
+            </Show>
+          </div>
+          <div class="inspector-file-footer flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+            <Show when={fileSummary().editCount > fileSummary().fileCount}>
+              <span>{text("count_files", { count: fileSummary().fileCount })} · {text("count_changes", { count: fileSummary().editCount })}</span>
+            </Show>
+            <Show when={props.onOpenReview}>
+              <button type="button" onClick={() => props.onOpenReview?.()} class="inspector-review">
+                {text("workbench_review")}<ArrowRight class="size-3" aria-hidden="true" />
+              </button>
+            </Show>
+          </div>
+        </section>
+      </Show>
       <Show when={tasks().length || evaluation()?.isEvaluating || evaluationReason()}>
         <section class="inspector-row inspector-section">
           <h3>
@@ -218,63 +265,9 @@ function InspectorContent(props: InspectorProps) {
           )}</Show>
         </section>
       </Show>
-      <Show when={props.historyStatus || groups().length || canReviewSubagents() || props.onIncludeChildren}>
-        <section class="inspector-row inspector-section">
-          <Show when={groups().length && (sessionId() ?? true)} keyed fallback={<h3 class="inspector-label">{text("file_changes_4d016b2f")}</h3>}>
-            <details class="inspector-files" open>
-              <summary>
-                {text("file_changes_4d016b2f")}
-                <span class="inspector-file-count" title={text("count_files", { count: fileSummary().fileCount })}>{fileSummary().fileCount}</span>
-                <ChangeCounts added={fileSummary().addedLines} removed={fileSummary().removedLines} />
-              </summary>
-              <For each={groups()} keyed={(group) => group.id}>{(group) => {
-                const path = createMemo(() => displayFileChangePath(group().filePath, "relative", props.workspace ?? undefined))
-                const name = () => path().slice(path().lastIndexOf("/") + 1)
-                const parent = () => path().includes("/") ? path().slice(0, path().lastIndexOf("/")) || "/" : ""
-                const extension = () => name().match(/\.([a-z0-9]{1,3})$/i)?.[1]
-                return <button type="button" class="inspector-file" disabled={!props.onOpenReview}
-                  onClick={() => props.onOpenReview?.(group().id)} title={text("view_in_review_93af0688", { v0: path() })}>
-                  <span class="inspector-file-type" aria-hidden="true">
-                    <Show when={extension()} fallback={<FileDiff />}>{extension()}</Show>
-                  </span>
-                  <span class="inspector-file-name" title={group().filePath}>
-                    <span class="truncate">{name()}</span>
-                    <Show when={parent()}>{folder => <small class="truncate">{folder()}</small>}</Show>
-                  </span>
-                  <Show when={group().changes.length > 1}>
-                    <small>{text("count_changes", { count: group().changes.length })}</small>
-                  </Show>
-                  <ChangeCounts added={group().addedLines} removed={group().removedLines} />
-                </button>
-              }}</For>
-            </details>
-          </Show>
-          <div class="inspector-file-status">
-            <Show when={props.historyStatus}><p role="status" class="text-xs text-muted-foreground">{props.historyStatus}</p></Show>
-            {props.status}
-            <Show when={props.onIncludeChildren}>
-              <button type="button" class="text-start text-xs text-primary hover:underline"
-                onClick={() => props.onIncludeChildren?.()}>{text("inspector_include_children")}</button>
-            </Show>
-          </div>
-          <div class="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-            <Show when={fileSummary().editCount > fileSummary().fileCount}>
-              <span>{text("count_files", { count: fileSummary().fileCount })} · {text("count_changes", { count: fileSummary().editCount })}</span>
-            </Show>
-            <Show when={props.onOpenReview}>
-              <button type="button" onClick={() => props.onOpenReview?.()} class="inspector-review">
-                {text("workbench_review")}<ArrowRight class="size-3" aria-hidden="true" />
-              </button>
-            </Show>
-          </div>
-        </section>
-      </Show>
       <Show when={usage()}>{(tokens) => <ContextUsageDetails usage={tokens()} request={props.usageRequest} />}</Show>
       <Show when={isSupervisor() && sessionId()} keyed>
         {(id) => <SupervisorExtras active={props.open && sessionId() === id && Boolean(isSupervisor())} actors={Actors} />}
-      </Show>
-      <Show when={!isSupervisor() && actorSessionId() && JSON.stringify([sessionId(), rootId()])} keyed>
-        {(_scope) => <Actors active />}
       </Show>
       <Show when={sessionId()}><SessionMetricsDetails metrics={metrics} /></Show>
       <Show when={sessionId()} keyed>
@@ -328,13 +321,6 @@ function InspectorContent(props: InspectorProps) {
       </details>
     </div>
   </div>
-}
-
-function ChangeCounts(props: { added: number; removed: number }) {
-  return <span class="inspector-delta">
-    <span>{props.added ? "+" + props.added : "–"}</span>
-    <span>{props.removed ? "−" + props.removed : "–"}</span>
-  </span>
 }
 
 function SupervisorExtras(props: { active: boolean; actors: (input: { active: boolean }) => ReturnType<typeof ActorSnapshotPanel> }) {

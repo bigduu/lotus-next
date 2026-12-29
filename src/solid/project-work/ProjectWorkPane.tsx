@@ -3,19 +3,24 @@ import { createEffect, createMemo, createSignal, Errored, onSettled, Show, untra
 import { Dynamic } from "@solidjs/web"
 
 import { isCommandComposing } from "@/lib/commandComposition"
+import { createRetryableImport } from "@/runtime/createRetryableImport"
 import { createUiText } from "../shell/uiText"
+import { GoalButton } from "../project-goals/LazyProjectGoals"
 import { Button } from "../ui/button"
 import type { ProjectWorkBoard, ProjectWorkBoardProps } from "./ProjectWorkBoard"
 
 type BoardLoader = () => Promise<{ ProjectWorkBoard: typeof ProjectWorkBoard }>
-const loadOriginal: BoardLoader = () => import("./ProjectWorkBoard")
-// An explicit retry uses a different URL because browsers keep rejected module loads.
-const loadRetry: BoardLoader = () => import("./ProjectWorkBoard.tsx?project-work-retry")
+const boardUrl = "./ProjectWorkBoard.tsx"
+const loadBoard = createRetryableImport<typeof import("./ProjectWorkBoard")>(
+  () => import("./ProjectWorkBoard"),
+  index => import(/* @vite-ignore */ `${boardUrl}?project-work-retry=${index}`),
+)
 
 interface ProjectWorkPaneProps extends Omit<ProjectWorkBoardProps, "project"> {
   project: ProjectWorkBoardProps["project"] | null
   docked: boolean
   onClose: () => void
+  onGoals?: (button: HTMLElement) => void
   metadataError?: string | null
   loadBoard?: BoardLoader
 }
@@ -28,13 +33,14 @@ export function ProjectWorkPane(props: ProjectWorkPaneProps) {
   const [loadFailed, setLoadFailed] = createSignal(false)
   const requestedLoad = createMemo(() => props.project?.id && !board() ? loadAttempt() : 0)
 
-  onSettled(() => { closeButton?.focus({ preventScroll: true }) })
+  const focusClose = () => { closeButton?.focus({ preventScroll: true }) }
+  onSettled(focusClose)
 
   createEffect(requestedLoad, (attempt) => {
     if (!attempt) return
     let current = true
     setLoadFailed(false)
-    const load = untrack(() => props.loadBoard) ?? (attempt === 1 ? loadOriginal : loadRetry)
+    const load = untrack(() => props.loadBoard) ?? loadBoard
     void load().then((loaded) => {
       if (current) setBoard(() => loaded.ProjectWorkBoard)
     }).catch(() => {
@@ -43,10 +49,16 @@ export function ProjectWorkPane(props: ProjectWorkPaneProps) {
     return () => { current = false }
   })
 
+  const retry = () => {
+    // The retry button disappears while loading. Keep Escape inside the pane.
+    focusClose()
+    setLoadAttempt((attempt) => attempt + 1)
+  }
+
   const loadError = () => (
     <div role="alert" class="p-4 text-sm">
       <p>{text("work_load_failed")}</p>
-      <Button class="mt-2" variant="outline" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>{text("retry_b8784c8d")}</Button>
+      <Button class="mt-2" variant="outline" onClick={retry}>{text("retry_b8784c8d")}</Button>
     </div>
   )
 
@@ -72,6 +84,7 @@ export function ProjectWorkPane(props: ProjectWorkPaneProps) {
             <span class="font-normal text-muted-foreground" title={name()}>{` · ${name()}`}</span>
           )}</Show>
         </h2>
+        <Show when={props.onGoals}>{open => <GoalButton open={open()} />}</Show>
         <p id="project-work-description" class="sr-only">{text(props.executionSession ? "project_work_bind_session" : "project_work_readonly")}</p>
       </header>
       <Show when={props.metadataError}><p role="alert" class="px-4 pt-3 text-sm text-destructive">{props.metadataError}</p></Show>

@@ -770,12 +770,7 @@ test("user-to-final duration and tokens stay with the completed turn after reloa
     })
     expect(usage.y).toBeGreaterThanOrEqual(answer.y + answer.height)
     expect(usage.x).toBeCloseTo(answer.x, 0)
-    if (testInfo.project.name === "desktop-chromium") {
-      expect(actions.x).toBeGreaterThanOrEqual(answer.x + answer.width)
-      expect(actions.y + actions.height).toBeLessThanOrEqual(usage.y)
-    } else {
-      expect(actions.y).toBeGreaterThanOrEqual(usage.y + usage.height)
-    }
+    expect(actions.y).toBeGreaterThanOrEqual(usage.y + usage.height)
     await expect(stats("old-reply")).toHaveCount(0)
     await expect(stats("tool-reply")).toHaveCount(0)
   }
@@ -841,11 +836,19 @@ test("completed history merges tools and reasoning while preserving each assista
     .toEqual(["saved-user", "saved-body-two"])
   for (const id of ["saved-user", "saved-body-two"]) {
     const row = transcript.locator(`[data-message-row="${id}"]`)
-    const gap = await row.evaluate(element => {
-      const buttons = element.querySelector("[data-message-actions]")!.getBoundingClientRect()
-      return element.getBoundingClientRect().right - buttons.right
+    const { body, buttons } = await row.evaluate(element => {
+      const message = element.querySelector("[data-message-role]")!
+      return {
+        body: message.getBoundingClientRect().toJSON(),
+        buttons: element.querySelector("[data-message-actions]")!.getBoundingClientRect().toJSON(),
+      }
     })
-    expect(Math.abs(gap)).toBeLessThanOrEqual(1)
+    expect(buttons.top).toBeGreaterThanOrEqual(body.bottom)
+    if (id === "saved-user") expect(buttons.right).toBeCloseTo(body.right, 0)
+    else {
+      expect(buttons.left).toBeGreaterThanOrEqual(body.left)
+      expect(buttons.left).toBeLessThanOrEqual(body.left + 14)
+    }
   }
 
   // Expanding the divider restores the original processes and the intermediate body.

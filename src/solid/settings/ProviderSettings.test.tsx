@@ -2,6 +2,7 @@ import { createSignal, flush as flushSolid, For, Show } from "solid-js"
 import { render, type JSX } from "@solidjs/web"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { serviceFactory } from "@services/common/ServiceFactory"
 import { apiClient } from "@services/api"
 import { appStore } from "@shared/store/appStore/state"
 import { settingsService, type FetchModelsResponse } from "@services/config/SettingsService"
@@ -11,6 +12,7 @@ import {
   type ProviderInstance,
   type ProviderInstancesConfig,
 } from "@shared/types/providerConfig"
+import { createModelVerification } from "../shell/modelVerification"
 import { SettingsProviders } from "./SettingsProviders"
 import {
   ResponsiveDialog,
@@ -187,6 +189,7 @@ afterAll(() => {
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
   document.body.replaceChildren()
+  localStorage.clear()
   providerStore.setState(initialStore, true)
   vi.restoreAllMocks()
   vi.useRealTimers()
@@ -1119,6 +1122,49 @@ describe("Provider defaults authoritative refresh", () => {
     expect((roleByName("combobox", "快速模型", container) as HTMLInputElement).value).toBe("previous")
   })
 
+  it.each(["instance probe", "instance read", "defaults read"])(
+    "does not write or navigate after leaving a pending first-run %s", async (phase) => {
+      const admitted = { ...instance, config: { ...instance.config, runtime_models: ["new-chat"] } }
+      const current = { ...snapshot(), instances: [admitted], defaults: undefined }
+      setStore({ providerSnapshot: current, loadProviderInstances: vi.fn().mockResolvedValue(current) })
+      vi.spyOn(serviceFactory, "getSetupStatus").mockResolvedValue({
+        is_complete: false, model_setup_in_app: true, has_proxy_config: false, has_proxy_env: false, message: "",
+      })
+      let release!: () => void
+      const delay = new Promise<void>(resolve => { release = resolve })
+      const probe = phase === "instance probe"
+      const get = vi.spyOn(apiClient, "get").mockImplementation(async () => {
+        if (!probe) await delay
+        return {}
+      })
+      const post = vi.spyOn(apiClient, "post").mockImplementation(async () => {
+        if (probe) await delay
+        return { status: "ready" }
+      })
+      const onModelReady = vi.fn()
+      const container = await mount(() => <SettingsProviders onModelReady={onModelReady} />)
+      const defaults = phase === "defaults read"
+      if (!defaults) {
+        await click(container.querySelector("[data-provider-models]"))
+        await settle()
+      }
+      const action = defaults
+        ? [...container.querySelectorAll<HTMLButtonElement>(".provider-primary button")].find(button => button.textContent === "验证并使用模型")
+        : container.querySelector<HTMLButtonElement>('[data-provider-action="models"]')
+      expect(action?.textContent).toBe("验证并使用模型")
+      expect(action?.disabled).toBe(false)
+      await click(action ?? null)
+      expect(container.querySelector('[role="alert"]')?.textContent).toBeUndefined()
+      expect(post).toHaveBeenCalledExactlyOnceWith(`bamboo/settings/provider-instances/${instance.id}/probe`, { model: "new-chat" })
+      if (!probe) expect(get).toHaveBeenCalledWith("/bamboo/config", { cache: "no-store" })
+      disposers.pop()!()
+      await settle(release)
+      expect(createModelVerification().pending()).toBe(false)
+      expect(post).toHaveBeenCalledTimes(1)
+      expect(onModelReady).not.toHaveBeenCalled()
+    },
+  )
+
   it("verifies the single admitted model before saving the first chat preference", async () => {
     const model = "new-chat"
     const admitted = { ...instance, config: { ...instance.config, runtime_models: [model] } }
@@ -1149,6 +1195,29 @@ describe("Provider defaults authoritative refresh", () => {
       defaults: expect.objectContaining({ chat }),
     }))
     expect(onModelReady).toHaveBeenCalledOnce()
+  })
+
+  it.each(["storage blocked", "response lost"])("protects the first-run write when %s", async failure => {
+    const admitted = { ...instance, config: { ...instance.config, runtime_models: ["new-chat"] } }
+    setStore({ providerSnapshot: { ...snapshot(), instances: [admitted], defaults: undefined } })
+    vi.spyOn(apiClient, "get").mockResolvedValue({})
+    let guardedAtDispatch = false
+    const post = vi.spyOn(apiClient, "post").mockResolvedValueOnce({ status: "ready" })
+      .mockImplementationOnce(async () => {
+        guardedAtDispatch = createModelVerification().pending()
+        throw new Error("response lost")
+      })
+    const onModelReady = vi.fn()
+    const container = await mount(() => <DefaultsEditor verifyFirstModel onModelReady={onModelReady} />)
+    if (failure === "storage blocked") {
+      vi.spyOn(localStorage, "setItem").mockImplementation(() => { throw new Error("blocked") })
+    }
+    await click([...container.querySelectorAll("button")].find(button => button.textContent === "验证并使用模型") ?? null)
+    expect(onModelReady).not.toHaveBeenCalled()
+    expect(post).toHaveBeenCalledTimes(failure === "storage blocked" ? 1 : 2)
+    expect(guardedAtDispatch).toBe(failure === "response lost")
+    expect(createModelVerification().pending()).toBe(failure === "response lost")
+    if (failure === "storage blocked") expect(container.querySelector('[role="alert"]')?.textContent).toContain("允许站点存储")
   })
 
   it.each(["replaced", "disabled", "removed", "loading"])(

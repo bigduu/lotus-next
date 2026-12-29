@@ -6,11 +6,8 @@ const artifact = JSON.parse(readFileSync("dist/lotus-next-manifest.json", "utf8"
 const assets = JSON.parse(readFileSync("dist/asset-manifest.json", "utf8")) as Record<string, { src?: string; file: string; isDynamicEntry?: boolean }>
 const workChunk = assets["src/solid/project-work/ProjectWorkBoard.tsx"]
 
-test("Project Work retries a failed board asset without reloading or issuing commands", async ({ page }, info) => {
-  const retryChunk = assets["src/solid/project-work/ProjectWorkBoard.tsx?project-work-retry"]
+for (const failures of [1, 2, 4]) test(`Project Work retries after ${failures} failed board request${failures === 1 ? "" : "s"}`, async ({ page }, info) => {
   expect(workChunk.isDynamicEntry).toBe(true)
-  expect(retryChunk.isDynamicEntry).toBe(true)
-  expect(retryChunk.file).not.toBe(workChunk.file)
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus.sidebar.grouping-mode.v1", "project")
@@ -39,27 +36,59 @@ test("Project Work retries a failed board asset without reloading or issuing com
   page.on("framenavigated", (frame) => { if (frame === page.mainFrame()) navigations += 1 })
   page.on("request", (request) => {
     const path = new URL(request.url()).pathname
-    if (path === `/${retryChunk.file}` || path === `/${workChunk.file}`) loads.push(path.slice(1))
     if (request.method() === "POST" && /\/tickets\/(?:sprints\/)?commands?(?:\/|$)/.test(path)) commands.push(path)
   })
-  await page.route(`**/${workChunk.file}`, (route) => route.abort("failed"))
+  let resume!: () => void
+  const pending = new Promise<void>(resolve => { resume = resolve })
+  const isBoard = (url: URL) => url.pathname === "/" + workChunk.file
+  await page.route(isBoard, async route => {
+    loads.push(route.request().url())
+    if (loads.length <= failures) return route.abort("failed")
+    await pending
+    await route.fallback()
+  })
   await page.goto(standaloneScenario.entryUrl)
-  if (info.project.name === "phone-chromium") await page.getByRole("button", { name: "菜单", exact: true }).click()
-  const projectActions = page.getByRole("button", { name: "Project Board Retry 项目操作", exact: true })
-  await expect(projectActions).toBeVisible()
-  expect(loads).toEqual([])
-  await projectActions.click()
-  await expect(page.getByRole("menuitem", { name: "新建会话", exact: true })).toBeVisible()
-  await page.getByRole("menuitem", { name: "工单", exact: true }).click()
+  const openBoard = async (expectedDownloads: number) => {
+    if (info.project.name === "phone-chromium") await page.getByRole("button", { name: "菜单", exact: true }).click()
+    const projectActions = page.getByRole("button", { name: "Project Board Retry 项目操作", exact: true })
+    await expect(projectActions).toBeVisible()
+    await projectActions.click()
+    await expect(page.getByRole("menuitem", { name: "新建会话", exact: true })).toBeVisible()
+    expect(loads).toHaveLength(expectedDownloads)
+    await page.getByRole("menuitem", { name: "工单", exact: true }).click()
+  }
   const pane = page.locator("#project-work-pane")
-  await expect(pane.getByRole("alert")).toContainText("无法加载工单详情")
-  expect(loads).toEqual([workChunk.file])
-  expect(boardReads).toEqual([])
-  expect(navigations).toBe(1)
-  await pane.getByRole("button", { name: "重试", exact: true }).click()
+  try {
+    await openBoard(0)
+    for (let attempt = 1; attempt <= failures; attempt++) {
+      await expect.poll(() => loads.length).toBe(attempt)
+      await expect(pane.getByRole("alert")).toContainText("无法加载工单详情")
+      expect(boardReads).toEqual([])
+      expect(navigations).toBe(1)
+      if (attempt === 2 && failures === 2) {
+        await info.attach("project-work-retry", { body: await pane.screenshot(), contentType: "image/png" })
+      }
+      await pane.getByRole("button", { name: "重试", exact: true }).click()
+    }
+    await expect.poll(() => loads.length).toBe(failures + 1)
+    await expect(pane.getByTestId("project-work-loading")).toBeVisible()
+    await expect.poll(() => pane.evaluate(element => element.contains(document.activeElement))).toBe(true)
+    if (failures === 4) {
+      const response = page.waitForResponse(r => isBoard(new URL(r.url())))
+      await page.keyboard.press("Escape")
+      await expect(pane).not.toBeVisible()
+      resume()
+      await (await response).finished()
+      expect(boardReads).toEqual([])
+      await openBoard(failures + 1)
+    }
+  } finally { resume() }
   await expect(pane.getByTestId("project-work-board")).toBeVisible()
+  await expect(pane.getByTestId("project-work-board")).toHaveCSS("container-name", "project-work")
   await expect.poll(() => boardReads.length).toBe(1)
-  expect(loads).toEqual([workChunk.file, retryChunk.file])
+  expect(boardReads[0]).toMatchObject({ project_id: project.id })
+  expect(loads).toHaveLength(failures + 1)
+  expect(new Set(loads).size).toBe(loads.length)
   expect(commands).toEqual([])
   expect(navigations).toBe(1)
   expect(observed.pageErrors).toEqual([])
@@ -129,6 +158,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     // Exercise both delivery outcomes across refreshes at every viewport.
     const queued = colorScheme === "light"
     const diagnosing = colorScheme === "dark"
+    // Both writes follow the incident, only the light fixture's write follows the diagnosis.
+    const progressAt = colorScheme === "dark" ? at - 3500 : at - 500
     const stopped = { project_id: project.id, work_id: "work-4", assignment_id: "stopped" }
     const terminal = { scope: { ...stopped, generation: 1, authority_epoch: 1 }, ticket_commit: snapshot.commit }
     let terminalReads = 0
@@ -187,12 +218,12 @@ for (const colorScheme of ["light", "dark"] as const) {
       if (runtimeReads === 4) return route.fulfill({ status: 404, json: { error: "Legacy route" } })
       return route.fulfill({ json: { state: "observed",
         scope,
-        ticket_commit: currentEnvelope().snapshot.commit, started_at_ms: questionSnapshot ? null : at - 1000,
+        ticket_commit: currentEnvelope().snapshot.commit, started_at_ms: questionSnapshot ? null : at - 9000,
         heartbeat_at_ms: questionSnapshot ? null : at,
         shadow_card: questionSnapshot ? { assignment_state: "blocked", process: "stopped" }
           : runtimeReads === 1 ? { assignment_state: "running", process: "running_reported" }
           : runtimeReads === 2 ? { assignment_state: "blocked", process: "stopped" } : undefined,
-        progress: runtimeReads === 2 || runtimeReads === 3 ? { sequence: 9, at_ms: at - 500 } : null,
+        progress: runtimeReads === 2 || runtimeReads === 3 ? { sequence: 9, at_ms: progressAt } : null,
         expected_wait: runtimeReads === 1 ? null : { kind: questionSnapshot ? "user" : "dependency",
           issued_at_ms: at, diagnostic_allowance_until_ms: at + 300_000 },
         execution_outcome_unknown: false,
@@ -210,6 +241,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     })
     await page.goto(standaloneScenario.entryUrl)
     const phone = info.project.name === "phone-chromium"
+    const docked = info.project.name === "desktop-chromium"
     const openWork = async () => {
       if (phone) await page.getByRole("button", { name: "菜单", exact: true }).click()
       await page.getByRole("button", { name: "Project Board 项目操作", exact: true }).click()
@@ -217,8 +249,18 @@ for (const colorScheme of ["light", "dark"] as const) {
     }
     const pane = page.locator("#project-work-pane")
     const workReads = () => ticketRequests.filter((request) => /tickets\/(project-board|inspect)(?:\?|$)/.test(request.url))
+    await expect(page.getByRole("button", { name: "Project Board 项目操作", exact: true })).toBeAttached()
+    const chatWidths = docked && await page.locator("#chat-panel [data-chat-layout]").evaluateHandle(element => {
+      const full = element.clientWidth
+      const widths = new Set([full])
+      const observer = new ResizeObserver(([entry]) => widths.add(Math.round(entry.contentRect.width)))
+      observer.observe(element)
+      return () => {
+        observer.disconnect()
+        return { full, widths: [...widths] }
+      }
+    })
     try {
-      await expect(page.getByRole("button", { name: "Project Board 项目操作", exact: true })).toBeAttached()
       expect(workLoads).toEqual([])
       expect(workReads()).toEqual([])
       await openWork()
@@ -254,16 +296,18 @@ for (const colorScheme of ["light", "dark"] as const) {
     await boardButton.click()
     const viewport = page.viewportSize()!
     const columns = await pane.locator(".project-work-stages").evaluate((element) => element.ownerDocument.defaultView!.getComputedStyle(element).gridTemplateColumns.trim().split(/\s+/).length)
-    const docked = info.project.name === "desktop-chromium"
     expect(columns).toBe(phone ? 1 : 2)
     expect(await pane.locator(".project-work-stages").evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
     await expect(page.getByRole("dialog")).toHaveCount(0)
     const chat = page.locator("#chat-panel > main")
     const divider = page.locator('[role="separator"][aria-controls="project-work-pane"]')
-    if (docked) {
+    if (chatWidths) {
       await expect(chat.getByText(conversation, { exact: true })).toBeInViewport()
       await expect(divider).toBeVisible()
       const [chatBounds, dividerBounds, boardBounds] = await Promise.all([chat.boundingBox(), divider.boundingBox(), pane.boundingBox()])
+      // Opening, closing and reopening must never expose a pane without its divider.
+      const { full, widths } = await chatWidths.evaluate(finish => finish())
+      expect(widths).toEqual([full, Math.round(chatBounds!.width)])
       expect(dividerBounds!.x).toBeCloseTo(chatBounds!.x + chatBounds!.width, 0)
       expect(boardBounds!.x).toBeCloseTo(dividerBounds!.x + dividerBounds!.width, 0)
       expect(boardBounds!.width).toBeLessThanOrEqual(chatBounds!.width)
@@ -346,6 +390,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expectSavedIncident()
     await expect(fact("执行进程")).toHaveText("报告为运行中")
     await expect(fact("异常记录后的进展")).toHaveText("尚未确认新进展")
+    await expect(fact("上次诊断后的进展")).toHaveText("尚未确认新进展")
     for (const section of [runtime, patrol, pane.getByTestId("assignment-history")]) {
       await expect(section).toHaveCSS("border-top-width", "1px")
       await expect(section).toHaveCSS("border-left-width", "0px")
@@ -381,14 +426,16 @@ for (const colorScheme of ["light", "dark"] as const) {
       await pane.getByTestId("project-work-work-1").click()
       await expectSavedIncident()
       await expect(fact("异常记录后的进展")).toHaveText("尚未确认新进展")
+      await expect(fact("上次诊断后的进展")).toHaveText("尚未确认新进展")
       await expect(fact("最后心跳").locator("time")).toHaveAttribute("datetime", new Date(at).toISOString())
       expect(statusReads).toBe(1)
       expect(runtimeReads).toBe(1)
     }
     await pane.getByRole("button", { name: "刷新", exact: true }).click()
-    await expect(fact("最后有效进展").locator("time")).toHaveAttribute("datetime", new Date(at - 500).toISOString())
+    await expect(fact("最后有效进展").locator("time")).toHaveAttribute("datetime", new Date(progressAt).toISOString())
     await expect(fact("已核验进展序号")).toHaveText("9")
     await expect(fact("异常记录后的进展")).toHaveText("已观察到有效进展")
+    await expect(fact("上次诊断后的进展")).toHaveText(colorScheme === "dark" ? "尚未确认新进展" : "已观察到有效进展")
     await expect(fact("等待原因")).toHaveText("等待依赖项")
     await expect(fact("上次巡检时的诊断宽限期")).toHaveText("未知")
     await expect(fact("巡检诊断宽限至").locator("time")).toHaveAttribute("datetime", new Date(at + 300_000).toISOString())
@@ -428,6 +475,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(patrol).not.toContainText("巡检用量待对账")
     await expect(patrol).not.toContainText("等待服务提供方返回用量")
     await expect(fact("异常记录后的进展")).toHaveCount(0)
+    await expect(fact("上次诊断后的进展")).toHaveCount(0)
     await expect(patrol).not.toContainText("恢复成功")
     await expectSavedIncident()
     expect(statusReads).toBe(3)

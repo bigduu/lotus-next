@@ -9,7 +9,14 @@
   letter-spacing: .005em;
 }
 .chat-transcript .user-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(1.75rem, auto);
+  row-gap: .125rem;
   padding-bottom: .625rem;
+}
+@media (pointer: coarse) {
+  .chat-transcript .user-row { grid-template-rows: auto minmax(44px, auto); }
 }
 .chat-transcript [data-message-role="assistant"] {
   padding-block: .125rem .5rem;
@@ -36,19 +43,9 @@
   margin: .5rem 0 .5rem 1.25rem;
   border-inline-start: 1px solid var(--border);
 }
-/* Keep a streamed answer at its final width when tool results arrive below it. */
-.chat-transcript [data-live-tools] ~ [data-message-row] > .reply-row { display: block; }
-.reply-with-results {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  row-gap: .25rem;
-}
-.reply-with-results > :not([data-message-actions]) { flex-basis: 100%; }
 .reply-with-results > [data-message-actions] {
   opacity: 1;
 }
-.reply-with-results > [data-message-actions] > div:empty { display: none; }
 @media (max-width: 660px) {
   .chat-transcript [data-message-list-content] { padding-top: 1.0625rem; }
   .chat-transcript .user-message-surface {

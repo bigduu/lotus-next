@@ -164,6 +164,40 @@ it.each(["wheel", "keyboard", "touch"])("releases %s intent before a streaming r
   expect(chat.el.scrollTop).toBe(1500)
 })
 
+it("finishes Home on the focused transcript before a row resize can interrupt the jump", () => {
+  const chat = mountScrollableChat()
+  const home = new KeyboardEvent("keydown", { key: "Home", cancelable: true })
+  act(() => {
+    chat.el.dispatchEvent(home)
+    chat.growContent()
+  })
+  expect(home.defaultPrevented).toBe(true)
+  expect(chat.el.scrollTop).toBe(0)
+  expect(chat.state.following()).toBe(false)
+  act(chat.state.resume)
+  expect(chat.el.scrollTop).toBe(900)
+})
+
+it("leaves modified, composing, cancelled and nested Home actions to their owner", () => {
+  const chat = mountScrollableChat()
+  const home = (options: KeyboardEventInit = {}) =>
+    new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true, ...options })
+  const cancelled = home()
+  cancelled.preventDefault()
+  chat.el.dispatchEvent(cancelled)
+  expect(chat.state.following()).toBe(true)
+  for (const event of [home({ shiftKey: true }), home({ metaKey: true }), home({ altKey: true }),
+    home({ ctrlKey: true }), home({ isComposing: true })]) {
+    expect(chat.el.dispatchEvent(event)).toBe(true)
+  }
+  const output = chat.el.firstElementChild as HTMLElement
+  output.style.overflowY = "auto"
+  output.scrollTop = 50
+  expect(output.dispatchEvent(home())).toBe(true)
+  expect(chat.scrollTo).not.toHaveBeenCalled()
+  expect(chat.el.scrollTop).toBe(700)
+})
+
 it("hides the jump at a browser clamp without reattaching the reader", () => {
   const chat = mountScrollableChat()
   act(() => {

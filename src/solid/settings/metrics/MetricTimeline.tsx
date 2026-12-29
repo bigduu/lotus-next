@@ -1,11 +1,11 @@
 import { createMemo, createSignal, For, onSettled, Show } from "solid-js"
-import type { MemoryTimelinePoint, UnifiedTimelinePoint } from "@services/metrics"
+import type { MemoryTimelinePoint } from "@services/metrics"
 import { shortDateLabel } from "@/lib/settings/metricsFormat"
 import { createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
 import { createMetricFormatters } from "./format"
 
-type Column = { label: string; color?: string; area?: boolean }
+type Column = { label: string; color?: string; area?: boolean; sum?: number }
 type Point = { label: string; values: number[] }
 type View = "chart" | "table"
 
@@ -35,7 +35,6 @@ interface PlotProps {
   points: Point[]
   columns: Column[]
   label: string
-  footer?: (point: Point) => string
 }
 
 function TimelinePlot(props: PlotProps) {
@@ -166,9 +165,6 @@ function TimelinePlot(props: PlotProps) {
                 <span class="text-muted-foreground">{column.label}</span>
               </div>
             )}</For>
-            <Show when={props.footer}>
-              <div class="mt-1 text-muted-foreground">{props.footer?.(target().point)}</div>
-            </Show>
           </div>
         )
       }}</Show>
@@ -189,6 +185,7 @@ function MetricTimeline(props: PlotProps & { emptyText: string }) {
               <span class="flex items-center gap-1.5">
                 <span class="h-0.5 w-3 rounded-full" style={{ background: column.color }} />
                 {column.label}
+                <Show when={column.sum != null}><b class="font-semibold text-foreground">{exact(column.sum)}</b></Show>
               </span>
             )}</For>
           </div>
@@ -209,7 +206,7 @@ function MetricTimeline(props: PlotProps & { emptyText: string }) {
         </div>
         <Show when={view() === "chart"} fallback={
           <div class="max-h-56 overflow-auto">
-            <table class="w-full min-w-[420px] text-xs">
+            <table class="w-full text-xs">
               <thead class="sticky top-0 bg-background text-muted-foreground">
                 <tr class="[&>th]:px-2 [&>th]:py-1.5 [&>th]:font-medium">
                   <th class="text-left">{uiText("date_70d0c1b3")}</th>
@@ -227,34 +224,10 @@ function MetricTimeline(props: PlotProps & { emptyText: string }) {
             </table>
           </div>
         }>
-          <TimelinePlot points={props.points} columns={props.columns} label={props.label} footer={props.footer} />
+          <TimelinePlot points={props.points} columns={props.columns} label={props.label} />
         </Show>
       </div>
     </Show>
-  )
-}
-
-export function TokenTrend(props: { points: UnifiedTimelinePoint[] }) {
-  const uiText = createUiText()
-  const { exact } = createMetricFormatters()
-  const columns = createMemo(() => [
-    { label: uiText("session_tokens_17dc5fdb"), color: CHAT_COLOR, area: true },
-    { label: "Forward Tokens", color: FORWARD_COLOR, area: true },
-    { label: uiText("sessions_578c55a3") },
-    { label: uiText("forward_requests_8afb028b") },
-  ])
-  const points = createMemo(() => props.points.map((p) => ({
-    label: p.date,
-    values: [p.chat_tokens, p.forward_tokens, p.chat_sessions, p.forward_requests],
-  })))
-  return (
-    <MetricTimeline
-      points={points()}
-      columns={columns()}
-      label={uiText("token_trend_chart_5ce8cd83")}
-      emptyText={uiText("no_data_yet_497c8569")}
-      footer={(point) => `${exact(point.values[2])} ${uiText("sessions_d2a38975")} ${exact(point.values[3])} ${uiText("forward_requests_4ec8d920")}`}
-    />
   )
 }
 
@@ -262,8 +235,8 @@ export function MemoryTrend(props: { points: MemoryTimelinePoint[] }) {
   const uiText = createUiText()
   const columns = createMemo(() => [
     { label: uiText("total_memories_cfd0f732"), color: CHAT_COLOR, area: true },
-    { label: uiText("created_memories_ec5500c1"), color: FORWARD_COLOR },
-    { label: uiText("updated_memories_2f282ad5"), color: MEMORY_COLOR },
+    { label: uiText("created_memories_ec5500c1"), color: FORWARD_COLOR, sum: props.points.reduce((n, p) => n + p.created_memories, 0) },
+    { label: uiText("updated_memories_2f282ad5"), color: MEMORY_COLOR, sum: props.points.reduce((n, p) => n + p.updated_memories, 0) },
   ])
   const points = createMemo(() => props.points.map((p) => ({
     label: p.label,

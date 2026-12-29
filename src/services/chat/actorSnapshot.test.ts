@@ -23,6 +23,22 @@ describe("authorized actor snapshot DTO", () => {
     expect(tree.byId["actor-0"]).toMatchObject({ lifecycle: "running", placement: "remote", health: null })
   })
 
+  it("receives a complete large inspector tree and still validates its final edge", async () => {
+    const fixture = actorSnapshotFixture("root", 1023)
+    const snapshot = { ...fixture, schema_version: 2, refresh_after_ms: null, snapshot_id: "as2-" + "a".repeat(64),
+      nodes: fixture.nodes.map(node => ({ ...node, local_task: null })),
+    }
+    const body = JSON.stringify(snapshot)
+    expect(body.length).toBeGreaterThan(256 * 1024)
+    api.fetchRaw.mockResolvedValueOnce(new Response(body, { headers: { "Content-Type": ACTOR_SNAPSHOT_V2_MEDIA_TYPE } }))
+    const tree = actorSnapshotTree(await getActorSnapshot("root"))
+    expect(tree.byId["actor-1022"].parentActorId).toBe("actor-8")
+    const extra = { ...snapshot.nodes.at(-1)!, actor_id: "actor-1023" }
+    expect(() => parseActorSnapshot({ ...snapshot, nodes: [...snapshot.nodes, extra] }, "root")).toThrow()
+    snapshot.nodes.at(-1)!.parent_actor_id = "missing"
+    expect(() => parseActorSnapshot(snapshot, "root")).toThrow()
+  })
+
   it("keeps absent activation, native evidence and missing placement distinct", () => {
     const source = actorSnapshotFixture("root", 1)
     source.nodes[1].placement_class = null
@@ -233,10 +249,12 @@ describe("snapshot transport", () => {
     await getActorSnapshot("root ?", "root ?", controller.signal)
     expect(api.fetchRaw).toHaveBeenCalledExactlyOnceWith("actors/root%20%3F/snapshot?subtree_id=root+%3F", { signal: controller.signal, cache: "no-store", headers: { Accept: ACTOR_SNAPSHOT_ACCEPT } })
   })
-  it("cancels oversized streaming bodies before JSON decoding", async () => {
+  it.each([
+    ["application/json", 256 * 1024], [ACTOR_SNAPSHOT_V2_MEDIA_TYPE, ACTOR_SNAPSHOT_MAX_BYTES],
+  ] as const)("cancels oversized %s bodies before JSON decoding", async (media, limit) => {
     const cancel = vi.fn()
-    const body = new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(ACTOR_SNAPSHOT_MAX_BYTES + 1)) }, cancel })
-    api.fetchRaw.mockResolvedValue(new Response(body, { headers: { "Content-Type": "application/json" } }))
+    const body = new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(limit + 1)) }, cancel })
+    api.fetchRaw.mockResolvedValue(new Response(body, { headers: { "Content-Type": media } }))
     await expect(getActorSnapshot("root")).rejects.toThrow("代理结构响应无效")
     expect(cancel).toHaveBeenCalledOnce()
   })

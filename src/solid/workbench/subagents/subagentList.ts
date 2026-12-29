@@ -2,6 +2,29 @@ import type { ActorTreeData, ActorTreeNode } from "@services/chat/actorTreeView"
 
 export type SubagentFilter = "all" | "attention" | "running" | "completed"
 
+export interface BranchSummary { count: number; running: number; attention: number; approvals: number }
+
+// Count only descendants in this view, including retained ancestors of filtered matches.
+// A parent's own status never stands in for the work of a folded branch.
+export function branchSummaries(tree: ActorTreeData, approvalId?: string) {
+  const summaries = new Map<string, BranchSummary>()
+  const visit = (id: string) => {
+    const summary = { count: 0, running: 0, attention: 0, approvals: 0 }
+    for (const child of tree.childrenById[id] ?? []) {
+      const below = visit(child)
+      summary.count += 1 + below.count
+      const group = filterGroup(tree.byId[child], approvalId)
+      summary.running += Number(group === "running") + below.running
+      summary.approvals += Number(child === approvalId) + below.approvals
+      summary.attention += Number(group === "attention" && child !== approvalId) + below.attention
+    }
+    if (summary.count) summaries.set(id, summary)
+    return summary
+  }
+  visit(tree.rootActorId)
+  return summaries
+}
+
 export function filterGroup(node: ActorTreeNode, approvalId?: string): SubagentFilter | undefined {
   if (node.actorId === approvalId || node.lifecycle === "failed" || node.lifecycle === "lost"
     || node.lifecycle === "suspended" || node.localTaskDiagnostic === "stop_unconfirmed") return "attention"

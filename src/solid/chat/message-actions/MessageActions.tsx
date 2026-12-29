@@ -37,31 +37,31 @@ export function MessageActions(props: {
   let menuQuote: SideChatQuote | null | undefined
   const selected = () => menuTarget ?? props.target
   const label = () => text("more_message_actions_cecaef80")
+  const quoteAction = () => (
+    <Show when={selection()}>
+      {(quote) => <Button type="button" variant="secondary" size="icon" class="size-7"
+        aria-label={askLabel()} title={askLabel()}
+        onMouseDown={(event) => event.preventDefault()} onClick={() => ask(quote())}>
+        <MessageSquarePlus class="size-3.5" aria-hidden="true" />
+      </Button>}
+    </Show>
+  )
 
   return (
     <div data-message-actions={props.target.message.id} data-copy-state={feedback().status}
-      class={cn("relative ms-auto flex w-fit shrink-0 items-center gap-0.5 opacity-100 transition-opacity focus-within:opacity-100 group-hover:opacity-100",
+      class={cn("relative flex w-fit items-center gap-0.5 opacity-100 transition-opacity focus-within:opacity-100 group-hover:opacity-100",
+        user() ? "ms-auto" : "mt-0.5 ms-[.4375rem] pointer-coarse:ms-0",
         feedback().status === "idle" && !selection() && "md:opacity-0")}>
       <span role="status" class="sr-only">
         <For each={copied() ? [feedback().sequence] : []}>{() => <span>{text("copied_8f6f8d97")}</span>}</For>
       </span>
       <Show when={feedback().status === "error"}>
-        <span role="alert" class="absolute bottom-full end-0 z-10 mb-1 w-max max-w-48 rounded-md bg-popover px-2 py-1 text-xs text-popover-foreground shadow-sm">
+        <span role="alert" class={cn("absolute bottom-full z-10 mb-1 w-max max-w-48 rounded-md bg-popover px-2 py-1 text-xs text-popover-foreground shadow-sm",
+          user() ? "end-0" : "start-0")}>
           {String(i18n.t("components.markdown.copyFailed", { lng: locale() }))}
         </span>
       </Show>
-      <Show when={props.sideChat}>
-        {/* Reserve this space so showing the quote action cannot rewrap the message. */}
-        <div class="size-7 shrink-0">
-          <Show when={selection()}>
-            {(quote) => <Button type="button" variant="secondary" size="icon" class="size-7"
-              aria-label={askLabel()} title={askLabel()}
-              onMouseDown={(event) => event.preventDefault()} onClick={() => ask(quote())}>
-              <MessageSquarePlus class="size-3.5" aria-hidden="true" />
-            </Button>}
-          </Show>
-        </div>
-      </Show>
+      <Show when={user()}>{quoteAction()}</Show>
       <button type="button" disabled={!copyText()} class={cn(actionClass, "hidden size-7 md:inline-flex")}
         aria-label={text("copy_63d90d97")} title={text(copied() ? "copied_8f6f8d97" : "copy_63d90d97")}
         onClick={() => { void copyAction.copy() }}>
@@ -140,6 +140,7 @@ export function MessageActions(props: {
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      <Show when={!user()}>{quoteAction()}</Show>
     </div>
   )
 }

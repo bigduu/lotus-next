@@ -1,6 +1,6 @@
 import type { JSX } from "@solidjs/web"
 import { createEffect, createSignal, For, onSettled, untrack, type Accessor } from "solid-js"
-import { measureElement, observeElementOffset, observeElementRect, type VirtualItem } from "@tanstack/virtual-core"
+import { elementScroll, measureElement, observeElementOffset, observeElementRect, type VirtualItem } from "@tanstack/virtual-core"
 import { cn } from "../../lib/utils"
 import { createElementVirtualizer } from "./createElementVirtualizer"
 
@@ -98,6 +98,16 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
       gap: HISTORY_ROW_GAP,
       overscan: 6,
       initialRect: INITIAL_RECT,
+      scrollToFn: (offset, options, instance) => {
+        // Touch scrolling can defer row corrections until scrollend. At the
+        // start no row remains above the reader. A skipped write produces no
+        // scroll event to clear the accumulated adjustment.
+        if (offset === 0 && options.adjustments && instance.scrollElement?.scrollTop === 0 && !untrack(prepend)) {
+          instance.scrollAdjustments = 0
+          return
+        }
+        elementScroll(offset, options, instance)
+      },
       observeElementOffset: (instance, update) => {
         const element = instance.scrollElement
         const stop = observeElementOffset(instance, update)

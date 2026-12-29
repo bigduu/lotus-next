@@ -10,6 +10,11 @@ import type { SendSubmissionResult } from "../createChat"
 type Receipt = { id: string; fingerprint: string }
 export type QueuedGuidanceView = { message: UserMessage; mode: GuidanceMode }
 
+// An acknowledgement can arrive after a new queue has mounted in this tab.
+const [receiptRevision, bumpReceiptRevision] = createSignal(0)
+// Notify only live queues and in-flight sends. Retaining a history of
+// withdrawn IDs is unnecessary once these operations have settled.
+const withdrawals = new Set<(target: string, id: string) => void>()
 const receiptKey = (id: string) => `lotus-next.guidance-submission.${id}`
 const modeKey = (id: string) => `lotus-next.guidance-mode.${id}`
 const emptyMessages: PendingGuidance[] = []
@@ -41,12 +46,12 @@ export function createGuidanceQueue(
   // before history became readable. Retain only locally acknowledged payloads
   // through that gap, until their exact history ID or a successful withdrawal.
   const [accepted, setAccepted] = createSignal(new Map<string, readonly QueuedGuidanceView[]>())
-  const [failure, setFailure] = createSignal<{ sessionId: string; text: string } | null>(null)
+  const [failure, setFailure] = createSignal<{ sessionId: string; text: string; receiptId?: string } | null>(null)
   // The synchronous operation lock is shared across sessions. Keep controls
   // disabled after navigation until the same lock is released.
   const [busy, setBusy] = createSignal(false)
   const [modeState, setModeState] = createSignal<{ sessionId: string | null; mode: GuidanceMode } | null>(null)
-  const [uncertain, setUncertain] = createSignal<string | null>(null)
+  const [uncertain, setUncertain] = createSignal<{ target: string; id?: string } | null>(null)
   let active = false
   let mounted = true
   let revision = 0
@@ -117,7 +122,33 @@ export function createGuidanceQueue(
     if (mounted && sessionId() === id && version === revision) setSnapshot({ sessionId: id, messages: result.messages })
   }
 
-  onSettled(() => () => { mounted = false })
+  const forgetRows = (target: string, ids: Set<string>) => {
+    removeAccepted(target, (id) => ids.has(id))
+    if (sessionId() === target) ++revision
+    setSnapshot((value) =>
+      value?.sessionId === target ? { ...value, messages: value.messages.filter((item) => !ids.has(item.id)) } : value,
+    )
+  }
+
+  const forgetReceipt = (target: string, id: string) => {
+    if (receipts.get(target)?.id === id) receipts.delete(target)
+    const current = uncertain()
+    if (current?.target === target && current.id === id) {
+      setUncertain(null)
+      setFailure((value) => value?.sessionId === target && value.receiptId === id ? null : value)
+    }
+  }
+  const onWithdrawal = (target: string, id: string) => {
+    forgetReceipt(target, id)
+    forgetRows(target, new Set([id]))
+  }
+  onSettled(() => {
+    withdrawals.add(onWithdrawal)
+    return () => {
+      mounted = false
+      withdrawals.delete(onWithdrawal)
+    }
+  })
   createEffect(() => [sessionId(), running()] as const, ([id, isRunning]) => {
     if (!id) return
     let disposed = false
@@ -143,6 +174,15 @@ export function createGuidanceQueue(
     } catch { /* Receipt lifetime is still preserved in memory. */ }
   }
 
+  const retireStoredReceipt = (target: string, id: string) => {
+    // A newer submission can own the stored receipt while a withdrawal is in flight.
+    try {
+      if (readReceipt(target)?.id !== id) return
+      sessionStorage.removeItem(receiptKey(target))
+      bumpReceiptRevision((value) => value + 1)
+    } catch { /* Keep an unreadable receipt. */ }
+  }
+
   const send = async (text: string, images: GuidanceImage[] = []): Promise<SendSubmissionResult> => {
     const target = sessionId()
     if (!target || (!text.trim() && !images.length)) return { kind: "ignored" }
@@ -155,6 +195,13 @@ export function createGuidanceQueue(
     const submittedImages = images.map((image) => ({ ...image }))
     let createdReceiptId: string | null = null
     let replacedReceipt: Receipt | null = null
+    let sendingId: string | undefined
+    let withdrawn = false
+    const duringSend = (session: string, id: string) => {
+      if (session !== target) return
+      if (replacedReceipt?.id === id) replacedReceipt = null
+      if (sendingId === id) withdrawn = true
+    }
 
     try {
       const bytes = new TextEncoder().encode(JSON.stringify({ text, images: submittedImages, mode: timing }))
@@ -173,7 +220,10 @@ export function createGuidanceQueue(
         return { kind: "blocked" }
       }
 
+      sendingId = receipt.id
+      withdrawals.add(duringSend)
       const result = await guidanceService.send(target, receipt.id, text, timing, submittedImages)
+      if (withdrawn) return { kind: "ignored" }
       if (result.id !== receipt.id) throw new Error("Queue acknowledgement identity mismatch")
       if (mounted && (sessionId() !== target || !canonicalIds().has(receipt.id))) {
         const view: QueuedGuidanceView = {
@@ -190,15 +240,14 @@ export function createGuidanceQueue(
       }
       recordSessionUserInput(target)
       receipts.delete(target)
-      try {
-        if (readReceipt(target)?.id === receipt.id) sessionStorage.removeItem(receiptKey(target))
-      } catch { /* An acknowledgement may retire only its own stored receipt. */ }
+      retireStoredReceipt(target, receipt.id)
+      if (mounted) setUncertain((value) => value?.target === target ? null : value)
       if (mounted && sessionId() === target) {
-        setUncertain(null)
         void refresh(target).catch(() => { /* Keep the acknowledged provisional row. */ })
       }
       return { kind: "accepted", operationId: 0, sessionId: target, navigated: false }
     } catch (error) {
+      if (withdrawn) return { kind: "ignored" }
       if (observeSessionExecutionConflict(target, error)) {
         // A definite refusal does not invalidate an older ambiguous attempt.
         if (createdReceiptId !== null) {
@@ -216,11 +265,12 @@ export function createGuidanceQueue(
         return { kind: "blocked" }
       }
       if (mounted && sessionId() === target) {
-        setUncertain(target)
-        setFailure({ sessionId: target, text: uiText("sending_could_not_be_confirmed_text_and_images_are_pres_65db5d72") })
+        setUncertain({ target, id: sendingId })
+        setFailure({ sessionId: target, receiptId: sendingId, text: uiText("sending_could_not_be_confirmed_text_and_images_are_pres_65db5d72") })
       }
       return { kind: "unconfirmed", operationId: 0 }
     } finally {
+      withdrawals.delete(duringSend)
       active = false
       if (mounted) setBusy(false)
     }
@@ -240,18 +290,17 @@ export function createGuidanceQueue(
         await Promise.all(ids.slice(offset, offset + 4).map(async (id) => {
           try {
             await guidanceService.cancel(target, id)
-            removed.add(id)
-          } catch { /* Never drop a row without a successful withdrawal. */ }
+          } catch { return } // Keep a row without a successful withdrawal.
+          removed.add(id)
+          retireStoredReceipt(target, id)
+          if (mounted) forgetReceipt(target, id)
+          // Batch our own row updates below. A remounted queue can already
+          // be resubmitting or rolling back this ID before the batch ends.
+          for (const notify of withdrawals) if (notify !== onWithdrawal) notify(target, id)
         }))
       }
       if (!mounted) return
-      if (removed.size) {
-        removeAccepted(target, (id) => removed.has(id))
-        if (sessionId() === target) ++revision
-        setSnapshot((value) =>
-          value?.sessionId === target ? { ...value, messages: value.messages.filter((item) => !removed.has(item.id)) } : value,
-        )
-      }
+      if (removed.size) forgetRows(target, removed)
       if (sessionId() === target && removed.size < ids.length) {
         const text = clearing
           ? uiText("queue_clear_incomplete", { count: ids.length - removed.size })
@@ -282,7 +331,8 @@ export function createGuidanceQueue(
       const id = sessionId()
       // Busy changes after mutating the receipt, including a definitive refusal.
       busy()
-      return !!id && (uncertain() === id || receipts.has(id) || !!readReceipt(id))
+      receiptRevision()
+      return !!id && (uncertain()?.target === id || receipts.has(id) || !!readReceipt(id))
     },
   }
 }

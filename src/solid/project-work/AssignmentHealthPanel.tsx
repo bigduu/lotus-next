@@ -115,18 +115,41 @@ export function AssignmentHealthPanel(props: AssignmentHealthPanelProps) {
     if (read.process === "running_reported") return copy().reportedRunning
     return read.process === "stopped" ? copy().reportedStopped : copy().unknown
   }
-  const incidentProgress = createMemo(() => {
+  const openIncident = createMemo(() => {
     const read = props.patrolStatus
     const incident = "checkpoint" in read ? read.checkpoint.incident : null
     if (!incident || incident.phase === "resolved" || incident.workId !== props.workId
       || incident.generation !== props.generation || incident.assignmentId !== owner().attempt?.id) return
+    return incident
+  })
+  const observedProgress = createMemo(() => {
+    const incident = openIncident()
     const facts = runtime()
     const progress = facts?.progress
-    if (!incident.opened || incident.opened.at > props.nowMs || facts?.startedAt == null || facts.outcomeUnknown
-      || (progress && progress.at > props.nowMs)) return copy().unknown
+    if (!incident?.opened || incident.opened.at > props.nowMs || facts?.startedAt == null
+      || facts.startedAt > props.nowMs || facts.outcomeUnknown || (progress && progress.at > props.nowMs)) return
+    // A known sample can explicitly report no progress (null).
+    return facts.progress
+  })
+  const incidentProgress = createMemo(() => {
+    const incident = openIncident()
+    if (!incident) return
+    const progress = observedProgress()
+    if (!incident.opened || progress === undefined) return copy().unknown
     // Compare runtime evidence against the saved baseline. Only patrol can record resolution.
     return progress && progress.sequence > incident.progressSequence && progress.at >= incident.opened.at
       ? copy().progress_observed : copy().noNewProgress
+  })
+  const diagnosisProgress = createMemo(() => {
+    const incident = openIncident()
+    if (incident?.lastDiagnosis == null) return
+    const { lastDiagnosis, diagnosis } = incident
+    const progress = observedProgress()
+    if (!diagnosis || lastDiagnosis > props.nowMs || progress === undefined) return copy().unknown
+    // A write can follow the diagnostic input snapshot while the diagnosis is still running.
+    if (!progress || progress.at <= lastDiagnosis) return copy().noNewProgress
+    if (progress.sequence <= diagnosis.cursor || progress.sequence <= incident.progressSequence) return copy().unknown
+    return copy().progress_observed
   })
   const wait = () => runtime()?.wait
   const allowanceAtCheck = createMemo(() => {
@@ -185,6 +208,7 @@ export function AssignmentHealthPanel(props: AssignmentHealthPanelProps) {
             <Fact label={copy().progress}>{runtimeTime(runtime()?.progress?.at)}</Fact>
             <Show when={runtime()?.progress}>{(progress) => <Fact label={copy().progressSequence}>{progress().sequence}</Fact>}</Show>
             <Show when={incidentProgress()}>{(value) => <Fact label={copy().incidentProgress}>{value()}</Fact>}</Show>
+            <Show when={diagnosisProgress()}>{(value) => <Fact label={copy().diagnosisProgress}>{value()}</Fact>}</Show>
             <Fact label={copy().waitReason}>{wait() ? copy()[wait()!.kind] : copy().unknown}</Fact>
             <Fact label={copy().blockReason}>{props.blockReason || copy().notRecorded}</Fact>
             <Show when={wait()}>{(value) => (

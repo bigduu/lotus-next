@@ -64,6 +64,10 @@ export function ResizableLayout(props: ResizableLayoutProps) {
     return active?.side === side ? active.width : display()[side]
   }
 
+  // Reserve the one-pixel divider with either dock. Otherwise observers can
+  // see chat resize once for the panel and again for its handle.
+  const dockSpan = () => `${visibleWidth("dock") + 1}px`
+
   const boundsFor = (side: Side): WidthBounds => {
     const current = display()
     const max = Math.max(0, side === "sidebar"
@@ -193,16 +197,17 @@ export function ResizableLayout(props: ResizableLayoutProps) {
       <Show when={props.desktopSidebar}>{handle("sidebar")}</Show>
       <div id="chat-panel" class="flex min-h-0 min-w-0 flex-1 overflow-hidden touch-auto">
         {props.children}
-        <Show when={props.dock === "project-work"}>{handle("project-work")}</Show>
         <div class={props.dock === "project-work" ? "flex min-h-0 min-w-0 shrink-0" : "contents"}
-          style={{ width: props.dock === "project-work" ? `${visibleWidth("dock")}px` : undefined }}>
+          style={{ width: props.dock === "project-work" ? dockSpan() : undefined }}>
+          <Show when={props.dock === "project-work"}>{handle("project-work")}</Show>
           {props.projectWork}
         </div>
       </div>
-      <Show when={props.dock === "workbench"}>{handle("workbench")}</Show>
-      <div id="workbench-panel" class="flex min-h-0 min-w-0 shrink-0 touch-auto"
-        style={{ width: props.dock === "workbench" ? `${visibleWidth("dock")}px` : "0px" }}>
-        {props.workbench}
+      <div class="flex min-h-0 min-w-0 shrink-0" style={{ width: props.dock === "workbench" ? dockSpan() : "0px" }}>
+        <Show when={props.dock === "workbench"}>{handle("workbench")}</Show>
+        <div id="workbench-panel" class="flex min-h-0 min-w-0 flex-1 touch-auto">
+          {props.workbench}
+        </div>
       </div>
     </div>
   )

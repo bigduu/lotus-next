@@ -3,7 +3,7 @@ import { Dynamic } from "@solidjs/web"
 import { AudioLines, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, ListTree, Monitor, RefreshCw, Search, X } from "@lucide/solid"
 
 import { cn } from "@/lib/utils"
-import type { WorkbenchSubagents } from "@/lib/workbenchState"
+import type { BranchExpansion, WorkbenchSubagents } from "@/lib/workbenchState"
 import { actorSnapshotTree } from "@services/chat/actorSnapshot"
 import type { ActorTreeData, ActorTreeNode } from "@services/chat/actorTreeView"
 
@@ -16,7 +16,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "../../ui/popover"
 import { ActorSnapshotNotice } from "./ActorSnapshotNotice"
 import { TeamOverview } from "./TeamOverview"
 import { ActorAvatar } from "./ActorAvatar"
-import { subagentList, type SubagentFilter } from "./subagentList"
+import { branchSummaries, subagentList, type SubagentFilter } from "./subagentList"
 import "./subagents.css"
 import { ActorTree, ActorStatus, actorPlacement, createActorOrder, type UpdateExpansion } from "./ActorTree"
 import { actorLifecycleLabel, actorTitle } from "./actorLabels"
@@ -108,7 +108,7 @@ export interface SubagentsPaneProps extends Pick<SubagentTranscriptPaneProps, "t
   onSelectChild: (id: string) => void
   onShowTree: () => void
   onMissingChild: (id: string) => void
-  onExpandedChange: (update: UpdateExpansion) => void
+  onExpandedChange: (expansion: BranchExpansion) => void
   readingAnchors: Map<string, HistoryReadingAnchor>
   expandedChildren: Set<string>
 }
@@ -137,7 +137,6 @@ export function SubagentsPane(props: SubagentsPaneProps) {
   })
   createEffect(topology, (tree) => { previousTree = tree })
 
-  const expandedIds = createMemo(() => new Set(props.selection.expandedActorIds ?? (props.rootId ? [props.rootId] : [])))
   const child = createMemo(() => {
     const id = props.selection.childId
     const tree = topology()
@@ -194,14 +193,41 @@ export function SubagentsPane(props: SubagentsPaneProps) {
   const previous = () => matches()[index() - 1]
   const next = () => matches()[index() + 1]
   const suggested = () => matches().find(node => node.actorId === approvalId()) ?? matches()[0]
-  const searchExpansion = createMemo(() => new Set(Object.keys(list().tree.childrenById).filter(id => !collapsed().has(id))))
-  const expansion = () => !list().narrowed ? { ids: expandedIds(), update: props.onExpandedChange } : {
-    ids: searchExpansion(),
-    update: (change: UpdateExpansion) => {
-      const ids = change(searchExpansion())
-      if (ids !== searchExpansion()) setCollapsed(new Set(Object.keys(list().tree.childrenById).filter(id => !ids.has(id))))
-    },
+  const [contributions, setContributions] = createSignal<ReadonlyMap<string, string>>()
+  const branches = createMemo(() => branchSummaries(list().tree, approvalId()))
+  const expansion = () => props.selection.branchExpansion ?? { defaultExpanded: true, exceptions: [] }
+  const expandedIds = createMemo(() => {
+    const ids = [...branches().keys()]
+    if (list().narrowed) return new Set(ids.filter(id => !collapsed().has(id)))
+    const { defaultExpanded, exceptions } = expansion()
+    const overrides = new Set(exceptions)
+    return new Set(ids.filter(id => overrides.has(id) ? !defaultExpanded : defaultExpanded))
+  })
+  const updateExpansion = (change: UpdateExpansion) => {
+    const current = expandedIds()
+    const next = change(current)
+    if (next === current) return
+    if (list().narrowed) {
+      setCollapsed(new Set([...branches().keys()].filter(id => !next.has(id))))
+      return
+    }
+    // Retain explicit choices even if a branch is temporarily a leaf.
+    const { defaultExpanded, exceptions } = expansion()
+    const overrides = new Set(exceptions)
+    for (const id of branches().keys()) {
+      if (next.has(id) === defaultExpanded) overrides.delete(id)
+      else overrides.add(id)
+    }
+    props.onExpandedChange({ defaultExpanded, exceptions: [...overrides] })
   }
+  const folded = () => [...branches().keys()].some(id => !expandedIds().has(id))
+  const toggleAll = () => {
+    const defaultExpanded = folded()
+    const root = list().tree.rootActorId
+    if (list().narrowed) updateExpansion(() => new Set(defaultExpanded ? branches().keys() : [root]))
+    else props.onExpandedChange({ defaultExpanded, exceptions: defaultExpanded ? [] : [root] })
+  }
+  const branchAction = () => text(folded() ? "subagent_expand_all" : "subagent_fold_branches")
   const reset = () => { setQuery(""); setSearching(false); setFilter("all") }
   createEffect(() => props.rootId, reset)
   createEffect(() => [query(), filter()], () => { setCollapsed(new Set<string>()) })
@@ -258,6 +284,13 @@ export function SubagentsPane(props: SubagentsPaneProps) {
                 class="h-8 min-w-0 flex-1 rounded-lg border bg-background px-2 text-sm focus-visible:ring-2 focus-visible:ring-ring" />
             </Show>
             <Show when={!reading()}>{notice()}</Show>
+            <Show when={branches().size > 1 && !searching()}>
+              <Button size="sm" variant="ghost" data-branch-toggle="" title={branchAction()}
+                class="h-8 min-w-0 max-w-[40%] px-1.5 text-xs text-muted-foreground"
+                onClick={toggleAll}>
+                <span class="truncate">{branchAction()}</span>
+              </Button>
+            </Show>
             <Show when={hasChildren()}>
               <Button size="icon" variant="ghost" class="size-8 text-muted-foreground" data-search-toggle=""
                 aria-label={text(searching() ? "close_3fd47edc" : "search_subagents")}
@@ -294,15 +327,17 @@ export function SubagentsPane(props: SubagentsPaneProps) {
             </p>
           </Show>
           <ActorTree topology={list().tree} selectedActorId={child()?.actorId ?? props.rootId}
-            workbench={{ running: order.running(), approvalId: approvalId(), filtered: list().narrowed }} unconfirmed={!motionReady()}
-            fillHeight revealSelected={!reading()} externalHeading expansion={expansion()} onSelectActor={readFromList}
+            workbench={{ running: order.running(), approvalId: approvalId(), filtered: list().narrowed,
+              branches: branches(), statusReady: statusReady(), contributions: contributions() }} unconfirmed={!motionReady()}
+            fillHeight revealSelected={!reading()} externalHeading expansion={{ ids: expandedIds(), update: updateExpansion }} onSelectActor={readFromList}
             error={snapshot() ? null : state().error} onRetry={() => void refresh()} retryable={state().retryable}
             class="mx-2 flex-1" />
           <Show when={hasChildren() && !matches().length}>
             <p role="status" class="p-4 text-center text-sm text-muted-foreground">{text("no_matching_subagents")}</p>
           </Show>
           <Show when={props.active && hasChildren() && props.rootId} keyed>
-            {(_id) => <TeamOverview approvalId={approvalId()} unconfirmed={!statusReady()} topology={topology()} onSelect={(id) => {
+            {(_id) => <TeamOverview approvalId={approvalId()} unconfirmed={!statusReady()} topology={topology()}
+              onContributions={setContributions} onSelect={(id) => {
               nextFocus = "messages"
               navigate(id)
             }} />}

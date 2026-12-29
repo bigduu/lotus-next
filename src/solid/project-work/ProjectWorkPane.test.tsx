@@ -116,6 +116,25 @@ it("retains a loaded Board draft through metadata updates and resets it only for
   expect(load).toHaveBeenCalledTimes(2)
 })
 
+it("keeps Escape available during a retry and discards the response after closing", async () => {
+  const next = pending()
+  const load = vi.fn<Loader>().mockRejectedValueOnce(new Error("offline")).mockImplementation(next.load)
+  const view = mount(load)
+  await view.render()
+  const retry = pane().querySelector<HTMLButtonElement>('[role="alert"] button')!
+  retry.focus()
+  await settle(() => retry.click())
+  expect(document.activeElement).toBe(closeButton())
+  expect(next.load).toHaveBeenCalledOnce()
+  await settle(() => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "Escape", bubbles: true, cancelable: true,
+  })))
+  expect(view.onClose).toHaveBeenCalledOnce()
+  await settle(() => next.resolve())
+  expect(pane()).toBeNull()
+  expect(observed).toHaveLength(0)
+})
+
 it("contains a loading failure inside the closeable pane and retries only on explicit request", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {})
   const load = vi.fn<Loader>().mockRejectedValueOnce(new Error("controlled load failure"))

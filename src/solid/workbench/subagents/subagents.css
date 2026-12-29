@@ -62,7 +62,7 @@
   }
 
   [data-subagents-list] {
-    flex: 0 0 clamp(272px, 33%, 440px);
+    flex: 0 0 clamp(304px, 33%, 440px);
     border-right: 1px solid var(--border);
     background: color-mix(in srgb, var(--muted) 24%, transparent);
   }

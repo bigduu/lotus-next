@@ -55,6 +55,8 @@ import type { HomeActions } from "../chat/home/HomeDashboard"
 import type { PersonalBotActions } from "../chat/home/PersonalBot"
 import type { FollowupLauncher } from "../followups/model"
 import { LazyFollowupCenter } from "../followups/LazyFollowupCenter"
+import { createGoalLauncher } from "../project-goals/launcher"
+import { GoalButton, LazyProjectGoals } from "../project-goals/LazyProjectGoals"
 import { createDesktopDrafts } from "../chat/createDesktopDrafts"
 import { useComposerDraftOrigin } from "../bootstrap/composerDraftOrigin"
 import { ComposerPanel, type ComposerDraftEditor, type ComposerMounts, type ImageDraftHandoff } from "../chat/ComposerPanel"
@@ -82,6 +84,7 @@ import { childApprovalEntry, createRunInteractionTimeline, createTaskPermissionR
 import { SessionVersionMigrationGate } from "../chat/status/version-migration/SessionVersionMigrationAction"
 import { createStoreSelector } from "../state/createStoreSelector"
 import type { SettingsTab } from "./settingsSections"
+import { createModelVerification, ModelVerificationContext } from "./modelVerification"
 import { createSettingsLeave, SettingsLeaveContext } from "./settingsLeave"
 import { MagpieStatus } from "./magpieStatus"
 import type { MagpieHandoff } from "@services/config/magpieProtocol"
@@ -461,11 +464,15 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const showHome = () => !currentSession() && !chat.sending && !chat.pendingUserText
     && chat.pendingUserImages.length === 0 && chat.pendingUserMessages.length === 0
   const providerSettings = createStoreSelector(providerStore, (state) => state.providerSnapshot)
+  const verification = createModelVerification()
+  onSettled(verification.observe)
   const needsModelSetup = () => {
     const snapshot = providerSettings()
     return props.ownerAccess && chat.booted && snapshot && !snapshot.defaults?.chat
       && !snapshot.instances.some((instance) => instance.enabled && typeof instance.config.model === "string" && instance.config.model.trim())
   }
+  // Only owners can open the provider editor and resolve their setup attempt.
+  const needsFirstModel = () => needsModelSetup() || (props.ownerAccess && verification.pending())
   let openedForModelSetup = false
   const focusComposer = () => document.getElementById("lotus-message-input")?.focus()
   const rootAuthority = createRootModeAuthority(currentSession, () => chat.currentChat?.kind)
@@ -540,11 +547,19 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const session = supervisorWorkEnabled() ? chat.currentChat : chat.chats.find(isDefaultSupervisor)
     return session?.createdAtExact || session?.createdAt || session?.id
   })
+  const projectGoals = createGoalLauncher(() => {
+    if (!props.ownerAccess || !chat.booted || !capabilities.includes("projects.manager_goals.v1")
+      || settingsOpen() || ledgerOpen() || activeDiscussion()) return
+    const projectId = projectWork()?.id ?? managerWorkProjectId()
+    if (projectId) return projectId
+    if (supervisorWorkEnabled() && currentSession() === DEFAULT_SUPERVISOR_SESSION_ID) return null
+  }, sessionView, projects)
   const personalBot = createMemo<PersonalBotActions | undefined>(() => {
     const visit = sessionView()
     if (!chatPageVisible() || !supervisorWorkEnabled() || visit.id !== DEFAULT_SUPERVISOR_SESSION_ID) return
     const launcher = followupOwner() ? followups() : undefined
-    if (!personalBotEnabled()) return launcher && { blocked: null, followups: launcher }
+    const reports = projectGoals.reports()
+    if (!personalBotEnabled()) return launcher || reports ? { blocked: null, followups: launcher, reports } : undefined
     const editor = composerEditor()
     const busy = !editor || composerRunning() || chat.sending || chat.submissionPending || chat.selectionHistoryPending
       || !!chat.pendingQuestion || !!chat.pendingApproval || ingress.pending || chat.executionCompatibility.blocked
@@ -552,6 +567,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     return {
       blocked: busy ? "busy" : editor.hasDraft || ticketReference() ? "draft" : null,
       followups: launcher,
+      reports,
       onLedger: ledgerEnabled() ? showLedger : undefined,
       onDraft: content => {
         if (!editor || composerEditor() !== editor || sessionView() !== visit || personalBot()?.blocked !== null) return false
@@ -1036,9 +1052,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   createEffect(() => inspecting() && !settingsOpen() ? sessionView() : undefined, () => setInspectorHistory(undefined))
   const subagentChanges = createSubagentFileChanges(() => chat.currentChat, workbench.key,
     () => !settingsOpen() && (reviewing() || environment.visible() || (inspecting() && inspectorHistory() === sessionView())))
-  const persistedFileChanges = createMemo(() => {
+  const ownFileChanges = createMemo(() => {
     const earlier = prefix().messages
-    const own = collectSessionFileChanges(earlier.length ? [...earlier, ...chat.messages] : chat.messages)
+    return collectSessionFileChanges(earlier.length ? [...earlier, ...chat.messages] : chat.messages)
+  })
+  const persistedFileChanges = createMemo(() => {
+    const own = ownFileChanges()
     const descendants = subagentChanges().changes
     return descendants.length ? orderPersistedFileChanges([...own, ...descendants]) : own
   })
@@ -1047,10 +1066,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   ), displayWorkspace() ?? undefined))
   const fileChangeSummary = createMemo(() => summarizeSessionFileChangeGroups(fileChanges()))
   const environmentSources = createMemo(() => collectEnvironmentSources(prefix().messages, chat.messages, draftAttachments()))
+  const partialChildChanges = () => subagentChanges().loading || subagentChanges().unavailable || subagentChanges().truncated
   const subagentFileStatus = () => (
     <>
       <Show when={subagentChanges().loading}>
-        <p role="status" class="text-xs text-muted-foreground">{text("review_subagent_changes_loading")}</p>
+        <p role="status" class="text-xs text-muted-foreground">{text("review_subagent_changes_loading")} {subagentChanges().done} / {subagentChanges().total}</p>
       </Show>
       <Show when={subagentChanges().unavailable}>
         <div class="flex items-center gap-2">
@@ -1332,7 +1352,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     setSideChatIntent({ ...intent, token: ++sideChatToken, scope })
     openWorkbenchTab("side-chat")
   }
-  const [reviewRequest, setReviewRequest] = createSignal(0)
+  const [reviewRequest, setReviewRequest] = createSignal<{ sequence: number; changeId?: string }>(() => {
+    void sessionView()
+    return { sequence: 0 }
+  })
   const reviewVisit = createMemo(() => ({ session: sessionView(), seen: new Map<string, SessionFileChangeGroup>() }))
   const discussChange = (sessionId: string, group: SessionFileChangeGroup) => {
     const visit = sessionView()
@@ -1351,10 +1374,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       if (sessionView() === visit && chatPageVisible()) focusComposer()
     })
   }
-  const openReview = (fileId?: string) => {
+  const openReview = (fileId?: string, changeId?: string) => {
     closePreview()
     setFocusVisit(undefined)
-    setReviewRequest((value) => value + 1)
+    setReviewRequest(value => ({ sequence: value.sequence + 1, changeId }))
     setEnvironmentHandoff(undefined)
     setProjectWork(null)
     browserSelectionVersion += 1
@@ -1920,6 +1943,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         <LazyFollowupCenter register={setFollowups} neutral={theme().globalAccentPreset === "neutral"}
           visible={chatPageVisible() && !paletteOpen() && !(mobileSidebar() && sidebarOpen())} />
       }</Show>
+      <Show when={projectGoals.panel()} keyed>{panel =>
+        <LazyProjectGoals panel={panel} neutral={theme().globalAccentPreset === "neutral"} />
+      }</Show>
       <div ref={(element) => { shell = element }} data-slot="chat-shell"
         data-neutral-accent={theme().globalAccentPreset === "neutral" ? "" : undefined} inert={settingsOpen()} aria-hidden={settingsOpen() ? "true" : undefined}
         class={`relative h-full min-h-0 overflow-hidden ${settingsOpen() ? "hidden" : "flex"}`}>
@@ -1945,6 +1971,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           suspended={settingsOpen() || paletteOpen()} scopeKey={projectWork()?.id ?? workbench.key()}
           projectWork={<Show when={projectWork()} keyed>{(scope) => (
             <ProjectWorkPane project={projects()[scope.id] ?? null} metadataError={projectWorkError()} docked={projectWorkDocked()}
+              onGoals={projectGoals.forProject(scope.id)}
               ownerAccess={props.ownerAccess} onClose={dismissProjectWork} onOpenSession={openProjectWorkSession}
               initialTicketId={scope.initialTicketId}
               executionSession={scope.executionSession?.id === currentSession() ? scope.executionSession : undefined} />
@@ -2052,7 +2079,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                   canRefresh={tickets.canRefresh} onRefresh={() => { void tickets.refresh() }}
                   canInitialize={tickets.canInitialize} initializing={tickets.initializing}
                   initializationError={tickets.initializationError} onInitialize={() => { void tickets.initialize() }}
-                  onConfigureModel={needsModelSetup() ? openModelSetup : undefined}
+                  onConfigureModel={needsFirstModel() ? openModelSetup : undefined}
                   onManageProjects={props.ownerAccess && !Object.values(projects()).some((project) => project.project_path)
                     ? openProjects : undefined} />
               }>
@@ -2112,9 +2139,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                   setHistoryReveal({ source: "search", visit, id, token: ++historyRevealToken })
                 }}
                 workspace={displayWorkspace()} fileChangeGroups={fileChanges()} historyStatus={historyStatus()} status={subagentFileStatus()}
-                onIncludeChildren={subagentChanges().deferred ? () => setInspectorHistory(sessionView()) : undefined}
+                incomplete={partialChildChanges()} onIncludeChildren={subagentChanges().deferred ? () => setInspectorHistory(sessionView()) : undefined}
                 onEditWorkspace={openWorkspacePicker} onOpenReview={openReview} onCopySessionId={copySessionId}
-                onSelectActor={selectWorkbenchActor} selectedActorId={workbenchState().subagents.childId} />}
+                onSelectActor={selectWorkbenchActor} approvalId={workbenchApproval()?.childId} selectedActorId={workbenchState().subagents.childId} />}
               results={<Show when={visibleWorkbenchTab() === "results" && workbenchVisible() && chatPageVisible() && sessionView()} keyed>{visit =>
                 <FileReviewContext value={payload => {
                   if (sessionView() === visit) openReview(sessionFileLocation(payload, displayWorkspace() ?? undefined).id)
@@ -2131,8 +2158,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               }</Show>}
               review={<ReviewPane sessionId={currentSession()} groups={fileChanges()}
                 seen={reviewVisit().seen} onDiscuss={discussChange}
-                workspace={displayWorkspace()} targetFile={workbenchState().reviewTarget} request={reviewRequest()}
-                incomplete={subagentChanges().loading || subagentChanges().unavailable || subagentChanges().truncated}
+                workspace={displayWorkspace()} targetFile={workbenchState().reviewTarget}
+                request={reviewRequest().sequence} targetChange={reviewRequest().changeId}
+                incomplete={partialChildChanges()}
                 historyStatus={historyStatus()} status={subagentFileStatus()} />}
               subagents={<SubagentsPane rootId={rootId()} descendantCount={descendants()}
                 active={subagentsActive()} approval={workbenchApproval()}
@@ -2145,12 +2173,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 onMissingChild={(id) => workbench.capture().update((state) => state.subagents.childId === id ? {
                   ...state, subagents: { ...state.subagents, childId: null, view: "tree" },
                 } : state)}
-                onExpandedChange={(update) => workbench.capture().update((state) => {
-                  const currentRoot = rootId()
-                  const before = new Set(state.subagents.expandedActorIds ?? (currentRoot ? [currentRoot] : []))
-                  const after = update(before)
-                  return before === after ? state : { ...state, subagents: { ...state.subagents, expandedActorIds: [...after] } }
-                })} />}
+                onExpandedChange={(branchExpansion) => workbench.capture().update((state) => ({
+                  ...state, subagents: { ...state.subagents, branchExpansion },
+                }))} />}
               taskDag={dagSession() ? () => <SessionTaskDag sessionId={dagSession()!} expanded={expanded()}
                 selections={taskSelections} scopeKey={workbench.key()}
                 request={taskRequest()?.visit === sessionView() ? taskRequest() : undefined}
@@ -2332,6 +2357,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               </Show>
             </Show>
             <Show when={managerWorkProjectId()}>
+              <Show when={!projectWork() && projectGoals.forProject(managerWorkProjectId()!)}>{open =>
+                <GoalButton open={open()} compact={compactHeader()} />
+              }</Show>
               <Button size="icon" variant="ghost" title={text("supervisor_work_tab")} aria-label={text("supervisor_work_tab")}
                 aria-controls="project-work-pane" aria-expanded={projectWork()?.id === managerWorkProjectId() ? "true" : "false"}
                 onClick={(event) => openManagerProjectWork(event.currentTarget)}>
@@ -2593,15 +2621,18 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           <Show when={currentSession()} keyed>
             {(sessionId) => <SessionVersionMigrationGate sessionId={sessionId} state={chat.executionCompatibility} />}
           </Show>
-          <Show when={showHome() && needsModelSetup() && visibleOnboardingStep() !== "conversation"}>
+          <Show when={showHome() && needsFirstModel() && visibleOnboardingStep() !== "conversation"}>
             <div class="chat-column flex shrink-0 items-center justify-between gap-3 border-t py-2">
-              <p class="text-sm text-muted-foreground">{text("model_setup_for_first_message")}</p>
+              <p class="text-sm text-muted-foreground">
+                {text(verification.pending() && providerSettings()?.defaults?.chat
+                  ? "model_probe_unconfirmed" : "model_setup_for_first_message")}
+              </p>
               <Button size="sm" onClick={openModelSetup}>{text("model_setup_open")}</Button>
             </div>
           </Show>
           <Show when={visibleOnboardingStep()}>
             {(step) => <Onboarding step={step()} composerReady={composerReady()} hasSession={Boolean(currentSession())}
-              needsModelSetup={Boolean(needsModelSetup())} onConfigureModel={openModelSetup}
+              needsModelSetup={Boolean(needsFirstModel())} onConfigureModel={openModelSetup}
               onShowComposer={() => {
                 setOnboardingStep("conversation")
                 focusComposer()
@@ -2654,7 +2685,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             imageHandoff={imageHandoff()} onMoveImages={moveImages} onReturnImages={returnImages}
             home={showHome() && !reviewingImages() ? homeActions() : undefined} chat={chat} running={composerRunning()} guidanceQueue={guidanceQueue}
             inputId="lotus-message-input" workspacePath={displayWorkspace()} worktreeRootRevision={worktreeRootRevision()}
-            setupNeedsModel={!currentSession() && Boolean(needsModelSetup())}
+            setupNeedsModel={!currentSession() && Boolean(needsFirstModel())}
             projectId={!currentSession() && !imageHandoff() ? newSession()?.projectId ?? null : null} onSelectProject={selectDraftProject}
             quick={!imageHandoff() && quickSupported && newSession()?.quick ? quick : undefined}
             onQuickBusy={setQuickBusy} registerQuick={(send) => { submitQuick = send }}
@@ -2708,8 +2739,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             <Loading fallback={<p role="status" class="px-4 py-3">{text("loading_settings_69ede7ee")}</p>}>
               <SettingsLeaveContext value={settingsLeave}>
                 <MagpieStatus value={magpieStatus}>
-                  <SettingsPage ownerAccess={props.ownerAccess} tab={settingsTab()} onTabChange={selectSettingsTab}
-                    onModelReady={() => { if (openedForModelSetup) closeSettings() }} />
+                  <ModelVerificationContext value={verification}>
+                    <SettingsPage ownerAccess={props.ownerAccess} tab={settingsTab()} onTabChange={selectSettingsTab}
+                      onModelReady={() => { if (openedForModelSetup) closeSettings() }} />
+                  </ModelVerificationContext>
                 </MagpieStatus>
               </SettingsLeaveContext>
             </Loading>

@@ -1,0 +1,89 @@
+.mcp-inline .mcp-detail-tabs {
+  justify-content: flex-start;
+  border-bottom: 1px solid var(--border);
+  gap: 1.75rem;
+}
+.mcp-detail-tabs button { min-height: 3rem; }
+.mcp-config, .mcp-detail-tabs, .mcp-tool-bar, .mcp-config-actions { font-size: .8125rem; overflow-wrap: anywhere; }
+.mcp-config-actions, .mcp-tool-bar, .mcp-tool-pages {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .625rem;
+}
+.mcp-config-actions, .mcp-tool-bar { padding-top: 1.125rem; flex-wrap: wrap; }
+.mcp-config-actions button, .mcp-tool-bar button {
+  border-radius: .55rem;
+  height: auto;
+  min-height: 2.25rem;
+  font-size: inherit;
+  max-width: 100%;
+  white-space: normal;
+}
+.mcp-config { padding-top: .75rem; }
+.mcp-config > div {
+  display: grid;
+  grid-template-columns: min(9rem, 26%) minmax(0, 1fr);
+  padding-block: 1rem;
+  border-bottom: 1px solid var(--border);
+  gap: .625rem;
+}
+.mcp-config dt { color: var(--settings-secondary); }
+.mcp-config dd { white-space: pre-wrap; }
+.mcp-tool-bar { padding-bottom: .4rem; }
+.mcp-tool-bar .mcp-search { min-width: 0; flex: 1 1 8rem; max-width: min(20rem, 100%); }
+.mcp-tool-message {
+  display: grid;
+  justify-items: center;
+  gap: .5rem;
+  padding-block: 2rem;
+  font-size: .8125rem;
+  text-align: center;
+}
+.mcp-tool-message:not([role=alert]), .mcp-tool-pages, .mcp-tool-description, .mcp-schema { color: var(--settings-secondary); }
+.mcp-tools > li { border-bottom: 1px solid var(--border); }
+.mcp-tools summary, .mcp-tools li > div {
+  display: flex;
+  align-items: center;
+  list-style: none;
+  gap: .875rem;
+  padding: .875rem .125rem;
+  overflow-wrap: anywhere;
+}
+.mcp-tools summary { cursor: pointer; }
+.mcp-tools summary::-webkit-details-marker { display: none; }
+.mcp-tools summary:hover code { color: var(--primary); }
+.mcp-tools svg { width: 1rem; height: 1rem; flex: none; }
+.mcp-tools summary > svg { color: var(--muted-foreground); transition: rotate var(--motion-fast) var(--motion-ease); }
+.mcp-tools details[open] summary > svg { rotate: 180deg; }
+.mcp-code-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.875rem;
+  height: 1.875rem;
+  border-radius: .55rem;
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.mcp-tools code { font-weight: 500; }
+.mcp-tool-description { display: block; margin-top: .125rem; font-size: .75rem; white-space: pre-wrap; }
+.mcp-schema { font-size: .75rem; margin-bottom: .875rem; margin-inline-start: 2.875rem; }
+.mcp-schema pre {
+  max-height: 12rem;
+  overflow: auto;
+  border-radius: .5rem;
+  margin-top: .375rem;
+  background: var(--muted);
+  color: var(--foreground);
+  padding: .625rem;
+}
+.mcp-tool-pages { padding-top: .625rem; font-size: .75rem; gap: .375rem; }
+.mcp-tool-pages span { flex: 1; }
+.mcp-tool-pages button { height: 2rem; width: 2rem; }
+@container mcp (max-width: 34rem) {
+  .mcp-config-actions { gap: .5rem; }
+  .mcp-inline .mcp-detail-tabs { gap: 0 1rem; }
+  .mcp-tools summary, .mcp-tools li > div { gap: .625rem; }
+  .mcp-schema { margin-inline-start: 0; }
+}

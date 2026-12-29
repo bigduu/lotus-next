@@ -284,6 +284,7 @@ test("Project scan controls live in System Settings and the board shows scoped a
     mode: "off", requests: 0, result: "blocked", worker: null as string | null,
   }]))
   const scanCommands: { projectId: string; action: string }[] = []
+  let activityPaused = false
   await page.route("**/api/v1/bamboo/config", (route) => route.fulfill({ json: {
     proxy_auth_mode: "auto", features: { ticket_mutation: true, ticket_dispatch: true },
   } }))
@@ -300,6 +301,7 @@ test("Project scan controls live in System Settings and the board shows scoped a
     }
     return route.fulfill({ json: {
       project_id: projectId, mode: state.mode, model: null, available: true,
+      ...(activityPaused ? { activity_paused: true } : {}),
       ...(projectId === project.id ? { model_required: false } : {}),
       in_flight: false, last_result: state.mode === "enabled" ? state.result : "idle",
       last_check: state.mode === "enabled" ? {
@@ -367,8 +369,12 @@ test("Project scan controls live in System Settings and the board shows scoped a
   await expect(controls.getByRole("status")).toHaveText("已关闭")
   await expect(controls.getByRole("button", { name: "开启扫描" })).toBeDisabled()
   await expect(controls.getByText(/选择快速模型/)).toBeVisible()
+  activityPaused = true
   await chooseProject(project.name)
   await expect(controls.getByRole("status")).toHaveText("已暂停")
+  await expect(controls.getByRole("button", { name: "恢复扫描" })).toBeDisabled()
+  await expect(controls.getByText(/项目经理 → 项目目标/)).toBeVisible()
+  activityPaused = false
   await info.attach("system-project-scan-settings", { body: await page.screenshot(), contentType: "image/png" })
 
   await openBoardFromSettings()
