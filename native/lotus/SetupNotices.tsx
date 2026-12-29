@@ -71,21 +71,32 @@ function MagpieNotice(props: { chat: Conversation; origin: string }) {
 function ModelNotice(props: { chat: Conversation; origin: string }) {
   let alive = true
   const show = signal(false)
+  const failed = signal(false)
   cleanup(() => {
     alive = false
   })
   void supportsModelSetup(props.origin)
+    .catch(() => undefined)
     .then(async (supported) => {
-      if (!alive || !supported) return
+      if (!alive || supported === false) return
       const snapshot = await loadSnapshot(props.origin)
-      if (alive && !snapshot.routes.chat.model) show.set(true)
+      if (alive && !snapshot.routes.chat.model) {
+        failed.set(supported === undefined)
+        show.set(true)
+      }
     })
-    .catch(() => {})
+    .catch(() => {
+      if (alive) {
+        failed.set(true)
+        show.set(true)
+      }
+    })
   return (
     <If when={show() || modelPending(props.origin)}>
       <View class="flex-row items-center justify-center gap-3 px-4 py-2">
         <Text class="shrink text-sm text-muted-foreground">
-          {text(modelPending(props.origin) ? "model_probe_unconfirmed" : "model_setup_for_first_message")}
+          {text(modelPending(props.origin) ? "model_probe_unconfirmed" : failed()
+            ? "provider_settings_are_currently_unavailable_b04506b2" : "model_setup_for_first_message")}
         </Text>
         <Button
           id="configure-first-model"

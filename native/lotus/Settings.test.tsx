@@ -824,3 +824,23 @@ test("an English connection check rejects a remote origin before sending anythin
   await app.waitFor("text:Enter a local Bamboo server address.")
   expect(app.requests().length).toBe(0)
 })
+
+test("home keeps the first-model setup entry usable after a temporary status failure", async () => {
+  let recovered = false
+  const app = await open("./App.tsx", {
+    platform: "macos", width: 1100, height: 880,
+    storage: { "lotus.backend": base },
+    network: {
+      ...inlineSetup(base, false),
+      [api + "bootstrap"]: { body: { ...bootstrap, capabilities: [] } },
+      [api + "bamboo/setup/status"]: () => recovered
+        ? { body: { model_setup_in_app: true } } : { status: 503, body: "hidden-error" },
+    },
+  })
+  await app.waitFor("id:configure-first-model")
+  expect(app.texts().join("").includes("hidden-error")).toBe(false)
+  recovered = true
+  await app.press("id:configure-first-model")
+  await app.waitFor("id:first-model-hint")
+  expect(app.requests().filter(r => r.url.includes("/probe") || r.url.endsWith("/bamboo/config") && r.method === "POST").length).toBe(0)
+})

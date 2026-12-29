@@ -439,7 +439,13 @@ export function Files(p: { chat: Conversation }) {
             onPress={() =>
               void io.run(async () => {
                 const data = preview()
-                if (data?.pdf) await saveFile(data.name, "pdf", data.pdf)
+                const source = p.chat.info()
+                const valid = () =>
+                  io.alive() && p.chat.owner() && !p.chat.loading() && !!source &&
+                  preview() === data && source.workspace === workspace() &&
+                  source.created === p.chat.info()?.created && source.birth === p.chat.info()?.birth &&
+                  source.projectId === p.chat.info()?.projectId
+                if (data?.pdf && valid()) await saveFile(data.name, "pdf", data.pdf, valid)
               })
             }
           />
