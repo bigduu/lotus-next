@@ -3,6 +3,7 @@ import {
   JIANDU_MEMORY_STATUSES, JIANDU_MEMORY_TYPES, JianduMemoryApiError, jianduMemoryApi,
   type JianduMemoryOverview, type JianduMemoryOverviewClient,
 } from "@/services/memory/jianduMemoryApi"
+import { pluginService } from "@services/plugin"
 import { Button } from "../../ui/button"
 import { TaskLink } from "../SettingsTasks"
 import { createJianduText } from "./text"
@@ -11,6 +12,7 @@ const ProjectMemories = lazy(() => import("./JianduProjectMemories"), { export: 
 
 type State = { status: "loading" }
   | { status: "error"; error: "unavailable" | "malformed" | "denied" }
+  | { status: "setup"; step: "missing" | "installing" }
   | { status: "ready"; overview: JianduMemoryOverview }
 
 export function SettingsJiandu(props: { api?: JianduMemoryOverviewClient }) {
@@ -21,6 +23,10 @@ export function SettingsJiandu(props: { api?: JianduMemoryOverviewClient }) {
   const overview = () => {
     const current = state()
     return current.status === "ready" ? current.overview : null
+  }
+  const setup = () => {
+    const current = state()
+    return current.status === "setup" ? current.step : null
   }
   const error = () => {
     const current = state()
@@ -33,9 +39,19 @@ export function SettingsJiandu(props: { api?: JianduMemoryOverviewClient }) {
     setState({ status: "loading" })
     void api.getOverview().then((value) => {
       if (current) setState({ status: "ready", overview: value })
-    }).catch((failure: unknown) => {
+    }).catch(async (failure: unknown) => {
       if (!current) return
       const code = failure instanceof JianduMemoryApiError ? failure.code : null
+      if (code === "request_failed") {
+        // Only a validated setup report can identify an absent or pending integration.
+        const report = await pluginService.getJianduSetup().catch(() => null)
+        if (!current) return
+        const step = report?.installed.state
+        if (step === "missing" || step === "installing") {
+          setState({ status: "setup", step })
+          return
+        }
+      }
       setState({ status: "error", error: code === "malformed_response" ? "malformed" : code === "access_denied" ? "denied" : "unavailable" })
     })
     return () => { current = false }
@@ -73,6 +89,12 @@ export function SettingsJiandu(props: { api?: JianduMemoryOverviewClient }) {
           }</For>
         </section>
         <Show when={state().status === "loading"}><p role="status">{t("overview.loading")}</p></Show>
+        <Show when={setup()}>{(step) =>
+          <div class="space-y-1 text-sm">
+            <p role="status">{t("overview." + step())}</p>
+            <TaskLink task="jianduSetup" />
+          </div>
+        }</Show>
         <Show when={error()}>{(failure) =>
           <p role="alert" class="rounded-lg border border-destructive/40 p-3 text-sm text-destructive">{t("overview.errors." + failure())}</p>
         }</Show>

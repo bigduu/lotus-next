@@ -678,8 +678,10 @@ export const zhCnTranslation = {
           manage: "管理当前项目记忆",
           manageDescription: "项目记忆的创建、搜索与归档需要验证当前会话的项目权限。Auto Dream 配置在系统设置中独立管理。",
           back: "返回记忆总览",
+          missing: "查看记忆总览需要先在应用管理中接入 Jiandu。无需安装 Jiandu.app。",
+          installing: "Jiandu 接入尚未完成，请稍后刷新总览或在应用管理中查看进度。",
           errors: {
-            unavailable: "暂时无法加载记忆总览。请确认后端支持记忆统计后重试。",
+            unavailable: "暂时无法加载记忆总览，请稍后重试。",
             malformed: "记忆统计数据无法验证，请更新服务或稍后重试。",
             denied: "没有读取记忆总览的权限，请检查服务访问权限。",
           },
