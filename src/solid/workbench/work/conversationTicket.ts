@@ -1,3 +1,4 @@
+import { effectiveStatus } from "@services/tickets/state"
 import type { TicketWorkController } from "./createTicketWork"
 
 type SnapshotSource = Pick<TicketWorkController, "state" | "connected" | "error">
@@ -8,13 +9,16 @@ export function recentWork(controller: SnapshotSource) {
     .sort((a, b) => b.ticket.updated_seq - a.ticket.updated_seq)
 }
 
-/** One direct destination, only while the bound snapshot is authoritative. */
+/** Board recency alone cannot connect a result to the current turn. */
 export function conversationTicket(controller: SnapshotSource) {
-  if (!controller.connected || controller.error || !controller.state?.current.complete) return
-  const works = recentWork(controller)
-  return works.find(({ ticket }) => ticket.state === "submitted" || ticket.state === "blocked")
-    ?? works.find(({ ticket }) => ticket.state === "active")
-    ?? works.find(({ ticket, submissions }) => ticket.state === "accepted" && submissions.some(
-      result => !result.stale && result.id === ticket.accepted_submission && result.artifacts.length > 0,
-    ))
+  const state = controller.state
+  if (!controller.connected || controller.error || !state?.current.complete) return
+  const pending = new Set(Object.values(state.requests)
+    .filter(request => effectiveStatus(state, request) === "open")
+    .map(request => request.work_id))
+  return recentWork(controller).find(({ ticket, submissions, ownerDecisions }) =>
+    pending.has(ticket.id) || (ticket.state === "submitted"
+      && submissions.some(result => !result.stale && result.id === ticket.current_submission)
+      && ownerDecisions?.some(item => (item.action === "accept" || item.action === "reject")
+        && item.responsible === "user" && item.allowed && item.reason === null)))
 }
