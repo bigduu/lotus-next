@@ -1,0 +1,51 @@
+import { describe, expect, it } from "vitest"
+import { parseAssistantMarkdown } from "./markdownTree"
+import { createStreamingProse } from "./streamingProse"
+
+const report = "**阶段报告** 已整理，下一步核查输入与输出。\n\n- 记录已复核，状态正常。\n- 详见 `summary` 清单。\n\n"
+const parse = (text: string) => parseAssistantMarkdown(text, true).children
+const semantic = (value: unknown) => JSON.stringify(value, (key, node) => key === "position" ? undefined : node)
+
+describe("streaming prose", () => {
+  it("reuses completed nodes and keeps parsing bounded across multiple tail advances", () => {
+    const stream = createStreamingProse()
+    let text = "实测记录开始。\n\n" + report.repeat(140)
+    const first = stream(text, true, parse)
+    const work: number[] = []
+    const append = (part: string) => {
+      text += part
+      return stream(text, true, source => {
+        work.push(source.length)
+        return parse(source)
+      })
+    }
+    for (let i = 0; i < 24; i++) expect(append(report)[0]).toBe(first[0])
+    for (const fragment of ["**阶", "段报告**", " 已核实。\n\n", "- 核对", "完成。"]) {
+      const current = append(fragment)
+      expect(semantic(current)).toBe(semantic(parse(text)))
+    }
+    expect(Math.max(...work)).toBeLessThan(800)
+  })
+
+  it("discards previous blocks on a replacement and renders the entire final document", () => {
+    const stream = createStreamingProse()
+    const original = report.repeat(20)
+    const replacement = "更正首段。\n\n" + original
+    stream(original, true, parse)
+    expect(stream(replacement, true, parse)).toEqual(parse(replacement))
+    const final = stream(replacement, false, source => parseAssistantMarkdown(source, false).children)
+    expect(final).toEqual(parseAssistantMarkdown(replacement, false).children)
+  })
+
+  it("leaves references, fences and list continuations with the full parser", () => {
+    const text = report.repeat(24)
+    const stream = createStreamingProse()
+    stream(text, true, parse)
+    const linked = text + "See [source].\n\n[source]: https://example.org/report"
+    expect(stream(linked, true, parse)).toEqual(parse(linked))
+    for (const block of ["```md\n" + text, "- 写入记录\n\n" + "  继续。\n\n".repeat(120)]) {
+      stream(block, true, parse)
+      expect(stream(block + "  完成", true, parse)).toEqual(parse(block + "  完成"))
+    }
+  })
+})
