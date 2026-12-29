@@ -305,6 +305,10 @@ test("An app skill is previewed, added off, enabled, applied to the draft and re
   await expect(settings.getByRole("listitem")).toHaveCount(1);
   await select(app.id);
   await detail.getByRole("switch").click();
+  await expect(detail.getByText("此技能已不符合当前筛选条件，仍保留其详情。")).toBeVisible();
+  await expect(detail.getByRole("heading", { name: app.id, exact: true })).toBeVisible();
+  // The detail stays on this Skill even after its row exits the status filter.
+  if (await back.isVisible()) await back.click();
   await expect(settings.getByRole("button", { name: "清除筛选" })).toBeVisible();
   await settings.getByRole("button", { name: "清除筛选" }).click();
   if (await back.isVisible()) await back.click();
