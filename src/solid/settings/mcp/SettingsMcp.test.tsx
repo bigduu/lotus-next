@@ -2,8 +2,9 @@ import { flush } from "solid-js"
 import { render } from "@solidjs/web"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { apiClient, ApiError } from "@services/api"
-import { McpService, mcpService } from "@services/mcp"
+import { createDefaultMcpServerConfig, McpService, mcpService } from "@services/mcp"
 import { settingsService } from "@services/config/SettingsService"
+import { acknowledgedEdit, editMatches } from "./mcpState"
 import { SettingsMcp } from "./SettingsMcp"
 import { changeLocale } from "@shared/i18n/runtime"
 
@@ -282,6 +283,82 @@ it("announces the Enable action for a disabled MCP switch in English", async () 
   expect(toggle).not.toBeNull()
   expect(toggle.getAttribute("aria-checked")).toBe("false")
   expect(document.querySelector('[role="switch"][aria-label="Enabled"]')).toBeNull()
+})
+
+describe("MCP edit confirmation", () => {
+  it("checks transport details without retaining credential values", () => {
+    const config = {
+      ...createDefaultMcpServerConfig("local"),
+      transport: { type: "stdio" as const, command: "fixture", args: ["one"], env: { KEY: "PRIVATE" } },
+    }
+    const edit = acknowledgedEdit(config)
+    expect(JSON.stringify(edit)).not.toContain("PRIVATE")
+    const row = { id: "local", name: "local", enabled: true, config }
+    const transport = { ...config.transport, env: { KEY: "****" } }
+    expect(editMatches(edit, [{ ...row, config: { ...config, transport } }])).toBe(true)
+    expect(editMatches(edit, [{ ...row, config: { ...config, transport: { ...transport, args: ["two"] } } }])).toBe(false)
+    expect(editMatches(edit, [{ ...row, config: { ...config, transport: { ...transport, env: {} } } }])).toBe(false)
+    expect(editMatches(edit, [{ ...row, name: "another" }])).toBe(false)
+    expect(editMatches(edit, [{ ...row, enabled: false }])).toBe(false)
+    expect(editMatches(edit, [{ ...row, id: "peer" }])).toBe(false)
+  })
+
+  it("requires the submitted task tool permissions on the confirmation read", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    const server = record("local")
+    const withTools = (task_tools: string[]) => ({ ...server, config: { ...server.config, task_tools } })
+    get.mockResolvedValue({ servers: [withTools(["read", "list"])] })
+    put.mockImplementationOnce(() => {
+      get.mockResolvedValueOnce({ servers: [withTools(["write"])] })
+      return Promise.resolve({ server_id: "local" })
+    })
+    await mount()
+    await click("查看配置")
+    await click("编辑配置")
+    await click("保存")
+    expect(put.mock.calls[0][1].config.task_tools).toEqual(["read", "list"])
+    const warning = () => document.querySelector('[role="alert"]')?.textContent
+    expect(warning()).toContain("不一致")
+    get.mockResolvedValueOnce({ servers: [server] })
+    await settle(() => vi.advanceTimersByTimeAsync(10_000))
+    expect(warning()).toContain("不一致")
+    get.mockResolvedValueOnce({ servers: [withTools(["list", "read"])] })
+    await settle(() => document.querySelector<HTMLButtonElement>('button[aria-label="刷新 MCP 列表"]')!.click())
+    expect(warning()).toBeUndefined()
+    expect(put).toHaveBeenCalledOnce()
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it("keeps an acknowledged edit visible through a slow read, a missing row and conflicting polls", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    const server = record("remote", "streamable_http")
+    const peer = record("peer")
+    const read = deferred<unknown>()
+    get.mockResolvedValue({ servers: [server, peer] })
+    put.mockImplementationOnce(() => {
+      get.mockReturnValueOnce(read.promise)
+      return Promise.resolve({ server_id: "remote" })
+    })
+    await mount()
+    await click("查看配置")
+    await click("编辑配置")
+    await click("保存")
+    const warning = () => document.querySelector('[role="alert"]')?.textContent
+    expect(warning()).toContain("正在核对")
+    await settle(() => read.resolve({ servers: [peer] }))
+    expect(warning()).toContain("已确认保存 remote")
+    expect(warning()).toContain("不一致")
+    const poll = () => settle(() => vi.advanceTimersByTimeAsync(10_000))
+    get.mockResolvedValueOnce({ servers: [{ ...server, config: {
+      ...server.config, transport: { ...server.config.transport, url: "https://changed.test" },
+    } }, peer] })
+    await poll()
+    expect(warning()).toContain("不一致")
+    await poll()
+    expect(warning()).toBeUndefined()
+    expect(put).toHaveBeenCalledOnce()
+    expect(post).not.toHaveBeenCalled()
+  })
 })
 
 describe("MCP runtime status and reconnect", () => {

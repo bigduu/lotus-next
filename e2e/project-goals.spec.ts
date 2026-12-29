@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route, type WebSocketRoute } from "@playwright/test"
+import { expect, test, type Page, type Route, type TestInfo, type WebSocketRoute } from "@playwright/test"
 import type { GoalAction, ProjectGoal, ProjectGoals, ProjectReport } from "../src/services/projectGoals.js"
 import { artifactFileForSource, installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
@@ -24,6 +24,16 @@ const goal = (status: ProjectGoal["status"]): ProjectGoal => ({
 const report = (id: string, text: string): ProjectReport => ({
   id, goal_id: "goal", project_id: id, text, kind: "blocked", created_at: now, read: false,
 })
+
+async function captureDialog(page: Page, info: TestInfo, name: string) {
+  const dialog = page.getByRole("dialog")
+  await page.screenshot({ path: info.outputPath(name), animations: "disabled" })
+  const overflow = await dialog.evaluate(el => [el, ...Array.from(el.querySelectorAll("*"))]
+    .filter(node => node.clientWidth && node.scrollWidth > node.clientWidth + 1
+      && (node === el || ["auto", "scroll"].includes(getComputedStyle(node).overflowX)))
+    .map(node => [node.tagName, node.clientWidth, node.scrollWidth]))
+  expect(overflow).toEqual([])
+}
 
 async function setup(page: Page, mode: "manager" | "reports" | "legacy" | "guest" = "manager", initial: ProjectGoal | null = null) {
   const personal = mode === "reports"
@@ -77,7 +87,7 @@ async function setup(page: Page, mode: "manager" | "reports" | "legacy" | "guest
     { ...report("alpha", "Windows 安装包等待签名。"), origin: "manager", evidence: observed },
     { ...report("beta", "移动端专属报告正文"), kind: "completed", origin: "host", evidence: null },
   ] }
-  const calls = { reads: 0, reports: 0, counts: 0, posts: [] as GoalAction[], redirect: 0, fail: 0 }
+  const calls = { reads: 0, reports: 0, counts: 0, posts: [] as GoalAction[], acks: [] as string[][], redirect: 0, fail: 0 }
   page.on("request", req => { if (req.url().endsWith("/replayed-post")) calls.redirect++ })
   await page.route("**/api/v1/personal/project-reports**", route => {
     const req = route.request()
@@ -90,6 +100,7 @@ async function setup(page: Page, mode: "manager" | "reports" | "legacy" | "guest
       const body = req.postDataJSON()
       expect(body.action).toBe("ack")
       expect(body.expected_revision).toBe(inbox.revision)
+      calls.acks.push(body.ids)
       inbox.revision += "1"
       for (const item of inbox.reports) if (body.ids.includes(item.id)) item.read = true
     }
@@ -127,7 +138,7 @@ async function setup(page: Page, mode: "manager" | "reports" | "legacy" | "guest
   const dialog = page.getByRole("dialog")
   const button = (name: string) => dialog.getByRole("button", { name, exact: true })
   await expect(page.locator("h1[data-session-title]")).toContainText(personal ? "个人助手" : "桌面客户端发布")
-  return { data, runtime, entry, button, dialog, calls, changeProject }
+  return { data, inbox, runtime, entry, button, dialog, calls, changeProject }
 }
 
 test("a manager with history can delegate only after explicit consent and stop without a chat turn", async ({ page }, info) => {
@@ -146,9 +157,13 @@ test("a manager with history can delegate only after explicit consent and stop w
   await expect(dialog.getByRole("checkbox")).not.toBeChecked()
   await expect(dialog.getByText(/含返工.*不会派发其他工单.*审批或验收/)).toBeVisible()
   await dialog.getByRole("checkbox").check()
-  await page.screenshot({ path: info.outputPath("goal-consent.png"), animations: "disabled" })
+  await captureDialog(page, info, "goal-consent.png")
   await button("允许检查并自动派工").click()
+  await expect(dialog.getByRole("heading", { name: "准备 Windows 客户端发布" })).toBeInViewport({ ratio: 1 })
   await expect(dialog.getByText("等待签名后的 Windows 安装包")).toBeVisible()
+  const accepted = dialog.getByRole("progressbar", { name: "共 2 张工单，已验收 1 张" })
+  await expect(accepted).toHaveAttribute("max", "2")
+  await expect(accepted).toHaveAttribute("value", "1")
   await expect(dialog.getByText("共 2 张工单，已验收 1 张")).toBeVisible()
   await expect(dialog.getByText("跟进中的 Worker 0 个")).toBeVisible()
   await expect(dialog.getByText("仍有工作待处理")).toBeVisible()
@@ -157,8 +172,10 @@ test("a manager with history can delegate only after explicit consent and stop w
   await expect(dialog.getByText(/下一个构建窗口/)).toBeVisible()
   await expect(dialog.getByText(/下次检查/)).toBeVisible()
   expect(calls.posts[0]).toMatchObject({ action: "start", mode: "manage", language: "zh-CN", ticket_ids: ["work-12", "work-13"] })
-  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
-  await page.screenshot({ path: info.outputPath("goal-progress.png"), animations: "disabled" })
+  if (info.project.name === "desktop-chromium") {
+    await expect(button("暂停项目")).toBeInViewport({ ratio: 1 })
+  }
+  await captureDialog(page, info, "goal-progress.png")
   await button("暂停").click()
   await button("继续跟进").click()
   await button("结束目标").click()
@@ -211,11 +228,11 @@ test("a manager assessment cannot turn an empty board into verified acceptance",
   await expect(dialog.getByText("经理计划")).toBeVisible()
   const summary = dialog.locator("section").filter({ hasText: "Bamboo 实测" })
   await expect(summary).toContainText("共 0 张工单，已验收 0 张")
+  await expect(summary.getByRole("progressbar")).toHaveCount(0)
   await expect(summary).toContainText("跟进中的 Worker 0 个")
   await expect(summary.locator("time")).toHaveAttribute("datetime", now)
   await expect(summary).not.toContainText("所有工单已通过验收")
-  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
-  await page.screenshot({ path: info.outputPath("goal-evidence.png"), animations: "disabled" })
+  await captureDialog(page, info, "goal-evidence.png")
   expect(runtime.pageErrors).toEqual([])
   expect(runtime.consoleErrors).toEqual([])
 })
@@ -235,9 +252,9 @@ test("waiting for changes preserves consent and explains when checks can restart
   await expect(button("暂停")).toBeEnabled()
   await expect(button("结束目标")).toBeEnabled()
   await changeNotice.scrollIntoViewIfNeeded()
-  await page.screenshot({ path: info.outputPath("goal-changes.png"), animations: "disabled" })
+  await captureDialog(page, info, "goal-changes.png")
   await button("暂停项目").click()
-  await expect(button("恢复项目")).toBeVisible()
+  await expect(button("恢复项目")).toBeInViewport({ ratio: 1 })
   await expect(changeNotice).toHaveCount(0)
   await button("恢复项目").click()
   await expect(changeNotice).toBeVisible()
@@ -252,7 +269,7 @@ test("waiting for changes preserves consent and explains when checks can restart
   await expect(button("暂停")).toBeEnabled()
   await expect(button("结束目标")).toBeEnabled()
   await button("恢复项目").scrollIntoViewIfNeeded()
-  await page.screenshot({ path: info.outputPath("goal-dispatch-off.png"), animations: "disabled" })
+  await captureDialog(page, info, "goal-dispatch-off.png")
   await button("暂停").click()
   await expect(dialog.getByText(/请先暂停此目标/)).toHaveCount(0)
   await expect(button("恢复项目")).toBeEnabled()
@@ -288,6 +305,33 @@ test("revoked dispatch blocks resuming and renewing managed goals but still allo
   expect(runtime.consoleErrors).toEqual([])
 })
 
+test("a restarted managed goal shows its grant without claiming to be running until owner resume", async ({ page }, info) => {
+  const { entry, data, dialog, button, calls, runtime } = await setup(page, "manager", {
+    ...goal("active"), mode: "manage", blocker: null,
+  })
+  data.activity = { paused: true, needs_resume: true, scan_enabled: true }
+  data.dispatch_enabled = true
+  await entry.click()
+  await expect(dialog.getByText("重启后等待你恢复")).toBeVisible()
+  await expect(dialog.getByText("之前开启的后台扫描也将恢复。")).toBeVisible()
+  await expect(dialog.getByText("work-12")).toBeVisible()
+  await expect(dialog.getByText("已授权自动派工")).toBeVisible()
+  const active = dialog.getByText("跟进中", { exact: true })
+  const next = dialog.getByText(/下次检查/)
+  await expect(active).toHaveCount(0)
+  await expect(next).toHaveCount(0)
+  await expect(dialog.getByText(/下一个构建窗口/)).toHaveCount(0)
+  await captureDialog(page, info, "goal-resume-managed.png")
+  expect(calls.posts).toEqual([])
+  await button("恢复项目").click()
+  await expect(active).toBeVisible()
+  await expect(next).toBeVisible()
+  await expect(dialog.getByText(/下一个构建窗口/)).toBeVisible()
+  expect(calls.posts).toEqual([{ action: "resume_activity", expected_revision: "1" }])
+  expect(runtime.pageErrors).toEqual([])
+  expect(runtime.consoleErrors).toEqual([])
+})
+
 test("project restart suspension does not opt a paused goal or scan back in", async ({ page }, info) => {
   const { data, dialog, button, calls } = await setup(page, "manager", goal("paused"))
   data.activity = { paused: true, needs_resume: true, scan_enabled: false }
@@ -296,15 +340,144 @@ test("project restart suspension does not opt a paused goal or scan back in", as
   await expect(dialog.getByText("重启后等待你恢复")).toBeVisible()
   await expect(dialog.getByText(/后台扫描会保持暂停/)).toBeVisible()
   await expect(button("继续跟进")).toHaveCount(0)
-  await page.screenshot({ path: info.outputPath("goal-restart.png"), animations: "disabled" })
+  await captureDialog(page, info, "goal-restart.png")
   expect(calls.posts).toEqual([])
   await button("恢复项目").click()
   await expect(button("继续跟进")).toBeVisible()
   expect(calls.posts).toEqual([{ action: "resume_activity", expected_revision: "1" }])
 })
 
+async function openUnread(page: Page) {
+  const fixture = await setup(page, "reports")
+  await page.locator("[data-personal-bot-menu]").click()
+  await page.getByRole("button", { name: /项目报告.*2 份未读报告/ }).click()
+  await fixture.button("未读").click()
+  return fixture
+}
+
+test("Personal Bot keeps keyboard triage on the next unread action and then the filter", async ({ page }) => {
+  const { dialog, button, calls, runtime } = await openUnread(page)
+  const writes: Route[] = []
+  await page.route("**/personal/project-reports/actions", route => { writes.push(route) })
+  const ack = button("标为已读")
+  await ack.first().focus()
+  await page.keyboard.down("Enter")
+  await expect.poll(() => writes.length).toBe(1)
+  await expect(dialog.getByText("正在保存…")).toBeVisible()
+  await expect(ack.first()).toBeDisabled()
+  await page.keyboard.down("Enter")
+  await writes[0].fallback()
+  await expect(ack).toHaveCount(1)
+  await expect(ack).toBeFocused()
+  // A held key must not acknowledge the next card after focus moves.
+  await page.keyboard.down("Enter")
+  await page.keyboard.up("Enter")
+  await expect(ack).toBeEnabled()
+  expect(writes).toHaveLength(1)
+  await page.keyboard.press("Enter")
+  await expect.poll(() => writes.length).toBe(2)
+  await writes[1].fallback()
+  await expect(dialog.getByText("暂无未读报告。")).toBeVisible()
+  await expect(button("未读")).toBeFocused()
+  await expect(button("未读")).toHaveAttribute("aria-pressed", "true")
+  expect(calls.acks).toEqual([["alpha"], ["beta"]])
+  expect([calls.reads, calls.posts.length, writes.length]).toEqual([0, 0, 2])
+  expect(runtime.pageErrors).toEqual([])
+})
+
+test("Personal Bot keeps keyboard focus on a surviving report unless the user moves", async ({ page }) => {
+  const { dialog, button, calls, inbox, runtime } = await openUnread(page)
+  const reads: Route[] = []
+  await page.route("**/personal/project-reports", route => { reads.push(route) })
+  const refresh = async () => {
+    const n = reads.length
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
+    await expect.poll(() => reads.length).toBe(n + 1)
+    return reads[n]
+  }
+  const open = dialog.getByRole("article").filter({ hasText: "移动端专属报告正文" })
+    .getByRole("button", { name: "查看项目目标" })
+  await open.focus()
+  const same = await refresh()
+  const response = page.waitForResponse(r => r.url().endsWith("/personal/project-reports"))
+  await same.fallback()
+  await (await response).finished()
+  await expect(open).toBeFocused()
+
+  const changed = await refresh()
+  inbox.revision = "2"
+  inbox.reports[0].text = "Windows 新进展"
+  inbox.reports.reverse()
+  await changed.fallback()
+  await expect(dialog.getByText("Windows 新进展")).toBeVisible()
+  await expect(open).toBeFocused()
+
+  const held = await refresh()
+  await button("刷新").focus()
+  inbox.revision = "3"
+  inbox.reports[1].text = "Windows 已签名"
+  await held.fallback()
+  await expect(dialog.getByText("Windows 已签名")).toBeVisible()
+  await expect(button("刷新")).toBeFocused()
+  expect([calls.acks, calls.reads, calls.posts]).toEqual([[], 0, []])
+  expect(runtime.pageErrors).toEqual([])
+})
+
+test("Personal Bot returns to the previous unread card and drops revoked reports", async ({ page }) => {
+  const { dialog, button, calls, runtime } = await openUnread(page)
+  const ack = button("标为已读")
+  await ack.last().focus()
+  await page.keyboard.press("Enter")
+  await expect(ack).toHaveCount(1)
+  await expect(ack).toBeFocused()
+  expect(calls.acks).toEqual([["beta"]])
+  await page.route("**/personal/project-reports", route => route.fulfill({ status: 403, json: {} }))
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
+  await expect(dialog.getByRole("alert")).toContainText("你已无权查看")
+  await expect(dialog.getByRole("article")).toHaveCount(0)
+  await expect(ack).toHaveCount(0)
+  await expect(button("查看项目目标")).toHaveCount(0)
+  expect(runtime.pageErrors).toEqual([])
+  expect([calls.reads, calls.posts]).toEqual([0, []])
+})
+
+test("Personal Bot keeps the unread filter after the final acknowledgement and can show read history", async ({ page }, info) => {
+  const { dialog, button, calls, runtime } = await setup(page, "reports")
+  await page.locator("[data-personal-bot-menu]").click()
+  await page.getByRole("button", { name: /项目报告.*2 份未读报告/ }).click()
+  const desktop = dialog.getByRole("article").filter({ hasText: "Windows 安装包等待签名。" })
+  const mobile = dialog.getByRole("article").filter({ hasText: "移动端专属报告正文" })
+  await expect(button("全部")).toHaveAttribute("aria-pressed", "true")
+  await expect(desktop).toBeVisible()
+  await expect(mobile).toBeVisible()
+  expect(calls.acks).toEqual([])
+  await desktop.getByRole("button", { name: "标为已读" }).click()
+  await expect(button("标为已读")).toHaveCount(1)
+  await button("未读").click()
+  await expect(desktop).toHaveCount(0)
+  await expect(mobile).toBeVisible()
+  await captureDialog(page, info, "project-reports-unread.png")
+  expect(calls.acks).toEqual([["alpha"]])
+  await mobile.getByRole("button", { name: "标为已读" }).click()
+  await expect(dialog.getByText("暂无未读报告。")).toBeVisible()
+  await expect(button("未读")).toHaveAttribute("aria-pressed", "true")
+  await expect(dialog.getByRole("article")).toHaveCount(0)
+  await button("全部").click()
+  await expect(desktop).toBeVisible()
+  await expect(mobile).toBeVisible()
+  await expect(button("标为已读")).toHaveCount(0)
+  expect(calls.acks).toEqual([["alpha"], ["beta"]])
+  expect(calls.posts).toEqual([])
+  expect(calls.reads).toBe(0)
+  expect(runtime.pageErrors).toEqual([])
+  expect(runtime.consoleErrors).toEqual([])
+})
+
 test("Personal Bot opens cross-project reports only on demand and leaves other reports behind", async ({ page }, info) => {
-  const { dialog, button, calls, runtime } = await setup(page, "reports", goal("review"))
+  const { dialog, button, calls, runtime } = await setup(page, "reports", {
+    ...goal("review"), progress: "安装和升级测试均已通过，请确认发布目标。", blocker: null,
+    next_reason: null, next_check_at: null, steps: [{ text: "验证安装与升级", status: "done" }],
+  })
   await expect.poll(() => calls.counts).toBeGreaterThan(0)
   expect([calls.reports, calls.reads]).toEqual([0, 0])
   await expect(page.locator("[data-personal-bot-menu]")).toContainText("2")
@@ -317,8 +490,7 @@ test("Personal Bot opens cross-project reports only on demand and leaves other r
   const hostReport = dialog.getByRole("article").filter({ hasText: "Bamboo 记录" })
   await expect(hostReport).toContainText("移动端专属报告正文")
   await expect(hostReport).not.toContainText("Bamboo 实测")
-  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
-  await page.screenshot({ path: info.outputPath("project-reports.png"), animations: "disabled" })
+  await captureDialog(page, info, "project-reports.png")
   await button("标为已读").first().click()
   await expect(button("标为已读")).toHaveCount(1)
   await button("查看项目目标").first().click()
@@ -327,6 +499,8 @@ test("Personal Bot opens cross-project reports only on demand and leaves other r
   await expect(dialog.getByText("Bamboo 实测")).toHaveCount(0)
   await button("确认达标").click()
   await expect(dialog.getByText(/先逐票验收.*只完成项目目标/)).toBeVisible()
+  await button("确认完成目标").scrollIntoViewIfNeeded()
+  await captureDialog(page, info, "goal-confirm.png")
   await button("确认完成目标").click()
   await expect(button("设定新目标")).toBeVisible()
   await button("项目报告").click()
@@ -386,9 +560,14 @@ test("moving a project invalidates its open draft and consent even with the same
   expect(runtime.consoleErrors).toEqual([])
 })
 
-test("a stale or redirected proposal approval cannot replay or keep authorization checked", async ({ page }) => {
-  const { entry, dialog, calls, button } = await setup(page, "manager", goal("proposed"))
+test("a stale or redirected proposal approval cannot replay or keep authorization checked", async ({ page }, info) => {
+  const { entry, dialog, calls, button } = await setup(page, "manager", {
+    ...goal("proposed"), progress: null, steps: [], blocker: null, next_reason: null,
+    next_check_at: null, last_check_at: null, expires_at: null,
+  })
   await entry.click()
+  await expect(dialog.getByRole("checkbox")).not.toBeChecked()
+  await captureDialog(page, info, "goal-proposal.png")
   await dialog.getByRole("checkbox").check()
   calls.fail = 409
   await button("允许检查并自动派工").click()

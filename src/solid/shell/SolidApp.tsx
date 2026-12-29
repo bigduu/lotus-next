@@ -467,12 +467,14 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     && chat.pendingUserImages.length === 0 && chat.pendingUserMessages.length === 0
   const providerSettings = createStoreSelector(providerStore, (state) => state.providerSnapshot)
   const verification = createModelVerification()
+  onSettled(verification.observe)
   const needsModelSetup = () => {
     const snapshot = providerSettings()
     return props.ownerAccess && chat.booted && snapshot && !snapshot.defaults?.chat
       && !snapshot.instances.some((instance) => instance.enabled && typeof instance.config.model === "string" && instance.config.model.trim())
   }
-  const needsFirstModel = () => needsModelSetup() || verification.pending()
+  // Only owners can open the provider editor and resolve their setup attempt.
+  const needsFirstModel = () => needsModelSetup() || (props.ownerAccess && verification.pending())
   let openedForModelSetup = false
   const focusComposer = () => document.getElementById("lotus-message-input")?.focus()
   const rootAuthority = createRootModeAuthority(currentSession, () => chat.currentChat?.kind)
@@ -1052,9 +1054,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   createEffect(() => inspecting() && !settingsOpen() ? sessionView() : undefined, () => setInspectorHistory(undefined))
   const subagentChanges = createSubagentFileChanges(() => chat.currentChat, workbench.key,
     () => !settingsOpen() && (reviewing() || environment.visible() || (inspecting() && inspectorHistory() === sessionView())))
-  const persistedFileChanges = createMemo(() => {
+  const ownFileChanges = createMemo(() => {
     const earlier = prefix().messages
-    const own = collectSessionFileChanges(earlier.length ? [...earlier, ...chat.messages] : chat.messages)
+    return collectSessionFileChanges(earlier.length ? [...earlier, ...chat.messages] : chat.messages)
+  })
+  const persistedFileChanges = createMemo(() => {
+    const own = ownFileChanges()
     const descendants = subagentChanges().changes
     return descendants.length ? orderPersistedFileChanges([...own, ...descendants]) : own
   })
@@ -1063,10 +1068,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   ), displayWorkspace() ?? undefined))
   const fileChangeSummary = createMemo(() => summarizeSessionFileChangeGroups(fileChanges()))
   const environmentSources = createMemo(() => collectEnvironmentSources(prefix().messages, chat.messages, draftAttachments()))
+  const partialChildChanges = () => subagentChanges().loading || subagentChanges().unavailable || subagentChanges().truncated
   const subagentFileStatus = () => (
     <>
       <Show when={subagentChanges().loading}>
-        <p role="status" class="text-xs text-muted-foreground">{text("review_subagent_changes_loading")}</p>
+        <p role="status" class="text-xs text-muted-foreground">{text("review_subagent_changes_loading")} {subagentChanges().done} / {subagentChanges().total}</p>
       </Show>
       <Show when={subagentChanges().unavailable}>
         <div class="flex items-center gap-2">
@@ -1366,7 +1372,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     setSideChatIntent({ ...intent, token: ++sideChatToken, scope })
     openWorkbenchTab("side-chat")
   }
-  const [reviewRequest, setReviewRequest] = createSignal(0)
+  const [reviewRequest, setReviewRequest] = createSignal<{ sequence: number; changeId?: string }>(() => {
+    void sessionView()
+    return { sequence: 0 }
+  })
   const reviewVisit = createMemo(() => ({ session: sessionView(), seen: new Map<string, SessionFileChangeGroup>() }))
   const discussChange = (sessionId: string, group: SessionFileChangeGroup) => {
     const visit = sessionView()
@@ -1385,10 +1394,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       if (sessionView() === visit && chatPageVisible()) focusComposer()
     })
   }
-  const openReview = (fileId?: string) => {
+  const openReview = (fileId?: string, changeId?: string) => {
     closePreview()
     setFocusVisit(undefined)
-    setReviewRequest((value) => value + 1)
+    setReviewRequest(value => ({ sequence: value.sequence + 1, changeId }))
     setEnvironmentHandoff(undefined)
     setProjectWork(null)
     browserSelectionVersion += 1
@@ -2150,9 +2159,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                   setHistoryReveal({ source: "search", visit, id, token: ++historyRevealToken })
                 }}
                 workspace={displayWorkspace()} fileChangeGroups={fileChanges()} historyStatus={historyStatus()} status={subagentFileStatus()}
-                onIncludeChildren={subagentChanges().deferred ? () => setInspectorHistory(sessionView()) : undefined}
+                incomplete={partialChildChanges()} onIncludeChildren={subagentChanges().deferred ? () => setInspectorHistory(sessionView()) : undefined}
                 onEditWorkspace={openWorkspacePicker} onOpenReview={openReview} onCopySessionId={copySessionId}
-                onSelectActor={selectWorkbenchActor} selectedActorId={workbenchState().subagents.childId} />}
+                onSelectActor={selectWorkbenchActor} approvalId={workbenchApproval()?.childId} selectedActorId={workbenchState().subagents.childId} />}
               results={<Show when={visibleWorkbenchTab() === "results" && workbenchVisible() && chatPageVisible() && sessionView()} keyed>{visit =>
                 <FileReviewContext value={payload => {
                   if (sessionView() === visit) openReview(sessionFileLocation(payload, displayWorkspace() ?? undefined).id)
@@ -2169,8 +2178,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               }</Show>}
               review={<ReviewPane sessionId={currentSession()} groups={fileChanges()}
                 seen={reviewVisit().seen} onDiscuss={discussChange}
-                workspace={displayWorkspace()} targetFile={workbenchState().reviewTarget} request={reviewRequest()}
-                incomplete={subagentChanges().loading || subagentChanges().unavailable || subagentChanges().truncated}
+                workspace={displayWorkspace()} targetFile={workbenchState().reviewTarget}
+                request={reviewRequest().sequence} targetChange={reviewRequest().changeId}
+                incomplete={partialChildChanges()}
                 historyStatus={historyStatus()} status={subagentFileStatus()} />}
               subagents={<SubagentsPane rootId={rootId()} descendantCount={descendants()}
                 active={subagentsActive()} approval={workbenchApproval()}
@@ -2183,8 +2193,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 onMissingChild={(id) => workbench.capture().update((state) => state.subagents.childId === id ? {
                   ...state, subagents: { ...state.subagents, childId: null, view: "tree" },
                 } : state)}
-                onExpandedChange={(expandedActorIds) => workbench.capture().update((state) => ({
-                  ...state, subagents: { ...state.subagents, expandedActorIds },
+                onExpandedChange={(branchExpansion) => workbench.capture().update((state) => ({
+                  ...state, subagents: { ...state.subagents, branchExpansion },
                 }))} />}
               taskDag={dagSession() ? () => <SessionTaskDag sessionId={dagSession()!} expanded={expanded()}
                 selections={taskSelections} scopeKey={workbench.key()}

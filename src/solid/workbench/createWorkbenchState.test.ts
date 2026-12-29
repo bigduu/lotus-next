@@ -92,7 +92,7 @@ describe("session workbench persistence", () => {
     vi.spyOn(localStorage, "setItem").mockImplementation(() => { throw new Error("blocked") })
     selectSession("a")
     applyChanges(() => latest.capture().setField("subagents", {
-      childId: "child-a", view: "messages", expandedActorIds: ["a", "branch-a"],
+      childId: "child-a", view: "messages", branchExpansion: { defaultExpanded: true, exceptions: ["branch-a"] },
     }))
     const stale = latest.capture().setField
     selectSession("b")
@@ -100,7 +100,7 @@ describe("session workbench persistence", () => {
     selectSession("a")
     applyChanges(() => stale("subagents", { childId: "stale", view: "messages" }))
     expect(latest.state().subagents).toEqual({
-      childId: "child-a", view: "messages", expandedActorIds: ["a", "branch-a"],
+      childId: "child-a", view: "messages", branchExpansion: { defaultExpanded: true, exceptions: ["branch-a"] },
     })
     selectSession("b")
     expect(latest.state().tools).toEqual(["review"])
@@ -133,6 +133,25 @@ describe("session workbench persistence", () => {
       open: "yes", tools: ["shell", "review", "review"], tab: "shell", order: ["tool:shell", "tool:review", "tool:review", 5], secondSid: {}, browserActiveId: 8,
     } }))
     expect(readWorkbenchState(key)).toMatchObject({ open: false, tools: ["review"], tab: null, order: ["tool:review"], subagents: { childId: null, view: "tree" }, browserActiveId: null })
+  })
+
+  it.each(["explicit", "legacy"])("restores over 256 %s branch choices in a v2 tree", mode => {
+    const key = workbenchStorageKey(endpoint, "a")!
+    const exceptions = Array.from({ length: 257 }, (_, i) => "actor-" + i)
+    const subagents = mode === "legacy" ? { expandedActorIds: exceptions }
+      : { branchExpansion: { defaultExpanded: true, exceptions } }
+    localStorage.setItem(key, JSON.stringify({ version: 2, state: { subagents } }))
+    expect(readWorkbenchState(key).subagents.branchExpansion).toEqual({ defaultExpanded: mode !== "legacy", exceptions })
+  })
+
+  it("preserves a legacy expanded list as a closed default with explicit exceptions", () => {
+    const key = workbenchStorageKey(endpoint, "a")!
+    localStorage.setItem(key, JSON.stringify({ version: 2, state: {
+      subagents: { expandedActorIds: ["a", "branch-a", "a", null, ""] },
+    } }))
+    expect(readWorkbenchState(key).subagents.branchExpansion).toEqual({
+      defaultExpanded: false, exceptions: ["a", "branch-a"],
+    })
   })
 
   it("migrates a legacy side selection to a candidate in the Subagents tab", () => {

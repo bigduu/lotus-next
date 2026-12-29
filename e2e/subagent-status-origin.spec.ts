@@ -952,6 +952,59 @@ test("loading earlier messages restores each configured subagent to its creating
   expect(state.observation.pageErrors).toEqual([])
 })
 
+for (const mode of ["one", "all", "none", "approval"] as const) {
+  test(`Worker branch intent survives a live update: ${mode}`, async ({ page }, info) => {
+    test.skip(info.project.name === "tablet-chromium", "Desktop and phone Worker tree")
+    const state = await fixture(page)
+    const child = state.snapshot.nodes[2]
+    Object.assign(child, { parent_actor_id: "actor-0", depth: 2, logical_state: "active", placement_class: "local" })
+    child.activation!.status = "running"
+    Object.assign(state.rows[2], { parent_session_id: "actor-0", spawn_depth: 2 })
+    await page.goto(standaloneScenario.entryUrl)
+    await expect.poll(() => state.treeSubscribed && state.channels.has("agent." + rootId)).toBe(true)
+    const openTree = page.getByRole("button", { name: "查看子代理树", exact: true })
+    await openTree.click()
+    const pane = page.locator("[data-subagents-pane]")
+    const tree = pane.getByRole("tree")
+    const row = (index: number) => tree.locator(`[data-actor-id="actor-${index}"]`)
+    await expect(row(1)).toBeVisible()
+    if (mode === "all") await pane.locator("[data-branch-toggle]").click()
+    else if (mode !== "none") await row(0).locator("[data-actor-toggle]").click()
+    if (mode !== "none") await expect(row(0)).toContainText("已折叠 1 名 · 运行中 1")
+
+    if (mode === "approval") {
+      await tree.focus()
+      state.emit({ type: "child_approval_requested", child_session_id: "actor-1", request_id: "review",
+        tool_name: "Bash", permission: "execute_command", resource: "npm run test:e2e" })
+      await expect(row(0)).toContainText("待授权 1")
+      await expect(row(0)).toHaveAttribute("aria-expanded", "false")
+      await expect(row(0)).not.toContainText("运行中")
+      await expect(row(2)).not.toContainText("待授权")
+      await expect(tree).toBeFocused()
+      await expect(row(1)).toHaveCount(0)
+    } else {
+      const arrived = actorSnapshotFixture(rootId, 4).nodes[4]
+      Object.assign(arrived, { parent_actor_id: "actor-2", depth: 2, logical_state: "active", placement_class: "local",
+        revision: { session_metadata_version: 7, actor_directory_revision: 2 },
+        activation: { ...child.activation, activation_id: "44444444-aaaa-4aaa-8aaa-aaaaaaaaaaaa" } })
+      state.snapshot.nodes.push(arrived)
+      state.snapshot.snapshot_id = "as1-" + "b".repeat(64)
+      state.snapshot.stream_cursor = cursor(2)
+      state.refresh()
+      const check = async () => {
+        await expect(row(0)).toHaveAttribute("aria-expanded", String(mode === "none"))
+        await expect(row(2)).toHaveAttribute("aria-expanded", String(mode !== "all"))
+        await expect(row(3)).toHaveCount(mode === "all" ? 0 : 1)
+      }
+      await check()
+      await page.reload()
+      await check()
+    }
+    expect(state.requests.some(url => /\/(history\/actor-|sessions\/actor-\d+\/history|subagents\/team\/)/.test(url))).toBe(false)
+    expect(state.observation.pageErrors).toEqual([])
+  })
+}
+
 test("a child approval stays with its selected transcript across split and compact layouts", async ({ page }, info) => {
   const state = await fixture(page)
   const names = ["首屏加载优化", "请求去重", "回归测试", "缓存检查"]

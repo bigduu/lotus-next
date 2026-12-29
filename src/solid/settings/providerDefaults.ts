@@ -219,7 +219,7 @@ const changedRef = (value: DraftRef, previous: DraftRef) => ({
 
 export async function saveDefaults(
   draft: DefaultsDraft, baseline: DefaultsDraft, text: UiText, compatibilitySync: boolean,
-  isCurrent?: () => boolean,
+  attempt?: { isCurrent(): boolean; beforeWrite(): boolean },
 ) {
   // Read the canonical binding even if the handoff poll has not run yet.
   // Bamboo rewrites model_limits.json on older hosts, so carry that sidecar.
@@ -228,7 +228,7 @@ export async function saveDefaults(
     settingsService.getProviderInstances(),
   ])
   // A first-run editor can be discarded while either preflight read is pending.
-  if (isCurrent && !isCurrent()) return
+  if (attempt && !attempt.isCurrent()) return
   const latest = parseProviderInstancesConfig(providers)
   const chat = copyRef(latest.defaults?.chat)
   const editedChat = !sameRef(draft.roles.chat, baseline.roles.chat)
@@ -256,6 +256,7 @@ export async function saveDefaults(
 
   const chatUltraChanged = draft.chatUltra !== baseline.chatUltra
   if (Object.keys(payload).length || chatUltraChanged) {
+    if (syncChat && attempt && !attempt.beforeWrite()) throw new Error(text("model_probe_storage"))
     await apiClient.post("/bamboo/config", {
       ...(Object.keys(payload).length ? { defaults: payload } : {}),
       ...(chatUltraChanged ? { features: { chat_ultra_by_default: draft.chatUltra } } : {}),

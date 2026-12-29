@@ -1,6 +1,5 @@
 import { apiClient } from "@services/api"
 import { metricsService } from "@services/metrics"
-import { ACTOR_SNAPSHOT_MAX_NODES } from "./actorSnapshot"
 import type { ActorTreeData } from "./actorTreeView"
 
 export const contributionKinds = ["offer", "claim", "contract", "finding", "blocker", "evidence"] as const
@@ -75,7 +74,7 @@ export async function getTeamOverview(tree: ActorTreeData, signal: AbortSignal):
   const [board, usage] = await Promise.all([
     apiClient.getOnce<unknown>(`subagents/team/${encodeURIComponent(tree.rootActorId)}`, { signal, cache: "no-store" })
       .catch(() => null),
-    metricsService.getSessions({ limit: ACTOR_SNAPSHOT_MAX_NODES }, signal).catch(() => null),
+    metricsService.getSessions({ limit: 256 }, signal).catch(() => null),
   ])
   return projectTeam(tree, board, usage)
 }

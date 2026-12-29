@@ -20,7 +20,9 @@ With owner access on a compatible server, open **Project goal** in a Project Man
 
 Start with monitoring only. If the host supports ticket dispatch, select **Allow automatic dispatch** to authorize it. During the grant of up to 30 days, Bamboo may start eligible Ready tickets in scope, including rework, under normal Work rules. It cannot approve or accept tickets for you. Accept each ticket and review current progress before confirming that the goal is complete.
 
-The panel shows the manager’s assessment, plan, blockers and next check. When available, a separate Bamboo snapshot shows how many tickets were accepted out of the total and how many Workers were tracked at the time. While waiting for changes, Bamboo keeps the current grant and checks again when a ticket or run changes. It won’t call the model while waiting. **Personal Bot → Project reports** brings important updates together. Only the unread count is fetched before you open it.
+Check the blocker and next review first. Compare the manager’s plan with the acceptance criteria and Bamboo’s snapshot. The bar shows the share of accepted tickets in that snapshot. An empty board has no bar. While waiting for a ticket or run to change, Bamboo keeps the grant and makes no model calls.
+
+Open **Personal Bot → Project reports** to see updates across projects. Choose **Unread** to work through new reports. Marking a report as read leaves the filter in place. Choose **All** to see it again. Only the unread count is fetched before you open the list.
 
 Quitting Bamboo stops project checks. Choose **Resume project** after restarting to resume eligible goals, previously enabled scans and automatic Worker wake-ups. Individually paused goals and scans stay paused. Pausing the project or ending a goal leaves Workers already running in place.
 
@@ -39,6 +41,10 @@ In a root chat with tasks, choose `/ui` and ask “Show progress and a Kanban bo
 [Interactive tour](https://bigduu.github.io/Pavilion/tour/?lang=en) · Dispatch two subagents, add the missing cover and decide whether to allow `npm test`. The interactive example runs locally in your browser.
 
 **Follow a branch.** Open **Subagents** in the workbench. The tree initially shows all levels. Select a title to read that member’s messages. Use the chevrons or left and right arrow keys to fold and open branches. A folded row counts hidden members and shows how many are running. The workbench remembers your folds for this session. Search and filter changes are temporary.
+
+In **Inspector**, expand **Agent structure**. With more than four subagents you can search by title or ID and filter by status. Matches keep their path back to the root. Clear the search and filters to restore your folds.
+
+**File changes** starts collapsed when more than five files have changed. Expand it to browse five files at a time or search by file name, path or a subagent whose changes have loaded. Select a file to see its changes in **Review**. With more than eight files, use **Switch file** to reopen the list. Each file shows up to ten edits per page. If the totals are partial, expand the section for details or load the remaining subagent changes.
 
 **Compare contributions.** Expand **Team usage & contributions** to see current board entries such as findings and evidence beside the corresponding titles. A completed session alone does not confirm a result. The usage summary covers matching sessions among the latest 256 metrics records and excludes missing records from coverage.
 

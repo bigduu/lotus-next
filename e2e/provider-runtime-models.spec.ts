@@ -463,14 +463,18 @@ test("first-run model verification returns to the original draft", async ({ page
   expect(observation.pageErrors).toEqual([])
 })
 
-for (const readback of ["match", "provider", "model", "missing", "instance"] as const) {
-  test(`first-run Chat Defaults confirms the verified pair on ${readback} readback`, async ({ page }, testInfo) => {
+for (const [readback, reload] of [
+  ["match"], ["provider"], ["model"], ["missing"], ["instance"],
+  ["provider", true], ["instance", true], ["match", true], ["missing", true], ["configured", true],
+] as const) {
+  test(`first-run Chat Defaults confirms the verified pair on ${readback} readback${reload ? " after reload" : ""}`, async ({ page }, testInfo) => {
     test.skip(testInfo.project.name === "tablet-chromium", "desktop and phone first-send contract")
     await page.addInitScript(() => {
       localStorage.setItem("bodhi_onboarded_v1", "1")
       localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
     })
-    const observation = await installArtifactRuntime(page, standaloneScenario)
+    const auth: { bootstrapRequestState: "local_bypass" | "unauthenticated" } = { bootstrapRequestState: "local_bypass" }
+    const observation = await installArtifactRuntime(page, standaloneScenario, [], auth)
     const a = { provider: "provider-a", model: "fixture-model" }
     const b = { ...a, provider: "provider-b" }
     const other = { ...a, model: "other-model" }
@@ -481,9 +485,9 @@ for (const readback of ["match", "provider", "model", "missing", "instance"] as 
     const probes: typeof a[] = []
     const writes: typeof a[] = []
     const sends: Record<string, unknown>[] = []
-    let chat: typeof a | undefined
+    let chat: typeof a | undefined = readback === "configured" ? b : undefined
     await page.route("**/api/v1/bamboo/setup/status", route => route.fulfill({ json: {
-      is_complete: false, model_setup_in_app: true, has_proxy_config: false, has_proxy_env: false, message: "",
+      is_complete: !!chat, model_setup_in_app: true, has_proxy_config: false, has_proxy_env: false, message: "",
     } }))
     await page.route("**/api/v1/sessions?*", route => route.fulfill({ json: { sessions: [], total: 0, limit: 200, offset: 0 } }))
     await page.route("**/api/v1/bamboo/settings/provider-instances", route => route.fulfill({ json: {
@@ -499,7 +503,7 @@ for (const readback of ["match", "provider", "model", "missing", "instance"] as 
       if (route.request().method() !== "POST") return route.fallback()
       const selected = route.request().postDataJSON().defaults.chat
       writes.push(selected)
-      chat = writes.length === 1 ? { match: a, provider: b, model: other, missing: undefined, instance: b }[readback] : selected
+      chat = writes.length === 1 ? { match: a, provider: b, model: other, missing: undefined, instance: b, configured: b }[readback] : selected
       return route.fulfill({ json: {} })
     })
     await page.route("**/api/v1/chat", route => {
@@ -510,6 +514,23 @@ for (const readback of ["match", "provider", "model", "missing", "instance"] as 
     const editor = page.getByRole("textbox", { name: "消息", exact: true })
     const send = page.getByRole("button", { name: "发送消息", exact: true })
     const draft = "Keep this unsent draft"
+    const reloadAndType = async () => {
+      await page.reload()
+      await editor.fill(draft)
+      expect(sends).toEqual([])
+    }
+    if (readback === "configured") {
+      await editor.fill(draft)
+      await expect(send).toBeEnabled()
+      await reloadAndType()
+      await send.click()
+      await expect.poll(() => sends.length).toBe(1)
+      expect(sends[0]).toMatchObject({ model_ref: b })
+      expect(probes).toEqual([])
+      expect(writes).toEqual([])
+      expect(observation.pageErrors).toEqual([])
+      return
+    }
     await editor.fill(draft)
     await expect(send).toBeDisabled()
     await page.getByRole("button", { name: "配置模型", exact: true }).click()
@@ -550,6 +571,21 @@ for (const readback of ["match", "provider", "model", "missing", "instance"] as 
       }
       await expect(editor).toHaveText(draft)
       await expect(send).toBeDisabled()
+      if (reload) {
+        if (readback === "instance") {
+          // A guest on the same endpoint cannot open the owner's provider settings.
+          auth.bootstrapRequestState = "unauthenticated"
+          await reloadAndType()
+          await expect(send).toBeEnabled()
+          await expect(page.getByRole("button", { name: "配置模型", exact: true })).toHaveCount(0)
+          auth.bootstrapRequestState = "local_bypass"
+        }
+        await reloadAndType()
+        await editor.press("Enter")
+        await expect(send).toBeDisabled()
+        await expect(editor).toHaveText(draft)
+        expect(sends).toEqual([])
+      }
       if (readback !== "missing") await expect(page.getByText(/无法确认默认模型/)).toBeVisible()
       await editor.press("Enter")
       await expect(editor).toHaveText(draft)
@@ -562,6 +598,7 @@ for (const readback of ["match", "provider", "model", "missing", "instance"] as 
     }
     await expect(editor).toHaveText(draft)
     await expect(send).toBeEnabled()
+    if (reload) await reloadAndType()
     const expected = readback === "provider" || readback === "instance" ? b : a
     expect(probes).toEqual(readback === "match" ? [a] : [a, expected])
     expect(writes).toEqual(readback === "match" || expected === b ? [a] : [a, a])

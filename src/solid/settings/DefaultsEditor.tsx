@@ -521,7 +521,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
         await probeProviderModel(selected.roles.chat, text)
         if (!attempt.isCurrent()) return
       }
-      const result = await saveDefaults(selected, previous, text, sync, attempt?.isCurrent)
+      const result = await saveDefaults(selected, previous, text, sync, attempt)
       if (!result || disposed || (attempt && !attempt.isCurrent())) return
       const { confirmed, remainingIssues } = result
       if (attempt && (!confirmsModel(confirmed.roles.chat, selected.roles.chat) || !isActiveChat(selected.roles.chat))) {
@@ -540,9 +540,10 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
       if (remainingIssues.length) {
         setError(text("preferences_saved_but_references_remain_invalid_repair__777c4ffa", { v0: remainingIssues.length }))
       } else {
+        if (attempt && !attempt.confirm()) throw new Error(text("model_probe_unconfirmed"))
         setSaved(true)
         savedTimer = setTimeout(() => setSaved(false), 2500)
-        if (attempt?.confirm()) props.onModelReady?.()
+        if (attempt) props.onModelReady?.()
       }
     } catch (caught) {
       if (!disposed) {

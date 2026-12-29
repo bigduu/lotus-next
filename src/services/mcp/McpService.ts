@@ -1,5 +1,6 @@
 import { credentialChange, type CredentialChange } from "@/lib/maskedSettingsValue";
 import { apiClient, isApiError } from "../api";
+import { isMcpStringArray } from "./importParser";
 import { isMcpRecord, McpImportFailure, readMcpImportResult } from "./importConfig";
 import {
   createDefaultMcpServerConfig,
@@ -313,6 +314,7 @@ export class McpService {
         typeof record.enabled !== "boolean" || !isMcpRecord(record.config) || !isMcpRecord(record.config.transport)) return false;
       const transport = record.config.transport;
       if (record.config.id !== undefined && record.config.id !== record.id) return false;
+      if (record.config.task_tools !== undefined && !isMcpStringArray(record.config.task_tools)) return false;
       if (transport.type === "stdio") {
         if (typeof transport.command !== "string" || (transport.args !== undefined &&
           (!Array.isArray(transport.args) || !transport.args.every((arg) => typeof arg === "string"))) ||
