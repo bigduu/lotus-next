@@ -34,7 +34,7 @@ export function createSkillCatalog(clearDraft: (id: string) => void) {
   const [result, setResult] = createSignal<ToggleResult>()
   let mounted = true
   let reading: Promise<boolean> | undefined
-  let writing = false
+  let writingId: string | undefined
   let pending = false
 
   const state = (skill: ManagedSkill) => skill.availability === "view_only" ? "view_only"
@@ -47,12 +47,12 @@ export function createSkillCatalog(clearDraft: (id: string) => void) {
         ...(skill.tool_refs ?? [])].join(" ").toLowerCase().includes(term)))
   })
   // A confirmed state change must not silently replace the open action surface.
-  // Keep the operated Skill even when it exits the list; deliberate navigation
-  // and filter edits release that temporary detail anchor.
+  // If the user reopens the Skill being saved, keep it visible even when it
+  // leaves the list. Choosing a different Skill or editing filters releases it.
   const current = createMemo(() => skills().find(skill => skill.id === retainedDetail())
     ?? filtered().find(skill => skill.id === selectedId()) ?? filtered()[0])
   const outsideFilter = createMemo(() => !!current() && !filtered().some(skill => skill.id === current()!.id))
-  const select = (id: string) => { setRetainedDetail(undefined); setSelectedId(id) }
+  const select = (id: string) => { setRetainedDetail(id === writingId ? id : undefined); setSelectedId(id) }
   const setQuery = (value: string) => { setRetainedDetail(undefined); writeQuery(value) }
   const setSource = (value: SourceFilter) => { setRetainedDetail(undefined); writeSource(value) }
   const setStatus = (value: keyof typeof statusKeys) => { setRetainedDetail(undefined); writeStatus(value) }
@@ -78,7 +78,7 @@ export function createSkillCatalog(clearDraft: (id: string) => void) {
       if (!mounted) return false
       return load(installation)
     }
-    if (reading || writing) { pending = true; return false }
+    if (reading || writingId !== undefined) { pending = true; return false }
     reading = read(installation)
     try {
       return await reading
@@ -113,9 +113,9 @@ export function createSkillCatalog(clearDraft: (id: string) => void) {
   }
 
   const toggle = async (skill: ManagedSkill, enabled: boolean) => {
-    if (writing || reading || loadError() || skill.availability === "view_only") return
+    if (writingId !== undefined || reading || loadError() || skill.availability === "view_only") return
     if (current()?.id === skill.id) setRetainedDetail(skill.id)
-    writing = true
+    writingId = skill.id
     setSaving(true)
     setResult(undefined)
     setInstalled(undefined)
@@ -127,7 +127,7 @@ export function createSkillCatalog(clearDraft: (id: string) => void) {
     } catch {
       if (mounted) setResult({ skill, enabled, success: false })
     } finally {
-      writing = false
+      writingId = undefined
       if (mounted) setSaving(false)
       flush()
     }

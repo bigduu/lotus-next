@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js";
 import { selectSettingsCategory, settingsSurface } from "./support/settingsNavigation.ts";
 
-for (const scenario of ["enabled", "disabled", "all", "rejected", "last-result", "navigate", "return"] as const) {
+for (const scenario of ["enabled", "disabled", "all", "rejected", "last-result", "navigate", "return", "reopen"] as const) {
   test(`Skill filter identity after a confirmed toggle: ${scenario}`, async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem("bodhi_onboarded_v1", "1");
@@ -61,7 +61,7 @@ for (const scenario of ["enabled", "disabled", "all", "rejected", "last-result",
       if (scenario === "disabled") await expect(skillSwitch).not.toBeChecked();
       else await expect(skillSwitch).toBeChecked();
       expect(disabled).toEqual(initial);
-      if (scenario === "return") {
+      if (scenario === "return" || scenario === "reopen") {
         const back = detailA.getByRole("button", { name: "返回技能列表" });
         if (await back.isVisible()) {
           if (await page.evaluate(() => navigator.maxTouchPoints > 0)) await back.tap();
@@ -70,6 +70,11 @@ for (const scenario of ["enabled", "disabled", "all", "rejected", "last-result",
           await rowA.getByRole("button").focus();
         }
         await expect(rowA.getByRole("button")).toBeFocused();
+        if (scenario === "reopen") {
+          await rowA.getByRole("button").press("Enter");
+          await skillSwitch.focus();
+          await expect(skillSwitch).toBeFocused();
+        }
       }
       if (scenario === "navigate") {
         const back = detailA.getByRole("button", { name: "返回技能列表" });
@@ -106,7 +111,7 @@ for (const scenario of ["enabled", "disabled", "all", "rejected", "last-result",
     expect(disabled).toEqual(scenario === "rejected" ? initial : changed);
     await expect(filter).toHaveValue(status);
 
-    if (scenario === "enabled" || scenario === "disabled" || scenario === "last-result") {
+    if (scenario === "enabled" || scenario === "disabled" || scenario === "last-result" || scenario === "reopen") {
       await expect(outside).toBeVisible();
       await expect(rowA).toHaveCount(0);
       if (scenario === "last-result") {
