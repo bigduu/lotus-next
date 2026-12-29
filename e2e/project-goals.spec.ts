@@ -138,7 +138,7 @@ async function setup(page: Page, mode: "manager" | "reports" | "legacy" | "guest
   const dialog = page.getByRole("dialog")
   const button = (name: string) => dialog.getByRole("button", { name, exact: true })
   await expect(page.locator("h1[data-session-title]")).toContainText(personal ? "个人助手" : "桌面客户端发布")
-  return { data, runtime, entry, button, dialog, calls, changeProject }
+  return { data, inbox, runtime, entry, button, dialog, calls, changeProject }
 }
 
 test("a manager with history can delegate only after explicit consent and stop without a chat turn", async ({ page }, info) => {
@@ -345,6 +345,95 @@ test("project restart suspension does not opt a paused goal or scan back in", as
   await button("恢复项目").click()
   await expect(button("继续跟进")).toBeVisible()
   expect(calls.posts).toEqual([{ action: "resume_activity", expected_revision: "1" }])
+})
+
+async function openUnread(page: Page) {
+  const fixture = await setup(page, "reports")
+  await page.locator("[data-personal-bot-menu]").click()
+  await page.getByRole("button", { name: /项目报告.*2 份未读报告/ }).click()
+  await fixture.button("未读").click()
+  return fixture
+}
+
+test("Personal Bot keeps keyboard triage on the next unread action and then the filter", async ({ page }) => {
+  const { dialog, button, calls, runtime } = await openUnread(page)
+  const writes: Route[] = []
+  await page.route("**/personal/project-reports/actions", route => { writes.push(route) })
+  const ack = button("标为已读")
+  await ack.first().focus()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => writes.length).toBe(1)
+  await expect(dialog.getByText("正在保存…")).toBeVisible()
+  await expect(ack.first()).toBeDisabled()
+  await page.keyboard.press("Enter")
+  await writes[0].fallback()
+  await expect(ack).toHaveCount(1)
+  await expect(ack).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => writes.length).toBe(2)
+  await writes[1].fallback()
+  await expect(dialog.getByText("暂无未读报告。")).toBeVisible()
+  await expect(button("未读")).toBeFocused()
+  await expect(button("未读")).toHaveAttribute("aria-pressed", "true")
+  expect(calls.acks).toEqual([["alpha"], ["beta"]])
+  expect([calls.reads, calls.posts.length, writes.length]).toEqual([0, 0, 2])
+  expect(runtime.pageErrors).toEqual([])
+})
+
+test("Personal Bot keeps keyboard focus on a surviving report unless the user moves", async ({ page }) => {
+  const { dialog, button, calls, inbox, runtime } = await openUnread(page)
+  const reads: Route[] = []
+  await page.route("**/personal/project-reports", route => { reads.push(route) })
+  const refresh = async () => {
+    const n = reads.length
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
+    await expect.poll(() => reads.length).toBe(n + 1)
+    return reads[n]
+  }
+  const open = dialog.getByRole("article").filter({ hasText: "移动端专属报告正文" })
+    .getByRole("button", { name: "查看项目目标" })
+  await open.focus()
+  const same = await refresh()
+  const response = page.waitForResponse(r => r.url().endsWith("/personal/project-reports"))
+  await same.fallback()
+  await (await response).finished()
+  await expect(open).toBeFocused()
+
+  const changed = await refresh()
+  inbox.revision = "2"
+  inbox.reports[0].text = "Windows 新进展"
+  inbox.reports.reverse()
+  await changed.fallback()
+  await expect(dialog.getByText("Windows 新进展")).toBeVisible()
+  await expect(open).toBeFocused()
+
+  const held = await refresh()
+  await button("刷新").focus()
+  inbox.revision = "3"
+  inbox.reports[1].text = "Windows 已签名"
+  await held.fallback()
+  await expect(dialog.getByText("Windows 已签名")).toBeVisible()
+  await expect(button("刷新")).toBeFocused()
+  expect([calls.acks, calls.reads, calls.posts]).toEqual([[], 0, []])
+  expect(runtime.pageErrors).toEqual([])
+})
+
+test("Personal Bot returns to the previous unread card and drops revoked reports", async ({ page }) => {
+  const { dialog, button, calls, runtime } = await openUnread(page)
+  const ack = button("标为已读")
+  await ack.last().focus()
+  await page.keyboard.press("Enter")
+  await expect(ack).toHaveCount(1)
+  await expect(ack).toBeFocused()
+  expect(calls.acks).toEqual([["beta"]])
+  await page.route("**/personal/project-reports", route => route.fulfill({ status: 403, json: {} }))
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
+  await expect(dialog.getByRole("alert")).toContainText("你已无权查看")
+  await expect(dialog.getByRole("article")).toHaveCount(0)
+  await expect(ack).toHaveCount(0)
+  await expect(button("查看项目目标")).toHaveCount(0)
+  expect(runtime.pageErrors).toEqual([])
+  expect([calls.reads, calls.posts]).toEqual([0, []])
 })
 
 test("Personal Bot keeps the unread filter after the final acknowledgement and can show read history", async ({ page }, info) => {
