@@ -2,6 +2,7 @@ import { expect, open, test, type OpenOptions } from "nsh/test"
 import { linkAddress } from "./LinkActions"
 import { sentMessages } from "./ComposerHistory"
 import { parseConversationHistory } from "./ConversationHistory"
+import { bootstrap } from "./composerHarness"
 
 const base = "http://127.0.0.1:19369",
   api = base + "/api/v1/",
@@ -268,17 +269,18 @@ test("sent history omits inherited, delivered, failed and scheduled rows unless 
 
 test("draft recovery is scoped to local Actor births and persists original text during a recall", async () => {
   const key = "lotus.composer.recovery.v1"
-  const app = await start()
+  const grant = { [api + "bootstrap"]: bootstrap }
+  const app = await start(grant)
   await app.waitFor("text:结果已生成")
   await app.type("id:message-input", "未发出的内容")
   await app.press("id:sent")
   await app.press("id:history-entry-0")
   await app.waitUntil(() => !!app.storage()[key])
   expect(JSON.parse(app.storage()[key])[0].value).toBe("未发出的内容")
-  const next = await start({}, app.storage())
+  const next = await start(grant, app.storage())
   await next.waitFor("text:结果已生成")
   await next.waitUntil(() => next.value("id:message-input") === "未发出的内容")
-  const recycled = await start({ [endpoint]: detail({ root_mode_birth_token: "1".repeat(64) }) }, app.storage())
+  const recycled = await start({ ...grant, [endpoint]: detail({ root_mode_birth_token: "1".repeat(64) }) }, app.storage())
   await recycled.waitUntil(() => recycled.enabled("id:permission"))
   expect(recycled.value("id:message-input")).toBe("")
   expect(next.requests().some((r) => r.method === "POST")).toBe(false)
@@ -289,7 +291,7 @@ test("disconnect removes local chat and discussion drafts only for the detached 
   const at = Date.now()
   const room = { origin: base, actor: "owner", resource: "group", value: { text: "草稿", ids: [] }, at }
   const elsewhere = { ...room, origin: "http://127.0.0.1:19370" }
-  const app = await start({}, { [rooms]: JSON.stringify([room, elsewhere]) })
+  const app = await start({ [api + "bootstrap"]: bootstrap }, { [rooms]: JSON.stringify([room, elsewhere]) })
   await app.waitFor("text:结果已生成")
   await app.type("id:message-input", "未发出的私密内容")
   await app.waitUntil(() => !!app.storage()[chat])
