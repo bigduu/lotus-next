@@ -1,8 +1,6 @@
 import { projectText, type ProjectMessage } from "./locales/project"
 import { cleanup, signal, Text, View } from "nsh"
-import { pickSavePath } from "nsh/desktop"
-import { homedir } from "os"
-import { writeFile } from "fs/promises"
+import { saveDownload } from "./saveDownload"
 import { artifactDownloadName } from "../../src/services/tickets/artifactDownload"
 import { Button } from "../lotus-kit"
 import { sendRequest } from "./Transport"
@@ -41,23 +39,25 @@ export function ProjectArtifacts(props: {
     status.set("verifyDownload")
     busy.set(true)
     try {
-      const { data, name } = await readArtifact(props.api, props.origin, item)
-      if (!live || props.disabled) return
-      await props.api.owner()
-      if (!live || props.disabled) return
-      const directory = homedir() + "/Downloads"
-      const path = await pickSavePath({ fileName: name, directory, title: projectText("saveArtifact") })
-      if (!path) {
-        status.set("")
-        return
-      }
-      ensure(
-        path.startsWith(directory + "/") && !path.split("/").some((segment) => segment === "." || segment === ".."),
-      )
-      await props.api.owner()
-      ensure(live && !props.disabled)
-      await writeFile(path, data)
-      if (live) status.set("downloaded")
+      const { api, origin } = props
+      const current = () =>
+        live && !props.disabled && props.api === api && props.origin === origin &&
+        props.artifacts.some((a) => a.sha256 === item.sha256 && a.uri === item.uri)
+      const { data, name } = await readArtifact(api, origin, item)
+      ensure(current())
+      await api.owner()
+      ensure(current())
+      const saved = await saveDownload({
+        data,
+        name,
+        title: projectText("saveArtifact"),
+        valid: async () => {
+          if (!current()) return false
+          await api.owner()
+          return current()
+        },
+      })
+      if (live) status.set(saved ? "downloaded" : "")
     } catch {
       if (live) status.set("saveFailed")
     } finally {
