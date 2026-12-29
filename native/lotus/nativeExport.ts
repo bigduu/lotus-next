@@ -17,7 +17,7 @@ export async function saveFile(
   name: string,
   ext: "pdf" | "md" | "jpg",
   data: string | Uint8Array,
-  valid?: () => boolean | Promise<boolean>,
+  valid: () => boolean | Promise<boolean>,
 ) {
   return saveDownload({
     name: exportName(name, ext),
