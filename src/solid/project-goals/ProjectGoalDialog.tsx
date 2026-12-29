@@ -35,7 +35,10 @@ function Reports(props: ViewProps & {
   return <Show when={reports().length} fallback={
     <Show when={inbox}><div class="fu-empty" tabindex={-1} data-report-empty=""><Inbox aria-hidden="true" /><p>{text("goals_no_reports")}</p></div></Show>
   }>
-    <div class="goal-reports">
+    <div class="goal-reports" onKeyDown={event => {
+      // Focus can advance to a new action before the original key is released.
+      if (inbox && event.key === "Enter" && event.repeat) event.preventDefault()
+    }}>
       <div class="fu-line goal-report-tools">
         <Show when={!inbox}><strong>{text("followups_reports")}</strong></Show>
         <div class="goal-report-filters" role="group" aria-label={text("followups_reports")}>
