@@ -5,12 +5,14 @@
  * Uses unified ApiClient for HTTP requests.
  */
 import { apiClient } from "../api";
+import { isSkillAppId, skillSources } from "./types";
 import type { ManagedSkill, SkillDefinition, SkillListResponse, SkillFilter } from "./types";
 
 interface CatalogEntry {
   id: string;
   name: string;
   description: string;
+  source?: string;
   availability: ManagedSkill["availability"];
   quality?: {
     score_version: number;
@@ -21,6 +23,9 @@ interface CatalogEntry {
 }
 
 function managementRow(entry: CatalogEntry, definition?: SkillDefinition): ManagedSkill {
+  const metadata = definition?.metadata;
+  const appId = metadata && typeof metadata === "object" && "lotus_mcp_server" in metadata
+    ? metadata.lotus_mcp_server : undefined;
   const quality = entry.quality;
   const value = quality?.score;
   const score = quality?.score_version === 1 && quality.state === "rated"
@@ -29,6 +34,9 @@ function managementRow(entry: CatalogEntry, definition?: SkillDefinition): Manag
     id: entry.id,
     name: entry.name || entry.id,
     description: entry.description,
+    appId: isSkillAppId(appId) ? appId : undefined,
+    source: skillSources.find((source) => source === entry.source) ?? "unknown",
+    prompt: entry.availability === "ready" || entry.availability === "retained" ? definition?.prompt : undefined,
     license: definition?.license,
     compatibility: definition?.compatibility,
     tool_refs: definition?.tool_refs,
