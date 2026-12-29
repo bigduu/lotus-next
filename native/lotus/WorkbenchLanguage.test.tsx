@@ -78,7 +78,7 @@ test("the open Supervisor scope changes language without changing grants or requ
   const count = app.requests().length
   for (const [title, link] of [
     ["Project scope", "Root session · Lab · Authorized"],
-    ["專案範圍", "主會話 · Lab · 已授權"],
+    ["專案範圍", "主對話 · Lab · 已授權"],
     ["プロジェクトの範囲", "メインセッション · Lab · 許可済み"],
     ["Périmètre des projets", "Session principale · Lab · Autorisée"],
     ["प्रोजेक्ट का दायरा", "मुख्य सत्र · Lab · अनुमति दी गई"],
