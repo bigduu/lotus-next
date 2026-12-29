@@ -132,11 +132,12 @@ export function applyReplayableSessionEventToList(
       if (typeof event.pinned !== "boolean" || typeof event.updated_at !== "string") {
         return;
       }
-      const incomingTs = new Date(event.updated_at).getTime();
-      const existingTs = new Date(chats[idx].updatedAt ?? 0).getTime();
-      if (incomingTs < existingTs) return;
-      if (chats[idx].pinned === event.pinned) return;
-      chats[idx] = { ...chats[idx], pinned: event.pinned, updatedAt: event.updated_at };
+      const chat = chats[idx];
+      const baseline = chat.serverPin?.updatedAt ?? chat.updatedAt;
+      if (!Number.isFinite(Date.parse(event.updated_at)) ||
+        (baseline && compareRfc3339Instants(event.updated_at, baseline) < 0)) return;
+      const serverPin = { pinned: event.pinned, updatedAt: event.updated_at };
+      chats[idx] = { ...chat, serverPin, ...(chat.pinPending ? {} : serverPin) };
       return;
     }
   }

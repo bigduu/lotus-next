@@ -141,6 +141,7 @@ export const sessionSummaryToChatItem = (s: SessionSummary): ChatItem => {
     createdAt: createdAtMs,
     createdAtExact: s.created_at,
     pinned: s.pinned,
+    serverPin: { pinned: s.pinned, updatedAt: s.updated_at },
     messages: [],
     config: {
       systemPromptId: DEFAULT_SYSTEM_PROMPT_ID,
