@@ -22,10 +22,11 @@ type ToggleResult = { skill: ManagedSkill; enabled: boolean; success: boolean }
 export function createSkillCatalog(clearDraft: (id: string) => void) {
   const [skills, setSkills] = createSignal<ManagedSkill[]>([])
   const [disabled, setDisabled] = createSignal(new Set<string>())
-  const [query, setQuery] = createSignal("")
-  const [source, setSource] = createSignal<SourceFilter>("all")
-  const [status, setStatus] = createSignal<keyof typeof statusKeys>("all")
-  const [selectedId, select] = createSignal("")
+  const [query, writeQuery] = createSignal("")
+  const [source, writeSource] = createSignal<SourceFilter>("all")
+  const [status, writeStatus] = createSignal<keyof typeof statusKeys>("all")
+  const [selectedId, setSelectedId] = createSignal("")
+  const [retainedDetail, setRetainedDetail] = createSignal<string>()
   const [loading, setLoading] = createSignal(true)
   const [saving, setSaving] = createSignal(false)
   const [loadError, setLoadError] = createSignal<"failed_to_load_skills_25d4f16d" | "skill_install_refresh">()
@@ -45,7 +46,16 @@ export function createSkillCatalog(clearDraft: (id: string) => void) {
       && (!term || [skill.id, skill.name, skill.description, skill.license, skill.compatibility, skill.appId,
         ...(skill.tool_refs ?? [])].join(" ").toLowerCase().includes(term)))
   })
-  const current = createMemo(() => filtered().find(skill => skill.id === selectedId()) ?? filtered()[0])
+  // A confirmed state change must not silently replace the open action surface.
+  // Keep the operated Skill even when it exits the list; deliberate navigation
+  // and filter edits release that temporary detail anchor.
+  const current = createMemo(() => skills().find(skill => skill.id === retainedDetail())
+    ?? filtered().find(skill => skill.id === selectedId()) ?? filtered()[0])
+  const outsideFilter = createMemo(() => !!current() && !filtered().some(skill => skill.id === current()!.id))
+  const select = (id: string) => { setRetainedDetail(undefined); setSelectedId(id) }
+  const setQuery = (value: string) => { setRetainedDetail(undefined); writeQuery(value) }
+  const setSource = (value: SourceFilter) => { setRetainedDetail(undefined); writeSource(value) }
+  const setStatus = (value: keyof typeof statusKeys) => { setRetainedDetail(undefined); writeStatus(value) }
   const reset = () => { setQuery(""); setSource("all"); setStatus("all") }
   const sync = (settings: Awaited<ReturnType<typeof readSkillSettings>>) => {
     setDisabled(settings.disabled)
@@ -104,6 +114,7 @@ export function createSkillCatalog(clearDraft: (id: string) => void) {
 
   const toggle = async (skill: ManagedSkill, enabled: boolean) => {
     if (writing || reading || loadError() || skill.availability === "view_only") return
+    if (current()?.id === skill.id) setRetainedDetail(skill.id)
     writing = true
     setSaving(true)
     setResult(undefined)
@@ -131,7 +142,7 @@ export function createSkillCatalog(clearDraft: (id: string) => void) {
   })
 
   return {
-    skills, filtered, current, select, state, source, setSource, status, setStatus, query, setQuery, reset,
+    skills, filtered, current, outsideFilter, select, state, source, setSource, status, setStatus, query, setQuery, reset,
     loading, saving, loadError, load, toggle, result, installed,
     dismiss: () => { setResult(undefined); setInstalled(undefined) },
   }
