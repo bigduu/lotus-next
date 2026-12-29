@@ -1,0 +1,123 @@
+import { spawn } from "process"
+
+export type Direction = "import" | "return"
+export type Profile =
+  | { state: "legacy" | "empty" }
+  | { state: "imported" | "returned" | "local"; profileId: string }
+export type Preview = {
+  state: "preview"
+  direction: Direction
+  token: string
+  version: string
+  sessions: number
+  projects: number
+  attachments: number
+  excludedSessions: number
+  excludedProjects: number
+  excludedAttachments: number
+  bytes: number
+}
+const failures = ["busy", "version", "conflict", "pending", "unsupported", "unsafe", "io"] as const
+export type HandoffReason = (typeof failures)[number] | "invalid" | "shutdown"
+export class HandoffError extends Error {
+  constructor(readonly reason: HandoffReason) {
+    super(reason)
+  }
+}
+function requireReply(ok: unknown): asserts ok {
+  if (!ok) throw new HandoffError("invalid")
+}
+
+type Result = { code: number | null; lines: string[] }
+export type Invoke = (args: string[]) => Promise<Result>
+
+// The fixed bundled executable owns both roots and all locks. Never accept a
+// user-supplied path, program, environment, profile ID or destination.
+const invokeHost: Invoke = (args) =>
+  new Promise((resolve, reject) => {
+    const read = args[1] === "status" || args[1].startsWith("inspect")
+    const child = spawn("asset:/@bodhi/host", args, {
+      lines: true,
+      // Never kill a committing process from a UI timeout. It publishes
+      // atomically and the next launch re-reads the authoritative receipt.
+      ...(read ? { timeoutMs: args[1] === "status" ? 15000 : 300000 } : {}),
+    })
+    const lines: string[] = []
+    child.on("stdout", (line) => {
+      if (lines.length || line.length > 2048) reject(new HandoffError("invalid"))
+      else lines.push(line)
+    })
+    child.on("exit", (result) => resolve({ lines, code: result.code ?? null }))
+  })
+
+export function serveArgs(value: Profile | undefined) {
+  if (!value || value.state === "legacy") return ["serve"]
+  if (value.state === "empty") return ["serve", "new"]
+  if (value.state === "local" || value.state === "imported") return ["serve", value.profileId]
+  throw new HandoffError("conflict")
+}
+
+export function partial(plan: Preview) {
+  return plan.excludedSessions > 0 || plan.excludedProjects > 0 || plan.excludedAttachments > 0
+}
+
+export function profileProtocol(invoke: Invoke = invokeHost) {
+  async function request(args: string[]) {
+    const { code, lines } = await invoke(["handoff", ...args])
+    // Old hosts reject unknown subcommands with EX_USAGE and no output.
+    if (args[0] === "status" && code === 64 && !lines.length) return null
+    requireReply(lines.length === 1 && lines[0].length <= 2048)
+    let value
+    try {
+      value = JSON.parse(lines[0])
+    } catch {
+      throw new HandoffError("invalid")
+    }
+    requireReply(value && typeof value === "object" && !Array.isArray(value) && value.v === 1)
+    if (code !== 0) {
+      requireReply((code === 65 || code === 75) && failures.includes(value.error) && Object.keys(value).length === 2)
+      throw new HandoffError(value.error)
+    }
+    requireReply(!("error" in value))
+    return value
+  }
+
+  async function status(args = ["status"]): Promise<Profile> {
+    const value = await request(args)
+    if (value === null) return { state: "legacy" }
+    if (value.state === "empty" && Object.keys(value).length === 2) return { state: "empty" }
+    requireReply(
+      Object.keys(value).length === 3 &&
+        ["local", "imported", "returned"].includes(value.state) &&
+        typeof value.profileId === "string" && /^[0-9a-f]{32}$/.test(value.profileId),
+    )
+    return { state: value.state, profileId: value.profileId }
+  }
+
+  async function inspect(direction: Direction): Promise<Preview> {
+    const value = await request([direction === "return" ? "inspect-return" : "inspect"])
+    const fields = [
+      "sessions", "projects", "attachments", "excludedSessions", "excludedProjects", "excludedAttachments", "bytes",
+    ]
+    requireReply(
+      value && value.state === "preview" && value.direction === direction && Object.keys(value).length === 12 &&
+        typeof value.token === "string" && /^[0-9a-f]{64}$/.test(value.token) &&
+        typeof value.version === "string" && /^\d+\.\d+\.\d+$/.test(value.version) &&
+        fields.every((key) => Number.isSafeInteger(value[key]) && value[key] >= 0),
+    )
+    return value
+  }
+
+  async function commit(plan: Preview, draftsSaved: boolean, exclusionsAccepted: boolean) {
+    requireReply(draftsSaved && (!partial(plan) || exclusionsAccepted))
+    requireReply((plan.direction === "import" || plan.direction === "return") && /^[0-9a-f]{64}$/.test(plan.token))
+    const result = await status([
+      plan.direction, plan.token, "drafts-saved", ...(partial(plan) ? ["accept-partial"] : []),
+    ])
+    requireReply(result.state === (plan.direction === "import" ? "imported" : "returned"))
+    return result
+  }
+
+  return { status: () => status(), inspect, commit }
+}
+export type ProfileProtocol = ReturnType<typeof profileProtocol>

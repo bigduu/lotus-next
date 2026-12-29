@@ -148,6 +148,8 @@ export function startUpdates(host: ReturnType<typeof startDesktop>, chat: Conver
   let quitting = false
   const blocked = () =>
     quitting ||
+    !!host.handoff.page() ||
+    host.handoff.profile()?.state === "imported" ||
     host.status() === "starting" ||
     host.status() === "stopping" ||
     chat.busy() ||
@@ -177,6 +179,10 @@ export function startUpdates(host: ReturnType<typeof startDesktop>, chat: Conver
   const stop = listenForDesktopQuit(async (system) => {
     const cancel = () => {
       if (system) Application.cancelQuitRequest()
+    }
+    if (host.handoff.page() === "copying") {
+      cancel()
+      return
     }
     if (!acceptQuit(quitting, updates.phase(), cancel)) return
     quitting = true

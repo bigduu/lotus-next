@@ -1,0 +1,233 @@
+import { expect, open, test } from "nsh/test"
+import { handoffController } from "./HandoffController"
+import { HandoffError, profileProtocol, serveArgs, type Direction, type Invoke } from "./ProfileHandoff"
+
+const profileId = "b".repeat(32)
+const token = "a".repeat(64)
+const empty = { v: 1, state: "empty" }
+const imported = { v: 1, state: "imported", profileId }
+const returned = { v: 1, state: "returned", profileId }
+const plan = (direction: Direction = "import") => ({
+  v: 1, state: "preview", direction, version: "2026.12.40", sessions: 1, projects: 3, attachments: 8,
+  bytes: 42, excludedSessions: 0, excludedProjects: 0, excludedAttachments: 0, token,
+})
+const reply = (data: object, code = 0) => ({ code, lines: [JSON.stringify(data)] })
+
+function setup(invoke: Invoke) {
+  const events: string[] = []
+  let stopping = true
+  const protocol = profileProtocol(async (args) => {
+    events.push(args.join(" "))
+    return invoke(args)
+  })
+  const flow = handoffController(protocol, {
+    launch: () => events.push("launch"),
+    stop: async () => {
+      events.push("stop")
+      return stopping
+    },
+    release: () => events.push("release"),
+  })
+  return { events, flow, setStop: (ok: boolean) => { stopping = ok } }
+}
+
+test("only the old host's empty usage reply permits a user-selected legacy launch", async () => {
+  const { flow, events } = setup(async () => ({ code: 64, lines: [] }))
+  await flow.startup()
+  expect(flow.page()).toBe("legacy")
+  expect(events).toEqual(["handoff status"])
+  await flow.useLocal()
+  expect(events).toEqual(["handoff status", "handoff status", "launch"])
+  expect(serveArgs(flow.profile())).toEqual(["serve"])
+  expect(await flow.bind()).toBe(undefined)
+})
+
+test("a malformed status or lock failure never falls back to serving or exposes diagnostics", async () => {
+  for (const result of [
+    { code: 0, lines: [] }, { code: null, lines: [] },
+    { code: 0, lines: ["private"] }, { code: 64, lines: ["private"] },
+    { code: 0, lines: [JSON.stringify(empty), JSON.stringify(empty)] },
+    reply({ ...empty, private: "secret" }), reply({ ...empty, v: 2 }),
+    reply({ ...imported, profileId: profileId.toUpperCase() }), reply({ state: "local", v: 1 }),
+    reply({ v: 1, error: "busy" }, 75), reply({ v: 1, error: "version" }, 65),
+  ]) {
+    const { events, flow } = setup(async () => result)
+    await flow.startup()
+    await flow.useLocal()
+    expect(flow.page()).toBe("error")
+    expect(events).toEqual(["handoff status"])
+    expect(flow.problem().includes("private")).toBe(false)
+  }
+})
+
+test("empty profiles need an explicit choice and must bind to a new local identity after serve", async () => {
+  let current = empty
+  const { events, flow } = setup(async () => reply(current))
+  await flow.startup()
+  expect(flow.page()).toBe("choose")
+  await flow.useLocal()
+  flow.chooseNew()
+  flow.cancel()
+  expect(events).toEqual(["handoff status"])
+  flow.chooseNew()
+  await flow.useLocal()
+  expect(serveArgs(flow.profile())).toEqual(["serve", "new"])
+  current = { ...imported, state: "local" } as typeof imported
+  expect(await flow.bind()).toBe(profileId)
+  expect(serveArgs(flow.profile())).toEqual(["serve", profileId])
+  current = { ...imported, state: "local", profileId: "e".repeat(32) } as typeof imported
+  expect(await flow.bind().then(() => false, () => true)).toBe(true)
+})
+
+test("profile inspection checks direction, counts, version and proof before offering any operation", async () => {
+  for (const invalid of [
+    { ...plan(), version: "trunk" }, { ...plan(), direction: "return" }, { ...plan(), token: "a".repeat(63) },
+    { ...plan(), sessions: 0.5 }, { ...plan(), attachments: -1 }, { ...plan(), bytes: 2 ** 54 },
+    { ...plan(), excludedAttachments: undefined }, { ...plan(), path: "/not-allowed" },
+  ]) {
+    const { flow, events } = setup(async (args) => reply(args[1] === "status" ? empty : invalid))
+    await flow.startup()
+    await flow.inspect()
+    expect(flow.page()).toBe("error")
+    flow.saved.set(true)
+    flow.accepted.set(true)
+    await flow.confirm()
+    expect(events).toEqual(["handoff status", "handoff status", "handoff inspect"])
+  }
+})
+
+test("only a fresh, separately approved partial plan can be committed and a double press never repeats it", async () => {
+  let state = empty
+  const { flow, events } = setup(async (args) => {
+    if (args[1] === "inspect") return reply({ ...plan(), excludedProjects: 2 })
+    if (args[1] === "import") state = imported
+    return reply(state)
+  })
+  await flow.startup()
+  await flow.inspect()
+  flow.saved.set(true)
+  await flow.confirm()
+  expect(flow.page()).toBe("review")
+  flow.accepted.set(true)
+  flow.cancel()
+  await flow.inspect()
+  expect(flow.saved()).toBe(false)
+  expect(flow.accepted()).toBe(false)
+  flow.saved.set(true)
+  flow.accepted.set(true)
+  await Promise.all([flow.confirm(), flow.confirm()])
+  expect(events.filter((s) => s.startsWith("handoff import"))).toEqual([
+    "handoff import " + token + " drafts-saved accept-partial",
+  ])
+  expect(events.at(-1)).toBe("launch")
+  expect(await flow.bind()).toBe(profileId)
+})
+
+test("pending work and host shutdown failure block switch-back before reading the source", async () => {
+  const { flow, events, setStop } = setup(async () => reply(imported))
+  await flow.startup()
+  let idle = false
+  flow.requestReturn(() => idle)
+  expect(flow.page()).toBe(null)
+  idle = true
+  flow.requestReturn(() => idle)
+  idle = false
+  await flow.inspect()
+  expect(flow.problem()).toBe("busy")
+  flow.retry()
+  setStop(false)
+  flow.requestReturn(() => true)
+  await flow.inspect()
+  expect(flow.problem()).toBe("shutdown")
+  expect(events).toEqual(["handoff status", "launch", "stop", "release"])
+})
+
+test("a return error cannot resume a writer and a lost receipt is checked without publishing twice", async () => {
+  let version = imported
+  let busy = true
+  const { flow, events } = setup(async (args) => {
+    if (args[1] === "inspect-return") {
+      if (busy) return reply({ v: 1, error: "busy" }, 75)
+      return reply(plan("return"))
+    }
+    if (args[1] === "return") {
+      version = returned
+      throw new HandoffError("io")
+    }
+    return reply(version)
+  })
+  await flow.startup()
+  flow.requestReturn(() => true)
+  await flow.inspect()
+  expect(flow.page()).toBe("error")
+  busy = false
+  await flow.inspect()
+  expect(flow.page()).toBe("review")
+  flow.saved.set(true)
+  await flow.confirm()
+  expect(flow.page()).toBe("error")
+  await flow.inspect()
+  expect(flow.page()).toBe("returned")
+  await flow.startup()
+  expect(events.filter((s) => s === "launch" || s === "stop" || s.startsWith("handoff return"))).toEqual([
+    "launch", "stop", "handoff return " + token + " drafts-saved",
+  ])
+  expect(events.includes("release")).toBe(false)
+})
+
+test("abandoning return review requires an explicit restart of the same verified profile", async () => {
+  const { flow, events } = setup(async (args) => reply(args[1] === "inspect-return" ? plan("return") : imported))
+  await flow.startup()
+  flow.requestReturn(() => true)
+  await flow.inspect()
+  flow.cancel()
+  expect(flow.page()).toBe("resume")
+  expect(events.includes("release")).toBe(false)
+  await flow.useLocal()
+  expect(events.slice(-3)).toEqual(["handoff status", "release", "launch"])
+})
+
+test("late inspections after disposal and mismatched identities cannot launch or commit", async () => {
+  const a = setup(async () => {
+    a.flow.dispose()
+    return reply(imported)
+  })
+  await a.flow.startup()
+  expect(a.events).toEqual(["handoff status"])
+  let status = empty
+  const b = setup(async (args) => reply(args[1] === "inspect" ? plan() : status))
+  await b.flow.startup()
+  await b.flow.inspect()
+  status = imported
+  b.flow.saved.set(true)
+  await b.flow.confirm()
+  expect(b.flow.problem()).toBe("conflict")
+  expect(b.events.some((s) => s.startsWith("handoff import"))).toBe(false)
+})
+
+test("the native welcome flow makes omissions visible and returns to the copy without a second launch", async () => {
+  const app = await open("./HandoffFixture.tsx", { platform: "macos", width: 900, height: 864 })
+  await app.waitFor("id:transfer-new")
+  await app.press("id:transfer-new")
+  await app.press("id:transfer-cancel")
+  await app.press("id:transfer-inspect")
+  await app.waitFor("id:transfer-excluded")
+  expect(app.enabled("id:transfer-commit")).toBe(false)
+  await app.press("id:transfer-saved")
+  expect(app.enabled("id:transfer-commit")).toBe(false)
+  await app.press("id:transfer-partial")
+  expect(app.enabled("id:transfer-commit")).toBe(true)
+  expect(app.texts().join("").includes("a".repeat(64))).toBe(false)
+  await app.press("id:transfer-commit")
+  await app.waitFor("text:serve-1")
+  await app.press("id:start-return")
+  await app.press("id:transfer-stop")
+  await app.waitFor("id:transfer-saved")
+  expect(app.count("id:transfer-partial")).toBe(0)
+  expect(app.enabled("id:transfer-commit")).toBe(false)
+  await app.press("id:transfer-saved")
+  await app.press("id:transfer-commit")
+  await app.waitFor("id:transfer-command")
+  expect(app.texts().join("").includes("BodhiReturn")).toBe(true)
+  expect(app.count("text:serve-2")).toBe(0)
+})

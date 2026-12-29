@@ -8,6 +8,8 @@ import { readSavedOrigin, saveVerifiedOrigin } from "./SettingsConnection"
 import { takeMagpieReview } from "./SetupNotices"
 import { checkOwner, groups, glyph, title, filterGroups, hintFor } from "./settingsCatalog"
 import type { DesktopUpdates } from "./DesktopUpdates"
+import type { startDesktop } from "./DesktopEngine"
+import { SwitchBack } from "./HandoffScreen"
 import { GeneralSettings } from "./GeneralSettings"
 import { ProviderSettings } from "./ProviderSettings"
 import { CatalogSettings } from "./CatalogSettings"
@@ -201,6 +203,7 @@ export function Settings(props: {
   secondary?: Conversation
   initial: SettingsTab
   updates?: DesktopUpdates
+  desktop?: ReturnType<typeof startDesktop>
 }) {
   const c = props.chat
   const reviewMagpie = props.initial === "providers" && takeMagpieReview(c)
@@ -483,6 +486,14 @@ export function Settings(props: {
                 </View>
                 <If when={current() === "general"}>
                   <GeneralSettings chat={c} choose={choose} owner={owner()} updates={props.updates} />
+                  <If when={owner() && props.desktop?.handoff.profile()?.state === "imported"}>
+                    <SwitchBack
+                      desktop={props.desktop!}
+                      chat={c}
+                      peer={props.secondary}
+                      locked={() => writing() || dirty() || props.updates?.phase() === "installing"}
+                    />
+                  </If>
                 </If>
                 <If when={current() === "system"}>
                   <ConnectionSettings

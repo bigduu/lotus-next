@@ -1,6 +1,9 @@
 import { cleanup, signal, Text, View } from "nsh"
 import { spawn } from "process"
 import { Button } from "../lotus-kit"
+import { handoffController } from "./HandoffController"
+import { profileProtocol, serveArgs } from "./ProfileHandoff"
+import { nativeProfileId } from "./ProfileIdentity"
 import type { Conversation } from "./conversation"
 import { desktopText as t, type DesktopTextKey } from "./locales/desktopText"
 import { browserBridge } from "./BrowserBridge"
@@ -56,21 +59,33 @@ export function startDesktop(c: Conversation) {
     stopping = false
   let timer: ReturnType<typeof setTimeout> | undefined
 
-  function fail(key: DesktopTextKey) {
+  const handoff = handoffController(profileProtocol(), { launch: serve, stop, release })
+  function revoke() {
+    nativeProfileId.set(undefined)
     revokeEngine()
+  }
+  function fail(key: DesktopTextKey) {
+    revoke()
     problem.set(key)
     status.set("failed")
   }
   function start() {
+    if (disposed || child || locked || stopping || handoff.page()) return
+    revoke()
+    if (isBamboo()) void handoff.startup()
+    else serve()
+  }
+  function serve() {
     if (disposed || child || locked || stopping) return
-    revokeEngine()
+    revoke()
     stopped = false
     status.set("starting")
     problem.set(null)
     let host: ReturnType<typeof spawn>
     const bamboo = isBamboo()
     try {
-      host = spawn("asset:/@bodhi/host", ["serve"], bamboo ? { lines: true, stdin: "pipe" } : { lines: true })
+      const args = bamboo ? serveArgs(handoff.profile()) : ["serve"]
+      host = spawn("asset:/@bodhi/host", args, bamboo ? { lines: true, stdin: "pipe" } : { lines: true })
       child = host
     } catch {
       fail("engineMissing")
@@ -83,7 +98,7 @@ export function startDesktop(c: Conversation) {
       if (!active()) return
       rejected = true
       control.set(false)
-      revokeEngine()
+      revoke()
       host.kill()
     }
     timer = setTimeout(reject, 45000)
@@ -92,7 +107,7 @@ export function startDesktop(c: Conversation) {
       clearTimeout(timer)
       child = undefined
       control.set(false)
-      revokeEngine()
+      revoke()
       if (disposed) return
       if (stopping) {
         stopped = code === 0
@@ -135,8 +150,17 @@ export function startDesktop(c: Conversation) {
           }
           if (!active()) return
           if (healthy) {
+            let profileId: string | undefined
+            try {
+              if (bamboo) profileId = await handoff.bind()
+            } catch {
+              reject()
+              return
+            }
+            if (!active()) return
             clearTimeout(timer)
             admitEngine(browser)
+            nativeProfileId.set(profileId)
             control.set(!!browser)
             if (!c.base() || c.base() === origin) {
               c.address.set(origin)
@@ -168,7 +192,7 @@ export function startDesktop(c: Conversation) {
     stopping = true
     control.set(false)
     status.set("stopping")
-    revokeEngine()
+    revoke()
     const host = child
     return (
       (await shutdownHost({
@@ -191,11 +215,12 @@ export function startDesktop(c: Conversation) {
     cleanup(() => {
       disposed = true
       clearTimeout(timer)
-      revokeEngine()
+      handoff.dispose()
+      revoke()
       if (!stopping) child?.kill()
     })
   }
-  return { status, problem, restart: start, stop, release, control }
+  return { status, problem, restart: start, stop, release, control, handoff }
 }
 
 export function EngineNotice(p: { chat: Conversation; service: ReturnType<typeof startDesktop> }) {

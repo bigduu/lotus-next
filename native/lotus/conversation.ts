@@ -1371,6 +1371,14 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     dock,
     localText,
     localRecovery,
+    unsavedForHandoff: () =>
+      hasDraftContent() || !!sideQuestion() || !!workReference() ||
+      Array.from(drafts.entries()).some(([key, item]) =>
+        key !== draftKey() && !!(
+          item.text || item.images?.length || item.skillIds?.length || item.sideQuestion ||
+          item.prompt || item.reference
+        ),
+      ),
     recall: recovery.choose,
     canRestore: recovery.canRestore,
     detachedDraft,
