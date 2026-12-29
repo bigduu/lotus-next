@@ -16,6 +16,7 @@ export type Preview = {
   excludedProjects: number
   excludedAttachments: number
   bytes: number
+  componentBytes: number
 }
 const failures = ["busy", "version", "conflict", "pending", "unsupported", "unsafe", "io"] as const
 export type HandoffReason = (typeof failures)[number] | "invalid" | "shutdown"
@@ -58,6 +59,12 @@ export function serveArgs(value: Profile | undefined) {
   throw new HandoffError("conflict")
 }
 
+// The snapshot and working tree are independent. Public release files
+// are staged only once, by the host, for a compatible offline return.
+export function requiredBytes(plan: Pick<Preview, "bytes" | "componentBytes">) {
+  return 2 * plan.bytes + plan.componentBytes
+}
+
 export function partial(plan: Preview) {
   return plan.excludedSessions > 0 || plan.excludedProjects > 0 || plan.excludedAttachments > 0
 }
@@ -98,13 +105,15 @@ export function profileProtocol(invoke: Invoke = invokeHost) {
   async function inspect(direction: Direction): Promise<Preview> {
     const value = await request([direction === "return" ? "inspect-return" : "inspect"])
     const fields = [
-      "sessions", "projects", "attachments", "excludedSessions", "excludedProjects", "excludedAttachments", "bytes",
+      "sessions", "projects", "attachments", "excludedSessions", "excludedProjects", "excludedAttachments", "bytes", "componentBytes",
     ]
     requireReply(
-      value && value.state === "preview" && value.direction === direction && Object.keys(value).length === 12 &&
+      value && value.state === "preview" && value.direction === direction && Object.keys(value).length === 13 &&
         typeof value.token === "string" && /^[0-9a-f]{64}$/.test(value.token) &&
         typeof value.version === "string" && /^\d+\.\d+\.\d+$/.test(value.version) &&
-        fields.every((key) => Number.isSafeInteger(value[key]) && value[key] >= 0),
+        fields.every((key) => Number.isSafeInteger(value[key]) && value[key] >= 0) &&
+        (direction === "return" ? value.componentBytes > 0 : value.componentBytes === 0) &&
+        Number.isSafeInteger(requiredBytes(value)),
     )
     return value
   }

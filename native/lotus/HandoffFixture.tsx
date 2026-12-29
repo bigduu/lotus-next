@@ -15,6 +15,7 @@ function Fixture() {
     if (name === "inspect" || name === "inspect-return") return reply({
       state: "preview", version: "2026.12.40", direction: name === "inspect" ? "import" : "return",
       token: "a".repeat(64), sessions: 31, projects: 2, attachments: 7, bytes: 12345,
+      componentBytes: name === "inspect" ? 0 : 658 * 1024 ** 2,
       excludedSessions: name === "inspect" ? 3 : 0, excludedProjects: 0, excludedAttachments: 0,
     })
     if (name === "import") state = "imported"

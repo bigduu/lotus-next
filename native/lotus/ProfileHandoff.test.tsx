@@ -1,6 +1,6 @@
 import { expect, open, test } from "nsh/test"
 import { handoffController } from "./HandoffController"
-import { HandoffError, profileProtocol, serveArgs, type Direction, type Invoke } from "./ProfileHandoff"
+import { HandoffError, profileProtocol, requiredBytes, serveArgs, type Direction, type Invoke } from "./ProfileHandoff"
 
 const profileId = "b".repeat(32)
 const token = "a".repeat(64)
@@ -9,7 +9,7 @@ const imported = { v: 1, state: "imported", profileId }
 const returned = { v: 1, state: "returned", profileId }
 const plan = (direction: Direction = "import") => ({
   v: 1, state: "preview", direction, version: "2026.12.40", sessions: 1, projects: 3, attachments: 8,
-  bytes: 42, excludedSessions: 0, excludedProjects: 0, excludedAttachments: 0, token,
+  bytes: 42, componentBytes: direction === "import" ? 0 : 1024, excludedSessions: 0, excludedProjects: 0, excludedAttachments: 0, token,
 })
 const reply = (data: object, code = 0) => ({ code, lines: [JSON.stringify(data)] })
 
@@ -95,6 +95,8 @@ test("profile inspection checks direction, counts, version and proof before offe
   for (const invalid of [
     { ...plan(), version: "trunk" }, { ...plan(), direction: "return" }, { ...plan(), token: "a".repeat(63) },
     { ...plan(), sessions: 0.5 }, { ...plan(), attachments: -1 }, { ...plan(), bytes: 2 ** 54 },
+    { ...plan(), componentBytes: 42 }, { ...plan(), componentBytes: undefined },
+    { ...plan(), bytes: Number.MAX_SAFE_INTEGER },
     { ...plan(), excludedAttachments: undefined }, { ...plan(), path: "/not-allowed" },
   ]) {
     const { flow, events } = setup(async (args) => reply(args[1] === "status" ? empty : invalid))
@@ -106,6 +108,15 @@ test("profile inspection checks direction, counts, version and proof before offe
     await flow.confirm()
     expect(events).toEqual(["handoff status", "handoff status", "handoff inspect"])
   }
+})
+
+test("return requires a compatible component plan and counts the snapshot and cache separately", async () => {
+  for (const componentBytes of [0, -1, 0.5, undefined, Number.MAX_SAFE_INTEGER]) {
+    const protocol = profileProtocol(async () => reply({ ...plan("return"), componentBytes }))
+    expect(await protocol.inspect("return").then(() => false, (error) => error.reason === "invalid")).toBe(true)
+  }
+  const protocol = profileProtocol(async () => reply(plan("return")))
+  expect(requiredBytes(await protocol.inspect("return"))).toBe(1108)
 })
 
 test("only a fresh, separately approved partial plan can be committed and a double press never repeats it", async () => {
@@ -224,6 +235,8 @@ test("the native welcome flow makes omissions visible and returns to the copy wi
   await app.press("id:transfer-cancel")
   await app.press("id:transfer-inspect")
   await app.waitFor("id:transfer-excluded")
+  expect(app.texts().join("").includes("24.1 KiB")).toBe(true)
+  expect(app.count("id:transfer-components")).toBe(0)
   expect(app.enabled("id:transfer-commit")).toBe(false)
   await app.press("id:transfer-saved")
   expect(app.enabled("id:transfer-commit")).toBe(false)
@@ -236,6 +249,8 @@ test("the native welcome flow makes omissions visible and returns to the copy wi
   await app.press("id:transfer-stop")
   await app.waitFor("id:transfer-saved")
   expect(app.count("id:transfer-partial")).toBe(0)
+  await app.waitFor("id:transfer-components")
+  expect(app.texts().join("").includes("658.0 MiB")).toBe(true)
   expect(app.enabled("id:transfer-commit")).toBe(false)
   await app.press("id:transfer-saved")
   await app.press("id:transfer-commit")

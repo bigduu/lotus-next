@@ -4,7 +4,7 @@ import type { Conversation } from "./conversation"
 import type { startDesktop } from "./DesktopEngine"
 import type { ProfileHandoff } from "./HandoffController"
 import { handoffText as t } from "./locales/handoff"
-import { partial, type Preview } from "./ProfileHandoff"
+import { partial, requiredBytes, type Preview } from "./ProfileHandoff"
 import { nativeProfileScope } from "./ProfileIdentity"
 import { modelPending } from "./ModelVerification"
 
@@ -35,7 +35,14 @@ function TransferReview(props: { plan: Preview; flow: ProfileHandoff }) {
         <View class="gap-2 p-4">
           <Text class="font-semibold text-foreground">{"Bamboo " + p.version}</Text>
           <Text testID="transfer-counts" class="text-sm text-foreground">{counts(p)}</Text>
-          <Text class="text-xs text-muted-foreground">{size(p.bytes)}</Text>
+          <Text testID="transfer-space" class="text-sm text-foreground">
+            {t("space") + " " + size(requiredBytes(p))}
+          </Text>
+          <If when={p.componentBytes > 0}>
+            <Text testID="transfer-components" class="text-xs text-muted-foreground">
+              {t("components") + " " + size(p.componentBytes)}
+            </Text>
+          </If>
         </View>
       </Card>
       <Text class="text-sm leading-5 text-muted-foreground">{t("separate")}</Text>
