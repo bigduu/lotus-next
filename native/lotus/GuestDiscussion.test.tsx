@@ -217,11 +217,14 @@ for (const denied of ["history", "mention"]) {
     }
     await app.waitUntil(() => !app.count("id:guest-body"))
     expect(app.count("id:guest-review")).toBe(0)
+    expect(app.count("text:只读")).toBe(0)
+    expect(app.count("text:查看消息需要群主授权。")).toBe(0)
     expect(app.count("text:消息 1")).toBe(0)
     expect(app.count("id:guest-share")).toBe(0)
     permissions = { read: false, post: true, invite: false }
     await app.press("id:guest-refresh")
     await app.waitFor("id:guest-body")
+    expect(app.count("id:guest-error")).toBe(0)
     expect(app.value("id:guest-body")).toBe(denied === "history" ? "请核对未发送的补充" : "请核对")
     expect(app.enabled("id:guest-send")).toBe(false)
     await app.press("id:guest-review")

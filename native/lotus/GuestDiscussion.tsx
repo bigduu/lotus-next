@@ -155,6 +155,9 @@ export function GuestDiscussion(props: { close: () => void }) {
     try {
       const current = await api.membership()
       if (!live) return
+      // A successful recheck supersedes the stale denial. A pending post
+      // still has its own review notice until delivery can be confirmed.
+      if (!canRead() && !canPost()) error.set("")
       update(current)
       if (canRead()) await history()
       if (live && !pending()) error.set("")
@@ -257,7 +260,7 @@ export function GuestDiscussion(props: { close: () => void }) {
           {room() ? "# " + room()?.title : "以访客身份加入"}
         </Text>
         <If when={!!room()}>
-          <If when={!canPost()}>
+          <If when={canRead() && !canPost()}>
             <Text class={muted}>{text("discussion_guest_read_only")}</Text>
           </If>
           <If when={canRead()}>
@@ -352,7 +355,9 @@ export function GuestDiscussion(props: { close: () => void }) {
           when={canRead()}
           else={
             <View class="flex-1 items-center justify-center">
-              <Text class={muted}>{text("discussion_guest_post_only")}</Text>
+              <If when={canPost()}>
+                <Text class={muted}>{text("discussion_guest_post_only")}</Text>
+              </If>
             </View>
           }
         >
