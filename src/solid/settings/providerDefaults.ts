@@ -200,10 +200,10 @@ export const confirmsModel = (confirmed: Pick<ProviderModelRef, "provider" | "mo
 
 // A watcher may supersede a foreground read. Only the active snapshot
 // determines what a new chat can actually use after setup.
-export function isActiveChat(selected: DraftRef) {
+export function isActiveChat(selected: DraftRef, exact: boolean) {
   const { providerStatus, providerSnapshot } = providerStore.getState()
   const chat = providerSnapshot?.defaults?.chat
-  return providerStatus === "ready" && !!chat && confirmsModel(chat, selected) &&
+  return providerStatus === "ready" && !!chat && (exact ? matchesChat(providerSnapshot, selected) : confirmsModel(chat, selected)) &&
     !!resolveAdmittedModelRef(providerSnapshot, chat)
 }
 
@@ -233,10 +233,15 @@ export function canReconcileChat(snapshot: ProviderInstancesConfig, draft: Defau
 
 export async function saveDefaults(
   draft: DefaultsDraft, baseline: DefaultsDraft, text: UiText, compatibilitySync: boolean,
-  attempt?: { isCurrent(): boolean; beforeWrite(): boolean; recheckOnly?: boolean },
+  attempt?: { isCurrent(): boolean; beforeWrite(): boolean; observed?: ProviderInstancesConfig | null },
 ) {
   // Read the canonical binding even if the handoff poll has not run yet.
   // Bamboo rewrites model_limits.json on older hosts, so carry that sidecar.
+  const activeSnapshot = () => {
+    const state = providerStore.getState()
+    return state.providerSnapshot ?? state.providerRepairSnapshot
+  }
+  const beforeRead = activeSnapshot()
   const [current, providers] = await Promise.all([
     apiClient.get<{ model_limits?: unknown }>("/bamboo/config", { cache: "no-store" }),
     settingsService.getProviderInstances(),
@@ -248,9 +253,15 @@ export async function saveDefaults(
   const editedChat = !sameRef(draft.roles.chat, baseline.roles.chat)
   const movedChat = !sameRef(chat, baseline.roles.chat)
   const convergedChat = !!attempt && editedChat && movedChat && canReconcileChat(latest, draft, baseline)
-  // Once observed, even a return to the old baseline is a concurrent change.
-  if ((attempt?.recheckOnly || (editedChat && movedChat)) && !convergedChat) {
-    throw new ChatDefaultConflict(text("settings_field_conflict"))
+  if (editedChat && movedChat && !convergedChat) throw new ChatDefaultConflict(text("settings_field_conflict"))
+  // A watcher may have advanced while the probe or either GET was pending.
+  // Never write over an observed switch, even if preflight still reports the baseline.
+  if (attempt && editedChat) {
+    const active = activeSnapshot()
+    const conflicts = [attempt.observed, beforeRead, active].some(snapshot =>
+      snapshot && !sameRef(copyRef(snapshot.defaults?.chat), baseline.roles.chat) &&
+      !(convergedChat && matchesChat(snapshot, draft.roles.chat)))
+    if (!active || conflicts) throw new ChatDefaultConflict(text("settings_field_conflict"))
   }
   const selected = editedChat ? draft : withChat(draft, chat)
   const invalid = validateDefaults(latest, selected, findProviderSnapshotRelationIssues(latest), text)
@@ -301,6 +312,7 @@ export async function saveDefaults(
     throw new Error(text("chat_ultra_default_unconfirmed"))
   }
   return {
+    convergedChat,
     confirmed: draftFromDefaults(refreshed.defaults, refreshed.features?.chat_ultra_by_default === true),
     remainingIssues: findProviderSnapshotRelationIssues(refreshed),
   }

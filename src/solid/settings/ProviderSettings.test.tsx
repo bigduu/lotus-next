@@ -1253,6 +1253,75 @@ describe("Provider defaults authoritative refresh", () => {
     },
   )
 
+  it.each(["same", "other"])(
+    "does not replay a first-run write after a newer watcher update during preflight (%s)", async outcome => {
+      const model = "new-chat"
+      const a = { ...instance, config: { ...instance.config, runtime_models: [model] } }
+      const b = { ...a, id: "provider-b" }
+      const initial = { ...snapshot(), instances: [a, b], defaults: undefined }
+      setStore({ providerSnapshot: initial })
+      const baseline = draftFromDefaults(undefined, false)
+      const draft = draftFromDefaults(snapshot(model).defaults, false)
+      const post = vi.spyOn(apiClient, "post").mockResolvedValue({})
+      let release!: () => void
+      const delay = new Promise<void>(resolve => { release = resolve })
+      vi.spyOn(apiClient, "get").mockImplementation(async () => { await delay; return {} })
+      const attempt = { isCurrent: () => true, beforeWrite: vi.fn(() => true) }
+      const saving = saveDefaults(draft, baseline, key => key, false, attempt)
+      await settle()
+      const provider = outcome === "same" ? a.id : b.id
+      providerStore.setState({ providerSnapshot: { ...initial, default_provider_instance_id: provider,
+        defaults: { chat: { provider, model } } } })
+      release()
+      await expect(saving).rejects.toBeInstanceOf(ChatDefaultConflict)
+      expect(attempt.beforeWrite).not.toHaveBeenCalled()
+      expect(post).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(["stable", "effort", "compatibility"])(
+    "checks the recovered instance again after catalog refresh (%s)", async outcome => {
+      const model = "new-chat"
+      const a = { ...instance, config: { ...instance.config, runtime_models: [model] } }
+      const initial = { ...snapshot(), instances: [a], defaults: undefined }
+      const chat = { provider: a.id, model }
+      const saved = { ...initial, defaults: { chat } }
+      const loadCatalog = vi.fn(async () => {
+        if (outcome === "effort") providerStore.setState({ providerSnapshot: {
+          ...saved, defaults: { chat: { ...chat, reasoning_effort: "low" } },
+        } })
+        if (outcome === "compatibility") providerStore.setState({ providerSnapshot: {
+          ...saved, default_provider_instance_id: null,
+        } })
+      })
+      setStore({ providerSnapshot: initial, loadProviderInstances: vi.fn().mockResolvedValue(initial) })
+      vi.spyOn(serviceFactory, "getSetupStatus").mockResolvedValue({
+        is_complete: false, model_setup_in_app: true, has_proxy_config: false, has_proxy_env: false, message: "",
+      })
+      vi.spyOn(apiClient, "get").mockResolvedValue({})
+      const post = vi.spyOn(apiClient, "post").mockResolvedValueOnce({ status: "ready" })
+        .mockRejectedValueOnce(new Error("response lost")).mockResolvedValue({ status: "ready" })
+      const onModelReady = vi.fn()
+      const container = await mount(() => <SettingsProviders onModelReady={onModelReady} />)
+      await click(container.querySelector("[data-provider-models]"))
+      await settle()
+      const verify = () => click(container.querySelector('[data-provider-action="models"]'))
+      await verify()
+      expect(createModelVerification().pending()).toBe(true)
+      expect(onModelReady).not.toHaveBeenCalled()
+      providerStore.setState({ loadCatalog, loadProviderInstances: async () => {
+        providerStore.setState({ providerSnapshot: saved })
+        return saved
+      } })
+      vi.mocked(settingsService.getProviderInstances).mockResolvedValueOnce(saved)
+      await verify()
+      expect(post.mock.calls.filter(([url]) => url === "/bamboo/config")).toHaveLength(1)
+      expect(loadCatalog).toHaveBeenCalledOnce()
+      expect(onModelReady).toHaveBeenCalledTimes(outcome === "stable" ? 1 : 0)
+      expect(createModelVerification().pending()).toBe(outcome !== "stable")
+    },
+  )
+
   it.each(["storage blocked", "response lost"])("protects the first-run write when %s", async failure => {
     const admitted = { ...instance, config: { ...instance.config, runtime_models: ["new-chat"] } }
     setStore({ providerSnapshot: { ...snapshot(), instances: [admitted], defaults: undefined } })
