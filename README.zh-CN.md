@@ -218,11 +218,11 @@ Bamboo 和菩提默认使用 Lotus Next，并保留旧版 Lotus 前端用于回�
 
 构建时同时指定 `--update-url` 和 `--update-public-key` 可配置 NSH 签名更新。「设置」中可查看更新、下载进度并选择安装时机。客户端会等本地引擎退出后再安装。未配置更新源的预览包需手动更新。
 
-Lotus Native 使用 NSH 0.10.1 和 AppKit。客户端不依赖 Node、npm 包、前端服务器或 WebView。保留仓库中的 `native` 和 `src`，安装 [NSH 和配套的 macOS 运行库](https://github.com/longbridge/nsh/releases/tag/v0.10.1)，在 `native/lotus` 目录运行 `nsh run --target macos`。点「设置服务地址」，连接单独运行的 Bamboo。可使用 localhost、127.0.0.1 或受信任的 HTTPS 服务。登录密码和设备令牌只在内存中使用。
+Lotus Native 使用 NSH 0.11.1 和 AppKit。客户端不依赖 Node、npm 包、前端服务器或 WebView。保留仓库中的 `native` 和 `src`，安装 [NSH 和配套的 macOS 运行库](https://github.com/longbridge/nsh/releases/tag/v0.11.1)，在 `native/lotus` 目录运行 `nsh run --target macos`。点「设置服务地址」，连接单独运行的 Bamboo。可使用 localhost、127.0.0.1 或受信任的 HTTPS 服务。登录密码和设备令牌只在内存中使用。
 
 支持流式会话、原生菜单和弹窗、图片附件、已有会话切换 Ultra、工具过程和审批、侧聊、搜索、分屏、项目、工作树、讨论和工作台。项目工单支持看板与列表切换，可查看指定 Sprint 或待规划的工单。支持规划查询的主机可以跨页排序、按优先级和逾期状态筛选。文字搜索和状态下拉框作用于已加载的工单。设置沿用 Lotus 的 7 个分组、18 个入口。修改提供方、权限、MCP、插件或导入配置会影响连接的服务。开启输入预测后，Bamboo 可将草稿与会话上下文发送给 Fast 模型。
 
-在同一目录执行 `nsh check`、`nsh test` 和 `nsh test --target macos` 验证。在仓库根目录执行 `python3 native/package-macos.py "/tmp/Lotus Native.app"`，用新的输出路径生成本地预览包。构建需要 Rust、Cargo、NSH 和 Xcode 命令行工具。包内附带 PDFKit 翻页预览和 Rust Mermaid 渲染器。直接从源码运行时，如未安装这些助手，仍可保存 PDF 和查看图表源代码。加上 `--managed` 可生成 [Bodhi 原生开发包](https://github.com/bigduu/Bodhi-AI/blob/dev/docs/development.zh-CN.md)的装配输入，使用前需装配锁定的引擎。两种方式都不改动已安装的 Bodhi 或其更新渠道。npm 包继续发布网页客户端。
+在同一目录执行 `nsh check`、`nsh test` 和 `nsh test --target macos --headless -j 1` 验证。在仓库根目录执行 `python3 native/package-macos.py "/tmp/Lotus Native.app"`，用新的输出路径生成本地预览包。构建需要 Rust、Cargo、NSH 和 Xcode 命令行工具。包内附带 PDFKit 翻页预览和 Rust Mermaid 渲染器。直接从源码运行时，如未安装这些助手，仍可保存 PDF 和查看图表源代码。加上 `--managed` 可生成 [Bodhi 原生开发包](https://github.com/bigduu/Bodhi-AI/blob/dev/docs/development.zh-CN.md)的装配输入，使用前需装配锁定的引擎。两种方式都不改动已安装的 Bodhi 或其更新渠道。npm 包继续发布网页客户端。
 
 可用功能取决于 Bamboo 和当前权限。讨论组支持房主管理和独立访客加入。从 Supervisor 和项目经理会话进入对应范围的工单、审批、交付和预算。工作台可看任务图、子代理实时消息和文件变更、工作流运行记录，并按会话恢复工具标签。在同一窗口切换会话时可恢复阅读位置。重启后可恢复符合条件的本地文字草稿与讨论组已读进度，附件、敏感消息和远程会话不保证恢复。主动断开连接会清理该服务的本地草稿。远程连接要求身份验证，再次连接仍需登录。插件版本支持预发布与构建后缀，压缩包来源要求 HTTPS 和摘要校验。配置导出默认不包含凭据。包含凭据时，需逐项勾选、设置口令并在核对导出后单独确认复制。删除会话前会重新核实身份和状态，但主机接口无法阻止并发更改。
 

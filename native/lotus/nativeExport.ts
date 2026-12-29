@@ -1,9 +1,5 @@
 import { product } from "./Product"
-// These modules are provided by NSH's native runtime. File access is limited
-// by nsh.json and each destination is chosen in the AppKit save panel.
-import { writeFile } from "fs/promises"
-import { homedir } from "os"
-import { pickSavePath } from "nsh/desktop"
+import { saveDownload } from "./saveDownload"
 import type { TranscriptRow } from "./messageProjection"
 import { conversationPdf } from "./pdf"
 
@@ -23,19 +19,13 @@ export async function saveFile(
   data: string | Uint8Array,
   valid?: () => boolean | Promise<boolean>,
 ) {
-  const downloads = homedir() + "/Downloads"
-  const path = await pickSavePath({
-    fileName: exportName(name, ext),
-    directory: downloads,
+  return saveDownload({
+    name: exportName(name, ext),
+    data,
+    valid,
     title: "保存到下载文件夹",
-    filters: [{ name: ext === "md" ? "Markdown" : ext === "jpg" ? "JPEG" : "PDF", extensions: [ext] }],
+    format: { name: ext === "md" ? "Markdown" : ext === "jpg" ? "JPEG" : "PDF", extension: ext },
   })
-  if (!path) return false
-  if (!path.startsWith(downloads + "/") || !path.toLowerCase().endsWith("." + ext))
-    throw Error("请选择下载文件夹中的 ." + ext + " 文件")
-  if (valid && !(await valid())) throw Error("页面或会话已变化，请重新保存")
-  await writeFile(path, data)
-  return true
 }
 export function exportMessages(rows: TranscriptRow[]) {
   return rows.flatMap((m) =>
