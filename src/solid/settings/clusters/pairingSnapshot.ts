@@ -28,7 +28,7 @@ export const workerErrors = {
 export type NearbyHost = { address: string; link: string }
 
 export const validCluster = (name: string) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name)
-export const validLabel = (label: string) => !!label.trim() && /^[\p{L}\p{N} _-]{1,48}$/u.test(label)
+export const validLabel = (label: string) => !!label.trim() && /^[\p{Alphabetic}\p{N} _-]{1,48}$/u.test(label)
 export const validFingerprint = (value: string) => /^[0-9a-f]{16}$/.test(value)
 export const validCode = (value: string) => /^[0-9]{6}$/.test(value)
 

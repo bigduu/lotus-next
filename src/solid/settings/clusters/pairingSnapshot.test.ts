@@ -14,6 +14,13 @@ const snapshot = {
 }
 
 describe("pairing boundary", () => {
+  it("accepts the Host's Unicode alphabetic labels in pending requests", () => {
+    const request = { ...pending[0], label: "मिनी" }
+    expect(validLabel(request.label)).toBe(true)
+    const invitation = { ...snapshot.invitation, pending: [request] }
+    expect(readPairing({ ...snapshot, invitation })?.invitation?.pending[0].label).toBe(request.label)
+  })
+
   it("accepts a local worker and host together and projects only the owner fields", () => {
     const status = readPairing({ ...snapshot, secret: "hidden", worker: { ...snapshot.worker, extra: "hidden" } })
     expect(status?.host?.members[0]?.label).toBe("我的 Mac mini")
