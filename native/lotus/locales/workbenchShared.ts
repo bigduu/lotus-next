@@ -12,7 +12,6 @@ export const workbenchShared = {
     "कार्यस्थान की फ़ाइलें",
   ],
   working_directory_3db7b06b: ["工作目錄", "作業ディレクトリ", "Répertoire de travail", "कार्य निर्देशिका"],
-  org_root: ["主會話", "メインセッション", "Session principale", "मुख्य सत्र"],
   org_child: ["子代理", "サブエージェント", "Sous-agent", "उप-एजेंट"],
   org_tickets: ["工單", "チケット", "Tickets", "टिकट"],
   browser_clean_badge: ["乾淨", "クリーン", "Vierge", "साफ़"],

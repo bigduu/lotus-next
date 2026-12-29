@@ -207,17 +207,23 @@ export function Commands(p: { chat: Conversation; split: boolean; toggleSplit: (
   })
   async function save(kind: "md" | "pdf") {
     const origin = c.base(),
-      sid = c.selected()
-    const same = () => !disposed && origin === c.base() && sid === c.selected() && !c.running()
+      sid = c.selected(),
+      source = c.info()
+    const same = () =>
+      !disposed && active() && origin === c.base() && sid === c.selected() &&
+      !c.connecting() && !c.loading() && !c.running() &&
+      source?.birth === c.info()?.birth && source?.created === c.info()?.created
     exporting.set(true)
     try {
       c.notice.set(shell("exporting"))
       const rows = await c.exportRows()
-      const ok = await saveTranscript(c.info()?.title || product(), rows, kind, same)
+      if (!same()) return
+      const ok = await saveTranscript(source?.title || product(), rows, kind, same)
       if (same()) c.notice.set(ok ? shell("exported") : "")
     } catch (e) {
       if (same()) c.notice.set(e instanceof Error ? e.message : shell("exportFailed"))
     } finally {
+      if (!disposed && c.notice() === shell("exporting")) c.notice.set("")
       exporting.set(false)
     }
   }
