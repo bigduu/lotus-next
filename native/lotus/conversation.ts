@@ -954,21 +954,25 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
   // A re-created connection has a different identity even when the label
   // and model match. Never submit an imported conversation through a guess.
   function modelRepair() {
-    if (!selected() || !importedProfile(base())) return
+    if (!selected() || localText() || !importedProfile(base())) return
     const current = info()
     if (!current) return
     if (modelPending(base()) || !groups().length) return "setup"
     if (!groups().some((group) =>
       group.provider === current.provider && group.models.includes(current.model),
-    )) return "select"
+    )) return current.editable ? "select" : "setup"
   }
-  const verificationRequired = () =>
-    (owner() && !selected() && modelPending(base())) || !!modelRepair()
+  // Keep the editor and provider settings available while stopping every
+  // path that could submit this draft, including speculative completion.
+  const executionBlocked = () =>
+    routingStale() ||
+    (owner() && !selected() && modelPending(base())) ||
+    (!!selected() && importedProfile(base()) && !info()) ||
+    !!modelRepair()
   const canSend = () =>
     Boolean(
       base() &&
-      !verificationRequired() &&
-      !routingStale() &&
+      !executionBlocked() &&
       (!workReference() || (!!selected() && !localText() && owner())) &&
       (!localText() ||
         (loopback(base()) &&
@@ -985,7 +989,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       (!selected() || (online() && info()?.canSend)),
     )
   async function send() {
-    if (busy() || connecting() || running() || routingStale() || verificationRequired()) return
+    if (busy() || connecting() || running() || executionBlocked()) return
     const input = draft().trim()
     if (localText() && !canSend()) {
       notice.set("本机快速对话仅支持纯文字，请确认所选模型和连接")
@@ -1397,6 +1401,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     detachedDraft,
     startLocalChat,
     routingStale,
+    executionBlocked,
     invalidateRouting,
     restoreRouting,
     searchJump,

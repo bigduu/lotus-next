@@ -13,6 +13,7 @@ const session = {
   root_mode_transition_epoch: 0,
   created_at: "2026-04-19T12:00:00Z",
   activity: "idle",
+  last_run_status: "error",
   is_running: false,
   thinking_mode: "standard",
   root_orchestration_only: false,
@@ -30,7 +31,9 @@ async function imported(mode: "empty" | "same-name" | "conflict") {
   const catalog = mode !== "empty"
   const app = await open("./ImportedChatFixture.tsx", {
     width: 900, height: 720, platform: "macos",
+    storage: { "lotus.preferences.v1": JSON.stringify({ completion: true }) },
     network: {
+      [base + "chat/draft-completion"]: { body: { suffix: " not expected" } },
       [base + "bootstrap"]: { body: {
         schema_version: 1, api: { canonical_base_path: "/api/v1" }, server: { product: "bamboo" },
         auth: { policy: "open", password_enabled: false, device_auth_enabled: false, request_state: "local_bypass" },
@@ -61,10 +64,12 @@ async function imported(mode: "empty" | "same-name" | "conflict") {
     },
   })
   await app.waitFor("id:imported-model-hint")
-  await app.press("id:connect-channel")
+  await app.waitFor("text:Predictions on")
   await app.waitFor("text:Online")
   await app.type("id:message-input", "Keep the original draft")
+  await app.wait(850)
   expect(app.enabled("id:send")).toBe(false)
+  expect(app.shows("id:resume-turn")).toBe(false)
   await app.press("id:send-from-keyboard")
   expect(app.requests().some((r) => r.method === "POST" || r.method === "PATCH")).toBe(false)
   return app
@@ -85,8 +90,13 @@ for (const mode of ["same-name", "conflict"] as const) {
     await app.press("id:model-option-replacement-sample")
     await app.waitUntil(() => app.requests().some((r) => r.method === "PATCH") && app.enabled("id:model-effort-picker"))
     await app.waitUntil(() => app.count("id:imported-model-hint") === (mode === "conflict" ? 1 : 0))
-    if (mode === "same-name") await app.waitUntil(() => app.enabled("id:send"))
-    else expect(app.enabled("id:send")).toBe(false)
+    if (mode === "same-name") {
+      await app.waitUntil(() => app.enabled("id:send"))
+      await app.waitFor("id:resume-turn")
+    } else {
+      expect(app.enabled("id:send")).toBe(false)
+      expect(app.shows("id:resume-turn")).toBe(false)
+    }
     expect(app.value("id:message-input")).toBe("Keep the original draft")
     expect(app.requests().filter((r) => r.method === "PATCH").length).toBe(1)
     expect(app.requests().some((r) => r.method === "POST")).toBe(false)

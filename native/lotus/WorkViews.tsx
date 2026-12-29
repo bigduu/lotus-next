@@ -519,7 +519,7 @@ export function SideChat(p: { chat: Conversation }) {
       const s = source(),
         text = question().trim(),
         row = selected()
-      if (!s || writing() || !text || p.chat.routingStale()) return
+      if (!s || writing() || !text || p.chat.executionBlocked()) return
       const encoder = new TextEncoder()
       if (encoder.encode(text).length > 4096 || (row && encoder.encode(row.content).length > 4096))
         throw new PanelError(() =>
@@ -648,7 +648,7 @@ export function SideChat(p: { chat: Conversation }) {
           id="side-send"
           label={writing() ? tr("session_loop_stop_action") : l("发送", "Send", "傳送", "送信", "Envoyer", "भेजें")}
           variant="primary"
-          disabled={!source() || io.pending() || (!writing() && (!question().trim() || p.chat.routingStale()))}
+          disabled={!source() || io.pending() || (!writing() && (!question().trim() || p.chat.executionBlocked()))}
           onPress={() => void (writing() ? stop() : send())}
         />
       </View>
