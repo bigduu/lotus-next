@@ -79,7 +79,7 @@ export function returnDraftReview(chat: Conversation, scope: () => string | unde
   return { current, shown, accepted, ready, failed, load, verification }
 }
 
-const label = (id: string) => id.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, "�")
+const label = (id: string) => id.replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, "�")
 export function ReturnDraftReview(props: {
   chat: Conversation
   review: ReturnType<typeof returnDraftReview>
