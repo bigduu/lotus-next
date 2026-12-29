@@ -57,9 +57,12 @@ function IngressReview(props: { binding: ScopeBinding; oldest: PendingIngressMes
 
   return <div class="mt-2 text-sm">
     <Show when={message()} fallback={
-      <button type="button" class="underline disabled:opacity-50" disabled={!props.controller.connected || busy()} onClick={() => void review()}>
-        {text("supervisor_work_ingress_review")}
-      </button>
+      <>
+        <p class="mb-1 text-xs text-muted-foreground">{text("supervisor_work_ingress_hint")}</p>
+        <button type="button" class="underline disabled:opacity-50" disabled={!props.controller.connected || busy()} onClick={() => void review()}>
+          {text("supervisor_work_ingress_review")}
+        </button>
+      </>
     }>{(preview) => <>
       <p class="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-2">{preview().text}</p>
       <code class="my-1 block break-all text-xs text-muted-foreground">{preview().message_id}</code>
@@ -159,9 +162,9 @@ function WorkOverview(props: TicketWorkPanelProps & { state: TicketState }) {
     <Show when={!scope().mutation_enabled}><p role="status" class="text-sm text-muted-foreground">{text("supervisor_work_mutation_disabled")}</p></Show>
     <Show when={scope().health !== "writable"}><p role="status" class="text-sm text-muted-foreground">{text(scope().health === "read_only" ? "supervisor_work_storage_read_only" : "supervisor_work_storage_unconfirmed")}</p></Show>
     <Show when={!scope().dispatch_enabled}><p role="status" class="text-sm text-muted-foreground">{text("supervisor_work_dispatch_disabled")}</p></Show>
-    <Show when={(pending()?.count ?? 0) > 0}>
-      <div class="my-3 py-2">
-        <p role="status" class="text-sm">{text("supervisor_work_pending_ingress", { count: pending()?.count })}</p>
+    <Show when={!selected() && (pending()?.count ?? 0) > 0}>
+      <div class="my-3 rounded-lg border bg-card p-3">
+        <p role="status" class="text-sm font-medium">{text("supervisor_work_pending_ingress", { count: pending()?.count })}</p>
         <Show when={oldestKey()} keyed>
           <Show when={pending()?.oldest}>{(oldest) => <IngressReview binding={binding()} oldest={oldest()} controller={props.controller} />}</Show>
         </Show>
