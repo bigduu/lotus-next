@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
+import { selectSettingsCategory } from "./support/settingsNavigation.ts"
 import type { NovaAppSetupReport } from "../src/services/plugin/types.js"
 import { officialSource } from "../src/lib/settings/officialPlugins.js"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
@@ -47,6 +48,41 @@ test.beforeEach(async ({ page }) => {
     localStorage.setItem("copilot_ui_theme_v1", "light")
   })
 })
+
+for (const [locale, idle, stopped] of [["zh-CN", "已启用 · 未连接", "已停止"], ["en-US", "Enabled · Not connected", "Stopped"]] as const) {
+  test(`Apps and MCP distinguish idle and stopped Nova connections (${locale})`, async ({ page }) => {
+    await page.addInitScript(value => localStorage.setItem("lotus_ui_locale_v1", value), locale)
+    await installArtifactRuntime(page, standaloneScenario)
+    const previous = server("nova-chrome-devtools", true)
+    const servers = [server("nova", true), {
+      ...previous, runtime: { ...previous.runtime, disconnected_at: "2026-12-12T12:00:00Z" },
+    }]
+    const writes: string[] = []
+    await page.route("**/api/v1/plugins**", route => {
+      if (route.request().method() !== "GET") writes.push(route.request().url())
+      if (route.request().url().endsWith("/nova/app")) return route.fulfill({ json: setup() })
+      if (route.request().url().endsWith("/jiandu/setup")) return route.fulfill({ status: 404, json: {} })
+      return route.fulfill({ json: { plugins: [plugin] } })
+    })
+    await page.route("**/api/v1/mcp/servers**", route => {
+      if (route.request().method() !== "GET") writes.push(route.request().url())
+      return route.fulfill({ json: { servers } })
+    })
+    await page.goto(standaloneScenario.entryUrl)
+    await expect(page.locator("#lotus-message-input")).toBeVisible()
+    await openPlugins(page)
+    const card = await manageNova(page)
+    for (const [record, label] of [[servers[0], idle], [servers[1], stopped]] as const) {
+      const row = card.getByText(record.name, { exact: true }).locator("..")
+      await expect(row.getByRole("switch")).toBeChecked()
+      await expect(row.locator('[data-slot="badge"]')).toHaveText(label)
+    }
+    await selectSettingsCategory(page.getByRole("main", { name: /^(系统设置|System Settings)$/ }), "mcp", "MCP")
+    await expect(page.locator('[data-server-id="nova"] .mcp-state')).toHaveText(idle)
+    await expect(page.locator('[data-server-id="nova-chrome-devtools"] .mcp-state')).toHaveText(stopped)
+    expect(writes).toEqual([])
+  })
+}
 
 for (const [locale, label] of [["zh-CN", "安装 Nova.app（本地 ad-hoc）"], ["en-US", "Install Nova.app (local ad-hoc)"]]) {
   test(`Nova setup keeps the entire localized action inside its panel (${locale})`, async ({ page }, info) => {
@@ -230,7 +266,7 @@ test("Nova explicitly installs the selected app, reconciles a lost response, and
   await installed.getByRole("button", { name: "重连 Nova 桌面连接" }).click()
   await expect(installed).toContainText("重连请求已发送，请查看实际连接状态")
   await expect(installed).toContainText("尚未验证桌面权限")
-  await expect(installed).toContainText("已停止")
+  await expect(installed).toContainText("已启用 · 未连接")
   await expect(installed.getByRole("switch", { name: "Chrome sidecar 连接" })).not.toBeChecked()
   expect(posts).toEqual([
     { path: "/api/v1/plugins/nova/app/install", body: { artifact_id: "fixture-reviewed-app" } },
