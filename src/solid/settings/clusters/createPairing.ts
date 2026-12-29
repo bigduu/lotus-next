@@ -7,8 +7,10 @@ import { readPairing, type PairingStatus } from "./pairingSnapshot"
 export function createPairing() {
   const text = createUiText()
   const [status, setStatus] = createSignal<PairingStatus>()
-  const [busy, setBusy] = createSignal(false)
+  const [pending, setPending] = createSignal(false)
   const [error, setError] = createSignal<"pairing_changed" | "pairing_action_failed" | "pairing_load_failed">()
+  const stale = () => error() === "pairing_load_failed"
+  const busy = () => pending() || stale()
   let read: AbortController | undefined
   let write: AbortController | undefined
   let timer: number | undefined
@@ -17,6 +19,17 @@ export function createPairing() {
   function stopReading() {
     window.clearTimeout(timer)
     read?.abort()
+  }
+
+  // Owner access can expire on any pairing endpoint, including discovery.
+  function clearIfUnavailable(reason: unknown) {
+    if (!isApiError(reason) || ![401, 403, 404, 405, 501].includes(reason.status)) return false
+    stopReading()
+    write?.abort()
+    setStatus(undefined)
+    setError(undefined)
+    setPending(false)
+    return true
   }
 
   function receive(snapshot: PairingStatus) {
@@ -36,19 +49,17 @@ export function createPairing() {
       const snapshot = readPairing(await settingsService.pairingStatus(request.signal))
       if (request.signal.aborted) return
       if (snapshot) {
-        if (error() === "pairing_load_failed") setError(undefined)
+        if (stale()) setError(undefined)
         receive(snapshot)
       } else {
-        if (status()) setError("pairing_load_failed")
-        setStatus(undefined)
+        // No initial snapshot is expected on legacy hosts. Retain existing editors on a bad read.
+        setError(status() ? "pairing_load_failed" : undefined)
       }
     } catch (reason) {
       if (request.signal.aborted) return
-      setStatus(undefined)
-      const unavailable = isApiError(reason) && [401, 403, 404, 405, 501].includes(reason.status)
-      setError(unavailable ? undefined : "pairing_load_failed")
+      if (!clearIfUnavailable(reason)) setError("pairing_load_failed")
     } finally {
-      if (!request.signal.aborted) setBusy(false)
+      if (!request.signal.aborted) setPending(false)
     }
   }
 
@@ -61,7 +72,7 @@ export function createPairing() {
     stopReading()
     const request = new AbortController()
     write = request
-    setBusy(true)
+    setPending(true)
     setError(undefined)
     try {
       const snapshot = readPairing(await settingsService.updatePairing(command, revision, request.signal))
@@ -72,14 +83,14 @@ export function createPairing() {
       }
       setError("pairing_action_failed")
     } catch (reason) {
-      if (request.signal.aborted) return false
+      if (request.signal.aborted || clearIfUnavailable(reason)) return false
       setError(isApiError(reason) && reason.status === 409 ? "pairing_changed" : "pairing_action_failed")
     } finally {
       write = undefined
-      if (mounted) setBusy(document.hidden)
+      if (mounted) setPending(document.hidden)
     }
     // A lost response may still have changed the session. Never replay a decision.
-    setBusy(true)
+    setPending(true)
     await refresh()
     return false
   }
@@ -87,7 +98,7 @@ export function createPairing() {
   onSettled(() => {
     function visibilityChanged() {
       // Keep the editor mounted, but wait for a fresh revision before accepting decisions.
-      setBusy(true)
+      setPending(true)
       void refresh()
     }
     void refresh()
@@ -101,7 +112,10 @@ export function createPairing() {
     }
   })
 
-  return { text, status, busy, error, refresh, act, clearError: () => setError(undefined) }
+  function clearError() {
+    if (!stale()) setError(undefined)
+  }
+  return { text, status, busy, error, refresh, act, clearError, clearIfUnavailable }
 }
 
 export type Pairing = ReturnType<typeof createPairing>

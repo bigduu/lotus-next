@@ -103,7 +103,7 @@ export function ActiveInvitation(props: { pairing: Pairing; invitation: Invitati
       <Button type="button" size="sm" variant="ghost" disabled={busy()}
         onClick={() => void act({ action: "cancel" })}>{text("pairing_cancel")}</Button>
     </div>
-    <Show when={copy() === "manual"}>
+    <Show when={!busy() && copy() === "manual"}>
       <p role="status" class="settings-help">{text("answer_data_copy_failed")}</p>
       <Input readonly aria-label={text("pairing_link")} value={props.invitation.link} onFocus={event => event.currentTarget.select()} />
     </Show>

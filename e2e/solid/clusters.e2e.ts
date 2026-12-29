@@ -598,6 +598,119 @@ test("Swarm pairing requires a trusted fingerprint, explicit bypass consent and 
   ])
 })
 
+test("Swarm pairing accepts absolute checkout paths on the worker's OS", async ({ page, baseURL, isMobile }) => {
+  const fixture = await installFixture(page, baseURL)
+  const { posts } = await mockPairing(page, { join: { revision: "r1", addresses: [lanAddress] } })
+  await openClusters(page, fixture.entryUrl, isMobile)
+  const panel = pairingRegion(page)
+  await button(panel, "Join as a worker").click()
+  await panel.getByLabel("Invitation link").fill(invitation)
+  await panel.getByLabel("Worker name").fill("Win worker")
+  const folder = panel.getByLabel(workspace)
+  const join = button(panel, "Request to join")
+  for (const relative of ["work/isolated", "C:work", "\\\\server"]) {
+    await folder.fill(relative)
+    await expect(join).toBeDisabled()
+  }
+  for (const absolute of ["C:\\work\\isolated", "D:/work/isolated", "\\\\server\\share\\work"]) {
+    await folder.fill(absolute)
+    await expect(join).toBeEnabled()
+  }
+  await join.click()
+  await expect(join).toHaveCount(0)
+  expect(posts[0]?.body).toMatchObject({ workspace: "\\\\server\\share\\work" })
+})
+
+test("Swarm pairing retains editors but blocks stale decisions after a failed status poll", async ({ page, baseURL, isMobile }) => {
+  const fixture = await installFixture(page, baseURL)
+  const host = { cluster: "shared", address: lanAddress, roles: ["swarm-01"], members: [] }
+  const invite = {
+    link: invitation, advertised: false, fingerprint: lanFingerprint, expires_at: new Date(Date.now() + 300_000).toISOString(),
+    pending: [{ label: "Mac mini", mode: "default", id: "worker-a" }],
+  }
+  let response: number | string = "old"
+  const decisions: unknown[] = []
+  await page.route("**/api/v1/bamboo/settings/pairing**", route => {
+    const request = route.request()
+    if (request.method() === "POST") {
+      decisions.push(request.postDataJSON())
+      return route.fulfill({ json: { revision: "done", addresses: [lanAddress], host } })
+    }
+    if (response === 204) return route.fulfill({ status: 204 })
+    if (typeof response === "number") return route.fulfill({ status: response, json: { message: backendSecretMarker } })
+    return route.fulfill({ json: { revision: response, addresses: [lanAddress], host, invitation: invite } })
+  })
+  await openClusters(page, fixture.entryUrl, isMobile)
+  const panel = pairingRegion(page)
+  await button(panel, "Join as a worker").click()
+  const link = panel.getByLabel("Invitation link")
+  const code = panel.getByLabel("Worker verification code")
+  const join = button(panel, "Request to join")
+  await link.fill(invitation)
+  await panel.getByLabel("Worker name").fill("Local")
+  await panel.getByLabel(workspace).fill("/work/isolated")
+  await code.fill("001")
+  await expect(join).toBeEnabled()
+  response = 503
+  const retry = button(panel, "Retry")
+  await expect(retry).toBeVisible({ timeout: 8_000 })
+  await expect(link).toHaveValue(invitation)
+  await expect(code).toHaveValue("001")
+  await expect(join).toBeDisabled()
+  await expect(button(panel, "Copy link")).toBeDisabled()
+  await expect(panel).not.toContainText(backendSecretMarker)
+  response = 204
+  const empty = page.waitForResponse(r => r.url().endsWith("/settings/pairing") && r.status() === 204)
+  await retry.click()
+  await empty
+  await expect(link).toHaveValue(invitation)
+  await expect(join).toBeDisabled()
+  response = "fresh"
+  await retry.click()
+  await expect(join).toBeEnabled()
+  await expect(code).toHaveValue("001")
+  await expect(panel.getByLabel(workspace)).toHaveValue("/work/isolated")
+  expect(decisions).toEqual([])
+  await code.fill("001234")
+  await button(panel, "Approve").click()
+  await expect(code).toHaveCount(0)
+  expect(decisions).toEqual([{ expected_revision: "fresh", id: "worker-a", code: "001234" }])
+  response = 403
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
+  await expect(panel).toHaveCount(0)
+})
+
+for (const action of ["discover", "join"]) {
+  test("Swarm pairing clears the snapshot when " + action + " loses owner access", async ({ page, baseURL, isMobile }) => {
+    const fixture = await installFixture(page, baseURL)
+    const calls: string[] = []
+    let denied = false
+    await page.route("**/api/v1/bamboo/settings/pairing**", route => {
+      const request = route.request()
+      if (request.method() === "GET" && !denied) {
+        return route.fulfill({ json: { revision: "old", addresses: [lanAddress] } })
+      }
+      calls.push(request.url().split("/").at(-1)!)
+      denied = true
+      return route.fulfill({ status: request.method() === "GET" ? 503 : 403, json: { message: backendSecretMarker } })
+    })
+    await openClusters(page, fixture.entryUrl, isMobile)
+    const panel = pairingRegion(page)
+    await button(panel, "Join as a worker").click()
+    if (action === "join") {
+      await panel.getByLabel("Invitation link").fill(invitation)
+      await panel.getByLabel("Worker name").fill("Local")
+      await panel.getByLabel(workspace).fill("/work/isolated")
+      await button(panel, "Request to join").click()
+    } else {
+      await button(panel, "Find nearby hosts").click()
+    }
+    await expect(panel).toHaveCount(0)
+    expect(calls).toEqual([action])
+    await expect(nodeRow(page, "Remote fixture")).toBeVisible()
+  })
+}
+
 test("Swarm pairing suspends hidden controls and uses a fresh revision to cancel an invitation", async ({ page, baseURL, isMobile }) => {
   const fixture = await installFixture(page, baseURL)
   const host = { cluster: "shared", address: lanAddress, roles: ["swarm-01"], members: [] }

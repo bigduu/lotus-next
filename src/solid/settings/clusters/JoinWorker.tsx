@@ -4,6 +4,7 @@ import { settingsService, type PairingMode } from "@services/config/SettingsServ
 import { Button } from "../../ui/button"
 import { Input } from "../../ui/input"
 import { Select } from "../../ui/select"
+import { isAbsoluteHostFolder } from "../../workspace/workspaceFolderSelection"
 import type { Pairing } from "./createPairing"
 import { invitationAddress, modeLabels, readDiscovery, validFingerprint, validLabel, type NearbyHost } from "./pairingSnapshot"
 
@@ -25,7 +26,7 @@ export function JoinWorker(props: { pairing: Pairing; close: () => void }) {
   const address = () => selected()?.address ?? invitationAddress(link().trim())
   const bypass = () => mode() === "bypassPermissions"
   const ready = () => !busy() && !searching() && address() && (!selected() || validFingerprint(fingerprint().trim()))
-    && validLabel(label().trim()) && workspace().trim().startsWith("/") && (!bypass() || confirmed())
+    && validLabel(label().trim()) && isAbsoluteHostFolder(workspace().trim()) && (!bypass() || confirmed())
 
   function choose(host?: NearbyHost) {
     setSelected(host)
@@ -45,8 +46,8 @@ export function JoinWorker(props: { pairing: Pairing; close: () => void }) {
       if (controller.signal.aborted) return
       setNearby(hosts)
       setSearchFailed(!hosts)
-    } catch {
-      if (!controller.signal.aborted) setSearchFailed(true)
+    } catch (reason) {
+      if (!controller.signal.aborted && !props.pairing.clearIfUnavailable(reason)) setSearchFailed(true)
     } finally {
       if (!controller.signal.aborted) setSearching(false)
     }
@@ -89,7 +90,7 @@ export function JoinWorker(props: { pairing: Pairing; close: () => void }) {
         <div class="flex flex-wrap items-center gap-2" role="status">
           <Show when={hosts().length} fallback={<p class="settings-help">{text("pairing_no_hosts")}</p>}>
             <For each={hosts()} keyed={host => host.address}>{host =>
-              <Button type="button" variant="outline" size="sm" onClick={() => choose(host())}>{host().address}</Button>
+              <Button type="button" variant="outline" size="sm" disabled={busy()} onClick={() => choose(host())}>{host().address}</Button>
             }</For>
           </Show>
         </div>

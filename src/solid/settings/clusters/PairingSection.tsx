@@ -64,7 +64,7 @@ function WorkerStatus(props: { worker: NonNullable<PairingStatus["worker"]>; pai
     <div class="min-w-40 flex-1 space-y-1" role="status">
       <p class="text-sm font-medium">{text(workerPhases[props.worker.phase])}</p>
       <p class="settings-help">{[props.worker.cluster, props.worker.model, text(modeLabels[props.worker.mode])].filter(Boolean).join(" · ")}</p>
-      <Show when={props.worker.code}>{code =>
+      <Show when={!props.pairing.busy() && props.worker.code}>{code =>
         <code class="select-all text-xl font-medium tracking-widest">{code()}</code>
       }</Show>
       <Show when={props.worker.phase === "error" && props.worker.error}>{error =>
@@ -101,7 +101,7 @@ export function PairingSection() {
       <Show when={error()}>{message =>
         <div role="alert" class="flex items-center gap-2 text-xs text-destructive">
           <span class="flex-1">{text(message())}</span>
-          <Show when={status()} fallback={
+          <Show when={message() !== "pairing_load_failed"} fallback={
             <Button type="button" size="sm" variant="secondary" onClick={() => void pairing.refresh()}>{text("retry_b8784c8d")}</Button>
           }>
             <Button type="button" size="sm" variant="ghost" aria-label={text("dismiss_notification_d301bc12")}
