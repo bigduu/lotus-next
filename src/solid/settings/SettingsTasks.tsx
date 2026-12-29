@@ -3,10 +3,11 @@ import { createContext, Show, useContext } from "solid-js"
 import { createUiText } from "../shell/uiText"
 
 export const taskTabs = {
-  vision: "providers", images: "system", dream: "system", memory: "jiandu", access: "system",
+  vision: "providers", images: "system", dream: "system", memory: "jiandu", jianduSetup: "plugins", access: "system",
 } as const
 export type SettingsTask = keyof typeof taskTabs
 const labels = {
+  jianduSetup: "plugins_e806fbbe",
   vision: "settings_vision", images: "settings_image_fallback", memory: "jiandu_memory_6567932c", access: "settings_server_access",
 } as const
 
