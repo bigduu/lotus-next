@@ -2,7 +2,7 @@ import { flush } from "solid-js"
 import { render, type ComponentProps } from "@solidjs/web"
 import { afterEach, expect, it, vi } from "vitest"
 import { appStore } from "@shared/store/appStore/state"
-import { ComposerPanel } from "./ComposerPanel"
+import { ComposerPanel, type ComposerDraftEditor } from "./ComposerPanel"
 import { createGuidanceQueue } from "./guidance/createGuidanceQueue"
 import { createRootModeAuthority } from "./model/createRootModeAuthority"
 import { createTicketIngress } from "./createTicketIngress"
@@ -12,7 +12,6 @@ vi.mock("@kobalte/core/select", async () => (await import("../test/compiledKobal
 vi.mock("@kobalte/core/dialog", async () => (await import("../test/compiledKobalte")).compiledKobalte("dialog"))
 vi.mock("@kobalte/core/popover", async () => (await import("../test/compiledKobalte")).compiledKobalte("popover"))
 vi.mock("@kobalte/core/dropdown-menu", async () => (await import("../test/compiledKobalte")).compiledKobalte("dropdown-menu"))
-vi.mock("../composer/ComposerEditor", () => ({ ComposerEditor: () => null }))
 vi.mock("@services/chat/liveBootstrapRetry", async (original) => ({
   ...await original<typeof import("@services/chat/liveBootstrapRetry")>(),
   readLiveBootstrapCapability: async () => null,
@@ -60,12 +59,19 @@ function mountComposer(observeResize?: (element: Element, deliver: () => void) =
     },
     send,
   }
+  let editor: ComposerDraftEditor | null = null
+  // The lazy editor can still be loading when the rest of the composer mounts.
+  let editorMounted!: () => void
+  const editorReady = new Promise<void>(resolve => { editorMounted = resolve })
   dispose = render(() => {
     const rootAuthority = createRootModeAuthority(() => null, () => undefined)
     const ingress = createTicketIngress(() => null, () => false)
     const guidanceQueue = createGuidanceQueue(() => null, () => false)
     return <ComposerPanel chat={port as Chat} running={false} guidanceQueue={guidanceQueue}
-      rootAuthority={rootAuthority} ingress={ingress}
+      onEditorChange={next => {
+        editor = next
+        if (next) editorMounted()
+      }} rootAuthority={rootAuthority} ingress={ingress}
       workspacePath={null} projectId={null} selectedWorktreePath={null} draftEpoch={0}
       navigationVersion={() => 0} semantic={false} draftRecoveryMode="ordinary" reference={null} canSendIngress={false}
       onSelectProject={() => {}} captureSessionCreated={() => () => {}} onOpenWorkspacePicker={() => {}}
@@ -75,6 +81,8 @@ function mountComposer(observeResize?: (element: Element, deliver: () => void) =
   return {
     host,
     send,
+    editorReady,
+    get draft() { return editor?.skillDraft },
     async submit() {
       const button = host.querySelector<HTMLButtonElement>('button[aria-label="发送消息"]')
       expect(button?.disabled).toBe(false)
@@ -179,4 +187,46 @@ it.each(["standard", "ultra"] as const)("preserves a newer %s choice through a l
   expect(getInputState(draft).thinkingModeRevision).toBe(latest)
   expect(getInputState(newSession).content).toBe("newer draft")
   expect(getInputState(newSession).thinkingMode).toBeUndefined()
+})
+
+it("stages a skill in an existing new-chat draft and sends it only on explicit submit", async () => {
+  const { setInputContent, getInputState } = appStore.getState()
+  setInputContent(draft, "  review the changes  ")
+  const composer = mountComposer()
+  await composer.editorReady
+  expect(composer.draft?.current()).toBeNull()
+  const skill = { id: "review", name: "Review", description: "", prompt: "", tool_refs: [] }
+  expect(composer.draft!.apply(skill)).toBe(true)
+  flush()
+  expect(composer.host.textContent).toContain("/Review")
+  expect(getInputState(draft).content).toBe("  review the changes  ")
+  expect(composer.send).not.toHaveBeenCalled()
+  composer.draft!.clear("other")
+  expect(composer.draft!.current()?.id).toBe("review")
+  composer.draft!.clear("review")
+  flush()
+  expect(composer.draft!.current()).toBeNull()
+  expect(getInputState(draft).content).toBe("  review the changes  ")
+  expect(composer.draft!.apply(skill)).toBe(true)
+  flush()
+  await composer.submit()
+  expect(composer.send).toHaveBeenCalledExactlyOnceWith("  review the changes  ", expect.objectContaining({ skillIds: ["review"] }))
+  await composer.accept()
+  expect(composer.draft!.current()).toBeNull()
+  expect(composer.host.textContent).not.toContain("/Review")
+})
+
+it("rejects a pending skill selection once the active session has changed", async () => {
+  const store = appStore.getState()
+  store.setInputContent(draft, "keep this draft")
+  store.setInputContent(newSession, "keep the other draft")
+  const composer = mountComposer()
+  await composer.editorReady
+  expect(composer.draft?.current()).toBeNull()
+  appStore.setState({ currentSessionId: newSession })
+  expect(composer.draft!.current()).toBeUndefined()
+  expect(composer.draft!.apply({ id: "review", name: "Review", description: "", prompt: "", tool_refs: [] })).toBe(false)
+  expect(store.getInputState(draft).content).toBe("keep this draft")
+  expect(store.getInputState(newSession).content).toBe("keep the other draft")
+  expect(composer.send).not.toHaveBeenCalled()
 })

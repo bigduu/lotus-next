@@ -36,6 +36,7 @@ import { RunInteractions } from "./RunInteractions"
 import { ComposerModelControls } from "./model/ComposerModelControls"
 import { createUiLocale, createUiText } from "../shell/uiText"
 import type { createChat } from "./createChat"
+import type { SkillDraft } from "./skillDraft"
 import { createComposerCommands } from "./commands/createComposerCommands"
 import { ComposerCommandMenus } from "./commands/ComposerCommandMenus"
 import { QuickPath, classification, type QuickEntry } from "./QuickTaskEntry"
@@ -92,6 +93,7 @@ function ImageRouteStatus(props: { status: ImageRequestStatus }) {
 export type ComposerMounts = { activity: HTMLDivElement; progress: HTMLDivElement }
 export type ComposerDraftEditor = {
   readonly hasDraft: boolean
+  skillDraft: SkillDraft
   insertIfEmpty: (sessionId: string, content: string) => boolean
 }
 
@@ -384,6 +386,7 @@ export function ComposerPanel(props: {
   const commands = createComposerCommands({
     chat: props.chat,
     draftKey,
+    draftEpoch: () => props.draftEpoch,
     workspacePath: mentionWorkspace,
     inputId,
     running,
@@ -416,9 +419,29 @@ export function ComposerPanel(props: {
   const setInputRef = (handle: ComposerInputHandle | null) => {
     input = handle
     commands.setInputRef(handle)
+    const currentSkill = () => {
+      const chat = props.chat
+      if (handle !== input || !chat.booted || appStore.getState().currentSessionId !== chat.currentSessionId
+        || chat.selectionHistoryPending || props.quick || handoff() || props.semantic || textOnly()
+        || (chat.currentSessionId && !commands.ordinarySessionId) || running() || chat.sending
+        || queuedSend() || submissionPending() || blocked()) return undefined
+      return commands.selectedSkill
+    }
     props.onEditorChange?.(handle && {
       get hasDraft() { return Boolean(value() || imageDraft()?.length || commands.selectedSkill) },
       insertIfEmpty,
+      skillDraft: {
+        current: currentSkill,
+        apply(skill) {
+          if (currentSkill() === undefined) return false
+          commands.attachSkill(skill)
+          return true
+        },
+        clear(id) {
+          const selected = commands.selectedSkill
+          if (input === handle && selected?.id === id) commands.clearSkill(selected)
+        },
+      },
     })
   }
   const featureSessionId = () => props.pageVisible !== false ? commands.ordinarySessionId : null

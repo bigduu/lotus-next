@@ -16,54 +16,58 @@ export interface SkillSlice {
   clearSkillsError: () => void;
 }
 
-export const createSkillSlice: StateCreator<AppState, [], [], SkillSlice> = (set, get) => ({
-  // Initial state
-  skills: [],
-  isLoadingSkills: false,
-  skillsError: null,
+export const createSkillSlice: StateCreator<AppState, [], [], SkillSlice> = (set, get) => {
+  let listRevision = 0;
+  return {
+    skills: [],
+    isLoadingSkills: false,
+    skillsError: null,
 
-  // Actions
-  loadSkills: async (filter?: SkillFilter, refresh?: boolean) => {
-    set({ isLoadingSkills: true, skillsError: null });
-    try {
-      const response = await skillService.listSkills(filter, refresh);
-      set({
-        skills: response.skills,
-        isLoadingSkills: false,
-      });
-    } catch (error) {
-      set({
-        skillsError:
-          error instanceof Error ? error.message : i18n.t("components.skillManager.loadFailed"),
-        isLoadingSkills: false,
-      });
-    }
-  },
+    loadSkills: async (filter, refresh) => {
+      const revision = ++listRevision;
+      set({ isLoadingSkills: true, skillsError: null });
+      try {
+        const response = await skillService.listSkills(filter, refresh);
+        if (revision !== listRevision) return;
+        set({
+          skills: response.skills,
+          isLoadingSkills: false,
+        });
+      } catch (error) {
+        if (revision !== listRevision) return;
+        set({
+          skillsError:
+            error instanceof Error ? error.message : i18n.t("components.skillManager.loadFailed"),
+          isLoadingSkills: false,
+        });
+      }
+    },
 
-  getSkill: async (id: string) => {
-    set({ isLoadingSkills: true, skillsError: null });
-    try {
-      const skill = await skillService.getSkill(id);
-      const skills = get().skills;
-      const existingIndex = skills.findIndex((item) => item.id === skill.id);
-      const nextSkills =
-        existingIndex >= 0
-          ? skills.map((item) => (item.id === skill.id ? skill : item))
-          : [...skills, skill];
-      set({
-        skills: nextSkills,
-        isLoadingSkills: false,
-      });
-    } catch (error) {
-      set({
-        skillsError:
-          error instanceof Error ? error.message : i18n.t("components.skillManager.getFailed"),
-        isLoadingSkills: false,
-      });
-    }
-  },
+    getSkill: async (id: string) => {
+      set({ isLoadingSkills: true, skillsError: null });
+      try {
+        const skill = await skillService.getSkill(id);
+        const skills = get().skills;
+        const existingIndex = skills.findIndex((item) => item.id === skill.id);
+        const nextSkills =
+          existingIndex >= 0
+            ? skills.map((item) => (item.id === skill.id ? skill : item))
+            : [...skills, skill];
+        set({
+          skills: nextSkills,
+          isLoadingSkills: false,
+        });
+      } catch (error) {
+        set({
+          skillsError:
+            error instanceof Error ? error.message : i18n.t("components.skillManager.getFailed"),
+          isLoadingSkills: false,
+        });
+      }
+    },
 
-  clearSkillsError: () => {
-    set({ skillsError: null });
-  },
-});
+    clearSkillsError: () => {
+      set({ skillsError: null });
+    },
+  };
+};
