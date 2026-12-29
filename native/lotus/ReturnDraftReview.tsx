@@ -28,9 +28,13 @@ async function inspect(origin: string, profile: string) {
     ...chats.map(({ resource, actor, value }) => ({
       kind: "chatDraft" as const, resource, actor, text: value, ids: [], pending: false,
     })),
-    ...rooms.map(({ resource, actor, value }) => ({
-      kind: "roomDraft" as const, resource, actor, text: value.text, ids: value.ids, pending: !!value.pending,
-    })),
+    ...rooms.flatMap(({ resource, actor, value }) => {
+      const room = { kind: "roomDraft" as const, resource, actor }
+      const rows = [{ ...room, text: value.text, ids: value.ids, pending: !!value.pending }]
+      if (value.edit && (value.edit.text || value.edit.ids.length))
+        rows.push({ ...room, text: value.edit.text, ids: value.edit.ids, pending: false })
+      return rows
+    }),
   ]
   const revision = crypto.createHash("sha256").update(JSON.stringify([origin, profile, chats, rooms])).digest("hex")
   return { profile, origin, rows, revision }

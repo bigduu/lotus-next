@@ -54,7 +54,8 @@ function Fixture() {
   async function save() {
     const room = { group_id: "room1", member: { id: "member1" } } as Binding
     const recovery = discussionRecovery(managedOrigin, true)
-    recovery.save(room, { text: "待核对", ids: [], pending: {
+    await recovery.hydrate([room], new Map(), new Map())
+    await recovery.save(room, { text: "待核对", ids: [], pending: {
       operation_id: "a4b6ea5c-8888-4444-bd12-074f298a6c20", text: "待核对", mention: null,
     } })
     await local.attach()

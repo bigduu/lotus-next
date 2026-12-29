@@ -33,6 +33,34 @@ const labels = {
     "尚未確認送達。請核對討論記錄，避免重複傳送。", "配信未確認です。再送前にディスカッションを確認してください。",
     "Envoi non confirmé. Vérifiez la discussion avant tout nouvel envoi.", "डिलीवरी की पुष्टि नहीं हुई। दोबारा भेजने से पहले चर्चा जाँचें।",
   ],
+  roomReview: [
+    "核对上一条", "Review previous send", "核對上一則", "前の送信を確認", "Vérifier l’envoi", "पिछला संदेश जाँचें",
+  ],
+  roomReviewHint: [
+    "请先查看讨论记录。确认后会移除下方消息的本机待核对记录。后续编辑会保留在草稿中，不会自动发送。",
+    "Check the discussion first. Confirming clears the local record of the message below. Later edits stay in the draft. Nothing will be sent.",
+    "請先查看討論記錄。確認後會移除下方訊息的本機待核對記錄。後續編輯會保留在草稿中，不會自動傳送。",
+    "先にディスカッションを確認してください。確定すると下のメッセージの未確認記録がこの端末から削除されます。後の編集は下書きに残り、送信されません。",
+    "Vérifiez d’abord la discussion. La confirmation efface le suivi local du message ci-dessous. Vos modifications restent dans le brouillon. Aucun envoi ne sera effectué.",
+    "पहले चर्चा देखें। पुष्टि करने पर नीचे दिए संदेश का स्थानीय रिकॉर्ड हट जाएगा। बाद के बदलाव ड्राफ़्ट में रहेंगे। कोई संदेश नहीं भेजा जाएगा।",
+  ],
+  roomReviewed: [
+    "已核对，移除记录", "Clear reviewed record", "已核對，移除記錄", "確認済みの記録を削除", "Effacer le suivi", "जाँच के बाद रिकॉर्ड हटाएँ",
+  ],
+  roomReadError: [
+    "未能读取本机讨论草稿。请刷新后再编辑或发送。", "Could not read local drafts. Refresh before editing or sending.",
+    "無法讀取本機討論草稿。請重新整理後再編輯或傳送。", "この端末の下書きを読めません。更新後に編集または送信してください。",
+    "Lecture des brouillons impossible. Actualisez avant de modifier ou d’envoyer.",
+    "इस डिवाइस के ड्राफ़्ट पढ़े नहीं जा सके। संपादन या भेजने से पहले रीफ़्रेश करें।",
+  ],
+  roomStorageError: [
+    "未能更新本机发送记录，本次没有发送。请检查存储空间、草稿长度和数量，再核对讨论记录。",
+    "Could not update local delivery records. Nothing was sent this time. Check storage, draft length and count, then review the discussion.",
+    "無法更新本機傳送記錄，這次沒有傳送。請檢查儲存空間、草稿長度和數量，再核對討論記錄。",
+    "この端末の送信記録を更新できず、今回は送信されませんでした。空き容量と下書きの長さ、件数を確認し、ディスカッションを見直してください。",
+    "Suivi local indisponible. Aucun envoi cette fois. Vérifiez l’espace, la taille et le nombre des brouillons, puis consultez la discussion.",
+    "स्थानीय रिकॉर्ड नहीं बदला। इस बार कुछ नहीं भेजा गया। स्टोरेज और ड्राफ़्ट की लंबाई और संख्या जाँचकर चर्चा देखें।",
+  ],
   roomUnavailable: [
     "找不到对应的讨论或成员。请回到设置查看已保存的草稿。", "The discussion or membership is unavailable. Review the saved draft in Settings.",
     "找不到對應的討論或成員。請回到設定查看已儲存的草稿。", "対象のディスカッションまたはメンバーが見つかりません。設定で下書きを確認してください。",

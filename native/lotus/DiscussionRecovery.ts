@@ -1,27 +1,23 @@
-import { fits, targets, type Binding, type Post } from "./DiscussionService"
+import { fits, targets, type Binding } from "./DiscussionService"
+import type { DraftBody, RoomDraft } from "./DiscussionDraft"
 import { localRecords } from "./LocalRecovery"
 import { safeId } from "./ProjectService"
 import { nativeProfileScope } from "./ProfileIdentity"
 import { isBundledEngine } from "./Transport"
 
-export type RoomDraft = { text: string; ids: string[]; pending?: Post }
 export const draftKey = (room: Binding) => JSON.stringify([room.group_id, room.member.id])
 const content = (value: RoomDraft) => (value.text || value.ids.length || value.pending ? value : undefined)
 
+function validBody(d: DraftBody) {
+  return !!d && typeof d.text === "string" && d.text.length <= 8192 &&
+    Array.isArray(d.ids) && d.ids.length <= 24 && d.ids.every(safeId) && new Set(d.ids).size === d.ids.length
+}
 function validDraft(value: unknown): value is RoomDraft {
   const d = value as RoomDraft
-  if (
-    !d ||
-    typeof d.text !== "string" ||
-    d.text.length > 8192 ||
-    !Array.isArray(d.ids) ||
-    d.ids.length > 24 ||
-    !d.ids.every(safeId) ||
-    new Set(d.ids).size !== d.ids.length
-  )
-    return false
+  if (!validBody(d)) return false
   const p = d.pending
-  if (p === undefined) return true
+  if (p === undefined) return d.edit === undefined
+  if (d.edit !== undefined && !validBody(d.edit)) return false
   return (
     !!p &&
     typeof p.operation_id === "string" &&
@@ -65,18 +61,23 @@ export function discussionRecovery(origin: string, enabled: boolean) {
   const current = () => enabled && profile === nativeProfileScope(origin)
   const { drafts, markers } = roomStores(profile)
   const scope = (room: Binding) => ({ origin, resource: room.group_id, actor: room.member.id })
+  let readable = false
   const slots = new Map<string, ReturnType<typeof scope>>()
   return {
     enabled,
     async hydrate(list: Binding[], local: Map<string, RoomDraft>, seen: Map<string, number>) {
-      if (!current()) return
+      if (!enabled) return true
+      if (!current()) return false
       const [values, reads] = await Promise.all([drafts.list(origin), markers.list(origin)])
-      if (!current()) return
+      // Unreadable storage is not an empty draft list. Let people read
+      // history, but never replace a delivery record we could not restore.
+      readable = current() && !!values
+      if (!readable || !values) return false
       for (const room of list) {
         const key = draftKey(room)
         const match = (row: { resource: string; actor: string }) =>
           row.resource === room.group_id && row.actor === room.member.id
-        const stored = values?.find(match)?.value,
+        const stored = values.find(match)?.value,
           marker = reads?.find(match)?.value
         if (stored && !local.has(key)) {
           const pending = stored.pending
@@ -85,6 +86,7 @@ export function discussionRecovery(origin: string, enabled: boolean) {
           local.set(key, {
             text: stored.text,
             ids: stored.ids,
+            ...(stored.edit ? { edit: { text: stored.edit.text, ids: stored.edit.ids } } : {}),
             ...(pending
               ? {
                   pending: {
@@ -100,15 +102,16 @@ export function discussionRecovery(origin: string, enabled: boolean) {
         }
         if (marker !== undefined && !seen.has(key)) seen.set(key, marker)
       }
+      return true
     },
-    save(room: Binding, value: RoomDraft) {
-      if (!current()) return
+    save(room: Binding, value: RoomDraft, allow?: () => boolean) {
+      if (!current() || !readable) return
       const key = draftKey(room)
       slots.set(key, scope(room))
-      void drafts.retain([{ scope: scope(room), value: content(value) }])
+      return drafts.retain([{ scope: scope(room), value: content(value) }], () => current() && readable && (!allow || allow()))
     },
     async keep(local: Map<string, RoomDraft>) {
-      if (!current()) return
+      if (!current() || !readable) return
       const changes = []
       for (const [key, draft] of local) {
         const target = slots.get(key)
@@ -121,12 +124,12 @@ export function discussionRecovery(origin: string, enabled: boolean) {
       if (current()) void markers.put(scope(room), value)
     },
     forget(room?: Binding) {
-      if (!current()) return
+      if (!current() || !readable) return
       void drafts.remove(origin, room?.group_id)
       void markers.remove(origin, room?.group_id)
     },
     discard() {
-      if (current()) for (const target of slots.values()) void drafts.put(target, undefined)
+      if (current() && readable) void drafts.retain(Array.from(slots.values(), (scope) => ({ scope })))
     },
   }
 }

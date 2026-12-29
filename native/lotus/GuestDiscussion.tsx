@@ -1,8 +1,10 @@
+import { blankDraft, mentionLabels, received, reviseDraft, type RoomDraft } from "./DiscussionDraft"
+import { DeliveryNotice, DeliveryReview } from "./DiscussionDelivery"
 import { DiscussionInput } from "./DiscussionInput"
 import { LinkedMarkdown } from "./LinkActions"
 import { Button, Card, IconButton, Modal, SelectField, TextField, ToggleRow } from "../lotus-kit"
 import { Clipboard, Scroll, Text, View, cleanup, computed, signal, type ScrollRef } from "nsh"
-import { fits, postFor, targets, type Member, type Post, type RoomMessage } from "./DiscussionService"
+import { fits, postFor, targets, type Member, type RoomMessage } from "./DiscussionService"
 import { guestService, GuestRefusal, invitation, validName, type Membership } from "./GuestService"
 import { text, localize as l } from "./preferences"
 
@@ -18,19 +20,24 @@ export function GuestDiscussion(props: { close: () => void }) {
     loaded = signal(false),
     error = signal(""),
     notice = signal("")
-  const dialog = signal<"leave" | "join" | "invite" | null>(null),
+  const dialog = signal<"leave" | "join" | "invite" | "review" | null>(null),
     roster = signal(false)
   const allowRead = signal(false),
     allowPost = signal(false)
-  const draft = signal(""),
-    ids = signal<string[]>([]),
-    pending = signal<Post | undefined>(undefined)
+  // Guest messages and operation IDs stay in this view only.
+  const local = signal<RoomDraft>(blankDraft())
+  const editor = () => local().edit ?? local()
+  const draft = () => editor().text, ids = () => editor().ids, pending = () => local().pending
+  function revise(text: string, recipients: string[]) {
+    if (live && canPost() && !busy() && !dialog()) local.set(reviseDraft(local(), text, recipients))
+  }
   const canRead = () => !!room()?.permissions.read,
     canPost = () => !!room()?.permissions.post
   const canJoin = () => !busy() && !!destination() && validName(name())
-  const toName = (id: string) => members().find((m) => m.id === id)?.name
+  const labeledMembers = computed(() => mentionLabels(members()))
+  const toName = (id: string) => labeledMembers().find((m) => m.id === id)?.name
   const canSend = () =>
-    !busy() &&
+    !busy() && !dialog() && !local().edit &&
     canPost() &&
     !!draft().trim() &&
     fits(draft().trim(), 4096) &&
@@ -52,9 +59,12 @@ export function GuestDiscussion(props: { close: () => void }) {
     })
   }
   function clearDraft() {
-    draft.set("")
-    ids.set([])
-    pending.set(undefined)
+    local.set(blankDraft())
+    if (dialog() === "review") dialog.set(null)
+  }
+  function resolveDelivery() {
+    local.set(local().edit ?? blankDraft())
+    if (dialog() === "review") dialog.set(null)
   }
   function clearHistory() {
     members.set([])
@@ -64,7 +74,7 @@ export function GuestDiscussion(props: { close: () => void }) {
     last = 0
     following = true
     // Never silently turn an uncertain mention into an unaddressed retry.
-    if (ids().length) clearDraft()
+    if (ids().length || local().ids.length) clearDraft()
   }
   function update(next: Membership) {
     room.set(next)
@@ -130,24 +140,12 @@ export function GuestDiscussion(props: { close: () => void }) {
       if (before.length !== start - 1 - cursor!) throw Error()
       following = false
       messages.set([...before, ...messages()])
-      return
+    } else {
+      members.set(page.members)
+      if (page.messages.length) messages.set([...messages(), ...page.messages])
+      loaded.set(true)
     }
-    members.set(page.members)
-    if (page.messages.length) messages.set([...messages(), ...page.messages])
-    loaded.set(true)
-    const retry = pending()
-    if (
-      retry &&
-      page.messages.some(
-        (m) =>
-          m.author.id === room()?.member.id &&
-          m.kind === "human" &&
-          m.post.operation_id === retry.operation_id &&
-          m.post.text === retry.text &&
-          JSON.stringify(targets(m.post)) === JSON.stringify(targets(retry)),
-      )
-    )
-      clearDraft()
+    if (received(local(), room()?.member.id, page.messages)) resolveDelivery()
   }
   async function refresh() {
     try {
@@ -195,13 +193,16 @@ export function GuestDiscussion(props: { close: () => void }) {
   }
   function send() {
     if (!canSend()) return
+    const requested = local()
     void run(async () => {
-      if (!canPost() || !draft().trim() || ids().some((id) => !toName(id))) return
+      // A poll already in flight can settle the original before this retry.
+      if (local() !== requested || !canPost() || ids().some((id) => !toName(id)) ||
+        (ids().length > 1 && !room()?.multi_mentions)) return
       const message = postFor(draft(), ids(), pending())
-      pending.set(message)
+      local.set({ ...requested, pending: message })
       await api.post(message)
-      if (!live) return
-      clearDraft()
+      if (!live || pending()?.operation_id !== message.operation_id) return
+      resolveDelivery()
       following = true
       if (!canRead()) notice.set("已发送")
       await refresh()
@@ -440,6 +441,11 @@ export function GuestDiscussion(props: { close: () => void }) {
         <If when={canPost() && !roster()}>
           <View class="mx-auto w-full max-w-[864px] p-4">
             <View class="gap-2 rounded-2xl border border-input bg-card p-3 shadow-sm">
+              <If when={!!pending()}>
+                <DeliveryNotice id="guest-review" disabled={busy() || !!dialog()} review={() => {
+                  if (pending() && !busy() && !dialog()) dialog.set("review")
+                }} />
+              </If>
               <If when={!!ids().length}>
                 <View class="flex-row flex-wrap gap-1">
                   <Each of={ids()} key={(id) => id}>
@@ -461,10 +467,7 @@ export function GuestDiscussion(props: { close: () => void }) {
                             )) +
                           " ×"
                         }
-                        onPress={() => {
-                          ids.set(ids().filter((i) => i !== id()))
-                          pending.set(undefined)
-                        }}
+                        onPress={() => revise(draft(), ids().filter((i) => i !== id()))}
                       />
                     )}
                   </Each>
@@ -474,16 +477,12 @@ export function GuestDiscussion(props: { close: () => void }) {
                 id="guest-body"
                 label={text("discussion_guest_message")}
                 placeholder={text("discussion_guest_message")}
-                readonly={busy()}
+                readonly={busy() || !!dialog()}
                 value={draft()}
                 selected={ids()}
                 multiple={!!room()?.multi_mentions}
-                members={canRead() ? members().filter((m) => m.id !== room()?.member.id) : []}
-                onChange={(value, recipients) => {
-                  draft.set(value)
-                  ids.set(recipients)
-                  pending.set(undefined)
-                }}
+                members={canRead() ? labeledMembers().filter((m) => m.id !== room()?.member.id) : []}
+                onChange={revise}
                 send={send}
               />
               <View class="flex-row items-center gap-2">
@@ -497,13 +496,10 @@ export function GuestDiscussion(props: { close: () => void }) {
                     placeholder={l("@ 成员", "@ Member", "@ 成員", "@ メンバー", "@ Membre", "@ सदस्य")}
                     value=""
                     disabled={busy() || ids().length >= 24}
-                    options={members()
+                    options={labeledMembers()
                       .filter((m) => m.id !== room()?.member.id)
                       .map((m) => ({ value: m.id, label: "@" + m.name, disabled: ids().includes(m.id) }))}
-                    onChange={(id) => {
-                      ids.set(room()?.multi_mentions ? [...ids(), id] : [id])
-                      pending.set(undefined)
-                    }}
+                    onChange={(id) => revise(draft(), room()?.multi_mentions ? [...ids(), id] : [id])}
                   />
                 </If>
                 <Text class="min-w-0 flex-1 text-xs text-muted-foreground">
@@ -522,7 +518,7 @@ export function GuestDiscussion(props: { close: () => void }) {
                   compact
                   variant="primary"
                   id="guest-send"
-                  label={pending() ? text("retry_b8784c8d") : text("discussion_guest_post")}
+                  label={pending() && !local().edit ? text("retry_b8784c8d") : text("discussion_guest_post")}
                   disabled={!canSend()}
                   onPress={send}
                 />
@@ -530,6 +526,19 @@ export function GuestDiscussion(props: { close: () => void }) {
             </View>
           </View>
         </If>
+      </If>
+      <If when={dialog() === "review" && !!pending() && canPost()}>
+        <DeliveryReview
+          draft={local()}
+          name={toName}
+          disabled={busy()}
+          cancel={() => dialog.set(null)}
+          confirm={() => {
+            if (!live || busy() || !canPost() || dialog() !== "review" || !pending()) return
+            resolveDelivery()
+            error.set("")
+          }}
+        />
       </If>
       <If when={dialog() === "join"}>
         <Modal

@@ -178,10 +178,40 @@ test("guest retries preserve the operation and selected recipient until a matchi
   await app.waitFor("id:guest-error")
   expect(app.texts().join("").includes(token)).toBe(false)
   expect(app.value("id:guest-body")).toBe("帮忙确认")
+  await app.type("id:guest-body", " ")
   await app.press("id:guest-send")
   await app.waitUntil(() => app.value("id:guest-body") === "")
   expect(count).toBe(2)
 })
+test("a guest's new text survives late confirmation without saving guest messages locally", async () => {
+  let original: unknown
+  let delivered = false
+  const app = await start({
+    [post]: (r) => { original = JSON.parse(r.body!); return { status: 503 } },
+    [endpoint + "?after=1"]: () => ({
+      body: delivered
+        ? { ...page, last_sequence: 2, messages: [{ ...message(2), kind: "human", author: member, post: original }] }
+        : { ...page, messages: [] },
+    }),
+  })
+  await join(app)
+  await app.waitFor("text:消息 1")
+  await app.type("id:guest-body", "上一条")
+  await app.press("id:guest-send")
+  await app.waitFor("id:guest-error")
+  await app.type("id:guest-body", "的补充")
+  expect(app.enabled("id:guest-send")).toBe(false)
+  await app.press("id:guest-review")
+  await app.waitFor("text:上一条")
+  await app.press("id:cancel")
+  delivered = true
+  await app.press("id:guest-refresh")
+  await app.waitUntil(() => app.enabled("id:guest-send"))
+  expect(app.value("id:guest-body")).toBe("上一条的补充")
+  expect(app.requests().filter((r) => r.url.endsWith("/messages")).length).toBe(1)
+  expect(JSON.stringify(app.storage()).includes("上一条")).toBe(false)
+})
+
 test("guest read-only members can load older pages and cannot grant post or invite", async () => {
   const app = await start({
     [identity]: { body: { ...profile, permissions: { read: true, post: false, invite: true } } },

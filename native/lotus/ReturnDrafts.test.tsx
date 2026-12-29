@@ -70,6 +70,28 @@ test("legacy, expired and unrelated drafts stay private, intact and do not block
   for (const [key, value] of Object.entries(storage)) expect(app.storage()[key]).toBe(value)
 })
 
+test("return requires separate checks for the submitted post and a later unsent edit", async () => {
+  const key = rooms + "." + profile
+  const pending = { text: room.value.text, mention: "first", operation_id: "3430bb9e-1dd3-11b2-b498-002100010010" }
+  const value = { ...room.value, ids: ["first"], pending, edit: { text: "补充内容", ids: ["next"] } }
+  const raw = JSON.stringify([{ ...room, value }])
+  const app = await launch({ [key]: raw })
+  await app.waitFor("id:return-draft-pending-0")
+  expect(app.shows("id:return-draft-pending-1")).toBe(false)
+  await app.press("id:return-draft-view-0")
+  await app.waitFor("text:草稿乙")
+  expect(app.shows("text:@first")).toBe(true)
+  await app.press("id:return-draft-accept-0")
+  expect(app.enabled("id:transfer-return")).toBe(false)
+  await app.press("id:return-draft-view-1")
+  await app.waitFor("text:补充内容")
+  expect(app.shows("text:@next")).toBe(true)
+  await app.press("id:return-draft-accept-1")
+  expect(app.enabled("id:transfer-return")).toBe(true)
+  expect(app.storage()[key]).toBe(raw)
+  expect(app.requests().length).toBe(0)
+})
+
 test("an unsent discussion is distinct from pending delivery and a profile change hides the review", async () => {
   const app = await launch({ [rooms + "." + profile]: JSON.stringify([room]) })
   await app.waitFor("id:return-draft-view-0")

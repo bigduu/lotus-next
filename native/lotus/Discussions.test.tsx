@@ -183,6 +183,133 @@ test("multiple recipients and an ambiguous send use one operation ID through exp
   expect(app.value("id:room-body")).toBe("")
   expect(attempts).toBe(2)
 })
+test("whitespace and a restart preserve a discussion retry's operation and targets", async () => {
+  const key = "lotus.discussion.drafts.v1"
+  const routes = { ["POST " + messages]: { status: 503 } }
+  const app = await start(routes)
+  await app.waitFor("id:room-message-1")
+  await app.press("id:room-mention")
+  await app.press("role:option[@测试 · 验证]")
+  await app.type("id:room-body", "明天再看")
+  await app.press("id:room-send")
+  await app.waitFor("id:discussion-error")
+  const first = JSON.parse(app.requests().find((r) => r.method === "POST")!.body!)
+  await app.type("id:room-body", " ")
+  await app.waitUntil(() => JSON.parse(app.storage()[key])[0].value.text === "明天再看 ")
+  expect(JSON.parse(app.storage()[key])[0].value.pending?.operation_id).toBe(first.operation_id)
+  const next = await start(routes, 1180, app.storage())
+  await next.waitFor("id:room-message-1")
+  expect(next.requests().some((r) => r.method === "POST")).toBe(false)
+  await next.press("id:room-send")
+  await next.waitFor("id:discussion-error")
+  expect(JSON.parse(next.requests().find((r) => r.method === "POST")!.body!)).toEqual(first)
+})
+
+test("edits after ambiguous delivery persist separately and a late receipt clears only the original", async () => {
+  const key = "lotus.discussion.drafts.v1"
+  const app = await start({ ["POST " + messages]: { status: 503 } })
+  await app.waitFor("id:room-message-1")
+  await app.press("id:room-mention")
+  await app.press("role:option[@测试 · 验证]")
+  await app.type("id:room-body", "已分配")
+  await app.press("id:room-send")
+  await app.waitFor("id:discussion-error")
+  const post = JSON.parse(app.requests().find((r) => r.method === "POST")!.body!)
+  await app.press("id:room-unmention-agent")
+  expect(app.enabled("id:room-send")).toBe(false)
+  await app.type("id:room-body", "，另约时间")
+  await app.waitUntil(() => app.storage()[key]?.includes("另约时间") === true)
+  expect(JSON.parse(app.storage()[key])[0].value.pending?.operation_id).toBe(post.operation_id)
+  expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
+  const receipt = { sequence: 2, created_at: born, post, author: primary, kind: "human" }
+  const next = await start({
+    [group]: { body: { ...page, messages: [message(1), receipt], last_sequence: 2 } },
+  }, 1180, app.storage())
+  await next.waitFor("id:room-message-2")
+  expect(next.value("id:room-body")).toBe("已分配，另约时间")
+  expect(next.count("id:room-unmention-agent")).toBe(0)
+  expect(next.enabled("id:room-send")).toBe(true)
+  await next.waitUntil(() => !next.storage()[key]?.includes(post.operation_id))
+  expect(JSON.parse(next.storage()[key])[0].value).toEqual({ text: "已分配，另约时间", ids: [] })
+  expect(next.requests().some((r) => r.method === "POST")).toBe(false)
+})
+
+test("delivery review is explicit, cancellable, and never sends the revised draft", async () => {
+  const key = "lotus.discussion.drafts.v1"
+  const post = { text: "原消息", mention: "agent", operation_id: "3430bb9e-1dd3-11b2-b498-002100010010" }
+  const saved = { origin: "http://127.0.0.1:19321", resource: "room", actor: primary.id, at: Date.now() - 100,
+    value: { text: post.text, ids: ["agent"], pending: post, edit: { text: "新内容", ids: ["visitor"] } } }
+  const app = await start({}, 495, { [key]: JSON.stringify([saved]) })
+  await app.waitFor("id:room-message-1")
+  expect(app.value("id:room-body")).toBe("新内容")
+  expect(app.enabled("id:room-send")).toBe(false)
+  await app.press("id:room-review")
+  await app.waitFor("text:原消息")
+  await app.press("id:cancel")
+  expect(app.enabled("id:room-send")).toBe(false)
+  expect(app.storage()[key].includes(post.operation_id)).toBe(true)
+  await app.press("id:room-review")
+  await app.press("id:confirm")
+  await app.waitUntil(() => app.enabled("id:room-send"))
+  expect(app.value("id:room-body")).toBe("新内容")
+  expect(app.shows("id:room-unmention-visitor")).toBe(true)
+  await app.waitUntil(() => !app.storage()[key]?.includes(post.operation_id))
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+})
+
+test("a full discussion store cannot start a send without a recoverable operation", async () => {
+  const key = "lotus.discussion.drafts.v1"
+  const saved = Array.from({ length: 16 }, (_, i) => ({
+    origin: "http://127.0.0.1:19321", resource: "other-" + i, actor: "owner",
+    at: Date.now() - 100, value: { text: "其他草稿", ids: [] },
+  }))
+  const app = await start({ ["POST " + messages]: { status: 503 } }, 1180, { [key]: JSON.stringify(saved) })
+  await app.waitFor("id:room-message-1")
+  await app.type("id:room-body", "需要先保存")
+  await app.press("id:room-send")
+  await app.waitFor("id:discussion-error")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+  expect(app.value("id:room-body")).toBe("需要先保存")
+  expect(JSON.parse(app.storage()[key])).toEqual(saved)
+})
+
+test("unreadable delivery storage leaves history available without writing over an unknown operation", async () => {
+  const key = "lotus.discussion.drafts.v1", broken = "{broken"
+  const app = await start({}, 1180, { [key]: broken })
+  await app.waitFor("id:room-message-1")
+  expect(app.shows("id:room-recovery-error")).toBe(true)
+  expect(app.enabled("id:room-mention")).toBe(false)
+  expect(app.enabled("id:room-send")).toBe(false)
+  await app.press("id:discussion-refresh")
+  await app.waitFor("id:room-message-1")
+  expect(app.storage()[key]).toBe(broken)
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+})
+
+test("the same text for a namesake cannot replace the recipient under review", async () => {
+  const key = "lotus.discussion.drafts.v1"
+  const pending = { text: "交接", mention: "agent", operation_id: "3430bb9e-1dd3-11b2-b498-002100010010" }
+  const saved = { origin: "http://127.0.0.1:19321", resource: "room", actor: primary.id, at: Date.now() - 100,
+    value: { text: pending.text, ids: ["agent"], pending } }
+  const namesakes = [primary, agent, { ...agent, id: "second-agent" }]
+  const app = await start({ [group]: { body: { ...page, members: namesakes } } }, 710, { [key]: JSON.stringify([saved]) })
+  await app.waitFor("id:room-unmention-agent")
+  await app.press("id:room-unmention-agent")
+  await app.press("id:room-mention")
+  await app.press("role:option[@测试 · second-agent · 验证]")
+  expect(app.shows("role:button[@测试 · second-agent ×]")).toBe(true)
+  expect(app.enabled("id:room-send")).toBe(false)
+  await app.press("id:room-review")
+  await app.waitFor("text:@测试 · agent")
+  await app.press("id:cancel")
+  expect(app.enabled("id:room-send")).toBe(false)
+  await app.press("id:room-review")
+  await app.press("id:confirm")
+  await app.waitUntil(() => app.enabled("id:room-send"))
+  expect(app.shows("id:room-unmention-second-agent")).toBe(true)
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+})
+
 test("a non-contiguous page cannot replace discussion history", async () => {
   const app = await start({ [group]: { body: { ...page, messages: [message(1), message(3)], last_sequence: 3 } } })
   await app.waitFor("id:discussion-error")
