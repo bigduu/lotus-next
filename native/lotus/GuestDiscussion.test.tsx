@@ -194,6 +194,65 @@ for (const addressed of [true, false]) {
   })
 }
 
+for (const denied of ["history", "mention"]) {
+  test("a 403 on " + denied + " hides but does not destroy the same guest's unresolved post", async () => {
+    let permissions = readWrite
+    let forbidRead = false
+    const app = await start({
+      [identity]: () => ({ body: { ...profile, permissions } }),
+      [endpoint + "?after=1"]: () => forbidRead ? { status: 403 } : { body: { ...page, messages: [] } },
+      [post]: { status: denied === "mention" ? 403 : 503 },
+    })
+    await join(app)
+    await app.waitFor("text:消息 1")
+    await app.press("id:guest-mention")
+    await app.press("role:option[@助手]")
+    await app.type("id:guest-body", "请核对")
+    await app.press("id:guest-send")
+    await app.waitFor("id:guest-error")
+    if (denied === "history") {
+      await app.type("id:guest-body", "未发送的补充")
+      forbidRead = true
+      await app.press("id:guest-refresh")
+    }
+    await app.waitUntil(() => !app.count("id:guest-body"))
+    expect(app.count("id:guest-review")).toBe(0)
+    expect(app.count("text:消息 1")).toBe(0)
+    expect(app.count("id:guest-share")).toBe(0)
+    permissions = { read: false, post: true, invite: false }
+    await app.press("id:guest-refresh")
+    await app.waitFor("id:guest-body")
+    expect(app.value("id:guest-body")).toBe(denied === "history" ? "请核对未发送的补充" : "请核对")
+    expect(app.enabled("id:guest-send")).toBe(false)
+    await app.press("id:guest-review")
+    await app.waitFor("text:请核对")
+    expect(app.texts().join("").includes("@助手")).toBe(false)
+    await app.press("id:cancel")
+    expect(JSON.stringify(app.storage()).includes("请核对")).toBe(false)
+    const sent = () => app.requests().filter((r) => r.url.endsWith("/messages")).map((r) => JSON.parse(r.body!))
+    expect(sent().length).toBe(1)
+    forbidRead = false
+    permissions = readWrite
+    await app.press("id:guest-refresh")
+    await app.waitFor("id:guest-remove-model")
+    if (denied === "mention") {
+      await app.press("id:guest-send")
+      await app.waitUntil(() => sent().length === 2)
+      expect(sent()[1]).toEqual(sent()[0])
+    } else {
+      expect(app.enabled("id:guest-send")).toBe(false)
+      permissions = { read: true, post: false, invite: false }
+      await app.press("id:guest-refresh")
+      await app.waitUntil(() => !app.count("id:guest-body"))
+      permissions = readWrite
+      await app.press("id:guest-refresh")
+      await app.waitFor("id:guest-body")
+      expect(app.value("id:guest-body")).toBe("")
+      expect(app.count("id:guest-review")).toBe(0)
+    }
+  })
+}
+
 test("guest retries preserve the operation and selected recipient until a matching receipt", async () => {
   let operation = "",
     count = 0

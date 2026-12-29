@@ -101,7 +101,10 @@ export function GuestDiscussion(props: { close: () => void }) {
     if (status === 403 && !joining) {
       clearHistory()
       const current = room()
-      if (current) update({ ...current, permissions: { read: false, post: false, invite: false } })
+      // A 403 on history or a mention can mean only read access was
+      // revoked. Freeze the editor until membership is verified again.
+      if (current) room.set({ ...current, permissions: { read: false, post: false, invite: false } })
+      if (dialog() === "review" || dialog() === "invite") dialog.set(null)
     }
     error.set(
       joining && status === 404
