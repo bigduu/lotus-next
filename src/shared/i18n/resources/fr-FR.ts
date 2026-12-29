@@ -35,6 +35,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     "skill_view_draft": "Voir le brouillon",
     "skill_retained_help": "Le chargement de la nouvelle version a échoué. La version précédente reste disponible.",
     "skill_empty_detail": "Sélectionnez une compétence pour voir ses détails",
+    "skill_outside_filter": "Cette compétence ne correspond plus aux filtres actuels. Ses détails restent affichés.",
     "skill_source_label": "Origine",
     "skill_import_title": "Ajouter une compétence",
     "skill_import_app": "Ajouter depuis une application",
