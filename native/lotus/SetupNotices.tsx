@@ -4,6 +4,7 @@ import { Button } from "../lotus-kit"
 import { localMagpieOrigin, type MagpieHandoff } from "../../src/services/config/magpieProtocol"
 import type { Conversation } from "./conversation"
 import { loadSnapshot, supportsModelSetup } from "./ProviderAPI"
+import { modelPending } from "./ModelVerification"
 import { readSavedOrigin, saveOrigin } from "./SettingsConnection"
 import { text } from "./preferences"
 
@@ -81,9 +82,11 @@ function ModelNotice(props: { chat: Conversation; origin: string }) {
     })
     .catch(() => {})
   return (
-    <If when={show()}>
+    <If when={show() || modelPending(props.origin)}>
       <View class="flex-row items-center justify-center gap-3 px-4 py-2">
-        <Text class="shrink text-sm text-muted-foreground">{text("model_setup_for_first_message")}</Text>
+        <Text class="shrink text-sm text-muted-foreground">
+          {text(modelPending(props.origin) ? "model_probe_unconfirmed" : "model_setup_for_first_message")}
+        </Text>
         <Button
           id="configure-first-model"
           label={text("model_setup_open")}
@@ -141,7 +144,7 @@ export function SetupNotices(props: { chat: Conversation }) {
       <Each of={c.owner() && c.base() ? [c.base()] : []} key={(origin) => origin}>
         {(origin) => (
           <>
-            <If when={!c.selected() && !c.draftModel()}>
+            <If when={!c.selected() && (!c.draftModel() || modelPending(origin()))}>
               <ModelNotice chat={c} origin={origin()} />
             </If>
             <If

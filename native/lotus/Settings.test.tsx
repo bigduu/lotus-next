@@ -503,12 +503,59 @@ test("home setup validates the first model before returning to the draft", async
     },
   })
   await app.waitFor("id:configure-first-model")
+  await app.type("id:message-input", "第一条还没发出去")
   await app.press("id:configure-first-model")
   await app.waitFor("id:first-model-hint")
   await app.press("id:provider-save")
   await app.waitFor("id:message-input")
   expect(saved).toBe(true)
   expect(app.count("id:configure-first-model")).toBe(0)
+  expect(app.value("id:message-input")).toBe("第一条还没发出去")
+  expect(app.texts().join("").includes("alpha")).toBe(true)
+  expect(app.enabled("id:send")).toBe(true)
+})
+
+test("home setup keeps an unconfirmed default out of new messages across restarts", async () => {
+  let saved = false, writes = 0
+  const launch = (storage: Record<string, string>) =>
+    open("./App.tsx", {
+      platform: "macos",
+      width: 1180,
+      height: 900,
+      storage,
+      network: {
+        ...inlineSetup(base, saved),
+        [api + "bootstrap"]: { body: { ...bootstrap, capabilities: [] } },
+        [api + "bamboo/setup/status"]: { body: { model_setup_in_app: true } },
+        [route]: () => inlineSetup(base, saved)[route],
+        ["POST " + route + "/local/probe"]: { body: { status: "ready" } },
+        ["POST " + api + "bamboo/config"]: () => {
+          writes++
+          saved = true
+          return { body: "{" }
+        },
+      },
+    })
+  const first = await launch({ "lotus.backend": base })
+  await first.waitFor("id:configure-first-model")
+  await first.press("id:configure-first-model")
+  await first.waitFor("id:first-model-hint")
+  await first.press("id:provider-save")
+  await first.waitFor("id:settings-error")
+  expect(writes).toBe(1)
+
+  const next = await launch(first.storage())
+  await next.waitFor("id:configure-first-model")
+  await next.type("id:message-input", "继续核对并保留这条草稿")
+  expect(next.enabled("id:send")).toBe(false)
+  await next.press("id:configure-first-model")
+  await next.waitFor("id:first-model-hint")
+  await next.press("id:provider-save")
+  await next.waitFor("id:message-input")
+  await next.waitUntil(() => next.enabled("id:send"))
+  expect(next.value("id:message-input")).toBe("继续核对并保留这条草稿")
+  expect(next.count("id:configure-first-model")).toBe(0)
+  expect(writes).toBe(1)
 })
 
 for (const available of [true, false]) {
