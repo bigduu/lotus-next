@@ -18,7 +18,7 @@ import {
   type RoomActivity,
 } from "./DiscussionService"
 import { ensure } from "./ProjectService"
-import { nativeProfileScope } from "./ProfileIdentity"
+import { nativeProfileScope, profileAvailable } from "./ProfileIdentity"
 import { handoffText } from "./locales/handoff"
 
 interface Host {
@@ -53,7 +53,7 @@ export function Discussions(props: { chat: Host }) {
   const c = props.chat
   return (
     <If
-      when={!!c.base() && c.owner() && c.features().includes(roomFeature)}
+      when={!!c.base() && profileAvailable(c.base()) && c.owner() && c.features().includes(roomFeature)}
       else={
         <View class="flex-1 items-center justify-center gap-4 bg-background">
           <Text class={muted}>请连接到支持讨论组的 Bamboo 所有者账户。</Text>
@@ -64,7 +64,7 @@ export function Discussions(props: { chat: Host }) {
       <Each
         of={[
           JSON.stringify([
-            c.base(),
+            c.base(), nativeProfileScope(c.base()),
             c
               .features()
               .filter((f) => f.startsWith("agent_discussion"))
@@ -89,7 +89,7 @@ function Rooms(props: { chat: Host }) {
     follow = true,
     last = 0
   const profile = nativeProfileScope(base)
-  const valid = () => live && base === c.base() && profile === nativeProfileScope(base) &&
+  const valid = () => live && base === c.base() && profileAvailable(base) && profile === nativeProfileScope(base) &&
     c.owner() && c.features().includes(roomFeature) && !c.connecting()
   const api = discussionService(base, c.features(), valid)
   const recovery = discussionRecovery(base, c.localRecovery?.() === true)

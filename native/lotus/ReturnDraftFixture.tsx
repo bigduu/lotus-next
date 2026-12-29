@@ -7,7 +7,7 @@ import { handoffController } from "./HandoffController"
 import { HandoffScreen, SwitchBack } from "./HandoffScreen"
 import { profileProtocol } from "./ProfileHandoff"
 import { admitEngine, managedOrigin } from "./Transport"
-import { bindProfile, nativeProfileScope } from "./ProfileIdentity"
+import { bindLegacyHost, bindProfile, nativeProfileScope } from "./ProfileIdentity"
 import { composerRecovery } from "./ComposerRecovery"
 import type { SessionSnapshot } from "./BambooSession"
 import { discussionRecovery } from "./DiscussionRecovery"
@@ -67,6 +67,8 @@ function Fixture() {
       <View class="flex-row">
         <Button id="write-draft" label="Save" onPress={() => void save()} />
         <Button id="show" label="Show" onPress={() => active.set(true)} />
+        <Button id="clear-profile" label="Clear" onPress={() => bindProfile()} />
+        <Button id="legacy-host" label="Legacy" onPress={bindLegacyHost} />
         <Button id="other-profile" label="Other" onPress={() => bindProfile(other, false)} />
         <Button id="render-rooms" label="Rooms" onPress={() => showRooms.set(true)} />
         <Text>{"stops-" + stops()}</Text><Text>{"opened-" + opened()}</Text>

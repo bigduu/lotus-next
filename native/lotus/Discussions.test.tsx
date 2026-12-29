@@ -91,6 +91,39 @@ for (const changed of [false, true]) {
     expect(JSON.parse(app.storage()[key])[0].value.pending.operation_id).toBe(pending.operation_id)
   })
 }
+test("a change of managed profile on the same origin invalidates the visible room and unsent text", async () => {
+  const origin = "http://127.0.0.1:49562", base = origin + "/api/v1/", groups = base + "discussions"
+  const key = "lotus.discussion.drafts.v1." + "a".repeat(32)
+  const saved = { origin, resource: second.group_id, actor: primary.id, at: Date.now() - 100,
+    value: { text: "仅原档案可见", ids: [] } }
+  let first = true
+  const app = await open("./ReturnDraftFixture.tsx", {
+    platform: "macos", width: 1020, height: 860, storage: { [key]: JSON.stringify([saved]) },
+    network: {
+      [base + "bootstrap"]: { body: owner },
+      [groups]: () => ({ body: first ? [second] : [] }),
+      [groups + "/second"]: { body: { ...page, group_id: second.group_id, title: second.title } },
+    },
+  })
+  await app.waitFor("id:return-draft-open-0")
+  await app.press("id:render-rooms")
+  await app.press("id:return-draft-open-0")
+  await app.waitFor("id:room-message-1")
+  expect(app.value("id:room-body")).toBe(saved.value.text)
+  first = false
+  await app.press("id:other-profile")
+  await app.waitUntil(() => !app.shows("id:room-message-1") && !app.shows("id:room-body"))
+  expect(app.texts().join("").includes(saved.value.text)).toBe(false)
+  await app.press("id:clear-profile")
+  await app.waitFor("id:discussion-back")
+  expect(app.shows("id:room-body")).toBe(false)
+  first = true
+  await app.press("id:legacy-host")
+  await app.waitFor("id:room-message-1")
+  expect(app.value("id:room-body")).toBe("")
+  expect(app.requests().some(r => r.method === "POST")).toBe(false)
+  expect(JSON.parse(app.storage()[key])[0].value.text).toBe(saved.value.text)
+})
 test("owner access is checked before reading any discussion", async () => {
   const app = await start({
     [api + "bootstrap"]: { body: { ...owner, auth: { ...owner.auth, request_state: "unauthenticated" } } },

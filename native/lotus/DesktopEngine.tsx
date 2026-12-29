@@ -3,7 +3,7 @@ import { spawn } from "process"
 import { Button } from "../lotus-kit"
 import { handoffController } from "./HandoffController"
 import { profileProtocol, serveArgs } from "./ProfileHandoff"
-import { bindProfile } from "./ProfileIdentity"
+import { bindLegacyHost, bindProfile } from "./ProfileIdentity"
 import type { Conversation } from "./conversation"
 import { desktopText as t, type DesktopTextKey } from "./locales/desktopText"
 import { browserBridge } from "./BrowserBridge"
@@ -160,7 +160,8 @@ export function startDesktop(c: Conversation) {
             if (!active()) return
             clearTimeout(timer)
             admitEngine(browser)
-            bindProfile(profileId, handoff.profile()?.state === "imported")
+            if (profileId) bindProfile(profileId, handoff.profile()?.state === "imported")
+            else bindLegacyHost()
             control.set(!!browser)
             if (!c.base() || c.base() === origin) {
               c.address.set(origin)
