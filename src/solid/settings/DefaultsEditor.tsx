@@ -24,6 +24,7 @@ import {
   ADVANCED_ROLES,
   ChatDefaultConflict,
   PRIMARY_ROLES,
+  canReconcileChat,
   confirmsModel,
   draftFromDefaults,
   emptyRef,
@@ -501,7 +502,8 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
     const selected = draft()
     const previous = baseline()
     const existing = draftFromDefaults(current.defaults, false).roles.chat
-    if (!sameRef(selected.roles.chat, previous.roles.chat) && !sameRef(existing, previous.roles.chat)) {
+    const movedEdit = !sameRef(selected.roles.chat, previous.roles.chat) && !sameRef(existing, previous.roles.chat)
+    if (movedEdit && !(firstSetup() && canReconcileChat(current, selected, previous))) {
       setChatConflict(true)
       setError(text("settings_field_conflict"))
       return
@@ -509,7 +511,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
     const invalid = validateDefaults(current, selected, state().providerRepairIssues, text)
     if (invalid) { setRoutesOpen(true); setError(invalid); return }
 
-    const attempt = firstSetup() ? verification.begin() : undefined
+    const attempt = firstSetup() ? { ...verification.begin(), observed: current } : undefined
     const sync = compatibilitySync()
     setSaving(true)
     setError(null)
@@ -524,7 +526,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
       const result = await saveDefaults(selected, previous, text, sync, attempt)
       if (!result || disposed || (attempt && !attempt.isCurrent())) return
       const { confirmed, remainingIssues } = result
-      if (attempt && (!confirmsModel(confirmed.roles.chat, selected.roles.chat) || !isActiveChat(selected.roles.chat))) {
+      if (attempt && (!confirmsModel(confirmed.roles.chat, selected.roles.chat) || !isActiveChat(selected.roles.chat, result.convergedChat))) {
         const { providerSnapshot, providerRepairSnapshot } = providerStore.getState()
         const active = providerSnapshot ?? providerRepairSnapshot
         displayed = draftFromDefaults(active?.defaults, active?.features?.chat_ultra_by_default === true)
