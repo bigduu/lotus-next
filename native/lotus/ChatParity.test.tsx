@@ -267,6 +267,24 @@ test("sent history omits inherited, delivered, failed and scheduled rows unless 
   expect(sentMessages(rows, created_at, true).map((m) => m.id)).toEqual(["verified"])
 })
 
+test("an unverified owner cannot read or overwrite a saved draft for the same local actor", async () => {
+  const key = "lotus.composer.recovery.v1"
+  const owner = await start({ [api + "bootstrap"]: bootstrap })
+  await owner.waitFor("text:结果已生成")
+  await owner.type("id:message-input", "仅供本人继续编辑")
+  await owner.waitUntil(() => !!owner.storage()[key])
+  const saved = owner.storage()[key]
+  const denied = await start({ [api + "bootstrap"]: { status: 403 } }, owner.storage())
+  await denied.waitFor("text:结果已生成")
+  expect(denied.value("id:message-input")).toBe("")
+  await denied.type("id:message-input", "未验证时输入")
+  await denied.press("id:session-" + other.id)
+  await denied.waitFor("text:第二个会话")
+  expect(denied.storage()[key]).toBe(saved)
+  const next = await start({ [api + "bootstrap"]: bootstrap }, denied.storage())
+  await next.waitUntil(() => next.value("id:message-input") === "仅供本人继续编辑")
+  expect(denied.requests().some((request) => request.method === "POST")).toBe(false)
+})
 test("draft recovery is scoped to local Actor births and persists original text during a recall", async () => {
   const key = "lotus.composer.recovery.v1"
   const grant = { [api + "bootstrap"]: bootstrap }
