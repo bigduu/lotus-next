@@ -19,6 +19,7 @@ import type { MermaidTheme } from "../../lib/mermaid/strictConfig"
 import { attribute, contentText, parseAssistantMarkdown } from "./markdownTree"
 import { englishMarkdownText, type MarkdownText } from "./text"
 import { ProviderMarkdown } from "./ProviderMarkdown"
+import { createStreamingProse } from "./streamingProse"
 import "@/lib/markdown/layout.css"
 import "./markdown.css"
 import "../ui/result-tile.css"
@@ -446,13 +447,14 @@ export function MarkdownProse(props: AssistantMarkdownProps) {
   const previewFile = useContext(FilePreviewContext)
   const files = previewFile ? new WeakMap<Element, string>() : undefined
   const linkHosts = new WeakMap<Element, string>()
-  const nodes = createMemo(() => {
-    const tree = parseAssistantMarkdown(props.children, !!props.isStreaming, files)
+  const stream = createStreamingProse()
+  const nodes = createMemo(() => stream(props.children, !!props.isStreaming && !props.decorateProse, source => {
+    const tree = parseAssistantMarkdown(source, !!props.isStreaming, files)
     props.decorateProse?.(tree)
     if (props.isStreaming) reveal.plugin()(tree)
     else if (props.linkCards && props.onOpenLink) collectLinkHosts(tree, linkHosts)
     return tree.children
-  })
+  }))
   createEffect(nodes, () => {
     reveal.commit()
     if (untrack(() => props.isStreaming)) revealEnteringProse(revealHost, seen)
