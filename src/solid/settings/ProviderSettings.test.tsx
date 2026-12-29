@@ -21,6 +21,7 @@ import {
   ResponsiveDialogTitle,
 } from "../ui/responsive-dialog"
 import { DefaultsEditor } from "./DefaultsEditor"
+import { ChatDefaultConflict, draftFromDefaults, saveDefaults } from "./providerDefaults"
 import { InstanceEditor } from "./InstanceEditor"
 
 // Use the actual provider editors, including the editable combobox. The
@@ -1032,6 +1033,26 @@ describe("Provider defaults authoritative refresh", () => {
       return state.providerSnapshot ?? state.providerRepairSnapshot
     })
   })
+
+  it.each(["ordinary save", "task edit", "subagent edit", "ultra edit"])(
+    "preserves conflict handling for an already-matching Chat default with %s", async scenario => {
+      const canonical = snapshot("new-chat")
+      const baseline = draftFromDefaults(undefined, false)
+      const draft = draftFromDefaults(canonical.defaults, false)
+      if (scenario === "task edit") draft.roles.fast = { ...draft.roles.chat }
+      if (scenario === "subagent edit") draft.subagentModels.worker = { ...draft.roles.chat }
+      if (scenario === "ultra edit") draft.chatUltra = true
+      setStore({ providerSnapshot: canonical })
+      vi.spyOn(apiClient, "get").mockResolvedValue({})
+      vi.mocked(settingsService.getProviderInstances).mockResolvedValue(canonical)
+      const post = vi.spyOn(apiClient, "post")
+      const attempt = { isCurrent: () => true, beforeWrite: vi.fn(() => true) }
+      await expect(saveDefaults(draft, baseline, key => key, false,
+        scenario === "ordinary save" ? undefined : attempt)).rejects.toBeInstanceOf(ChatDefaultConflict)
+      expect(post).not.toHaveBeenCalled()
+      expect(attempt.beforeWrite).not.toHaveBeenCalled()
+    },
+  )
 
   it.each([true, false])("saves only the edited task after a Host chat switch, poll already received=%s", async (polled) => {
     const fast = { provider: instance.id, model: "gpt-5.6-luna" }
