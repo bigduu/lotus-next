@@ -40,3 +40,38 @@ it("waits for a pre-publication settings refresh before confirming installation 
   expect(catalog.state(imported)).toBe("disabled")
   expect(catalog.installed()).toBe(imported.name)
 })
+
+it.each(["selection", "filter", "unchanged"])("keeps the operated detail only until deliberate %s change", async navigation => {
+  vi.spyOn(skillService, "listManagedSkills").mockResolvedValue([first, imported])
+  vi.spyOn(settings, "readSkillSettings").mockResolvedValue({ disabled: new Set(), legacy: undefined, base: [] })
+  let finish!: (value: Awaited<ReturnType<typeof settings.setSkillEnabled>>) => void
+  vi.spyOn(settings, "setSkillEnabled").mockImplementation(() => new Promise(resolve => { finish = resolve }))
+  const clearDraft = vi.fn()
+  const catalog = createRoot(cleanup => {
+    dispose = cleanup
+    return createSkillCatalog(clearDraft)
+  })
+  flush()
+  await vi.waitFor(() => { flush(); expect(catalog.loading()).toBe(false) })
+  catalog.setStatus("enabled")
+  catalog.select(first.id)
+  flush()
+  const result = catalog.toggle(first, false)
+  if (navigation === "selection") catalog.select(imported.id)
+  if (navigation === "filter") catalog.setQuery("New")
+  flush()
+  finish({ disabled: new Set([first.id]), base: [first.id], legacy: undefined })
+  await result
+  flush()
+  expect(catalog.filtered()).toEqual([imported])
+  expect(catalog.current()).toEqual(navigation === "unchanged" ? first : imported)
+  expect(catalog.outsideFilter()).toBe(navigation === "unchanged")
+  expect(clearDraft).toHaveBeenCalledExactlyOnceWith(first.id)
+  expect(catalog.result()).toMatchObject({ skill: first, enabled: false, success: true })
+  if (navigation === "unchanged") {
+    catalog.setQuery("New")
+    flush()
+    expect(catalog.current()).toEqual(imported)
+    expect(catalog.outsideFilter()).toBe(false)
+  }
+})
