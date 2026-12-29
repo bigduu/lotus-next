@@ -48,7 +48,7 @@ ffmpeg -ss 1 -i "$VIDEO" \
 ## Lotus Kit
 
 The [native gallery](../../native/lotus-gallery/App.tsx) exercises the same controls as the
-client. Run `nsh run --target macos` in `native/lotus-gallery` with NSH 0.10.1 and its
+client. Run `nsh run --target macos` in `native/lotus-gallery` with NSH 0.11.1 and its
 matching macOS runtime. Resize the window to try the compact layout. Each example
 keeps its data in memory. Resetting an example leaves the selected theme in place.
 
