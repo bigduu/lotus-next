@@ -217,9 +217,23 @@ const changedRef = (value: DraftRef, previous: DraftRef) => ({
   ...(!value.reasoningEffort && previous.reasoningEffort ? { reasoning_effort: null } : {}),
 })
 
+function matchesChat(snapshot: ProviderInstancesConfig | null, selected: DraftRef) {
+  return !!snapshot && sameRef(copyRef(snapshot.defaults?.chat), selected) &&
+    snapshot.default_provider_instance_id === selected.provider
+}
+
+// A watcher can see an accepted write before the next explicit verification.
+// Neither that observation nor preflight may discard unrelated local edits.
+export function canReconcileChat(snapshot: ProviderInstancesConfig, draft: DefaultsDraft, baseline: DefaultsDraft) {
+  return matchesChat(snapshot, draft.roles.chat) && draft.chatUltra === baseline.chatUltra &&
+    ROLES.every(({ key }) => key === "chat" || sameRef(draft.roles[key], baseline.roles[key])) &&
+    Object.keys({ ...draft.subagentModels, ...baseline.subagentModels }).every(name =>
+      sameRef(draft.subagentModels[name] ?? emptyRef(), baseline.subagentModels[name] ?? emptyRef()))
+}
+
 export async function saveDefaults(
   draft: DefaultsDraft, baseline: DefaultsDraft, text: UiText, compatibilitySync: boolean,
-  attempt?: { isCurrent(): boolean; beforeWrite(): boolean },
+  attempt?: { isCurrent(): boolean; beforeWrite(): boolean; recheckOnly?: boolean },
 ) {
   // Read the canonical binding even if the handoff poll has not run yet.
   // Bamboo rewrites model_limits.json on older hosts, so carry that sidecar.
@@ -233,16 +247,11 @@ export async function saveDefaults(
   const chat = copyRef(latest.defaults?.chat)
   const editedChat = !sameRef(draft.roles.chat, baseline.roles.chat)
   const movedChat = !sameRef(chat, baseline.roles.chat)
-  // An unacknowledged first-run write may already be the canonical value.
-  // Reconcile only the exact, just-probed Chat selection without writing it again.
-  // Keep genuine conflicts and other unsaved edits on the explicit repair path.
-  const onlyChatEdited = draft.chatUltra === baseline.chatUltra &&
-    ROLES.every(({ key }) => key === "chat" || sameRef(draft.roles[key], baseline.roles[key])) &&
-    Object.keys({ ...draft.subagentModels, ...baseline.subagentModels }).every(name =>
-      sameRef(draft.subagentModels[name] ?? emptyRef(), baseline.subagentModels[name] ?? emptyRef()))
-  const convergedChat = !!attempt && editedChat && movedChat && onlyChatEdited &&
-    sameRef(chat, draft.roles.chat) && latest.default_provider_instance_id === chat.provider
-  if (editedChat && movedChat && !convergedChat) throw new ChatDefaultConflict(text("settings_field_conflict"))
+  const convergedChat = !!attempt && editedChat && movedChat && canReconcileChat(latest, draft, baseline)
+  // Once observed, even a return to the old baseline is a concurrent change.
+  if ((attempt?.recheckOnly || (editedChat && movedChat)) && !convergedChat) {
+    throw new ChatDefaultConflict(text("settings_field_conflict"))
+  }
   const selected = editedChat ? draft : withChat(draft, chat)
   const invalid = validateDefaults(latest, selected, findProviderSnapshotRelationIssues(latest), text)
   if (invalid) throw new Error(invalid)
@@ -284,10 +293,9 @@ export async function saveDefaults(
   const refreshed = await providerStore.getState().loadProviderInstances()
   if (convergedChat) {
     const active = providerStore.getState().providerSnapshot
-    const matches = (snapshot?: ProviderInstancesConfig | null) => !!snapshot &&
-      sameRef(copyRef(snapshot.defaults?.chat), selected.roles.chat) &&
-      snapshot.default_provider_instance_id === selected.roles.chat.provider
-    if (!matches(refreshed) || !matches(active)) throw new ChatDefaultConflict(text("settings_field_conflict"))
+    if (!matchesChat(refreshed, selected.roles.chat) || !matchesChat(active, selected.roles.chat)) {
+      throw new ChatDefaultConflict(text("settings_field_conflict"))
+    }
   }
   if (chatUltraChanged && refreshed.features?.chat_ultra_by_default !== draft.chatUltra) {
     throw new Error(text("chat_ultra_default_unconfirmed"))

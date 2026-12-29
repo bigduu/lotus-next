@@ -1218,6 +1218,41 @@ describe("Provider defaults authoritative refresh", () => {
     expect(onModelReady).toHaveBeenCalledOnce()
   })
 
+  it.each(["same", "compatibility changed", "cleared before preflight"])(
+    "rechecks a lost first-run write after the watcher refreshes Chat (%s)", async outcome => {
+      const model = "new-chat"
+      const admitted = { ...instance, config: { ...instance.config, runtime_models: [model] } }
+      const initial = { ...snapshot(), instances: [admitted], defaults: undefined }
+      const saved = { ...snapshot(model), instances: [admitted] }
+      const loadProviderInstances = vi.fn().mockResolvedValue(saved)
+      setStore({ providerSnapshot: initial, loadProviderInstances })
+      vi.spyOn(apiClient, "get").mockResolvedValue({})
+      const post = vi.spyOn(apiClient, "post").mockResolvedValueOnce({ status: "ready" })
+        .mockRejectedValueOnce(new Error("response lost")).mockResolvedValue({ status: "ready" })
+      const onModelReady = vi.fn()
+      const container = await mount(() => <DefaultsEditor verifyFirstModel onModelReady={onModelReady} />)
+      const verify = () => click([...container.querySelectorAll("button")].find(button => button.textContent === "验证并使用模型") ?? null)
+      await verify()
+      expect(createModelVerification().pending()).toBe(true)
+      const polled = outcome === "compatibility changed" ? { ...saved, default_provider_instance_id: null } : saved
+      await settle(() => providerStore.setState({ providerSnapshot: polled }))
+      expect(onModelReady).not.toHaveBeenCalled()
+      expect(post).toHaveBeenCalledTimes(2)
+      if (outcome === "cleared before preflight") vi.mocked(settingsService.getProviderInstances).mockResolvedValueOnce(initial)
+      await verify()
+      expect(post.mock.calls.filter(([url]) => url === "/bamboo/config")).toHaveLength(1)
+      expect(createModelVerification().pending()).toBe(outcome !== "same")
+      if (outcome === "same") {
+        expect(post).toHaveBeenCalledTimes(3)
+        expect(loadProviderInstances).toHaveBeenCalledOnce()
+        expect(onModelReady).toHaveBeenCalledOnce()
+      } else {
+        expect(container.textContent).toContain("同一项设置已在别处修改")
+        expect(onModelReady).not.toHaveBeenCalled()
+      }
+    },
+  )
+
   it.each(["storage blocked", "response lost"])("protects the first-run write when %s", async failure => {
     const admitted = { ...instance, config: { ...instance.config, runtime_models: ["new-chat"] } }
     setStore({ providerSnapshot: { ...snapshot(), instances: [admitted], defaults: undefined } })

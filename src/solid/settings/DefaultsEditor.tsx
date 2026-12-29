@@ -24,6 +24,7 @@ import {
   ADVANCED_ROLES,
   ChatDefaultConflict,
   PRIMARY_ROLES,
+  canReconcileChat,
   confirmsModel,
   draftFromDefaults,
   emptyRef,
@@ -501,7 +502,8 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
     const selected = draft()
     const previous = baseline()
     const existing = draftFromDefaults(current.defaults, false).roles.chat
-    if (!sameRef(selected.roles.chat, previous.roles.chat) && !sameRef(existing, previous.roles.chat)) {
+    const movedEdit = !sameRef(selected.roles.chat, previous.roles.chat) && !sameRef(existing, previous.roles.chat)
+    if (movedEdit && !(firstSetup() && canReconcileChat(current, selected, previous))) {
       setChatConflict(true)
       setError(text("settings_field_conflict"))
       return
@@ -509,7 +511,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
     const invalid = validateDefaults(current, selected, state().providerRepairIssues, text)
     if (invalid) { setRoutesOpen(true); setError(invalid); return }
 
-    const attempt = firstSetup() ? verification.begin() : undefined
+    const attempt = firstSetup() ? { ...verification.begin(), recheckOnly: movedEdit } : undefined
     const sync = compatibilitySync()
     setSaving(true)
     setError(null)
