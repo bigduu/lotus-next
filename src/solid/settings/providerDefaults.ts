@@ -12,7 +12,7 @@ import {
   type ProviderSnapshotRelationIssue,
 } from "@shared/types/providerConfig"
 import type { ProviderModelRef } from "@shared/types/providerModelRef"
-import { apiClient } from "@services/api"
+import { apiClient, isRequestError } from "@services/api"
 import { settingsService } from "@services/config/SettingsService"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
 
@@ -233,14 +233,23 @@ export async function saveDefaults(
   const chat = copyRef(latest.defaults?.chat)
   const editedChat = !sameRef(draft.roles.chat, baseline.roles.chat)
   const movedChat = !sameRef(chat, baseline.roles.chat)
-  if (editedChat && movedChat) throw new ChatDefaultConflict(text("settings_field_conflict"))
+  // An unacknowledged first-run write may already be the canonical value.
+  // Reconcile only the exact, just-probed Chat selection without writing it again.
+  // Keep genuine conflicts and other unsaved edits on the explicit repair path.
+  const onlyChatEdited = draft.chatUltra === baseline.chatUltra &&
+    ROLES.every(({ key }) => key === "chat" || sameRef(draft.roles[key], baseline.roles[key])) &&
+    Object.keys({ ...draft.subagentModels, ...baseline.subagentModels }).every(name =>
+      sameRef(draft.subagentModels[name] ?? emptyRef(), baseline.subagentModels[name] ?? emptyRef()))
+  const convergedChat = !!attempt && editedChat && movedChat && onlyChatEdited &&
+    sameRef(chat, draft.roles.chat) && latest.default_provider_instance_id === chat.provider
+  if (editedChat && movedChat && !convergedChat) throw new ChatDefaultConflict(text("settings_field_conflict"))
   const selected = editedChat ? draft : withChat(draft, chat)
   const invalid = validateDefaults(latest, selected, findProviderSnapshotRelationIssues(latest), text)
   if (invalid) throw new Error(invalid)
 
   // Send only edits. A newer Host switch between GET and POST must survive
   // unrelated task changes, including a switch to another physical provider.
-  const syncChat = editedChat || (compatibilitySync && !movedChat && latest.default_provider_instance_id !== chat.provider)
+  const syncChat = (editedChat && !convergedChat) || (compatibilitySync && !movedChat && latest.default_provider_instance_id !== chat.provider)
   const payload: Record<string, unknown> = {}
   for (const role of ROLES) {
     const value = selected.roles[role.key]
@@ -257,15 +266,29 @@ export async function saveDefaults(
   const chatUltraChanged = draft.chatUltra !== baseline.chatUltra
   if (Object.keys(payload).length || chatUltraChanged) {
     if (syncChat && attempt && !attempt.beforeWrite()) throw new Error(text("model_probe_storage"))
-    await apiClient.post("/bamboo/config", {
-      ...(Object.keys(payload).length ? { defaults: payload } : {}),
-      ...(chatUltraChanged ? { features: { chat_ultra_by_default: draft.chatUltra } } : {}),
-      ...(syncChat ? { default_provider_instance: selected.roles.chat.provider } : {}),
-      ...(current?.model_limits !== undefined ? { model_limits: current.model_limits } : {}),
-    })
+    try {
+      await apiClient.post("/bamboo/config", {
+        ...(Object.keys(payload).length ? { defaults: payload } : {}),
+        ...(chatUltraChanged ? { features: { chat_ultra_by_default: draft.chatUltra } } : {}),
+        ...(syncChat ? { default_provider_instance: selected.roles.chat.provider } : {}),
+        ...(current?.model_limits !== undefined ? { model_limits: current.model_limits } : {}),
+      })
+    } catch (failure) {
+      if (syncChat && attempt && isRequestError(failure) && failure.kind !== "http") {
+        throw new Error(text("model_probe_unconfirmed"), { cause: failure })
+      }
+      throw failure
+    }
   }
 
   const refreshed = await providerStore.getState().loadProviderInstances()
+  if (convergedChat) {
+    const active = providerStore.getState().providerSnapshot
+    const matches = (snapshot?: ProviderInstancesConfig | null) => !!snapshot &&
+      sameRef(copyRef(snapshot.defaults?.chat), selected.roles.chat) &&
+      snapshot.default_provider_instance_id === selected.roles.chat.provider
+    if (!matches(refreshed) || !matches(active)) throw new ChatDefaultConflict(text("settings_field_conflict"))
+  }
   if (chatUltraChanged && refreshed.features?.chat_ultra_by_default !== draft.chatUltra) {
     throw new Error(text("chat_ultra_default_unconfirmed"))
   }
