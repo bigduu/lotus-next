@@ -35,6 +35,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     "skill_view_draft": "下書きを表示",
     "skill_retained_help": "最新版を読み込めないため、前のバージョンを利用できます。",
     "skill_empty_detail": "スキルを選択して詳細を表示",
+    "skill_outside_filter": "このスキルは現在のフィルターに一致しなくなりました。詳細は表示したままです。",
     "skill_source_label": "ソース",
     "skill_import_title": "スキルを追加",
     "skill_import_app": "アプリから追加",
