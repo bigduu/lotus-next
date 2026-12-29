@@ -203,6 +203,31 @@ test("a task override can be found by group or search and kept as a draft until 
   expect(observation.errorResponses).toEqual([])
 })
 
+test("Subagent effort guidance in Add task keeps a labeled example when config is denied", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("bodhi_onboarded_v1", "1"))
+  await installArtifactRuntime(page, standaloneScenario, [], { providerInstancesResponse: providerSnapshot })
+  await page.goto(standaloneScenario.entryUrl + "#settings/providers")
+  const settings = settingsSurface(page)
+  await settings.locator("details > summary").filter({ hasText: "按任务选择模型" }).click()
+  await settings.getByRole("button", { name: "添加任务", exact: true }).click()
+  const dialog = page.getByRole("dialog")
+  await dialog.getByRole("button", { name: "子代理", exact: true }).click()
+  const field = dialog.getByRole("combobox", { name: "子代理推理强度", exact: true })
+  await expect(field).toHaveAccessibleDescription(/max.*Ultra/i)
+  const requests: string[] = []
+  await page.route("**/api/v1/bamboo/config", route => {
+    requests.push(route.request().method())
+    return route.fulfill({ status: 403, json: { error: "Access denied" } })
+  })
+  const denied = page.waitForResponse(response => response.url().endsWith("/bamboo/config") && response.status() === 403)
+  await dialog.locator("summary").filter({ hasText: "最大、Ultra 与委派" }).click()
+  await denied
+  await expect(dialog.getByText(/默认四层.*3 → 4.*4 → 5/)).toBeVisible()
+  await expect(dialog).not.toContainText("当前上限")
+  await expect(field).toContainText("自动")
+  expect(requests).toEqual(["GET"])
+})
+
 for (const zh of [true, false]) for (const mapped of [true, false]) {
   test(`Subagent effort guidance with mapping=${mapped}, zh=${zh}`, async ({ page }, info) => {
     await page.addInitScript(locale => {
