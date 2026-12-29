@@ -377,6 +377,31 @@ describe("session pin persistence", () => {
     expect(patch).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps newer list evidence even if both the acknowledgement and detail read fail", async () => {
+    const { store, first } = setup();
+    const read = vi.spyOn(agentClient, "getSession").mockRejectedValue(new Error("offline"));
+    const pin = store.getState().pinSession("root");
+    await Promise.resolve();
+    const updatedAt = "2099-01-01T00:00:00Z";
+    applySessionsList([{ ...summary("root"), pinned: true, updated_at: updatedAt }], store.setState);
+    first.reject(new RequestTimeoutError());
+    await expect(pin).resolves.toBe(true);
+    expect(store.getState().chats[0]).toMatchObject({ pinned: true, updatedAt });
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("keeps a local edit without using its clock to reject a successful receipt", async () => {
+    const { store, first, initial } = setup();
+    const edit = { title: "New title", updatedAt: "2099-10-01T00:00:00Z" };
+    store.setState({ chats: [{ ...initial, ...edit }] });
+    const read = vi.spyOn(agentClient, "getSession").mockRejectedValue(new Error("offline"));
+    const pin = store.getState().pinSession("root");
+    first.resolve({ session: { ...summary("root"), pinned: true, updated_at: "2026-11-01T00:00:00Z" } });
+    await expect(pin).resolves.toBe(true);
+    expect(store.getState().chats[0]).toMatchObject({ ...edit, pinned: true });
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it("does not treat a receipt for a different session as confirmation", async () => {
     const { store, first, patch, initial } = setup();
     vi.spyOn(agentClient, "getSession").mockRejectedValueOnce(new Error("offline"));

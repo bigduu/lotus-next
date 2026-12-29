@@ -2085,7 +2085,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             void save(entry.id).then(
               saved => {
                 if (saved === true) onPersisted()
-                else if (saved === "unconfirmed") showPinCheck(entry)
+                else if (saved === "unconfirmed") {
+                  const current = appStore.getState().chats.find(item => item.id === entry.id)
+                  if (current && (current.createdAtExact ?? current.createdAt) === (entry.createdAtExact ?? entry.createdAt)) {
+                    showPinCheck(current)
+                  }
+                }
               },
               () => reportNotice({ text: text("sidebar_session_pin_failed"), error: true }),
             )

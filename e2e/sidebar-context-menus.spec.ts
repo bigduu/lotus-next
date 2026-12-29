@@ -249,6 +249,34 @@ test("sidebar feedback waits for pin persistence and targets only the destinatio
   expect(await observed()).toEqual(["shortcut", "original"])
 })
 
+test("two lost pin replies keep the recheck available after rollback", async ({ page }) => {
+  const calls: string[] = []
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route(`**/api/v1/sessions/${sessionId}`, async route => {
+    const method = route.request().method()
+    calls.push(method)
+    if (calls.length === 1) await gate
+    if (method === "PATCH") return route.abort("connectionreset")
+    if (calls.length <= 4) return route.fulfill({ status: 403, json: {} })
+    return route.fallback()
+  })
+  const toggle = async (name: string) => {
+    await openContext(sidebarItems(page).session.origin)
+    await page.getByRole("menuitem", { name, exact: true }).click()
+  }
+  await toggle("置顶")
+  await expect.poll(() => calls).toEqual(["PATCH"])
+  await toggle("取消置顶")
+  release()
+  const check = page.getByRole("button", { name: "再次核对", exact: true })
+  await expect(check).toBeVisible()
+  await check.click()
+  await expect(check).toHaveCount(0)
+  expect(calls).toEqual(["PATCH", "GET", "PATCH", "GET", "GET"])
+  await expect(page.locator(`[data-sidebar-pinned-session="${sessionId}"]`)).toHaveCount(0)
+})
+
 test("lost pin acknowledgements use detail reads and never replay a sidebar action", async ({ page }) => {
   const shortcut = page.locator(`[data-sidebar-pinned-session="${sessionId}"]`)
   const observed = await observeSidebarFeedback(page)
