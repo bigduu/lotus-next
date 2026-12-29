@@ -51,7 +51,8 @@ const invokeHost: Invoke = (args) =>
   })
 
 export function serveArgs(value: Profile | undefined) {
-  if (!value || value.state === "legacy") return ["serve"]
+  if (!value) throw new HandoffError("invalid")
+  if (value.state === "legacy") return ["serve"]
   if (value.state === "empty") return ["serve", "new"]
   if (value.state === "local" || value.state === "imported") return ["serve", value.profileId]
   throw new HandoffError("conflict")

@@ -90,12 +90,12 @@ const labels = {
     "कॉपी की जाने वाली सामग्री देखें",
   ],
   importHint: [
-    "仅复制下列历史和引用的附件。原始档案保持不变。请预留至少两份副本的空间。",
-    "Only the history and referenced attachments below are copied. The original stays intact. Allow room for at least two copies.",
-    "僅複製下列記錄和引用的附件。原始檔案保持不變。請預留至少兩份副本的空間。",
-    "以下の履歴と参照された添付のみコピーします。元のデータは残ります。少なくとも 2 部の空き容量を確保してください。",
-    "Seuls l’historique et les pièces jointes référencées ci-dessous seront copiés. L’original sera conservé. Prévoyez de la place pour au moins deux copies.",
-    "सिर्फ़ नीचे का इतिहास और जुड़े अटैचमेंट कॉपी होंगे। मूल डेटा सुरक्षित रहेगा। कम से कम दो प्रतियों के लिए जगह रखें।",
+    "将复制下列历史和会话附件目录中的文件，可能包含旧附件。原档案保持不变。请预留至少两份副本的空间。",
+    "This copies the history and files in session attachment folders, including older files. The original stays intact. Allow room for at least two copies.",
+    "將複製下列記錄和對話附件目錄中的檔案，可能包含舊附件。原始檔案保持不變。請預留至少兩份副本的空間。",
+    "履歴と添付フォルダのファイルをコピーします。古い添付も含まれます。元のデータは残ります。少なくとも 2 部の空き容量を確保してください。",
+    "L’historique et les fichiers des dossiers de pièces jointes, même anciens, seront copiés. L’original sera conservé. Prévoyez au moins deux copies.",
+    "इतिहास और चैट के अटैचमेंट फ़ोल्डर की फ़ाइलें कॉपी होंगी। इनमें पुराने अटैचमेंट भी हो सकते हैं। मूल डेटा रहेगा। कम से कम दो प्रतियों की जगह रखें।",
   ],
   returnHint: [
     "将另存到 BodhiReturn。完成后此原生档案停止写入。原正式版档案保留，打开新副本需用指定命令。",

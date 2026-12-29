@@ -31,6 +31,18 @@ function setup(invoke: Invoke) {
   return { events, flow, setStop: (ok: boolean) => { stopping = ok } }
 }
 
+test("an absent or returned identity never permits a serve command", () => {
+  for (const value of [undefined, { state: "returned" as const, profileId }]) {
+    let rejected = false
+    try {
+      serveArgs(value)
+    } catch (error) {
+      rejected = error instanceof HandoffError
+    }
+    expect(rejected).toBe(true)
+  }
+})
+
 test("only the old host's empty usage reply permits a user-selected legacy launch", async () => {
   const { flow, events } = setup(async () => ({ code: 64, lines: [] }))
   await flow.startup()
