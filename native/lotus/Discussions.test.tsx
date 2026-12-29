@@ -394,6 +394,114 @@ function unresolved(origin = "http://127.0.0.1:19321") {
     value: { text: original.text, ids: [original.mention], pending: original, edit: edited },
   }
 }
+for (const invitation of [false, true]) {
+  test("room authorization ignores late activity after " + (invitation ? "invitation recheck" : "refresh"), async () => {
+    let activity = 0
+    const saved = unresolved(), other = { ...saved, resource: second.group_id, value: { text: "另一讨论", ids: [] } }
+    const raw = JSON.stringify([saved, other])
+    const app = await open("./DiscussionsFixture.tsx", {
+      platform: "macos", width: 1180, height: 812, storage: { [accessKey]: raw },
+      network: {
+        [api + "bootstrap"]: { body: owner },
+        [list]: { body: [room, second] },
+        [group]: { body: page },
+        [group + "?after=1"]: { body: { ...page, messages: [] } },
+        [list + "/second"]: { body: { ...page, group_id: second.group_id, title: second.title } },
+        [list + "/activity"]: () => ++activity === 1 ? { status: invitation ? 403 : 401, delay: 1800 } : { body: [] },
+        ["POST " + group + "/guest-invites"]: { status: 403 },
+      },
+    })
+    await app.waitUntil(() => activity === 1 && app.shows("id:room-review"))
+    if (invitation) {
+      await app.press("id:room-roster")
+      await app.press("id:room-invite")
+      await app.press("id:confirm")
+    } else await app.press("id:discussion-refresh")
+    await app.waitUntil(() => activity >= 2 && app.shows("id:room-review") &&
+      app.requests().filter((r) => r.url === group).length === 2)
+    await app.wait(2000)
+    await app.press("id:room-room")
+    await app.waitUntil(() => app.shows("id:room-review") || app.shows("id:discussion-error"))
+    expect(app.shows("id:discussion-error")).toBe(false)
+    expect(app.value("id:room-body")).toBe(edited.text)
+    await app.press("id:room-second")
+    await app.waitFor("id:room-message-1")
+    expect(app.value("id:room-body")).toBe(other.value.text)
+    expect(app.storage()[accessKey]).toBe(raw)
+    expect(app.requests().filter((r) => r.url === group).length).toBe(3)
+    expect(app.requests().filter((r) => r.method === "POST").map((r) => r.url)).toEqual(
+      invitation ? [group + "/guest-invites"] : [],
+    )
+  })
+}
+test("room authorization pauses an unverified editor without turning a draft into a pending post", async () => {
+  const saved = { ...unresolved(), value: { text: "暂存", ids: [] } }
+  const raw = JSON.stringify([saved])
+  let checks = 0
+  const app = await start({ [api + "bootstrap"]: () => ++checks === 2 ? { status: 503 } : { body: owner } },
+    1180, { [accessKey]: raw })
+  await app.waitFor("id:room-message-1")
+  await app.press("id:room-roster")
+  await app.press("id:room-invite")
+  await app.press("id:confirm")
+  await app.waitFor("id:discussion-error")
+  expect(app.shows("id:modal")).toBe(false)
+  expect(app.storage()[accessKey]).toBe(raw)
+  expect(app.shows("id:room-body")).toBe(false)
+  await app.press("id:discussion-refresh")
+  await app.waitFor("id:room-message-1")
+  expect(app.value("id:room-body")).toBe(saved.value.text)
+  expect(app.enabled("id:room-send")).toBe(true)
+  expect(app.shows("id:room-review")).toBe(false)
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+})
+test("room authorization still revokes the current reader and admits a new member after sign-in", async () => {
+  let checks = 0
+  const app = await start({
+    [api + "bootstrap"]: () => {
+      checks++
+      return { body: owner }
+    },
+    [list]: () => ({ body: [checks >= 3 ? { ...room, member: agent } : room] }),
+    [list + "/activity"]: () => checks === 2 ? { status: 403 } : { body: [] },
+  }, 1180, { [accessKey]: JSON.stringify([unresolved()]) })
+  await app.waitFor("id:room-review")
+  await app.press("id:discussion-refresh")
+  await app.waitFor("id:discussion-error")
+  expect(app.shows("id:room-room")).toBe(false)
+  expect(app.shows("id:room-body")).toBe(false)
+  await app.waitUntil(() => !app.storage()[accessKey])
+  await app.press("id:discussion-refresh")
+  await app.waitFor("id:room-message-1")
+  expect(app.shows("id:room-review")).toBe(false)
+  expect(app.value("id:room-body")).toBe("")
+  expect(checks).toBe(3)
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+})
+for (const [action, revoked] of [["post", false], ["post", true], ["verify", false], ["verify", true]] as const) {
+  test("room authorization supersedes an older " + action + ", current access revoked=" + revoked, async () => {
+    let checks = 0
+    const app = await open("./DiscussionAccessFixture.tsx", {
+      platform: "macos", host: { params: { action } },
+      network: {
+        [api + "bootstrap"]: () => {
+          if (++checks === 1) return { body: owner }
+          if (action === "verify" && checks === 2) return revoked ? { body: owner, delay: 500 } : { status: 403, delay: 500 }
+          return revoked ? { status: 401 } : { body: owner }
+        },
+        [list]: { body: [room] },
+        [group]: { body: page },
+        ["POST " + messages]: (r) => revoked
+          ? { body: { ...message(2), kind: "human", author: primary, post: JSON.parse(r.body!) }, delay: 500 }
+          : { status: 403, delay: 500 },
+      },
+    })
+    await app.waitFor("id:access-outcomes")
+    expect(app.texts()).toEqual([revoked ? "lost|stale|lost" : "ok|stale|ok"])
+    expect(app.requests().filter((r) => r.url === group).length).toBe(revoked ? 0 : 1)
+    expect(app.requests().filter((r) => r.method === "POST").length).toBe(action === "post" ? 1 : 0)
+  })
+}
 for (const outcome of ["same member", "different member", "revoked owner", "unauthorized", "unavailable"]) {
   test("room access after a refused invitation · " + outcome, async () => {
     const invite = group + "/guest-invites"

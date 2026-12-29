@@ -150,23 +150,32 @@ export function roomError(e: unknown, write = false) {
   }
 }
 export function discussionService(base: string, features: string[], alive: () => boolean) {
-  let admitted = false
-  function current() {
+  // Activity reads overlap the next ownership check. Neither their status
+  // nor a delayed acknowledgement belongs to the new admission.
+  let generation = 0
+  let access: "unverified" | "owner" | "lost" = "unverified"
+  function current(expected = generation) {
+    if (expected !== generation) throw Error("stale")
     ensure(alive() && features.includes(roomFeature))
   }
   async function verify() {
     current()
-    admitted = await checkOwner(base).catch((e) => {
+    const check = ++generation
+    access = "unverified"
+    const admitted = await checkOwner(base).catch((e) => {
+      current(check)
       if (e instanceof BambooResponseError && (e.status === 401 || e.status === 403)) return false
-      throw e
+      throw Error("unverified")
     })
-    current()
+    current(check)
+    access = admitted ? "owner" : "lost"
     if (!admitted) throw Error("lost")
   }
   const has = (name: string) => supports(features, name)
   async function call<T>(path: string, method = "GET", body?: unknown, key?: string): Promise<T> {
     current()
-    if (!admitted) throw Error("lost")
+    if (access !== "owner") throw Error(access === "lost" ? "lost" : "unverified")
+    const issued = generation
     const result = await sendRequest(
       base + "/api/v1/" + path,
       {
@@ -179,9 +188,10 @@ export function discussionService(base: string, features: string[], alive: () =>
       },
       15000,
     )
-    current()
+    current(issued)
     if ([401, 403].includes(result.status)) {
-      admitted = false
+      ++generation
+      access = "lost"
       // Bamboo also refuses guest invitations when remote access has no
       // password. The caller must recheck ownership and the room binding.
       if (result.status === 403 && method === "POST" && /^discussions\/[^/]+\/guest-invites$/.test(path))
@@ -200,7 +210,7 @@ export function discussionService(base: string, features: string[], alive: () =>
     if ([400, 422].includes(result.status)) throw Error("rejected")
     if (!result.ok) throw Error("request")
     const data: T = result.status === 204 ? (undefined as T) : await result.json()
-    current()
+    current(issued)
     return data
   }
   async function rooms(archived = false) {

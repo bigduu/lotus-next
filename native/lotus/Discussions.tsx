@@ -264,10 +264,12 @@ function Rooms(props: { chat: Host }) {
         rows.update((list) => list.filter((r) => r.group_id !== room.group_id))
       }
     }
-    if (e instanceof Error && e.message === "lost") {
+    if (e instanceof Error && (e.message === "lost" || e.message === "unverified")) {
       suspend()
-      drafts.clear()
-      recovery.forget()
+      if (e.message === "lost") {
+        drafts.clear()
+        recovery.forget()
+      }
     }
     error.set(roomError(e, write))
   }
@@ -487,7 +489,7 @@ function Rooms(props: { chat: Host }) {
         if (valid() && guard === revision) activity.set(data)
       }
     } catch (e) {
-      if (guard === revision) fail(e)
+      if (guard === revision && !(e instanceof Error && e.message === "stale")) fail(e)
     } finally {
       polling = false
     }

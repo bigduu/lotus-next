@@ -81,7 +81,7 @@ export function DiscussionDialog(props: {
   })
   function fail(e: unknown, write = false) {
     if (!live) return
-    if (e instanceof Error && (e.message === "inviteDenied" || e.message === "lost")) props.denied(e)
+    if (e instanceof Error && ["inviteDenied", "lost", "unverified"].includes(e.message)) props.denied(e)
     else error.set(roomError(e, write))
   }
   async function prepare(offset = 0) {
