@@ -1,6 +1,43 @@
 import { localize } from "../preferences"
 
 const labels = {
+  checkingDrafts: [
+    "正在检查此档案的本机草稿…", "Checking local drafts for this profile…",
+    "正在檢查此檔案的本機草稿…", "このプロファイルの下書きを確認中…",
+    "Vérification des brouillons de ce profil…", "इस प्रोफ़ाइल के स्थानीय ड्राफ़्ट जाँचे जा रहे हैं…",
+  ],
+  draftsChanged: [
+    "本机草稿已变化或无法读取。服务仍在运行，请检查本机存储并重新核对。",
+    "Local drafts changed or could not be read. The service is still running. Check storage and review again.",
+    "本機草稿已變更或無法讀取。服務仍在執行，請檢查本機儲存空間並重新核對。",
+    "下書きが変更されたか読み取れません。サービスは稼働中です。ストレージを確認してやり直してください。",
+    "Les brouillons ont changé ou sont illisibles. Le service fonctionne toujours. Vérifiez le stockage et réessayez.",
+    "ड्राफ़्ट बदल गए हैं या पढ़े नहीं जा सके। सेवा अभी चल रही है। स्टोरेज जाँचकर फिर से समीक्षा करें।",
+  ],
+  reviewDrafts: [
+    "这些本机草稿不会随历史复制。请逐条查看并另存需要的内容。当前打开的草稿需要回到原处处理。",
+    "These local drafts will stay behind. Review each one and save what you need separately. Clear any open drafts in the original conversation.",
+    "這些本機草稿不會隨記錄複製。請逐一查看並另存需要的內容。開啟中的草稿請回到原處處理。",
+    "下書きはコピーされません。各項目を確認し、必要な内容を別に保存してください。開いている下書きは元の会話で処理してください。",
+    "Ces brouillons ne seront pas copiés. Vérifiez chacun et sauvegardez le contenu utile à part. Gérez les brouillons ouverts dans leur conversation.",
+    "ये ड्राफ़्ट कॉपी नहीं होंगे। हर ड्राफ़्ट देखें और ज़रूरी सामग्री अलग सहेजें। खुले ड्राफ़्ट मूल बातचीत में सँभालें।",
+  ],
+  chatDraft: ["会话草稿", "Chat draft", "對話草稿", "会話の下書き", "Brouillon de conversation", "चैट का ड्राफ़्ट"],
+  roomDraft: ["讨论草稿", "Discussion draft", "討論草稿", "ディスカッションの下書き", "Brouillon de discussion", "चर्चा का ड्राफ़्ट"],
+  viewDraft: ["查看原文", "Show text", "檢視原文", "本文を表示", "Afficher le texte", "पाठ दिखाएँ"],
+  hideDraft: ["收起原文", "Hide text", "收合原文", "本文を隠す", "Masquer le texte", "पाठ छिपाएँ"],
+  openDraft: ["去原处核对", "Open conversation", "前往原處核對", "元の会話を開く", "Ouvrir la conversation", "मूल बातचीत खोलें"],
+  draftChecked: ["已核对并另存所需内容", "Reviewed and saved what I need", "已核對並另存所需內容", "確認し必要な内容を保存済み", "Vérifié et sauvegardé à part", "जाँचकर ज़रूरी सामग्री सहेजी"],
+  deliveryUnknown: [
+    "送达情况未确认。请核对讨论记录，避免重复发送。", "Delivery unconfirmed. Check the discussion before sending again.",
+    "尚未確認送達。請核對討論記錄，避免重複傳送。", "配信未確認です。再送前にディスカッションを確認してください。",
+    "Envoi non confirmé. Vérifiez la discussion avant tout nouvel envoi.", "डिलीवरी की पुष्टि नहीं हुई। दोबारा भेजने से पहले चर्चा जाँचें।",
+  ],
+  roomUnavailable: [
+    "找不到对应的讨论或成员。请回到设置查看已保存的草稿。", "The discussion or membership is unavailable. Review the saved draft in Settings.",
+    "找不到對應的討論或成員。請回到設定查看已儲存的草稿。", "対象のディスカッションまたはメンバーが見つかりません。設定で下書きを確認してください。",
+    "Discussion ou membre introuvable. Consultez le brouillon dans les paramètres.", "चर्चा या सदस्य नहीं मिला। सेटिंग्स में सहेजा ड्राफ़्ट देखें।",
+  ],
   choose: [
     "设置原生预览版",
     "Set up the native preview",

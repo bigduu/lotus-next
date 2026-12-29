@@ -19,7 +19,7 @@ export type Preview = {
   componentBytes: number
 }
 const failures = ["busy", "version", "conflict", "pending", "unsupported", "unsafe", "io"] as const
-export type HandoffReason = (typeof failures)[number] | "invalid" | "shutdown"
+export type HandoffReason = (typeof failures)[number] | "invalid" | "shutdown" | "draftsChanged"
 export class HandoffError extends Error {
   constructor(readonly reason: HandoffReason) {
     super(reason)

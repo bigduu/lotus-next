@@ -1,6 +1,8 @@
 import { fits, targets, type Binding, type Post } from "./DiscussionService"
 import { localRecords } from "./LocalRecovery"
 import { safeId } from "./ProjectService"
+import { nativeProfileScope } from "./ProfileIdentity"
+import { isBundledEngine } from "./Transport"
 
 export type RoomDraft = { text: string; ids: string[]; pending?: Post }
 export const draftKey = (room: Binding) => JSON.stringify([room.group_id, room.member.id])
@@ -32,26 +34,44 @@ function validDraft(value: unknown): value is RoomDraft {
     JSON.stringify(targets(p)) === JSON.stringify(d.ids)
   )
 }
-const drafts = localRecords("lotus.discussion.drafts.v1", 16, 8 * 60 * 60 * 1000, validDraft, 1024 * 1024)
-const markers = localRecords(
-  "lotus.discussion.seen.v1",
-  512,
-  120 * 24 * 60 * 60 * 1000,
-  (v): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0,
-)
+// Older records have no managed profile witness. Keep them for standalone
+// connections, without adopting them on the bundled engine's shared port.
+function roomStores(profile?: string) {
+  const suffix = profile ? "." + profile : ""
+  const drafts = localRecords("lotus.discussion.drafts.v1" + suffix, 16, 8 * 60 * 60 * 1000, validDraft, 1024 * 1024)
+  const markers = localRecords(
+    "lotus.discussion.seen.v1" + suffix,
+    512,
+    120 * 24 * 60 * 60 * 1000,
+    (v): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0,
+  )
+  return { drafts, markers }
+}
+
+export function inspectDiscussionDrafts(origin: string, profile: string) {
+  if (!profile || profile !== nativeProfileScope(origin)) return
+  return roomStores(profile).drafts.inspect(origin)
+}
 
 export function discardDiscussionDrafts(origin: string) {
-  return drafts.remove(origin)
+  const profile = nativeProfileScope(origin)
+  if (isBundledEngine(origin) && !profile) return
+  return roomStores(profile).drafts.remove(origin)
 }
 
 export function discussionRecovery(origin: string, enabled: boolean) {
+  const profile = nativeProfileScope(origin)
+  enabled = enabled && (!isBundledEngine(origin) || !!profile)
+  const current = () => enabled && profile === nativeProfileScope(origin)
+  const { drafts, markers } = roomStores(profile)
   const scope = (room: Binding) => ({ origin, resource: room.group_id, actor: room.member.id })
   const slots = new Map<string, ReturnType<typeof scope>>()
   return {
     enabled,
     async hydrate(list: Binding[], local: Map<string, RoomDraft>, seen: Map<string, number>) {
-      if (!enabled) return
+      if (!current()) return
       const [values, reads] = await Promise.all([drafts.list(origin), markers.list(origin)])
+      if (!current()) return
       for (const room of list) {
         const key = draftKey(room)
         const match = (row: { resource: string; actor: string }) =>
@@ -82,13 +102,13 @@ export function discussionRecovery(origin: string, enabled: boolean) {
       }
     },
     save(room: Binding, value: RoomDraft) {
-      if (!enabled) return
+      if (!current()) return
       const key = draftKey(room)
       slots.set(key, scope(room))
       void drafts.retain([{ scope: scope(room), value: content(value) }])
     },
     async keep(local: Map<string, RoomDraft>) {
-      if (!enabled) return
+      if (!current()) return
       const changes = []
       for (const [key, draft] of local) {
         const target = slots.get(key)
@@ -98,15 +118,15 @@ export function discussionRecovery(origin: string, enabled: boolean) {
       return drafts.retain(changes)
     },
     read(room: Binding, value: number) {
-      if (enabled) void markers.put(scope(room), value)
+      if (current()) void markers.put(scope(room), value)
     },
     forget(room?: Binding) {
-      if (!enabled) return
+      if (!current()) return
       void drafts.remove(origin, room?.group_id)
       void markers.remove(origin, room?.group_id)
     },
     discard() {
-      if (enabled) for (const target of slots.values()) void drafts.put(target, undefined)
+      if (current()) for (const target of slots.values()) void drafts.put(target, undefined)
     },
   }
 }

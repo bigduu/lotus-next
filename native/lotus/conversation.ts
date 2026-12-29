@@ -1,17 +1,17 @@
-import { drafts as recoveryRecords } from "./LocalRecovery"
+import { drafts as recoveryRecords, forProfile } from "./LocalRecovery"
 import { discardDiscussionDrafts } from "./DiscussionRecovery"
 import { composerRecovery, type Recalled } from "./ComposerRecovery"
 import { commandWait, canCancelCommand, cancelCommand } from "./CommandObservation"
 import { createDock } from "./WorkbenchLayout"
 import { pendingImports } from "./PendingImports"
 import { isLocalTextChatId, loopback, observeLocalTurn } from "./LocalChat"
-import { signIn, signOut, type SignIn } from "./Transport"
+import { isBundledEngine, signIn, signOut, type SignIn } from "./Transport"
 import { imageDraft, type Attachment } from "./attachments"
 import { readConfirmedSession, changeRootMode } from "./RootMode"
 import { checkOwner } from "./settingsCatalog"
 import { loadSnapshot, type Snapshot as ProviderSnapshot } from "./ProviderAPI"
 import { modelPending, readVerification } from "./ModelVerification"
-import { importedProfile } from "./ProfileIdentity"
+import { importedProfile, nativeProfileScope } from "./ProfileIdentity"
 import { watchMagpie, type MagpieConnection } from "./Magpie"
 import { localMagpieOrigin, type MagpieHandoff } from "../../src/services/config/magpieProtocol"
 import { createPreferences, localize as l } from "./preferences"
@@ -177,6 +177,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       "settings" | "connection" | "providers" | "session" | "projects" | "discussions" | "discussionGuest" | null
     >(null)
   const localRecovery = signal(false)
+  const reviewRoom = signal<{ profile: string; resource: string; actor: string } | undefined>(undefined)
   const dock = createDock(base, selected, inspectorTab, panel, auxiliary, localRecovery, () => void refreshTasks())
   const connecting = signal(false),
     sessionBusy = signal(false),
@@ -222,8 +223,11 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
   const observedLifetime = (sid: string) =>
     (sid === selected() ? activeLifetime : undefined) ?? drafts.get(draftKey(sid))
   const images = imageDraft(draftKey, () => !base() || busy() || connecting() || destroyed, notice.set)
+  const storeAllowed = () => localRecovery() && owner() && !destroyed &&
+    (!isBundledEngine(base()) || !!nativeProfileScope(base()))
   const recovery = composerRecovery({
-    enabled: localRecovery,
+    enabled: storeAllowed,
+    profile: () => nativeProfileScope(base()),
     base,
     session: selected,
     info,
@@ -797,7 +801,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       recovery.leave()
       if (!auxiliary && loopback(origin) && (auth?.secret || auth?.remote)) {
         void discardDiscussionDrafts(origin)
-        void recoveryRecords.remove(origin)
+        void recoveryRecords.remove(origin, undefined, forProfile(nativeProfileScope(origin)))
       }
       serviceGeneration++
       defaultModel = defaults?.model
@@ -1388,6 +1392,8 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     dock,
     localText,
     localRecovery,
+    reviewRoom,
+    flushForReturn: recovery.flush,
     unsavedForHandoff: () =>
       hasDraftContent() || !!sideQuestion() || !!workReference() ||
       Array.from(drafts.entries()).some(([key, item]) =>

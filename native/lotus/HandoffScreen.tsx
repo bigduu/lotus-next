@@ -7,6 +7,7 @@ import { handoffText as t } from "./locales/handoff"
 import { partial, requiredBytes, type Preview } from "./ProfileHandoff"
 import { nativeProfileScope } from "./ProfileIdentity"
 import { modelPending } from "./ModelVerification"
+import { returnDraftReview, ReturnDraftReview } from "./ReturnDraftReview"
 
 export const returnCommand =
   'BAMBOO_DATA_DIR="$HOME/Library/Application Support/com.bamboo.desktop/BodhiReturn" "/Applications/Bodhi AI.app/Contents/MacOS/bodhi"'
@@ -156,10 +157,18 @@ export function SwitchBack(props: {
   const d = props.desktop
   const idle = (c: Conversation) =>
     !c.connecting() && !c.busy() && !c.running() && !c.routingStale() && !modelPending(c.base()) && !c.unsavedForHandoff()
-  const allowed = () => {
+  const scope = () => {
     const current = d.handoff.profile()
-    return current?.state === "imported" && current.profileId === nativeProfileScope(props.chat.base()) &&
-      props.chat.owner() && d.control() && !props.locked() && idle(props.chat) && (!props.peer || idle(props.peer))
+    if (current?.state === "imported" && current.profileId === nativeProfileScope(props.chat.base()) &&
+        props.chat.owner() && d.control()) return current.profileId
+  }
+  const review = returnDraftReview(props.chat, scope)
+  const locked = () => props.locked() || props.chat.busy() || props.chat.connecting()
+  const idleHere = () => !!scope() && !props.locked() && idle(props.chat) && (!props.peer || idle(props.peer))
+  const allowed = () => idleHere() && review.ready()
+  function request() {
+    const verify = review.verification()
+    if (allowed() && verify) d.handoff.requestReturn(idleHere, verify)
   }
   return (
     <Card>
@@ -167,11 +176,14 @@ export function SwitchBack(props: {
         <Text class="text-sm font-semibold text-foreground">{t("stop")}</Text>
         <Text class="text-sm leading-5 text-muted-foreground">{t("pinned")}</Text>
         <Text class="text-sm leading-5 text-muted-foreground">{t("stopHint")}</Text>
-        <If when={!allowed()}>
+        <If when={!!scope()}>
+          <ReturnDraftReview chat={props.chat} review={review} locked={locked} />
+        </If>
+        <If when={!idleHere()}>
           <Text testID="transfer-blocked" class="text-sm text-destructive">{t("pending")}</Text>
         </If>
         <Button id="transfer-return" disabled={!allowed()} label={t("returnCopy")}
-          onPress={() => d.handoff.requestReturn(allowed)} />
+          onPress={request} />
       </View>
     </Card>
   )

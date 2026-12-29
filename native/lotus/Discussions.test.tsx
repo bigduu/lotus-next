@@ -61,6 +61,36 @@ const start = (
       ...more,
     },
   })
+for (const changed of [false, true]) {
+  test("return review resolves only the matching discussion and membership, changed=" + changed, async () => {
+    const origin = "http://127.0.0.1:49562", base = origin + "/api/v1/", groups = base + "discussions"
+    const key = "lotus.discussion.drafts.v1." + "a".repeat(32)
+    const pending = { text: "检查已发送内容", mention: null, operation_id: "3430bb9e-1dd3-11b2-b498-002100010010" }
+    const saved = { origin, resource: second.group_id, actor: primary.id, at: Date.now() - 100,
+      value: { text: pending.text, ids: [], pending } }
+    const app = await open("./ReturnDraftFixture.tsx", {
+      platform: "macos", width: 960, height: 900, storage: { [key]: JSON.stringify([saved]) },
+      network: {
+        [base + "bootstrap"]: { body: owner },
+        [groups]: { body: [room, changed ? { ...second, member: agent } : second] },
+        [groups + "/second"]: { body: { ...page, group_id: second.group_id, title: second.title } },
+      },
+    })
+    await app.waitFor("id:return-draft-open-0")
+    await app.press("id:render-rooms")
+    await app.press("id:return-draft-open-0")
+    if (changed) {
+      await app.waitFor("text:找不到对应的讨论或成员。请回到设置查看已保存的草稿。")
+      expect(app.requests().some((r) => r.url === groups + "/second")).toBe(false)
+      expect(app.texts().join("").includes(pending.text)).toBe(false)
+    } else {
+      await app.waitFor("id:room-message-1")
+      expect(app.value("id:room-body")).toBe(pending.text)
+    }
+    expect(app.requests().some((r) => r.method === "POST" || r.url === groups + "/room")).toBe(false)
+    expect(JSON.parse(app.storage()[key])[0].value.pending.operation_id).toBe(pending.operation_id)
+  })
+}
 test("owner access is checked before reading any discussion", async () => {
   const app = await start({
     [api + "bootstrap"]: { body: { ...owner, auth: { ...owner.auth, request_state: "unauthenticated" } } },

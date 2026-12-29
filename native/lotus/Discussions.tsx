@@ -18,11 +18,14 @@ import {
   type RoomActivity,
 } from "./DiscussionService"
 import { ensure } from "./ProjectService"
+import { nativeProfileScope } from "./ProfileIdentity"
+import { handoffText } from "./locales/handoff"
 
 interface Host {
   base(): string
   owner(): boolean
   localRecovery?(): boolean
+  reviewRoom?: { (): { profile: string; resource: string; actor: string } | undefined; set(value: undefined): void }
   features(): string[]
   selected(): string
   select(id: string): void
@@ -85,7 +88,9 @@ function Rooms(props: { chat: Host }) {
     frame: number | undefined,
     follow = true,
     last = 0
-  const valid = () => live && base === c.base() && c.owner() && c.features().includes(roomFeature) && !c.connecting()
+  const profile = nativeProfileScope(base)
+  const valid = () => live && base === c.base() && profile === nativeProfileScope(base) &&
+    c.owner() && c.features().includes(roomFeature) && !c.connecting()
   const api = discussionService(base, c.features(), valid)
   const recovery = discussionRecovery(base, c.localRecovery?.() === true)
   const rows = signal<Binding[]>([]),
@@ -263,7 +268,7 @@ function Rooms(props: { chat: Host }) {
     draft.set(drafts.get(draftKey(room)) ?? empty())
     await read("initial")
   }
-  async function refresh(id = chosen(), past = archive()) {
+  async function refresh(id = chosen(), past = archive(), review?: { resource: string; actor: string }) {
     reset()
     rows.set([])
     chosen.set("")
@@ -280,7 +285,11 @@ function Rooms(props: { chat: Host }) {
         recovery.read(b, b.last_sequence ?? 0)
       }
     seen.set(updated)
-    await choose(list.find((b) => b.group_id === id)?.group_id ?? list[0]?.group_id ?? "")
+    if (review && !list.some((b) => b.group_id === review.resource && b.member.id === review.actor)) {
+      notice.set(handoffText("roomUnavailable"))
+      return
+    }
+    await choose(review?.resource ?? list.find((b) => b.group_id === id)?.group_id ?? list[0]?.group_id ?? "")
     if (valid() && !past && api.has("activity")) {
       const guard = revision
       void api
@@ -431,7 +440,11 @@ function Rooms(props: { chat: Host }) {
     drafts.clear()
     if (frame !== undefined) cancelAnimationFrame(frame)
   })
-  untracked(() => void run(() => refresh()))
+  untracked(() => {
+    const review = c.reviewRoom?.()
+    c.reviewRoom?.set(undefined)
+    void run(() => refresh("", false, review && review.profile === profile ? review : undefined))
+  })
   return (
     <View class="flex-1 bg-background" testID="discussions-page">
       <View class="h-14 flex-row items-center gap-2 border-b border-border px-4">

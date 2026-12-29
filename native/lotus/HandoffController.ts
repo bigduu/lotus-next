@@ -22,6 +22,7 @@ export function handoffController(host: ProfileProtocol, service: Service) {
   let disposed = false
   let stopped = false
   let canStop = () => false
+  let recheck: (() => Promise<boolean>) | undefined
   const busy = () => page() === "reading" || page() === "copying"
   const confirmable = () => page() === "review" && saved() && !!plan() && (!partial(plan()!) || accepted())
   const clear = () => {
@@ -91,9 +92,10 @@ export function handoffController(host: ProfileProtocol, service: Service) {
     })
   }
 
-  function requestReturn(allowed: () => boolean) {
+  function requestReturn(allowed: () => boolean, verify?: () => Promise<boolean>) {
     if (disposed || page() || profile()?.state !== "imported" || !allowed()) return
     canStop = allowed
+    recheck = verify
     clear()
     page.set("stop")
   }
@@ -104,7 +106,12 @@ export function handoffController(host: ProfileProtocol, service: Service) {
     await run("reading", async () => {
       clear()
       if (direction === "return" && !stopped) {
-        if (!canStop()) throw new HandoffError("busy")
+        const allowed = canStop, verify = recheck
+        canStop = () => false
+        recheck = undefined
+        if (!allowed()) throw new HandoffError("busy")
+        if (verify && !(await verify())) throw new HandoffError("draftsChanged")
+        if (disposed || !allowed()) throw new HandoffError("busy")
         if (!(await service.stop())) {
           service.release()
           throw new HandoffError("shutdown")
@@ -161,6 +168,8 @@ export function handoffController(host: ProfileProtocol, service: Service) {
       clear()
       page.set("choose")
     } else if (page() === "stop") {
+      canStop = () => false
+      recheck = undefined
       page.set(null)
     } else if ((page() === "review" || page() === "error") && stopped) {
       clear()

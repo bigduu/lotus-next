@@ -1,10 +1,11 @@
 import { batch, cleanup, effect, signal, untracked } from "nsh"
-import { drafts, type RecoveryScope } from "./LocalRecovery"
+import { drafts, forProfile, type RecoveryScope } from "./LocalRecovery"
 import type { SessionSnapshot } from "./BambooSession"
 
 type TextSignal = { (): string; set: (s: string) => void }
 interface RecoveryInput {
   enabled: () => boolean
+  profile: () => string | undefined
   base: () => string
   session: () => string
   info: () => SessionSnapshot | null
@@ -16,6 +17,7 @@ export type Recalled = { original: string; recalled: string }
 
 export function composerRecovery(input: RecoveryInput) {
   const recall = signal<Recalled | undefined>(undefined)
+  const saveFailed = signal(false)
   const blocked = new Set<string>()
   let scope: RecoveryScope | undefined
   let visit = 0,
@@ -38,10 +40,15 @@ export function composerRecovery(input: RecoveryInput) {
     clearTimeout(timer)
     if (!scope || !dirty || suppressed || !loaded) return
     dirty = false
-    void drafts.put(scope, input.transient() || blocked.has(key()) ? undefined : original())
+    const epoch = visit, seq = revision
+    const value = input.transient() || blocked.has(key()) ? undefined : original() || undefined
+    void drafts.retain([{ scope, value }]).then((result) => {
+      if (visit === epoch && revision === seq) saveFailed.set(result !== "saved")
+    })
   }
   function leave() {
     flush()
+    saveFailed.set(false)
     visit++
     revision = 0
     dirty = loaded = suppressed = false
@@ -55,12 +62,12 @@ export function composerRecovery(input: RecoveryInput) {
     }
     if (sid) blocked.delete(JSON.stringify([origin, sid]))
     else blocked.clear()
-    if (input.enabled()) void drafts.remove(origin, sid)
+    if (input.enabled()) void drafts.remove(origin, sid, forProfile(input.profile()))
   }
   function submit() {
     suppressed = true
     clearTimeout(timer)
-    if (scope) void drafts.put(scope, undefined)
+    if (scope) void drafts.retain([{ scope }])
   }
   function finish(success: boolean) {
     suppressed = false
@@ -82,7 +89,7 @@ export function composerRecovery(input: RecoveryInput) {
       revision++
       if (!input.enabled() || !input.session()) return
       if (hasWork) {
-        if (!blocked.has(key())) void drafts.remove(input.base(), input.session())
+        if (!blocked.has(key())) void drafts.remove(input.base(), input.session(), forProfile(input.profile()))
         blocked.add(key())
       } else if (!text) blocked.delete(key())
       dirty = true
@@ -98,7 +105,8 @@ export function composerRecovery(input: RecoveryInput) {
     const info = input.info()
     if (!input.enabled() || !input.session() || !info?.birth || info.localText || !/^[a-f0-9]{64}$/i.test(info.birth))
       return
-    const next = { origin: input.base(), resource: input.session(), actor: info.birth }
+    const profile = input.profile()
+    const next = { origin: input.base(), resource: input.session(), actor: profile ? profile + ":" + info.birth : info.birth }
     if (scope?.origin === next.origin && scope.resource === next.resource && scope.actor === next.actor) return
     const epoch = ++visit,
       before = revision
@@ -125,5 +133,5 @@ export function composerRecovery(input: RecoveryInput) {
       flush()
     } else dirty = false
   }
-  return { recall, canRestore, choose, attach, leave, forget, submit, finish, flush, original }
+  return { recall, canRestore, choose, attach, leave, forget, submit, finish, flush, original, saveFailed }
 }
