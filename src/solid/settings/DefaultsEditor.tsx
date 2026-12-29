@@ -15,6 +15,7 @@ import { watchProviderDraft } from "../shell/settingsLeave"
 import { createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
 import { Select, type SelectOption } from "../ui/select"
+import { SubagentEffortHelp } from "./SubagentEffortHelp"
 import { SettingsTasks, TaskLink } from "./SettingsTasks"
 import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogTitle } from "../ui/responsive-dialog"
 import { ProviderLandscape, ProviderMark } from "./ProviderArt"
@@ -75,6 +76,7 @@ interface ModelFieldsProps {
   providerLabel: string
   modelLabel: string
   effortLabel: string
+  subagent?: boolean
   canUnset?: boolean
   disabled?: boolean
   ultra?: boolean
@@ -131,6 +133,7 @@ function AddTask(props: {
 }) {
   const text = createUiText()
   const [open, setOpen] = createSignal(false)
+  const effortHelp = createUniqueId()
   const [task, setTask] = createSignal<Task>()
   const [query, setQuery] = createSignal("")
   const [value, setValue] = createSignal(emptyRef())
@@ -171,6 +174,7 @@ function AddTask(props: {
                 <span>{text("reasoning_level_c8c14507")}</span>
                 <Select selectOnly class="border-none bg-transparent shadow-none"
                   label={text("reasoning_level_fab1021c", { v0: text(role().label) })}
+                  describedBy={role().key === "sub_agent" ? effortHelp : undefined}
                   value={value().reasoningEffort || AUTO_EFFORT}
                   options={[{ value: AUTO_EFFORT, label: text("auto_7eb336e4") },
                     ...EFFORTS.map((effort) => ({ value: effort.value, label: text(effort.label) }))]}
@@ -178,6 +182,7 @@ function AddTask(props: {
                     reasoningEffort: effort === AUTO_EFFORT ? "" : effort as ReasoningEffort }))}
                 />
               </div>
+              <Show when={role().key === "sub_agent"}><SubagentEffortHelp id={effortHelp} /></Show>
             </>}</Show>
             <label class="mb-3 flex items-center gap-2 rounded-lg border px-3 text-muted-foreground focus-within:ring-1">
               <Search class="size-4 shrink-0" />
@@ -311,6 +316,7 @@ function ChatModelPicker(props: ModelFieldsProps) {
 }
 
 function ModelFields(props: ModelFieldsProps) {
+  const effortHelp = createUniqueId()
   const text = createUiText()
   const selectedProvider = () => props.value.provider || (props.canUnset ? UNSET : undefined)
 
@@ -332,7 +338,7 @@ function ModelFields(props: ModelFieldsProps) {
     ...EFFORTS.map((effort) => ({ value: effort.value, label: text(effort.label) })),
     ...(props.onUltra ? [{ value: "ultra", label: text("ultra_orchestration_5857fcd7") }] : []),
   ])
-  return (
+  return <>
     <div class={props.primary ? "preference-main" : "preference-fields"}>
       <Show when={props.primary}><ChatModelPicker {...props} /></Show>
       <div class="min-w-0">
@@ -367,6 +373,7 @@ function ModelFields(props: ModelFieldsProps) {
         <Show when={props.primary}><span aria-hidden="true" class="text-[13px]">{text("reasoning_level_c8c14507")}</span></Show>
         <Select selectOnly class={props.primary ? "preference-select font-medium" : "w-full"}
           label={props.effortLabel}
+          describedBy={props.subagent ? effortHelp : undefined}
           options={effortOptions()}
           disabled={!props.value.provider || props.disabled}
           value={props.ultra ? "ultra" : props.value.reasoningEffort || AUTO_EFFORT}
@@ -377,7 +384,8 @@ function ModelFields(props: ModelFieldsProps) {
         />
       </div>
     </div>
-  )
+    <Show when={props.subagent}><SubagentEffortHelp id={effortHelp} /></Show>
+  </>
 }
 
 // These roles are resolved by the server for the no-overrides chat route.
@@ -580,6 +588,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
           providerLabel={text("provider_a386a8dd", { v0: label() })}
           modelLabel={text("model_a40c0922", { v0: label() })}
           effortLabel={text("reasoning_level_fab1021c", { v0: label() })}
+          subagent={role.key === "sub_agent"}
           canUnset={!role.required && !invalid()}
           disabled={saving()}
           ultra={isChat && draft().chatUltra}
@@ -661,7 +670,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
                 return (
                   <div class={cn("rounded-md", hasSubagentIssue(state().providerRepairIssues, name) && "border border-amber-500/50 bg-amber-500/5 p-1")}>
                     <span class="mb-1 block truncate text-xs text-muted-foreground" title={name}>{name}</span>
-                    <ModelFields value={value()} instances={snapshot()?.instances ?? []} models={modelsFor(value().provider)}
+                    <ModelFields subagent value={value()} instances={snapshot()?.instances ?? []} models={modelsFor(value().provider)}
                       providerLabel={text("subagent_provider_7c3689a7", { v0: name })}
                       modelLabel={text("subagent_model_f8fb17fb", { v0: name })}
                       effortLabel={text("subagent_reasoning_level_f14c2262", { v0: name })}

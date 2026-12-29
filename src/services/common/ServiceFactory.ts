@@ -19,6 +19,7 @@ export interface BambooMemoryConfig {
 
 /** Sub-agent execution settings from Bamboo's typed `subagents` section. */
 export interface BambooSubagentsConfig {
+  max_spawn_depth?: number | null;
   max_concurrent?: number | null;
   max_total_secs?: number | null;
   max_idle_secs?: number | null;
