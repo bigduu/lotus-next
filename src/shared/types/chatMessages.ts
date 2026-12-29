@@ -312,6 +312,9 @@ export interface ChatItem {
   /** Original server precision for matching an observed session lifetime. */
   createdAtExact?: string;
   pinned?: boolean;
+  /** Last server pin observation. Local edits also bump updatedAt, so it cannot order pin receipts. */
+  serverPin?: { pinned: boolean; updatedAt: string };
+  pinPending?: boolean;
   messages: Message[];
   config: {
     systemPromptId: string;

@@ -324,6 +324,11 @@ function sessionListUpdate(
       const sameBirth = prev.createdAtExact === c.createdAtExact;
       const keepCategory = sameBirth && prev.categoryUpdatedAt &&
         (!c.categoryUpdatedAt || compareRfc3339Instants(prev.categoryUpdatedAt, c.categoryUpdatedAt) >= 0);
+      // Capture newer server evidence even while the sidebar displays a queued click.
+      const serverPin = sameBirth && prev.serverPin && (!c.serverPin ||
+        !(compareRfc3339Instants(c.serverPin.updatedAt, prev.serverPin.updatedAt) >= 0))
+        ? prev.serverPin : c.serverPin;
+      const pinPending = sameBirth ? prev.pinPending : undefined;
       const mergedChat: ChatItem = {
         ...c,
         category: keepCategory ? prev.category : c.category,
@@ -332,7 +337,8 @@ function sessionListUpdate(
         // `title` and `titleVersion` are deliberately omitted here —
         // version-based precedence below (`...titleFields`) is the source of truth
         // for those two fields, overriding the `updatedAt`-based logic.
-        pinned: preferLocalSessionFields ? prev.pinned : c.pinned,
+        serverPin, pinPending,
+        pinned: pinPending ? prev.pinned : serverPin?.pinned ?? c.pinned,
         updatedAt: preferLocalSessionFields ? prev.updatedAt : c.updatedAt,
         messages: prev.messages,
         historyWindow: prev.historyWindow,

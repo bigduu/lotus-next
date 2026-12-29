@@ -275,7 +275,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   let settingsReturnFocus: () => HTMLElement | null = () => null
   let shell!: HTMLDivElement
   const measureContainerWidth = () => setContainerWidth(shell.getBoundingClientRect().width || window.innerWidth)
-  const [notice, setNotice] = createSignal<(ToastNotice & { scope?: object }) | null>(null)
+  type PinEntry = Pick<ChatItem, "id" | "createdAtExact" | "createdAt" | "pinned">
+  const [notice, setNotice] = createSignal<(ToastNotice & { scope?: object; pin?: PinEntry }) | null>(null)
   let noticeId = 0
   const reportNotice = (value: { text: string; error: boolean }) => {
     const id = ++noticeId
@@ -436,7 +437,33 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   const recoveryNotice = () => {
     const value = currentNotice()
-    return value?.action ? value : null
+    return value?.action && !value.pin ? value : null
+  }
+  // A later account event or index refresh can settle an ambiguous pin after the GET failed.
+  createEffect(() => {
+    const pin = notice()?.pin
+    if (!pin) return false
+    const current = chat.chats.find(item => item.id === pin.id)
+    return !current || (current.createdAtExact ?? current.createdAt) !== (pin.createdAtExact ?? pin.createdAt)
+      || Boolean(current.pinned) !== Boolean(pin.pinned)
+  }, settled => { if (settled) setNotice(current => current?.pin ? null : current) })
+  const showPinCheck = ({ id: sessionId, createdAt, createdAtExact, pinned }: PinEntry) => {
+    const entry = { id: sessionId, createdAt, createdAtExact, pinned }
+    const id = ++noticeId
+    const [checking, setChecking] = createSignal(false)
+    setNotice({
+      id, kind: "info", pin: entry, message: text("sidebar_session_pin_unknown"),
+      action: {
+        label: () => text("check_again_a925d402"), disabled: checking,
+        onClick: async () => {
+          if (checking() || notice()?.id !== id) return
+          setChecking(true)
+          const refreshed = await appStore.getState().refreshSessionPin(entry)
+          setChecking(false)
+          if (refreshed && notice()?.id === id) setNotice(null)
+        },
+      },
+    })
   }
   const dismissNotice = () => setNotice(null)
   const restoreNoticeFocus = () => { if (!settingsOpen()) focusComposer() }
@@ -2053,9 +2080,18 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           titleGenerating={(id) => generatingTitles().has(id)}
           onTogglePin={(entry, onPersisted) => {
             const state = appStore.getState()
+            if (notice()?.pin?.id === entry.id) dismissNotice()
             const save = entry.pinned ? state.unpinSession : state.pinSession
             void save(entry.id).then(
-              saved => { if (saved) onPersisted() },
+              saved => {
+                if (saved === true) onPersisted()
+                else if (saved === "unconfirmed") {
+                  const current = appStore.getState().chats.find(item => item.id === entry.id)
+                  if (current && (current.createdAtExact ?? current.createdAt) === (entry.createdAtExact ?? entry.createdAt)) {
+                    showPinCheck(current)
+                  }
+                }
+              },
               () => reportNotice({ text: text("sidebar_session_pin_failed"), error: true }),
             )
           }}
