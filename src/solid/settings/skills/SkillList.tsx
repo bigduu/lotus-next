@@ -1,4 +1,4 @@
-import { createMemo, For, Show } from "solid-js"
+import { createMemo, For, onCleanup, Show } from "solid-js"
 import { ChevronDown, ChevronRight, Search, X } from "@lucide/solid"
 import type { ManagedSkill } from "@services/skill/types"
 import { createUiText } from "../../shell/uiText"
@@ -46,22 +46,32 @@ export function SkillList(props: { catalog: ReturnType<typeof createSkillCatalog
     </div>
     <ul aria-label={text("skills_99aea2f9")}>
       <For each={catalog.filtered()} keyed={(skill: ManagedSkill) => skill.id}>
-        {skill => <li>
-          <button type="button" class="skill-row" aria-current={catalog.current()?.id === skill().id ? "true" : "false"}
-            title={skill().name} onClick={() => props.onSelect(skill())}>
-            <SkillIcon skill={skill()} />
-            <span class="min-w-0">
-              <strong class="block truncate">{skill().name}</strong>
-              <span class="skill-row-meta" data-status={catalog.state(skill())}>
-                <span>{text(statusKeys[catalog.state(skill())])}</span>
-                <span class={skill().availability === "retained" ? "truncate skill-retained" : "truncate"}>
-                  {skill().availability === "retained" ? text("skill_retained") : skill().appId || text(sourceKeys[skill().source])}
+        {skill => {
+          let row!: HTMLButtonElement
+          // Back can focus this row while its switch is still waiting for the Host.
+          onCleanup(() => {
+            if (document.activeElement !== row) return
+            queueMicrotask(() => {
+              if (document.activeElement === document.body && search.offsetWidth) search.focus()
+            })
+          })
+          return <li>
+            <button ref={element => { row = element }} type="button" class="skill-row" aria-current={catalog.current()?.id === skill().id ? "true" : "false"}
+              title={skill().name} onClick={() => props.onSelect(skill())}>
+              <SkillIcon skill={skill()} />
+              <span class="min-w-0">
+                <strong class="block truncate">{skill().name}</strong>
+                <span class="skill-row-meta" data-status={catalog.state(skill())}>
+                  <span>{text(statusKeys[catalog.state(skill())])}</span>
+                  <span class={skill().availability === "retained" ? "truncate skill-retained" : "truncate"}>
+                    {skill().availability === "retained" ? text("skill_retained") : skill().appId || text(sourceKeys[skill().source])}
+                  </span>
                 </span>
               </span>
-            </span>
-            <ChevronRight class="skill-chevron" aria-hidden="true" />
-          </button>
-        </li>}
+              <ChevronRight class="skill-chevron" aria-hidden="true" />
+            </button>
+          </li>
+        }}
       </For>
     </ul>
     <Show when={catalog.filtered().length === 0 && !catalog.loading() && !catalog.loadError()}>

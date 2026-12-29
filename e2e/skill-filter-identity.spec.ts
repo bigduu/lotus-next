@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js";
 import { selectSettingsCategory, settingsSurface } from "./support/settingsNavigation.ts";
 
-for (const scenario of ["enabled", "disabled", "all", "rejected", "last-result", "navigate"] as const) {
+for (const scenario of ["enabled", "disabled", "all", "rejected", "last-result", "navigate", "return"] as const) {
   test(`Skill filter identity after a confirmed toggle: ${scenario}`, async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem("bodhi_onboarded_v1", "1");
@@ -61,6 +61,16 @@ for (const scenario of ["enabled", "disabled", "all", "rejected", "last-result",
       if (scenario === "disabled") await expect(skillSwitch).not.toBeChecked();
       else await expect(skillSwitch).toBeChecked();
       expect(disabled).toEqual(initial);
+      if (scenario === "return") {
+        const back = detailA.getByRole("button", { name: "返回技能列表" });
+        if (await back.isVisible()) {
+          if (await page.evaluate(() => navigator.maxTouchPoints > 0)) await back.tap();
+          else await back.press("Enter");
+        } else {
+          await rowA.getByRole("button").focus();
+        }
+        await expect(rowA.getByRole("button")).toBeFocused();
+      }
       if (scenario === "navigate") {
         const back = detailA.getByRole("button", { name: "返回技能列表" });
         if (await back.isVisible()) await back.click();
@@ -76,7 +86,11 @@ for (const scenario of ["enabled", "disabled", "all", "rejected", "last-result",
     } else {
       await expect(receipt.getByRole("status")).toHaveText("技能状态已保存");
       await expect(receipt).toContainText("debug");
-      if (scenario === "navigate") {
+      if (scenario === "return") {
+        await expect(rowA).toHaveCount(0);
+        await expect(settings.locator(".skill-search input")).toBeFocused();
+        await expect(detailB).not.toBeVisible();
+      } else if (scenario === "navigate") {
         await expect(detailB).toBeVisible();
         await expect(detailB.getByRole("switch")).toBeChecked();
       } else {
@@ -118,7 +132,7 @@ for (const scenario of ["enabled", "disabled", "all", "rejected", "last-result",
         expect(disabled).toEqual(initial);
         expect(writes[1]).toEqual({ base: { skills: { disabled: changed } }, changes: { skills: { disabled: initial } } });
       }
-    } else {
+    } else if (scenario !== "return") {
       await expect(outside).toHaveCount(0);
     }
     expect(observation.pageErrors).toEqual([]);
