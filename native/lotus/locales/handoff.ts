@@ -190,6 +190,33 @@ const labels = {
     "Pièces jointes",
     "अटैचमेंट",
   ],
+  sideChats: [
+    "侧聊", "Side chats", "側聊", "サイドチャット", "Discussions parallèles", "साइड चैट",
+  ],
+  sideModel: [
+    "侧聊沿用原来的模型。新档案缺少原服务或模型时，仍可查看记录。",
+    "Side chats keep their original model. You can still read them if the provider or model is unavailable.",
+    "側聊沿用原本的模型。新檔案缺少原服務或模型時，仍可查看記錄。",
+    "サイドチャットは元のモデルを使います。プロバイダーやモデルがなくても履歴は読めます。",
+    "Les discussions parallèles gardent leur modèle initial. Elles restent lisibles si le fournisseur ou le modèle manque.",
+    "साइड चैट मूल मॉडल का उपयोग करती हैं। प्रदाता या मॉडल उपलब्ध न हो तब भी आप इतिहास पढ़ सकते हैं।",
+  ],
+  sideExcluded: [
+    "这些侧聊会留在原档，可能已清空、格式过旧或无法核对所属会话。请先另存需要的内容。",
+    "These side chats stay in the source. They may have been cleared, use an older format or lack a verified parent chat. Save anything you need separately.",
+    "這些側聊會留在原檔，可能已清空、格式過舊或無法核對所屬對話。請先另存需要的內容。",
+    "消去済み、古い形式、元の会話を確認できないなどの理由で、これらのサイドチャットは元のデータに残ります。必要な内容は別に保存してください。",
+    "Ces discussions restent dans le profil source. Elles peuvent être effacées, dans un ancien format ou sans conversation d’origine vérifiable. Enregistrez à part ce que vous souhaitez garder.",
+    "ये साइड चैट मूल प्रोफ़ाइल में रहेंगी। हो सकता है इन्हें साफ़ किया गया हो, इनका प्रारूप पुराना हो या मूल चैट की पुष्टि न हो सके। ज़रूरी सामग्री अलग से सहेजें।",
+  ],
+  sideUnlisted: [
+    "本次复制清单没有列出侧聊。如有需要，请在原档另存。",
+    "No side chats are listed for copying. Save any you need from the source profile.",
+    "本次複製清單未列出側聊。如有需要，請在原檔另存。",
+    "コピー対象にサイドチャットはありません。必要な内容は元のプロファイルから別に保存してください。",
+    "Aucune discussion parallèle ne figure dans la liste de copie. Enregistrez celles à conserver depuis le profil source.",
+    "कॉपी की सूची में कोई साइड चैट नहीं है। ज़रूरी चैट मूल प्रोफ़ाइल से अलग से सहेजें।",
+  ],
   omitted: [
     "将略过以下不支持的内容",
     "Unsupported items to be left behind",

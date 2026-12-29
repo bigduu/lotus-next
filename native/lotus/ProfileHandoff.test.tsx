@@ -110,6 +110,48 @@ test("profile inspection checks direction, counts, version and proof before offe
   }
 })
 
+test("side chat counts must form a complete, bounded summary of the selected trees", async () => {
+  const row = { sideChats: 1, excludedSideChats: 0 }
+  for (const extra of [
+    { sideChats: 1 }, { excludedSideChats: 1 }, { ...row, sideChats: 0 }, { ...row, sideChats: null },
+    { ...row, sideChats: 2, excludedSessions: 2 }, { ...row, excludedSideChats: 1 },
+    { ...row, excludedSideChats: -1 }, { ...row, excludedSideChats: 0.25 },
+    { ...row, sideChats: true }, { ...row, other: 1 }, { ...row, excludedSideChats: Number.MAX_SAFE_INTEGER },
+  ]) {
+    const host = profileProtocol(async () => reply({ ...plan(), ...extra }))
+    expect(await host.inspect("import").then(() => false, (error) => error.reason === "invalid")).toBe(true)
+  }
+})
+
+for (const direction of ["import", "return"] as const) {
+  test("only a side chat is omitted, so explicit partial confirmation is required for " + direction, async () => {
+    const calls: string[][] = []
+    const host = profileProtocol(async args => {
+      calls.push(args)
+      if (args[1].startsWith("inspect")) return reply({ ...plan(direction), sideChats: 0, excludedSideChats: 1 })
+      return reply(direction === "import" ? imported : returned)
+    })
+    const preview = await host.inspect(direction)
+    expect(await host.commit(preview, true, false).then(() => false, e => e.reason === "invalid")).toBe(true)
+    expect(calls.length).toBe(1)
+    await host.commit(preview, true, true)
+    expect(calls[1]).toEqual(["handoff", direction, token, "drafts-saved", "accept-partial"])
+  })
+
+  test("a copied side chat is already included in the history byte count for " + direction, async () => {
+    const calls: string[][] = []
+    const host = profileProtocol(async args => {
+      calls.push(args)
+      if (args[1].startsWith("inspect")) return reply({ ...plan(direction), sideChats: 1, excludedSideChats: 0 })
+      return reply(direction === "import" ? imported : returned)
+    })
+    const preview = await host.inspect(direction)
+    expect(requiredBytes(preview)).toBe(direction === "import" ? 84 : 1108)
+    await host.commit(preview, true, false)
+    expect(calls[1]).toEqual(["handoff", direction, token, "drafts-saved"])
+  })
+}
+
 test("return requires a compatible component plan and counts the snapshot and cache separately", async () => {
   for (const componentBytes of [0, -1, 0.5, undefined, Number.MAX_SAFE_INTEGER]) {
     const protocol = profileProtocol(async () => reply({ ...plan("return"), componentBytes }))
@@ -228,6 +270,24 @@ test("late inspections after disposal and mismatched identities cannot launch or
   expect(b.events.some((s) => s.startsWith("handoff import"))).toBe(false)
 })
 
+for (const [locale, label] of [
+  ["zh-CN", "侧聊"], ["en-US", "Side chats"], ["zh-TW", "側聊"],
+  ["ja-JP", "サイドチャット"], ["fr-FR", "Discussions parallèles"], ["hi-IN", "साइड चैट"],
+]) {
+  test("a narrow preview lists kept and omitted side chats separately in " + locale, async () => {
+    const app = await open("./HandoffFixture.tsx", {
+      platform: "macos", width: 360, height: 720,
+      storage: { "lotus.preferences.v1": JSON.stringify({ locale }) },
+    })
+    await app.waitFor("id:transfer-inspect")
+    await app.press("id:transfer-inspect")
+    await app.waitFor("id:transfer-side-excluded")
+    expect(app.texts().includes(label + " 6")).toBe(true)
+    expect(app.texts().includes(label + " 2")).toBe(true)
+    expect(app.enabled("id:transfer-commit")).toBe(false)
+  })
+}
+
 test("the native welcome flow makes omissions visible and returns to the copy without a second launch", async () => {
   const app = await open("./HandoffFixture.tsx", { platform: "macos", width: 900, height: 864 })
   await app.waitFor("id:transfer-new")
@@ -235,6 +295,8 @@ test("the native welcome flow makes omissions visible and returns to the copy wi
   await app.press("id:transfer-cancel")
   await app.press("id:transfer-inspect")
   await app.waitFor("id:transfer-excluded")
+  expect(app.shows("id:transfer-side-chats")).toBe(true)
+  expect(app.shows("id:transfer-side-excluded")).toBe(true)
   expect(app.texts().join("").includes("24.1 KiB")).toBe(true)
   expect(app.count("id:transfer-components")).toBe(0)
   expect(app.enabled("id:transfer-commit")).toBe(false)
@@ -250,6 +312,8 @@ test("the native welcome flow makes omissions visible and returns to the copy wi
   await app.waitFor("id:transfer-saved")
   expect(app.count("id:transfer-partial")).toBe(0)
   await app.waitFor("id:transfer-components")
+  expect(app.shows("id:transfer-side-chats")).toBe(true)
+  expect(app.shows("id:transfer-side-excluded")).toBe(false)
   expect(app.texts().join("").includes("658.0 MiB")).toBe(true)
   expect(app.enabled("id:transfer-commit")).toBe(false)
   await app.press("id:transfer-saved")

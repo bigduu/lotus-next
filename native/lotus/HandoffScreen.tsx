@@ -36,6 +36,9 @@ function TransferReview(props: { plan: Preview; flow: ProfileHandoff }) {
         <View class="gap-2 p-4">
           <Text class="font-semibold text-foreground">{"Bamboo " + p.version}</Text>
           <Text testID="transfer-counts" class="text-sm text-foreground">{counts(p)}</Text>
+          <If when={p.sideChats !== undefined}>
+            <Text testID="transfer-side-chats" class="text-sm text-foreground">{t("sideChats") + " " + p.sideChats}</Text>
+          </If>
           <Text testID="transfer-space" class="text-sm text-foreground">
             {t("space") + " " + size(requiredBytes(p))}
           </Text>
@@ -46,6 +49,11 @@ function TransferReview(props: { plan: Preview; flow: ProfileHandoff }) {
           </If>
         </View>
       </Card>
+      <If when={p.sideChats === undefined || !!p.sideChats}>
+        <Text class="text-sm leading-5 text-muted-foreground">
+          {t(p.sideChats === undefined ? "sideUnlisted" : "sideModel")}
+        </Text>
+      </If>
       <Text class="text-sm leading-5 text-muted-foreground">{t("separate")}</Text>
       <If when={p.direction === "import"}>
         <Text class="text-sm leading-5 text-foreground">{t("pinned")}</Text>
@@ -55,6 +63,12 @@ function TransferReview(props: { plan: Preview; flow: ProfileHandoff }) {
         <View class="gap-1">
           <Text class="text-sm font-semibold text-destructive">{t("omitted")}</Text>
           <Text testID="transfer-excluded" class="text-sm text-foreground">{counts(p, true)}</Text>
+          <If when={!!p.excludedSideChats}>
+            <Text testID="transfer-side-excluded" class="text-sm text-foreground">
+              {t("sideChats") + " " + p.excludedSideChats}
+            </Text>
+            <Text class="text-sm leading-5 text-muted-foreground">{t("sideExcluded")}</Text>
+          </If>
           <Checkbox id="transfer-partial" label={t("partial")} checked={f.accepted()} onChange={f.accepted.set} />
         </View>
       </If>

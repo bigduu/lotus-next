@@ -12,6 +12,8 @@ export type Preview = {
   sessions: number
   projects: number
   attachments: number
+  sideChats?: number
+  excludedSideChats?: number
   excludedSessions: number
   excludedProjects: number
   excludedAttachments: number
@@ -66,7 +68,8 @@ export function requiredBytes(plan: Pick<Preview, "bytes" | "componentBytes">) {
 }
 
 export function partial(plan: Preview) {
-  return plan.excludedSessions > 0 || plan.excludedProjects > 0 || plan.excludedAttachments > 0
+  return plan.excludedSessions > 0 || plan.excludedProjects > 0 || plan.excludedAttachments > 0 ||
+    (plan.excludedSideChats ?? 0) > 0
 }
 
 export function profileProtocol(invoke: Invoke = invokeHost) {
@@ -107,14 +110,26 @@ export function profileProtocol(invoke: Invoke = invokeHost) {
     const fields = [
       "sessions", "projects", "attachments", "excludedSessions", "excludedProjects", "excludedAttachments", "bytes", "componentBytes",
     ]
+    // A host with no side records omits both counters, as do older hosts.
+    // Each session can account for at most one side record, kept or excluded.
+    const hasSides = "sideChats" in value || "excludedSideChats" in value
+    if (hasSides) fields.push("sideChats", "excludedSideChats")
     requireReply(
-      value && value.state === "preview" && value.direction === direction && Object.keys(value).length === 13 &&
+      value.state === "preview" && value.direction === direction && Object.keys(value).length === 5 + fields.length &&
         typeof value.token === "string" && /^[0-9a-f]{64}$/.test(value.token) &&
         typeof value.version === "string" && /^\d+\.\d+\.\d+$/.test(value.version) &&
         fields.every((key) => Number.isSafeInteger(value[key]) && value[key] >= 0) &&
         (direction === "return" ? value.componentBytes > 0 : value.componentBytes === 0) &&
         Number.isSafeInteger(requiredBytes(value)),
     )
+    if (hasSides) {
+      const total = value.sideChats + value.excludedSideChats
+      const sessions = value.sessions + value.excludedSessions
+      requireReply(
+        Number.isSafeInteger(total) && Number.isSafeInteger(sessions) && total > 0 &&
+          value.sideChats <= value.sessions && total <= sessions,
+      )
+    }
     return value
   }
 

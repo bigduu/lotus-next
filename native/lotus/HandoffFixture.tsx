@@ -4,17 +4,20 @@ import { installTheme } from "../lotus-theme"
 import { Button } from "../lotus-kit"
 import { handoffController } from "./HandoffController"
 import { HandoffScreen } from "./HandoffScreen"
+import { createPreferences } from "./preferences"
 import { profileProtocol } from "./ProfileHandoff"
 
 function Fixture() {
+  createPreferences()
   let state = "empty"
   const launches = signal(0)
   const host = profileProtocol(async (args) => {
     const name = args[1]
     const reply = (data: object) => ({ lines: [JSON.stringify({ v: 1, ...data })], code: 0 })
     if (name === "inspect" || name === "inspect-return") return reply({
-      state: "preview", version: "2026.12.40", direction: name === "inspect" ? "import" : "return",
+      state: "preview", version: "2026.12.41", direction: name === "inspect" ? "import" : "return",
       token: "a".repeat(64), sessions: 31, projects: 2, attachments: 7, bytes: 12345,
+      sideChats: 6, excludedSideChats: name === "inspect" ? 2 : 0,
       componentBytes: name === "inspect" ? 0 : 658 * 1024 ** 2,
       excludedSessions: name === "inspect" ? 3 : 0, excludedProjects: 0, excludedAttachments: 0,
     })
