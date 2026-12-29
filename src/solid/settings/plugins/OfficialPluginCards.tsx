@@ -1,4 +1,6 @@
 import { Database, ExternalLink, Link2, Monitor, PackageCheck } from "@lucide/solid"
+import { useContext } from "solid-js"
+import { SettingsTasks } from "../SettingsTasks"
 import { createUiText } from "../../shell/uiText"
 import { isOfficialSource, pluginName } from "@/lib/settings/officialPlugins"
 import type { InstalledPluginView, PluginSourceNpm } from "@services/plugin"
@@ -28,9 +30,11 @@ function AppCard(props: {
   children: JSX.Element
 }) {
   const uiText = createUiText()
+  const tasks = useContext(SettingsTasks)
   const custom = () => props.integration && !isOfficialSource(props.integration)
   const title = () => props.integration ? pluginName(props.integration) : appNames[props.id]
-  return <article aria-label={title()} class="flex min-w-0 flex-col py-3">
+  return <article aria-label={title()} class="flex min-w-0 flex-col py-3" tabindex={-1}
+    ref={(node) => { if (props.id === "jiandu") tasks?.arrive("jianduSetup", node) }}>
     <div class="flex items-start gap-3">
       <div class="order-last flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
         {props.id === "nova" ? <Monitor class="size-5" /> : <Database class="size-5" />}
