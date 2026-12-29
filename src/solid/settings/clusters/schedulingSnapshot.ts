@@ -1,6 +1,9 @@
 // The Host stamps both times. Only elapsed request time comes from this device.
 export const snapshotLifetime = 60_000
 export const blockerLabels = {
+  paused: "pool_paused",
+  cluster_membership: "pool_cluster_membership",
+  permission_mode: "pool_permission_mode",
   at_capacity: "pool_at_capacity",
   missing_tools: "pool_missing_tools",
   no_matching_role: "pool_no_matching_role",
