@@ -146,3 +146,64 @@ test("lost setup request can be resubmitted only after an explicit retry on an u
   await app.waitFor("text:model-ready")
   expect(state.writes).toBe(2)
 })
+
+const status = api + "bamboo/setup/status"
+for (const failure of ["unavailable", "invalid flag", "incomplete", "denied"]) {
+  test("unknown setup status blocks an unverified first default, then reloads · " + failure, async () => {
+    let ok = false
+    const app = await open("./ProviderFixture.tsx", {
+      platform: "macos", width: 740, height: 1140,
+      network: {
+        [providers]: { body: initial },
+        [status]: () => {
+          if (ok) return { body: { model_setup_in_app: true } }
+          if (failure === "invalid flag") return { body: { model_setup_in_app: "true" } }
+          if (failure === "incomplete") return { body: {} }
+          return { status: failure === "denied" ? 403 : 503, body: "hidden-error" }
+        },
+      },
+    })
+    await app.press("id:providers")
+    await app.waitUntil(() => app.shows("id:settings-error") || app.shows("id:chat-model"))
+    expect(app.shows("id:settings-error")).toBe(true)
+    expect(app.shows("id:chat-model")).toBe(false)
+    expect(app.texts().join("").includes("hidden")).toBe(false)
+    ok = true
+    await app.press("id:provider-reload")
+    await app.waitFor("id:first-model-hint")
+    expect(app.requests().filter(r => r.method !== "GET").length).toBe(0)
+  })
+}
+
+for (const host of ["legacy", "explicit off", "not found", "updated", "read failed"]) {
+  test("legacy default entry must still be available and legacy at save time · " + host, async () => {
+    let reviewing = false, saved = false
+    const app = await open("./ProviderFixture.tsx", {
+      platform: "macos", width: 740, height: 1140,
+      network: {
+        [providers]: () => ({ body: saved ? accepted : initial }),
+        [status]: () => {
+          if (host === "not found") return { status: 404, body: {} }
+          if (host === "legacy") return { body: { is_complete: true, has_proxy_config: false, has_proxy_env: false } }
+          if (host === "read failed" && reviewing) return { status: 503, body: "hidden-error" }
+          return { body: { model_setup_in_app: reviewing && host === "updated" } }
+        },
+        ["POST " + api + "bamboo/config"]: () => {
+          saved = true
+          return { body: {} }
+        },
+      },
+    })
+    await app.press("id:providers")
+    await app.waitFor("id:chat-provider")
+    await app.press("id:chat-provider")
+    await app.press("role:option[Local]")
+    await app.waitFor("text:edited-0")
+    reviewing = true
+    await app.press("id:provider-save")
+    const failed = host === "updated" || host === "read failed"
+    await app.waitUntil(() => app.shows("id:settings-error") || saved)
+    expect(saved).toBe(!failed)
+    expect(app.requests().filter(r => r.method === "POST").length).toBe(failed ? 0 : 1)
+  })
+}
