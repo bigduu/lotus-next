@@ -1391,7 +1391,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     unsavedForHandoff: () =>
       hasDraftContent() || !!sideQuestion() || !!workReference() ||
       Array.from(drafts.entries()).some(([key, item]) =>
-        key !== draftKey() && !!(
+        key.startsWith(base() + "\0") && key !== draftKey() && !!(
           item.text || item.images?.length || item.skillIds?.length || item.sideQuestion ||
           item.prompt || item.reference
         ),
