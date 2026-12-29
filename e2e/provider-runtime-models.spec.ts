@@ -1270,3 +1270,87 @@ test("provider keys require explicit replacement on a new origin and explicit re
   expect(writes[1]).toEqual({ base: { type: relay.type, config: {} }, config: { credential_change: { action: "clear" } } })
   expect(outgoing.some((data) => data.includes("stale-browser-password"))).toBe(false)
 })
+
+for (const outcome of ["same", "other-provider", "other-effort", "compatibility", "no-commit", "changed-readback"] as const) {
+  test(`first-run retry reconciles uncertain write: ${outcome}`, async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name === "tablet-chromium", "desktop and phone first-send contract")
+    await page.addInitScript(() => {
+      localStorage.setItem("bodhi_onboarded_v1", "1")
+      localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+    })
+    const observation = await installArtifactRuntime(page, standaloneScenario)
+    const a = { provider: "provider-a", model: "fixture-model" }
+    const b = { ...a, provider: "provider-b" }
+    const instances = [a, b].map(({ provider }) => ({
+      id: provider, type: "openai", label: provider, enabled: true,
+      config: { runtime_models: [a.model] },
+    }))
+    const probes: typeof a[] = []
+    const writes: typeof a[] = []
+    const sends: Record<string, unknown>[] = []
+    let chat: (typeof a & { reasoning_effort?: string }) | undefined
+    let divergentCompatibility = false
+    let postProbeReads = 0
+    await page.route("**/api/v1/bamboo/setup/status", route => route.fulfill({ json: {
+      is_complete: !!chat, model_setup_in_app: true, has_proxy_config: false, has_proxy_env: false, message: "",
+    } }))
+    await page.route("**/api/v1/sessions?*", route => route.fulfill({ json: { sessions: [], total: 0, limit: 200, offset: 0 } }))
+    await page.route("**/api/v1/bamboo/settings/provider-instances", route => {
+      if (outcome === "changed-readback" && probes.length === 2 && ++postProbeReads >= 2) chat = { ...a, reasoning_effort: "low" }
+      return route.fulfill({ json: {
+        default_provider_instance_id: divergentCompatibility ? b.provider : chat?.provider ?? a.provider,
+        instances, ...(chat ? { defaults: { chat } } : {}), features: { provider_model_ref: true },
+      } })
+    })
+    await page.route("**/api/v1/bamboo/settings/provider-instances/*/probe", route => {
+      probes.push({ provider: new URL(route.request().url()).pathname.split("/").at(-2)!, model: route.request().postDataJSON().model })
+      return route.fulfill({ json: { status: "ready" } })
+    })
+    await page.route("**/api/v1/bamboo/config", route => {
+      if (route.request().method() !== "POST") return route.fallback()
+      writes.push(route.request().postDataJSON().defaults.chat)
+      if (writes.length === 1) {
+        chat = outcome === "no-commit" ? undefined : outcome === "other-provider" ? b : outcome === "other-effort" ? { ...a, reasoning_effort: "low" } : a
+        divergentCompatibility = outcome === "compatibility"
+        return route.abort("failed")
+      }
+      chat = a
+      return route.fulfill({ json: {} })
+    })
+    await page.route("**/api/v1/chat", route => {
+      sends.push(route.request().postDataJSON())
+      return route.fulfill({ json: { session_id: "all-surface-session", status: "started" } })
+    })
+    await page.goto(standaloneScenario.entryUrl)
+    const editor = page.getByRole("textbox", { name: "消息", exact: true })
+    const send = page.getByRole("button", { name: "发送消息", exact: true })
+    const draft = "Keep the original unsent draft"
+    await editor.fill(draft)
+    await expect(send).toBeDisabled()
+    await page.getByRole("button", { name: "配置模型", exact: true }).click()
+    await page.locator(".provider-defaults").getByRole("combobox").first().click()
+    await page.getByRole("option", { name: /provider-a/ }).click()
+    const verify = page.getByRole("button", { name: "验证并使用模型", exact: true })
+    await verify.click()
+    await expect(page.getByRole("alert")).toContainText("无法确认默认模型")
+    await expect(verify).toBeEnabled()
+    expect(writes).toEqual([a])
+    expect(sends).toEqual([])
+    await verify.click()
+    if (outcome === "same" || outcome === "no-commit") {
+      await expect(editor).toHaveText(draft)
+      await expect(send).toBeEnabled()
+      expect(writes).toEqual(outcome === "same" ? [a] : [a, a])
+      await send.click()
+      await expect.poll(() => sends.length).toBe(1)
+      expect(sends[0]).toMatchObject({ model_ref: a })
+    } else {
+      await expect(page.getByRole("alert")).toContainText("同一项设置已在别处修改")
+      await expect(page.getByRole("button", { name: "仅重新加载对话默认模型" })).toBeVisible()
+      expect(writes).toEqual([a])
+      expect(sends).toEqual([])
+    }
+    expect(probes).toEqual([a, a])
+    expect(observation.pageErrors).toEqual([])
+  })
+}

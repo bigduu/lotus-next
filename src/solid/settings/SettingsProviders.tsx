@@ -484,7 +484,8 @@ export function SettingsProviders(props: { onModelReady?: () => void; onOpenLimi
     const selected = intent === "models" && preferred && value.enabled ? preferred : ""
     if (selected && !(value.config.runtime_models as string[]).includes(selected)) throw new Error(text("provider_pref_choose"))
     const next = selected ? { provider: id, model: selected, reasoningEffort: "" as const } : undefined
-    const attempt = next && firstSetup() ? verification.begin() : undefined
+    const attempt = next && firstSetup() ? { ...verification.begin(), observed: snapshot() } : undefined
+    let convergedChat = false
     const stale = () => getBackendStorageScope() !== scope || (attempt && !attempt.isCurrent())
     const before = baseline ?? readDefaults()
     setPartial(undefined)
@@ -509,6 +510,7 @@ export function SettingsProviders(props: { onModelReady?: () => void; onOpenLimi
           if (stale() || editing() !== id) return
           const result = await saveDefaults(withChat(before, next), before, text, false, attempt)
           if (!result || stale()) return
+          convergedChat = result.convergedChat
           if (!confirmsModel(result.confirmed.roles.chat, next)) {
             throw new Error(text(attempt ? "model_probe_unconfirmed" : "settings_field_conflict"))
           }
@@ -525,7 +527,7 @@ export function SettingsProviders(props: { onModelReady?: () => void; onOpenLimi
       if (stale()) return
       await appStore.getState().fetchModels()
       if (next && attempt) {
-        if (!isActiveChat(next) || !attempt.confirm()) {
+        if (!isActiveChat(next, convergedChat) || !attempt.confirm()) {
           setListError(text("model_probe_unconfirmed"))
           return
         }
