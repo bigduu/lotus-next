@@ -8,6 +8,7 @@ import { Button } from "../../ui/button"
 import { Switch } from "../../ui/switch"
 import { ClusterDialog, NodeDialog, NodeLogsDialog, placementLabel } from "./ClusterDialogs"
 import { PoolScheduling } from "./PoolScheduling"
+import { PairingSection } from "./PairingSection"
 import { ACTION_LABEL, createClusterFabric, type ClusterFabric } from "./createClusterFabric"
 
 const STATUS: Record<NodeStatus, { label: Parameters<ClusterFabric["text"]>[0]; class: string }> = {
@@ -185,7 +186,7 @@ export function SettingsClusters() {
   const c = createClusterFabric()
   const { text, notice, loadError } = c
   return <div class="settings-groups space-y-3">
-    <p class="settings-help">{text("cluster_ssh_secrets_hint")}</p>
+    <PairingSection />
     <Show when={notice()}>{(entry) =>
       <div role={entry().kind === "err" ? "alert" : "status"} class={cn("flex items-start gap-2 rounded-md border px-3 py-2 text-xs",
         entry().kind === "err" ? "border-destructive/30 bg-destructive/10 text-destructive" : "border-primary/30 bg-primary/10 text-primary")}>
@@ -203,6 +204,7 @@ export function SettingsClusters() {
       </div>
     </Show>
     <PoolScheduling fabric={c} />
+    <p class="settings-help">{text("cluster_ssh_secrets_hint")}</p>
     <FabricSection kind="node" fabric={c} />
     <FabricSection kind="cluster" fabric={c} />
     <NodeDialog fabric={c} />
