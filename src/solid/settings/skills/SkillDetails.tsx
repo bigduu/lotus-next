@@ -13,6 +13,7 @@ const tabs = ["skill_tab_usage", "skill_tab_instructions", "skill_tab_quality"] 
 
 export function SkillDetails(props: {
   skill: ManagedSkill
+  outsideFilter: boolean
   enabled: boolean
   unavailable: boolean
   busy: boolean
@@ -62,6 +63,7 @@ export function SkillDetails(props: {
         </Button>
       </Show>
     </div>
+    <Show when={props.outsideFilter}><p class="skill-warning" role="status">{text("skill_outside_filter")}</p></Show>
     <Show when={props.skill.description}><p class="skill-description">{props.skill.description}</p></Show>
     <Show when={props.skill.availability === "retained"}>
       <p class="skill-warning">{text("skill_retained_help")}</p>
