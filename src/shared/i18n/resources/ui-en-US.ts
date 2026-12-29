@@ -29,6 +29,7 @@ export const uiEnUs = {
   "skill_view_draft": "View draft",
   "skill_retained_help": "The latest version could not load. The previous version is still available.",
   "skill_empty_detail": "Select a skill to view its details",
+  "skill_outside_filter": "This skill no longer matches the current filters. Its details remain open.",
   "skill_source_label": "Source",
   "skill_import_title": "Add skill",
   "skill_import_app": "Add from an app",
