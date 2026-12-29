@@ -415,6 +415,22 @@ describe("official plugin center", () => {
     expect(post).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ["stopped", "已启用 · 未连接"],
+    ["ready", "已连接"],
+    ["connecting", "连接中"],
+    ["degraded", "降级"],
+    ["error", "连接失败"],
+    ["future-state", "状态未知"],
+  ])("renders an enabled MCP connection with status %s without connecting", async (status, label) => {
+    inventory = [nova()]; servers = [server(true, status)]
+    await mount(); await installed()
+    const toggle = document.querySelector('[role="switch"]')!
+    expect(toggle.getAttribute("aria-checked")).toBe("true")
+    expect(toggle.parentElement?.querySelector('[data-slot="badge"]')?.textContent).toBe(label)
+    expect(post).not.toHaveBeenCalled()
+  })
+
   it("updates actual MCP enable and connection state through the existing APIs", async () => {
     inventory = [nova()]; servers = [server()]
     await mount(); await installed()
