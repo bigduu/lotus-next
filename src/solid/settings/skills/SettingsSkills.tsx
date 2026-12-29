@@ -36,7 +36,8 @@ export function SettingsSkills(props: { headingId: string; onMcp: () => void }) 
       // A keyboard user may have reached a control before the next frame.
       const focused = document.activeElement
       if (focused && focused !== document.body && focused !== origin) return
-      const target = root.querySelector<HTMLElement>(detail ? ".skill-back" : '.skill-row[aria-current="true"]')
+      const target = detail ? root.querySelector<HTMLElement>(".skill-back")
+        : root.querySelector<HTMLElement>('.skill-row[aria-current="true"]') ?? root.querySelector<HTMLElement>(".skill-search input")
       if (target?.offsetWidth) {
         target.focus({ preventScroll: true })
         target.scrollIntoView({ block: "nearest" })
@@ -118,7 +119,7 @@ export function SettingsSkills(props: { headingId: string; onMcp: () => void }) 
         <SkillList catalog={catalog} onSelect={skill => { catalog.select(skill.id); dismiss(); navigate(true) }} />
         <Show when={!catalog.current()}><p class="skill-placeholder">{text("skill_empty_detail")}</p></Show>
         <For each={catalog.current() ? [catalog.current()!] : []} keyed={(skill: ManagedSkill) => skill.id}>
-          {skill => <SkillDetails skill={skill()} enabled={catalog.state(skill()) === "enabled"}
+          {skill => <SkillDetails skill={skill()} outsideFilter={catalog.outsideFilter()} enabled={catalog.state(skill()) === "enabled"}
             unavailable={!!catalog.loadError()} busy={busy()}
             canApply={draft?.current() !== undefined} attached={draft?.current()?.id === skill().id}
             onApply={() => void apply(skill(), draft?.current())} onBack={() => navigate(false)}
