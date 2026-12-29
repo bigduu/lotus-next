@@ -57,7 +57,10 @@ export function SkillImportDialog(props: {
   }
   const openAppDraft = () => {
     if (appDraft?.selection === selection()) return openDraft(appDraft)
-    openDraft({ markdown: appMarkdown(server(), aliases(), text("skill_import_app_summary", { app: server() }), text("skill_import_app_body")) })
+    const selected = tools().filter(tool => aliases().includes(tool.alias))
+    const summary = text("skill_import_app_summary", { app: server() })
+    const body = text("skill_import_app_body", { command: `bamboo mcp skill ${server()}` })
+    openDraft({ markdown: appMarkdown(server(), selected, summary, body) })
   }
   const back = () => {
     if (step() === "preview") return go("edit")

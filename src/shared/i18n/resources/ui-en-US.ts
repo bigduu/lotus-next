@@ -49,7 +49,7 @@ export const uiEnUs = {
   "skill_import_no_tools": "This app has no compatible tools.",
   "skill_import_app_error": "Couldn’t load apps or tools. Check the connection and retry.",
   "skill_import_app_summary": "Answer questions using the selected tools in {{app}}.",
-  "skill_import_app_body": "Use the listed tools only when needed for the user’s request. Ask before making changes. Summarize results and flag missing information.",
+  "skill_import_app_body": "Use the listed tools only when needed for the user’s request. Ask before making changes. Summarize results and flag missing information.\n\nIf `exec_command` lists this app as an MCP Skill, load `{{command}}` there and use only the names in parentheses. Otherwise use the available aliases. Stop if a tool is unavailable.",
   "skill_import_tools": "Declared tools",
   "skill_import_too_large": "Choose a single Markdown file up to 512 KiB.",
   "skill_import_read_error": "Can’t read this file. Choose a UTF-8 Markdown file or paste its contents.",

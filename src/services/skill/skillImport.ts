@@ -34,15 +34,19 @@ export async function appTools(serverId: string) {
   })
 }
 
-export function appMarkdown(serverId: string, aliases: string[], description: string, body: string) {
+export function appMarkdown(serverId: string, selected: Awaited<ReturnType<typeof appTools>>, description: string, body: string) {
   const name = `app-${serverId.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-/, "")}`
     .slice(0, 64).replace(/-$/, "")
   return [
     "---", `name: ${name}`, `description: ${JSON.stringify(description)}`,
-    `allowed-tools: ${JSON.stringify(aliases)}`,
+    `allowed-tools: ${JSON.stringify(selected.map(tool => tool.alias))}`,
     "metadata:", `  lotus_mcp_server: ${JSON.stringify(serverId)}`, "---", body, "",
-    // load_skill returns only the instruction body, without the frontmatter.
-    ...aliases.map(alias => "- `" + alias + "`"),
+    // The host can switch modes after import. Skill over MCP exposes original
+    // names, while native discovery uses aliases. Never embed free-form labels.
+    ...selected.map(({ alias, label }) => {
+      const original = label !== alias && /^[A-Za-z0-9_.-]{1,128}$/.test(label)
+      return "- `" + alias + "`" + (original ? " (`" + label + "`)" : "")
+    }),
   ].join("\n")
 }
 

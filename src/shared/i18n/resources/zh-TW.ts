@@ -55,7 +55,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     "skill_import_no_tools": "此應用程式沒有可用的相容工具。",
     "skill_import_app_error": "無法載入應用程式或工具。請檢查連線後重試。",
     "skill_import_app_summary": "使用 {{app}} 中選取的工具回答問題。",
-    "skill_import_app_body": "僅在使用者的要求需要時使用列出的工具。修改前先徵得使用者同意。彙整結果並指出缺少的資訊。",
+    "skill_import_app_body": "僅在使用者的要求需要時使用列出的工具。修改前先徵得使用者同意。彙整結果並指出缺少的資訊。\n\n若 `exec_command` 將此應用程式列為 MCP 技能，請用它載入 `{{command}}`，僅使用括號中的工具原名。其他情況請使用可用的別名。工具無法使用時請停止呼叫。",
     "skill_import_tools": "宣告的工具",
     "skill_import_too_large": "請選擇單一不超過 512 KiB 的 Markdown 檔案。",
     "skill_import_read_error": "無法讀取檔案。請選擇 UTF-8 編碼的 Markdown 檔案或貼上內容。",

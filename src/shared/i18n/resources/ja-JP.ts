@@ -55,7 +55,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     "skill_import_no_tools": "このアプリには対応するツールがありません。",
     "skill_import_app_error": "アプリまたはツールを読み込めません。接続を確認して再試行してください。",
     "skill_import_app_summary": "{{app}} で選択したツールを使って質問に答えます。",
-    "skill_import_app_body": "ユーザーの依頼に必要な場合のみ、指定のツールを使ってください。変更前に許可を求め、結果と不足している情報をまとめてください。",
+    "skill_import_app_body": "ユーザーの依頼に必要な場合のみ、指定のツールを使ってください。変更前に許可を求め、結果と不足している情報をまとめてください。\n\n`exec_command` にこのアプリが MCP スキルとして表示される場合は、そこで `{{command}}` を読み込み、括弧内のツール名だけを使用してください。それ以外の場合は利用可能な別名を使用してください。ツールが利用できない場合は呼び出しを中止してください。",
     "skill_import_tools": "指定されたツール",
     "skill_import_too_large": "512 KiB 以下の Markdown ファイルを 1 つ選んでください。",
     "skill_import_read_error": "読み取れません。UTF-8 の Markdown ファイルを選ぶか、内容を貼り付けてください。",

@@ -55,7 +55,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     "skill_import_no_tools": "Cette application n’a aucun outil compatible.",
     "skill_import_app_error": "Impossible de charger les applications ou les outils. Vérifiez la connexion et réessayez.",
     "skill_import_app_summary": "Répondre aux questions avec les outils sélectionnés dans {{app}}.",
-    "skill_import_app_body": "Utilisez les outils indiqués uniquement si la demande le nécessite. Demandez l’accord de l’utilisateur avant toute modification. Résumez les résultats et signalez les informations manquantes.",
+    "skill_import_app_body": "Utilisez les outils indiqués uniquement si la demande le nécessite. Demandez l’accord de l’utilisateur avant toute modification. Résumez les résultats et signalez les informations manquantes.\n\nSi `exec_command` répertorie cette application parmi les compétences MCP, chargez-y `{{command}}` et utilisez uniquement les noms entre parenthèses. Sinon, utilisez les alias disponibles. Arrêtez si un outil est indisponible.",
     "skill_import_tools": "Outils déclarés",
     "skill_import_too_large": "Choisissez un seul fichier Markdown de 512 Kio maximum.",
     "skill_import_read_error": "Lecture impossible. Choisissez un fichier Markdown UTF-8 ou collez son contenu.",

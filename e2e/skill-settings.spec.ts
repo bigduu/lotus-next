@@ -276,6 +276,8 @@ test("An app skill is previewed, added off, enabled, applied to the draft and re
   await dialog.getByRole("button", { name: "下一步" }).click();
   const markdown = await dialog.getByRole("textbox", { name: "SKILL.md 内容" }).inputValue();
   expect(markdown).toContain('allowed-tools: ["mcp__docs__read"]');
+  expect(markdown).toContain("`bamboo mcp skill docs`");
+  expect(markdown).toContain("`mcp__docs__read` (`read`)");
   expect(markdown).not.toContain("private-command");
   await dialog.getByRole("button", { name: "预览" }).click();
   await expect(dialog.getByRole("checkbox", { name: "添加后启用" })).not.toBeChecked();

@@ -116,6 +116,8 @@ it("builds an editable draft from the connected app without importing commands, 
   await click("下一步")
   expect(source().value).toContain('allowed-tools: ["mcp__docs__read"]')
   expect(source().value).toContain('lotus_mcp_server: "docs"')
+  expect(source().value).toContain("`bamboo mcp skill docs`")
+  expect(source().value).toContain("`mcp__docs__read` (`read`)")
   expect(source().value).not.toMatch(/PRIVATE|write/)
   expect(source().disabled).toBe(false)
   const edited = source().value + "\nCheck the summary."

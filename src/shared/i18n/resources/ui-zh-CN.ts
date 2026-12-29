@@ -49,7 +49,7 @@ export const uiZhCn = {
   "skill_import_no_tools": "此应用没有可用的兼容工具。",
   "skill_import_app_error": "无法加载应用或工具。请检查连接后重试。",
   "skill_import_app_summary": "使用 {{app}} 中选定的工具回答问题。",
-  "skill_import_app_body": "仅在用户请求需要时使用列出的工具。修改前先征得用户同意。总结结果并指出缺失的信息。",
+  "skill_import_app_body": "仅在用户请求需要时使用列出的工具。修改前先征得用户同意。总结结果并指出缺失的信息。\n\n若 `exec_command` 将此应用列为 MCP 技能，用它加载 `{{command}}`，仅使用括号中的工具原名。其他情况下使用可用的别名。工具不可用时停止调用。",
   "skill_import_tools": "声明的工具",
   "skill_import_too_large": "请选择一个不超过 512 KiB 的 Markdown 文件。",
   "skill_import_read_error": "无法读取文件。请选择 UTF-8 编码的 Markdown 文件或粘贴内容。",

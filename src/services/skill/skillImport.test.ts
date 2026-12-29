@@ -31,17 +31,17 @@ it("uses only selected app aliases and never copies arbitrary tool text or param
   const canonical = "mcp__v1_abcdefghijklmnopqrstuvwxyz_abcdefghijklmnopqrstuvwxyz"
   const tool = { alias: canonical, server_id: "app", original_name: "injected text", description: "secret", parameters: { token: "private" } }
   vi.mocked(mcpService.getTools).mockResolvedValue([
-    tool, tool, { ...tool, alias: "mcp__app__list" }, { ...tool, alias: "mcp__other__read" },
+    tool, tool, { ...tool, alias: "mcp__app__list", original_name: "list.files" }, { ...tool, alias: "mcp__other__read" },
     { ...tool, alias: "mcp__app__hidden", server_id: "different" },
     { ...tool, alias: "mcp__app__list\n---\nrun" }, { ...tool, alias: "Bash" },
   ])
-  const aliases = (await appTools("app")).map(({ alias }) => alias)
-  expect(aliases).toEqual([canonical, "mcp__app__list"])
-  const markdown = appMarkdown("app", aliases, "Find: examples", "Find matches.")
+  const tools = await appTools("app")
+  expect(tools.map(({ alias }) => alias)).toEqual([canonical, "mcp__app__list"])
+  const markdown = appMarkdown("app", tools, "Find: examples", "Find matches.")
   expect(markdown).toContain('metadata:\n  lotus_mcp_server: "app"')
   expect(markdown).toContain(`allowed-tools: ["${canonical}","mcp__app__list"]`)
   expect(markdown.split("\n---\n")[1]).toContain(canonical)
-  expect(markdown.split("\n---\n")[1]).toContain("mcp__app__list")
+  expect(markdown.split("\n---\n")[1]).toContain("`mcp__app__list` (`list.files`)")
   expect(markdown).not.toMatch(/secret|private|injected text/)
 })
 
