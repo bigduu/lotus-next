@@ -24,66 +24,13 @@ import type { Conversation } from "./conversation"
 import { Attachments, Reasoning, ToolCard } from "./HistoryCards"
 import type { Connection } from "./BambooSession"
 import { ConversationActions } from "./ConversationActions"
-
-const segmenter =
-  typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
-    ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
-    : null
-// In runtimes without a segmenter, split only between unambiguous ASCII or Han characters.
-// Other scripts, combining marks, emoji and joined sequences travel together.
-const ordinary = /^[\x20-\x7e\u3400-\u9fff]$/u
-export function nextPrefix(source: string, start: number): number {
-  const remaining = source.length - start
-  if (remaining < 2) return source.length
-  const wanted = Math.max(1, Math.ceil(remaining / 7)),
-    tail = source.slice(start)
-  if (segmenter) {
-    for (const part of segmenter.segment(tail)) {
-      const end = part.index + part.segment.length
-      if (end >= wanted) return start + end
-    }
-  } else {
-    for (let i = wanted; i < tail.length; i++) {
-      if (ordinary.test(tail[i - 1]) && ordinary.test(tail[i])) return start + i
-    }
-  }
-  return source.length
-}
+import { createReplyReveal } from "./replyReveal"
 
 function AssistantText(props: { chat: InteractiveConversation; content: string; live: boolean; id: string }) {
   const visible = signal(props.live ? "" : props.content)
-  let target = "",
-    frame: number | undefined,
-    last = 0
-  function cancel() {
-    if (frame !== undefined) cancelAnimationFrame(frame)
-    frame = undefined
-  }
-  function tick(now: number) {
-    frame = undefined
-    const current = visible()
-    if (current === target) return
-    if (now - last >= 25 || !current.length) {
-      last = now
-      visible.set(target.slice(0, nextPrefix(target, current.length)))
-    }
-    if (visible() !== target) frame = requestAnimationFrame(tick)
-  }
-  effect(() => {
-    const text = props.content,
-      animate = props.live && !reduceMotion()
-    untracked(() => {
-      target = text
-      if (!animate || !target.startsWith(visible())) {
-        cancel()
-        visible.set(text)
-        return
-      }
-      if (!visible() && target) visible.set(target.slice(0, nextPrefix(target, 0)))
-      if (visible() !== target && frame === undefined) frame = requestAnimationFrame(tick)
-    })
-  })
-  cleanup(cancel)
+  const reveal = createReplyReveal(visible.set)
+  effect(() => reveal.update(props.content, props.live && !reduceMotion()))
+  cleanup(reveal.stop)
   return (
     <LinkedMarkdown
       chat={props.chat}
