@@ -11,6 +11,7 @@ import { readConfirmedSession, changeRootMode } from "./RootMode"
 import { checkOwner } from "./settingsCatalog"
 import { loadSnapshot, type Snapshot as ProviderSnapshot } from "./ProviderAPI"
 import { modelPending, readVerification } from "./ModelVerification"
+import { importedProfile } from "./ProfileIdentity"
 import { watchMagpie, type MagpieConnection } from "./Magpie"
 import { localMagpieOrigin, type MagpieHandoff } from "../../src/services/config/magpieProtocol"
 import { createPreferences, localize as l } from "./preferences"
@@ -950,7 +951,19 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       refreshCurrent()
     }
   }
-  const verificationRequired = () => owner() && !selected() && modelPending(base())
+  // A re-created connection has a different identity even when the label
+  // and model match. Never submit an imported conversation through a guess.
+  function modelRepair() {
+    if (!selected() || !importedProfile(base())) return
+    const current = info()
+    if (!current) return
+    if (modelPending(base()) || !groups().length) return "setup"
+    if (!groups().some((group) =>
+      group.provider === current.provider && group.models.includes(current.model),
+    )) return "select"
+  }
+  const verificationRequired = () =>
+    (owner() && !selected() && modelPending(base())) || !!modelRepair()
   const canSend = () =>
     Boolean(
       base() &&
@@ -1464,6 +1477,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     connect,
     disconnect,
     chooseModel,
+    modelRepair,
     chooseEffort,
     theme,
     openPanel,

@@ -214,7 +214,7 @@ Bamboo 和菩提默认使用 Lotus Next，并保留旧版 Lotus 前端用于回�
 
 **Bamboo 桌面版**使用 Lotus Kit 和内置的 Bamboo API 引擎。在 Apple Silicon 上执行 `python3 native/package-macos.py --bamboo --version 2026.12.1 --build 1 /tmp/Bamboo.app`，再用[桌面装配工具](https://github.com/bigduu/Bodhi-AI/tree/dev/native-macos)补齐引擎和浏览器后启动。Bamboo 使用自己的应用标识和数据目录。请保留旧版 Bodhi 及其历史记录。
 
-首次使用[支持档案迁移的宿主](https://github.com/bigduu/Bodhi-AI/blob/dev/docs/native-handoff.md)时，可选「使用独立档案」或「查看可复制的内容」。复制前请退出 Bodhi AI，核对未确认的操作，另存草稿。两端需要完全相同的 Bamboo 引擎构建。确认会话、项目、会话附件目录中的文件（含旧附件）和略过项后再复制。请在预览版重新登录并配置模型，保留两个版本，期间不要修改原历史。
+首次使用[支持档案迁移的宿主](https://github.com/bigduu/Bodhi-AI/blob/dev/docs/releasing.md#native-profile-handoff)时，可选「使用独立档案」或「查看可复制的内容」。复制前请退出 Bodhi AI，核对未确认的操作，另存草稿。两端需要完全相同的 Bamboo 引擎构建。确认会话、项目、会话附件目录中的文件（含旧附件）和略过项后再复制。请在预览版重新登录并配置模型，保留两个版本，期间不要修改原历史。
 
 若想带着新记录回到正式版，请先结束任务、另存草稿。在「设置 → 通用」选「创建回切副本」。预览版会停止服务，复核原档案，确认后另存到 `BodhiReturn`。退出两个客户端，之后每次用预览版显示的命令打开新副本。直接点 Bodhi AI 图标仍会打开原档案。已有原生档案无法合并历史。使用导入档案期间暂停安装更新。
 

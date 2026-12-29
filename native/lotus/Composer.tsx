@@ -141,6 +141,33 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
         props.welcome ? "mx-auto w-full max-w-[664px] px-3 pb-3 pt-1.5" : "mx-auto w-full max-w-[856px] px-3 pb-3 pt-2"
       }
     >
+      <If when={!!c.modelRepair?.()}>
+        <View class="flex-row flex-wrap items-center gap-2 px-2 pb-2">
+          <Text testID="imported-model-hint" class="min-w-0 flex-1 text-sm text-foreground">
+            {c.modelRepair() === "setup"
+              ? l(
+                  "导入的会话需要在本机重新配置并验证模型。",
+                  "Set up and verify a local model for this imported chat.",
+                  "匯入的對話需要在本機重新設定並驗證模型。",
+                  "取り込んだ会話用のモデルをこの端末で設定し確認してください。",
+                  "Configurez et vérifiez un modèle local pour cette conversation importée.",
+                  "इस आयातित चैट के लिए स्थानीय मॉडल सेट करें और सत्यापित करें।",
+                )
+              : l(
+                  "原提供方或模型不可用。请在下方选择模型，确认后再发送。",
+                  "The earlier provider or model is unavailable. Choose a model below before sending.",
+                  "原提供方或模型無法使用。請在下方選擇模型，確認後再傳送。",
+                  "以前のプロバイダーまたはモデルは利用できません。下でモデルを選択してください。",
+                  "Le fournisseur ou le modèle précédent est indisponible. Choisissez un modèle avant l’envoi.",
+                  "पहले का प्रदाता या मॉडल उपलब्ध नहीं है। भेजने से पहले नीचे मॉडल चुनें।",
+                )}
+          </Text>
+          <If when={!props.secondary && c.owner()}>
+            <Button id="imported-model-setup" compact label={tr("model_setup_open")}
+              disabled={c.busy() || c.connecting() || c.running()} onPress={() => c.panel.set("providers")} />
+          </If>
+        </View>
+      </If>
       <If when={c.routingStale()}>
         <Text testID="pending-import" class="p-2 text-sm text-muted-foreground">
           模型配置待核实，发送和补全已暂停。请在配置分享中查询进度。若无待确认的导入，请重新连接。
@@ -359,6 +386,9 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
             <ContextRing chat={c} />
           </If>
           <ModelEffortPicker
+            repairFor={c.modelRepair?.() === "select"
+              ? JSON.stringify([c.base(), c.selected(), c.info()?.birth, c.info()?.created, c.info()?.etag])
+              : undefined}
             modelGroups={c.groups()}
             model={c.selected() ? (c.info()?.model ?? "") : (c.draftModel()?.model ?? "")}
             modelProvider={c.selected() ? c.info()?.provider : c.draftModel()?.provider}

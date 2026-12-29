@@ -1,4 +1,4 @@
-import { Clipboard, Scroll, signal, Text, View } from "nsh"
+import { Clipboard, Scroll, signal, Text, View, windowSize } from "nsh"
 import { Button, Card, Checkbox, Icon } from "../lotus-kit"
 import type { Conversation } from "./conversation"
 import type { startDesktop } from "./DesktopEngine"
@@ -10,6 +10,13 @@ import { modelPending } from "./ModelVerification"
 
 export const returnCommand =
   'BAMBOO_DATA_DIR="$HOME/Library/Application Support/com.bamboo.desktop/BodhiReturn" "/Applications/Bodhi AI.app/Contents/MacOS/bodhi"'
+
+function size(bytes: number) {
+  if (bytes < 1024) return bytes + " B"
+  if (bytes < 1024 ** 2) return (bytes / 1024).toFixed(1) + " KiB"
+  if (bytes < 1024 ** 3) return (bytes / 1024 ** 2).toFixed(1) + " MiB"
+  return (bytes / 1024 ** 3).toFixed(2) + " GiB"
+}
 
 function counts(p: Preview, omitted = false) {
   return [
@@ -28,7 +35,7 @@ function TransferReview(props: { plan: Preview; flow: ProfileHandoff }) {
         <View class="gap-2 p-4">
           <Text class="font-semibold text-foreground">{"Bamboo " + p.version}</Text>
           <Text testID="transfer-counts" class="text-sm text-foreground">{counts(p)}</Text>
-          <Text class="text-xs text-muted-foreground">{p.bytes + " B"}</Text>
+          <Text class="text-xs text-muted-foreground">{size(p.bytes)}</Text>
         </View>
       </Card>
       <Text class="text-sm leading-5 text-muted-foreground">{t("separate")}</Text>
@@ -78,7 +85,11 @@ export function HandoffScreen(props: { flow: ProfileHandoff }) {
   const f = props.flow, page = f.page
   return (
     <Scroll class="flex-1 bg-background">
-      <View testID="transfer-screen" class="mx-auto w-full max-w-[636px] gap-5 px-6 pb-12 pt-12">
+      <View
+        testID="transfer-screen"
+        class="mx-auto w-full max-w-[636px] gap-5 px-6 pb-12"
+        style={{ paddingTop: Math.max(36, (windowSize().height - (page() === "review" ? 600 : 300)) * 0.32) }}
+      >
         <View class="flex-row items-center gap-2">
           <Icon name="brand" size={24} />
           <Text class="text-sm font-semibold text-muted-foreground">Bamboo</Text>
