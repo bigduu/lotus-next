@@ -18,6 +18,8 @@ import { Transcript } from "./ChatView"
 import { Composer } from "./Composer"
 import { EnvironmentMenu } from "./DraftContext"
 import { WorkspaceHeader } from "./WorkspaceHeader"
+import { createLedger, type Ledger } from "./ledger/Controller"
+import { LedgerPage, LedgerReminder } from "./ledger/Page"
 import { Navigation } from "./Navigation"
 import { SidePanel } from "./SidePanel"
 import { installTheme } from "../lotus-theme"
@@ -29,6 +31,7 @@ function App() {
   installRenderers()
   const c = createConversation(false, !managed())
   const service = startDesktop(c)
+  const ledger = createLedger(c)
   const preferences = panelPreferences(),
     split = signal(false)
   const secondary = createConversation(c)
@@ -45,7 +48,7 @@ function App() {
   })
   const workspace = () => (
     <If
-      when={c.panel() === "projects"}
+      when={c.panel() === "projects" || ledger.opened()}
       else={
         <If
           when={c.panel() === "discussions" || c.panel() === "discussionGuest"}
@@ -55,6 +58,7 @@ function App() {
               else={
                 <Chat
                   chat={c}
+                  ledger={ledger}
                   secondary={secondary}
                   split={split}
                   preferences={preferences}
@@ -79,7 +83,9 @@ function App() {
         </If>
       }
     >
-      <Projects chat={c} />
+      <If when={ledger.opened()} else={<Projects chat={c} />}>
+        <LedgerPage ledger={ledger} />
+      </If>
     </If>
   )
   return (
@@ -213,6 +219,7 @@ function SecondPane(p: { primary: Conversation; chat: Conversation; goals: Manag
 }
 function Chat(props: {
   chat: Conversation
+  ledger: Ledger
   secondary: Conversation
   split: ReturnType<typeof signal<boolean>>
   service: ReturnType<typeof startDesktop>
@@ -269,7 +276,7 @@ function Chat(props: {
   return (
     <View class="relative flex-1 flex-row bg-background">
       <If when={docked()}>
-        <Navigation chat={c} close={closeNav} collapse={toggle} width={left()} />
+        <Navigation chat={c} ledger={props.ledger} close={closeNav} collapse={toggle} width={left()} />
         <ResizeHandle
           id="nav-resize"
           label={l(
@@ -375,6 +382,7 @@ function Chat(props: {
           <UpdateNotice updates={props.updates!} review={() => c.openPanel("settings")} />
         </If>
         <SetupNotices chat={c} />
+        <LedgerReminder ledger={props.ledger} />
         <If
           when={Boolean(c.selected())}
           else={
@@ -501,7 +509,7 @@ function Chat(props: {
             onPress={closeNav}
             class="absolute inset-0 bg-black/25"
           />
-          <Navigation chat={c} close={closeNav} collapse={closeNav} />
+          <Navigation chat={c} ledger={props.ledger} close={closeNav} collapse={closeNav} />
         </View>
       </If>
       <If when={secondGoals.opened() && !!secondGoals.entry()}>

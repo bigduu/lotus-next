@@ -240,7 +240,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
   const draftUltra = signal(false),
     appearance = signal<Appearance>("system"),
     panel = signal<
-      "settings" | "connection" | "providers" | "session" | "projects" | "discussions" | "discussionGuest" | null
+      "settings" | "connection" | "providers" | "session" | "projects" | "ledger" | "discussions" | "discussionGuest" | null
     >(null)
   const localRecovery = signal(false)
   const reviewRoom = signal<{ profile: string; resource: string; actor: string } | undefined>(undefined)

@@ -16,7 +16,7 @@ import {
   X,
 } from "@lucide/solid"
 import { createUiText } from "../shell/uiText"
-import { local, priorities, reminderTimes, tabOf } from "./model"
+import { local, priorities, reminderTimes, tabOf } from "../../lib/ledger/model"
 import type { Ledger } from "./controller"
 import type { Priority } from "@services/ledger"
 
