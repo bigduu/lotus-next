@@ -4,6 +4,7 @@ import type { createTicketIngressOperations } from "@services/tickets/ingress"
 import { appStore } from "@shared/store/appStore/state"
 import type { InputState } from "@shared/store/appStore/slices/inputStateSlice"
 import type { Message, UserMessage } from "@shared/types/chatMessages"
+import { createDraftUnloadGuard } from "./createComposerDraftRecovery"
 
 type Send = ReturnType<typeof createTicketIngressOperations>["send"]
 export type TicketOutboxScope = {
@@ -31,6 +32,9 @@ function matches(current: InputState | undefined, expected: InputState) {
 // receipts and admission. Never inject a provisional message into chat history.
 export function createTicketOutbox(send: Send, scope: TicketOutboxScope | undefined, clearError: () => void) {
   const [rows, setRows] = createSignal<Outgoing[]>([])
+  const protect = createDraftUnloadGuard()
+  // Unseen sessions and rows already in history can still need an exact retry.
+  createEffect(rows, entries => protect(entries.some(row => row.state === "sending" || row.state === "unconfirmed")))
   const activeOwner = createMemo(() => scope?.owner())
   const current = createMemo(() => rows().filter(row => row.owner === activeOwner()))
   const hydrated = createMemo(() => {
@@ -69,6 +73,8 @@ export function createTicketOutbox(send: Send, scope: TicketOutboxScope | undefi
       (!draft || matches(appStore.getState().getInputState(id), draft)), {
       retryId: retry?.state === "unconfirmed" ? retry.message.id : undefined,
       onPosting(messageId, restored) {
+        // Cover the handoff synchronously, before clearing the editor.
+        protect(true)
         postingId = messageId
         const message: UserMessage = {
           id: messageId, role: "user", content: restored.message, createdAt: "",

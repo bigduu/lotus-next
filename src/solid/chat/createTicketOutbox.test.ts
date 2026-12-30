@@ -6,6 +6,7 @@ import { appStore } from "@shared/store/appStore/state"
 import type { Message } from "@shared/types/chatMessages"
 import { createStoreSelector } from "../state/createStoreSelector"
 import { createTicketIngress } from "./createTicketIngress"
+import { protectTransientDrafts } from "./createComposerDraftRecovery"
 
 const id = "ticket-supervisor"
 const owner = "origin/A/1"
@@ -69,14 +70,14 @@ it("swaps only the exact user row to history, even if it is paged out before the
   flush()
   expect(f.outbox.visible()).toHaveLength(1)
   f.history([outgoing.message])
-  flush()
+  expectUnloadProtection(true)
   expect(f.outbox.visible()).toEqual([])
   f.history([])
   flush()
   expect(f.outbox.visible()).toEqual([])
   f.accept()
   await sending
-  flush()
+  expectUnloadProtection(false)
   expect(f.outbox.visible()).toEqual([])
   expect(f.post).toHaveBeenCalledTimes(1)
 })
@@ -202,4 +203,80 @@ it("does not dispatch after the backend changes during request validation", asyn
   expect(draft()).toBe(previous)
   expect(f.post).not.toHaveBeenCalled()
   expect(sessionStorage.getItem(receipt)).toBeNull()
+})
+
+function expectUnloadProtection(expected: boolean) {
+  flush()
+  const event = new Event("beforeunload", { cancelable: true })
+  const prevent = vi.spyOn(event, "preventDefault")
+  expect(window.dispatchEvent(event)).toBe(!expected)
+  expect(prevent).toHaveBeenCalledTimes(expected ? 1 : 0)
+}
+
+function mountImageEditor() {
+  const disposeEditor = createRoot(dispose => {
+    const images = createStoreSelector(appStore, state => state.inputStates[id]?.attachments.length)
+    protectTransientDrafts(() => images() ? id : null, () => !!images())
+    return dispose
+  })
+  onTestFinished(disposeEditor)
+  return disposeEditor
+}
+
+it("protects an image across background delivery, uncertainty and retry without writing the payload to storage", async () => {
+  const f = fixture()
+  expectUnloadProtection(false)
+  const closeEditor = mountImageEditor()
+  expectUnloadProtection(true)
+  const sending = f.submit()
+  await f.posted()
+  expect(draft().attachments).toEqual([])
+  closeEditor()
+  expectUnloadProtection(true)
+  state().setInputContent(id, "Next")
+  f.select("other-backend/B/1")
+  expectUnloadProtection(true)
+  f.reject(new Error("Lost acknowledgement"))
+  await sending
+  expectUnloadProtection(true)
+  const stored = JSON.stringify([localStorage, sessionStorage])
+  expect(stored).not.toContain(image.name)
+  expect(stored).not.toContain(image.base64)
+  f.select(owner)
+  expectUnloadProtection(true)
+  const retry = f.outbox.retry(() => true)
+  await f.posted(2)
+  expectUnloadProtection(true)
+  f.accept()
+  await retry
+  expectUnloadProtection(false)
+  expect(draft().content).toBe("Next")
+})
+
+it.each(["accepted", "rejected"] as const)("shares one warning with editor drafts and releases only its own guard after %s", async outcome => {
+  const f = fixture()
+  mountImageEditor()
+  expectUnloadProtection(true)
+  const sending = f.submit()
+  await f.posted()
+  expectUnloadProtection(true)
+  state().setAttachments(id, [{ ...image, id: "new" }])
+  expectUnloadProtection(true)
+  if (outcome === "accepted") f.accept()
+  else f.reject(new ApiError("Invalid request", 400, "Bad Request"))
+  await sending
+  expectUnloadProtection(true)
+  state().setAttachments(id, [])
+  expectUnloadProtection(false)
+})
+
+it("removes the warning on shell disposal even if the receipt is still unknown", async () => {
+  const f = fixture()
+  const sending = f.submit()
+  await f.posted()
+  f.reject(new Error("Lost acknowledgement"))
+  await sending
+  expectUnloadProtection(true)
+  f.dispose()
+  expectUnloadProtection(false)
 })

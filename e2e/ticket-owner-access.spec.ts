@@ -199,17 +199,37 @@ test("retries the exact unconfirmed instruction without replacing the next draft
   const retry = page.getByRole("button", { name: "重试发送", exact: true })
   const original = "Prepare a summary"
   const next = "Draft for later"
+  const dialogs: string[] = []
+  page.on("dialog", async dialog => {
+    dialogs.push(dialog.type())
+    await dialog.dismiss()
+  })
+  const cancelReload = async () => {
+    const before = dialogs.length
+    await page.evaluate(() => location.reload())
+    await expect.poll(() => dialogs.slice(before)).toEqual(["beforeunload"])
+  }
+  const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
   try {
     await editor.fill(original)
+    await page.locator('input[type="file"][accept="image/*"]').setInputFiles({
+      name: "supervisor-draft.png", mimeType: "image/png", buffer: Buffer.from(pixel, "base64"),
+    })
+    await expect(page.getByAltText("supervisor-draft.png", { exact: true })).toBeVisible()
     await editor.press("Enter")
     await expect(pending).toContainText(original)
     await expectComposerText(editor, "")
+    await expect(page.locator("[data-composer-attachments] img")).toHaveCount(0)
+    await cancelReload()
     await editor.fill(next)
   } finally {
     fail()
   }
   await expect(retry).toBeVisible()
+  await cancelReload()
   await expectComposerText(editor, next)
+  expect(posts[0]).toMatchObject({ images: [{ name: "supervisor-draft.png" }] })
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(pixel)
   await expect(page.getByRole("button", { name: "发送消息", exact: true })).toBeDisabled()
   await retry.click()
   await expect.poll(() => posts.length).toBe(2)
@@ -218,6 +238,7 @@ test("retries the exact unconfirmed instruction without replacing the next draft
   await expect(page.getByText(original, { exact: true })).toHaveCount(1)
   await expect(retry).toHaveCount(0)
   await expectComposerText(editor, next)
+  expect(await page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true })))).toBe(true)
   expect(runtime.pageErrors).toEqual([])
 })
 
