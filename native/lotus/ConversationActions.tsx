@@ -329,6 +329,7 @@ function GuidancePanel(props: { ctx: ActionContext }) {
   const extras = () =>
     Boolean(
       c.workReference?.() ||
+      c.photoOffer?.() ||
       c.files?.items().length ||
       c.files?.pending() ||
       c.prompt?.() ||

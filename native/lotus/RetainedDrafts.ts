@@ -3,6 +3,7 @@ import type { Timing } from "./SessionActions"
 import { history, recoverFirst, type SendOptions } from "./BambooChat"
 import { readSession, type SessionLifetime, type SessionSnapshot } from "./BambooSession"
 import { checkOwner } from "./settingsCatalog"
+import { photoDestination } from "./PhotoSource"
 import { nativeProfileScope } from "./ProfileIdentity"
 import { fileMessage } from "./fileDraft"
 import { localize as l, text as tr } from "./preferences"
@@ -26,6 +27,7 @@ interface Input {
   allowed(): boolean
   manualReceipt(): boolean
   quick(): boolean
+  photoOrigin?(): string | undefined
   stale(): boolean
   locked(): boolean
   matchesContext(expected?: Context): boolean
@@ -61,9 +63,14 @@ export function createRetention(input: Input) {
     return [...rows(), ...temporary()].filter((entry) => entry.origin === origin && include(entry.actor))
   })
   const saving = signal(false), issue = signal(""), checking = signal(false)
-  const scope = () => input.allowed() && !input.quick() && !input.stale() && !input.manualReceipt()
-    ? draftScope(input.origin(), input.session(), input.snapshot(), input.project(), input.workspace())
-    : undefined
+  const scope = () => {
+    if (!input.allowed() || input.quick() || input.stale() || input.manualReceipt()) return
+    const ref = draftScope(input.origin(), input.session(), input.snapshot(), input.project(), input.workspace())
+    const original = input.photoOrigin?.()
+    // Keep the first-turn receipt independent from an occupied New Session.
+    // Only an in-memory receipt belongs to a reversible photo review.
+    return ref && original ? { ...ref, resource: "\0" + JSON.stringify(["", "", original]) } : ref
+  }
   const current = computed(() => {
     const ref = scope()
     return ref && (temporary().find((entry) => sameRecoveryScope(entry, ref)) || rows().find((entry) => sameRecoveryScope(entry, ref)))
@@ -87,7 +94,7 @@ export function createRetention(input: Input) {
   const busy = () => working() || input.locked()
   const textStatus = () => scope() ? input.recovery().readStatus() : "ready"
   const unavailable = () => shelfFailed() || textStatus() === "failed"
-  const canSave = () => !!scope() && !unavailable() && !uncertain() && input.matchesContext() && !input.recovery().canRestore() &&
+  const canSave = () => !input.photoOrigin?.() && !!scope() && !unavailable() && !uncertain() && input.matchesContext() && !input.recovery().canRestore() &&
     hasContent(input.content()) && !busy()
   const blocksSend = (guidance?: Timing) => {
     if (input.stale() || working() || (!!scope() && unavailable())) return true
@@ -195,7 +202,7 @@ export function createRetention(input: Input) {
     input.apply(copyContent(saved.value.content))
   }
   const canBackup = () => !!scope() && !busy() && !input.recovery().canRestore() && input.matchesContext()
-  const canExchange = () => !shelfFailed() && textStatus() === "ready" && canBackup()
+  const canExchange = () => !input.photoOrigin?.() && !shelfFailed() && textStatus() === "ready" && canBackup()
   // A previous lifetime has no editor in this session. It can still be
   // backed up from the local shelf, with no retry identity or send options.
   function backup(entry?: Retained) {
@@ -291,7 +298,8 @@ export function createRetention(input: Input) {
             }
           return
         }
-        if (result.state === "committed") committed = result.session
+        const source = input.photoOrigin?.()
+        if (result.state === "committed" && (!source || photoDestination(source, result.session))) committed = result.session
       } else if (session && seen?.birth && !attempt.first) {
         const ref = { base: saved.origin, session }
         if (!sameDraftLifetime(seen, await readSession(ref)) || !active()) throw Error()

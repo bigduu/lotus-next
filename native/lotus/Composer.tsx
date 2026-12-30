@@ -14,6 +14,7 @@ import { createDraftCompletion } from "./draftCompletion"
 import { text as tr, localize as l } from "./preferences"
 import { Text, View, cleanup, effect, signal, windowSize } from "nsh"
 import { permissionScope } from "./ComposerPermission"
+import { PhotoMove, QuickPhotoPicker } from "./PhotoMove"
 import { permissionModes } from "../../src/shared/i18n/permissionModes"
 import type { Conversation } from "./conversation"
 import { ModelEffortPicker } from "./ModelEffortPicker"
@@ -236,6 +237,7 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
             />
           </View>
         </If>
+        <PhotoMove chat={c} />
         <AttachmentStrip chat={c} />
         <FileStrip chat={c} />
         <DraftRetention chat={c} />
@@ -258,7 +260,7 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
                   pasteMaxSize={fileLimit}
                   onPaste={(e) => {
                     if (!current()) return
-                    if (mode() && (e.tooLarge.length || e.files.length))
+                    if (mode() && !c.canStagePhotos?.() && (e.tooLarge.length || e.files.length))
                       c.notice.set(
                         l(
                           "快速对话仅支持纯文字",
@@ -344,7 +346,8 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
               <Icon name="image" />
             </View>
           </If>
-          <If when={!mode()}>
+          <QuickPhotoPicker chat={c} />
+          <If when={!mode() && !c.photoReview?.()}>
             <Permission chat={c} locked={locked()} />
           </If>
           <If when={!props.welcome}>
@@ -359,7 +362,7 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
               onPress={() => void c.images.add()}
             />
           </If>
-          <If when={!mode()}>
+          <If when={!mode() && !c.photoReview?.()}>
             <IconButton
               id="attach-file"
               icon="clip"
@@ -397,7 +400,7 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
             value={c.selected() ? (c.info()?.effort ?? "auto") : c.draftEffort()}
             onModelChange={c.chooseModel}
             onChange={c.chooseEffort}
-            allowUltra={!mode() && (!c.selected() || !!c.info()?.rootMode || c.info()?.mode === "ultra")}
+            allowUltra={!mode() && !c.photoReview?.() && (!c.selected() || !!c.info()?.rootMode || c.info()?.mode === "ultra")}
             thinkingMode={
               mode() ? "standard" : c.selected() ? (c.info()?.mode ?? null) : c.draftUltra() ? "ultra" : "standard"
             }

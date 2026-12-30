@@ -104,7 +104,7 @@ export function DraftRetention(props: { chat: Conversation; save?: typeof saveFi
   const decision = signal<Decision | null>(null), managing = signal(false), exporting = signal(false)
   const attachments = () => !!c.images.items().length || !!c.files.items().length
   const recoverable = () => attachments() || c.protectedDraft() || c.textSaveFailed() || (!c.selected() && !!c.draft())
-  const canOffer = () => !!r.current() || (!!r.scope() && recoverable())
+  const canOffer = () => !!r.current() || (!c.photoReview?.() && !!r.scope() && recoverable())
   const label = () => {
     if (r.saving()) return tr("desktop_saving")
     if (r.uncertain()) return tr("desktop_uncertain")

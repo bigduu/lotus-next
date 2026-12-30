@@ -1,6 +1,20 @@
 import type { LabelKey } from "../preferences"
 
 export const shellShared = {
+  local_image_limit: [
+    "目前對話只接受文字。可將本次文字和圖片帶到新對話，原記錄留在這裡。",
+    "ここではテキストのみ送信できます。文章と画像を新しいチャットへ移せます。履歴はここに残ります。",
+    "Ce chat accepte uniquement du texte. Déplacez le brouillon et les images vers un nouveau chat. L’historique reste ici.",
+    "यह चैट केवल टेक्स्ट लेती है। ड्राफ़्ट और चित्र नई चैट में ले जाएँ। पुराना इतिहास यहीं रहेगा।",
+  ],
+  local_image_move: ["帶草稿開新對話", "下書きで新規チャット", "Nouveau chat avec ce brouillon", "ड्राफ़्ट से नई चैट खोलें"],
+  local_image_review: [
+    "傳送前請核對草稿與模型。記錄仍在原對話。",
+    "送信前に下書きとモデルを確認してください。履歴は元のチャットに残ります。",
+    "Vérifiez le brouillon et le modèle avant l’envoi. L’historique reste dans le chat d’origine.",
+    "भेजने से पहले ड्राफ़्ट और मॉडल जाँचें। इतिहास मूल चैट में रहेगा।",
+  ],
+  local_image_return: ["帶草稿返回原對話", "下書きを持って戻る", "Revenir avec le brouillon", "ड्राफ़्ट के साथ वापस जाएँ"],
   image_route_unknown: [
     "尚未確認目前模型是否支援圖片。",
     "このモデルの画像対応は未確認です。",
