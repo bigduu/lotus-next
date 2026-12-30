@@ -7,6 +7,8 @@ import { ResizeHandle, Button, Icon, IconButton, SelectField } from "../lotus-ki
 import { text as tr, localize as l } from "./preferences"
 import { Text, View, mount, signal, windowSize, effect, token } from "nsh"
 import { Commands } from "./CommandPalette"
+import { createManagerGoals, type ManagerGoals } from "./ProjectGoalController"
+import { ProjectGoalPanel } from "./ProjectGoalPanel"
 import { Projects } from "./Projects"
 import { GuestDiscussion } from "./GuestDiscussion"
 import { Discussions } from "./Discussions"
@@ -86,7 +88,7 @@ function App() {
     </If>
   )
 }
-function SecondPane(p: { primary: Conversation; chat: Conversation; close: () => void }) {
+function SecondPane(p: { primary: Conversation; chat: Conversation; goals: ManagerGoals; close: () => void }) {
   const c = p.chat,
     width = signal(412)
   return (
@@ -203,7 +205,7 @@ function SecondPane(p: { primary: Conversation; chat: Conversation; close: () =>
       </If>
       <If when={c.panel() === "session" && !!c.selected() && c.selected() !== p.primary.selected()}>
         <View class="absolute inset-0 bg-background">
-          <SidePanel chat={c} width={width()} />
+          <SidePanel chat={c} goals={p.goals} width={width()} />
         </View>
       </If>
     </View>
@@ -218,9 +220,13 @@ function Chat(props: {
   preferences: ReturnType<typeof panelPreferences>
 }) {
   const c = props.chat,
+    goals = createManagerGoals(c),
     nav = signal(false),
     prefs = props.preferences,
     collapsed = prefs.collapsed
+  // Width changes may hide a pane, but must never dispose its open editor or pending write.
+  const secondGoals = createManagerGoals(props.secondary, () => !!props.split() &&
+    props.secondary.base() === c.base() && props.secondary.selected() !== c.selected())
   const split = () => !!props.split() && windowSize().width >= 900 && c.panel() !== "session"
   const welcome = () =>
     !!c.base() && !c.selected() && !c.localText() && !split() && c.panel() !== "session" && windowSize().height >= 580
@@ -355,7 +361,7 @@ function Chat(props: {
           <If when={desktop() && !!c.selected() && !c.localText() && c.panel() !== "session" && !split()}>
             <IconButton id="actors" label={tr("org_child")} icon="cpu" onPress={() => c.inspect("actors")} />
           </If>
-          <Commands chat={c} split={split()} toggleSplit={toggleSplit} />
+          <Commands chat={c} goals={goals} secondaryGoals={secondGoals} split={split()} toggleSplit={toggleSplit} />
           <IconButton
             id="inspector"
             disabled={c.localText()}
@@ -438,7 +444,7 @@ function Chat(props: {
         </If>
       </View>
       <If when={split()}>
-        <SecondPane primary={c} chat={props.secondary} close={() => props.split.set(false)} />
+        <SecondPane primary={c} chat={props.secondary} goals={secondGoals} close={() => props.split.set(false)} />
       </If>
       <If when={c.panel() === "session" && canDock()}>
         <ResizeHandle
@@ -457,25 +463,27 @@ function Chat(props: {
           onResize={(v) => prefs.right.set(clampWidth(v, 340, rightMax()))}
           onCommit={prefs.commit}
         />
-        <SidePanel chat={c} width={paneWidth()} />
       </If>
-      <If when={c.panel() === "session" && !canDock()}>
-        <View class="absolute inset-0 flex-row justify-end">
-          <View
-            testID="panel-backdrop"
-            accessibilityLabel={l(
-              "关闭侧栏",
-              "Close panel",
-              "關閉側欄",
-              "パネルを閉じる",
-              "Fermer le panneau",
-              "पैनल बंद करें",
-            )}
-            role="button"
-            onPress={c.dock.close}
-            class="absolute inset-0 bg-black/25"
-          />
-          <SidePanel chat={c} width={paneWidth()} />
+      <If when={c.panel() === "session"}>
+        {/* Keep the active editor and pending requests mounted while the panel moves. */}
+        <View class={canDock() ? "shrink-0 flex-row" : "absolute inset-0 flex-row justify-end"}>
+          <If when={!canDock()}>
+            <View
+              testID="panel-backdrop"
+              accessibilityLabel={l(
+                "关闭侧栏",
+                "Close panel",
+                "關閉側欄",
+                "パネルを閉じる",
+                "Fermer le panneau",
+                "पैनल बंद करें",
+              )}
+              role="button"
+              onPress={c.dock.close}
+              class="absolute inset-0 bg-black/25"
+            />
+          </If>
+          <SidePanel chat={c} goals={goals} width={paneWidth()} />
         </View>
       </If>
       <If when={!canDockNav() && nav()}>
@@ -495,6 +503,9 @@ function Chat(props: {
           />
           <Navigation chat={c} close={closeNav} collapse={closeNav} />
         </View>
+      </If>
+      <If when={secondGoals.opened() && !!secondGoals.entry()}>
+        <ProjectGoalPanel scope={secondGoals.entry()!} close={secondGoals.close} />
       </If>
     </View>
   )

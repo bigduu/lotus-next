@@ -1,5 +1,6 @@
 import { projectText } from "./locales/project"
-import { sendRequest } from "./Transport"
+import { BambooResponseError, validSessionBirth } from "./BambooSession"
+import { sameAuthorization, sendRequest } from "./Transport"
 import type {
   ProjectManifest,
   ProjectSummary,
@@ -9,12 +10,29 @@ import type {
 import type { BrowseFolderResponse, Workspace } from "../../src/services/workspace/types"
 import { checkOwner } from "./settingsCatalog"
 export type { ProjectManifest, ProjectSummary }
+export type ProjectTicketLink = {
+  project: Pick<ProjectSummary, "id" | "created_at" | "project_path">
+  ticket: string
+  session: string
+  created: string
+  birth?: string
+}
+export function verifyTicketActor(link: ProjectTicketLink, actor: ProjectSession) {
+  if (actor.id !== link.session || actor.created_at !== link.created || actor.parent_session_id ||
+      actor.root_mode_birth_token !== link.birth) throw Error("forbidden")
+}
+export function verifyTicketProject(expected: ProjectTicketLink["project"], fresh?: ProjectSummary) {
+  if (!fresh || fresh.status !== "active" || fresh.id !== expected.id ||
+      fresh.id === "@supervisor" || fresh.created_at !== expected.created_at || fresh.project_path !== expected.project_path)
+    throw Error("forbidden")
+}
 export const supervisorId = "bamboo-default-supervisor"
 export type ProjectSession = {
   id: string
   title: string
   kind: string
   project_id?: string
+  root_mode_birth_token?: string | null
   worker_origin?: string | null
   parent_session_id?: string | null
   created_at: string
@@ -82,7 +100,13 @@ function verify(p: ProjectManifest, id?: string) {
 export function projectError(e: unknown, write = false) {
   return projectText(projectErrorKey(e, write))
 }
+// A separate request revoked access while this response was in flight.
+// Clear protected views, but never treat this as proof a write was rejected.
+export class ProjectAccessLost extends Error {
+  constructor() { super("forbidden") }
+}
 export function projectErrorKey(e: unknown, write = false) {
+  if (write && e instanceof ProjectAccessLost) return "unconfirmed"
   const code = e instanceof Error ? e.message : ""
   if (code === "planning-unsupported") return "planningUnsupported"
   if (code === "sprint-unlinked") return "sprintUnlinked"
@@ -95,23 +119,55 @@ export function projectErrorKey(e: unknown, write = false) {
   if (write) return "unconfirmed"
   return code === "invalid" ? "invalid" : "loadFailed"
 }
-export function projectClient(base: string, alive: () => boolean) {
-  const valid = () => ensure(alive())
+export function projectClient(base: string, alive: () => boolean, capability?: string) {
+  // Never continue a multi-step operation or publish its result using a
+  // replacement login, even if the URL, session and project still match.
+  const account = sameAuthorization(base)
+  const valid = () => {
+    if (!account()) throw new ProjectAccessLost()
+    ensure(alive())
+  }
   let admitted = false
+  const revocations = new Set<() => void>()
+  function onAccessLost(listener: () => void) {
+    revocations.add(listener)
+    return () => { revocations.delete(listener) }
+  }
+  function revoke() {
+    admitted = false
+    version = ""
+    for (const listener of revocations) listener()
+  }
+  let requested = 0
+  let admission = 0
   let version = ""
   const owner = async () => {
     valid()
+    const check = ++requested
     let observed = ""
-    admitted = await checkOwner(base, undefined, (value) => {
+    let capabilities: string[] = []
+    const allowed = await checkOwner(base, (items) => { capabilities = items }, (value) => {
       observed = value
+    }).catch((error) => {
+      if (error instanceof BambooResponseError && [401, 403].includes(error.status)) return false
+      throw error
     })
     valid()
+    // Artifact reads can overlap a board refresh or a reply. A completed
+    // newer decision supersedes both an old grant and an old refusal.
+    if (check < admission) throw Error("superseded")
+    admission = check
+    admitted = allowed && (!capability || capabilities.includes(capability))
     version = admitted ? observed : ""
-    if (!admitted) throw Error("forbidden")
+    if (!admitted) {
+      revoke()
+      throw Error("forbidden")
+    }
   }
   async function call<T>(path: string, method = "GET", body?: unknown, revision?: number): Promise<T> {
     valid()
     if (!admitted) throw Error("forbidden")
+    const verified = admission
     const response = await sendRequest(base + "/api/v1/" + path, {
       method,
       redirect: "error",
@@ -125,7 +181,9 @@ export function projectClient(base: string, alive: () => boolean) {
     })
     valid()
     if ([401, 403].includes(response.status)) {
-      admitted = false
+      // A late denial still fails its own request, but cannot revoke a
+      // subsequent owner check completed by an explicit board refresh.
+      if (verified === admission) revoke()
       // Bamboo also uses 403 for a valid owner planning a Sprint before the
       // first verified project link. Never echo a server-provided diagnostic.
       if (response.status === 403 && path === "tickets/sprints/command") {
@@ -149,6 +207,7 @@ export function projectClient(base: string, alive: () => boolean) {
     if (!response.ok) throw Error("request")
     const result: T = await response.json()
     valid()
+    if (!admitted) throw new ProjectAccessLost()
     return result
   }
   const projectPath = (id: string) => {
@@ -157,6 +216,9 @@ export function projectClient(base: string, alive: () => boolean) {
   }
   async function list() {
     await owner()
+    return verifiedProjects()
+  }
+  async function verifiedProjects() {
     const result = await call<{ projects: ProjectSummary[] }>("projects")
     ensure(
       Array.isArray(result.projects) &&
@@ -275,16 +337,20 @@ export function projectClient(base: string, alive: () => boolean) {
     )
     return result.categories
   }
-  async function session(id: string, project: string, createdAt?: string) {
+  async function session(id: string, project: string | null, createdAt?: string) {
     ensure(safeId(id))
     const { session } = await call<{ session: ProjectSession }>("sessions/" + encodeURIComponent(id))
     ensure(
       session.id === id &&
         session.kind === "root" &&
-        session.project_id === project &&
+        (session.project_id ?? null) === project && (project !== null || id === supervisorId) &&
         (!createdAt || createdAt === session.created_at),
     )
-    return session
+    // Legacy roots can omit the token or send null. Keep all project visits
+    // and linked tickets on the same representation as the chat snapshot.
+    const birth = session.root_mode_birth_token ?? undefined
+    ensure(birth === undefined || validSessionBirth(birth))
+    return { ...session, root_mode_birth_token: birth }
   }
   async function inventory(id: string) {
     const result = await call<Inventory>(projectPath(id) + "/worktrees")
@@ -350,11 +416,14 @@ export function projectClient(base: string, alive: () => boolean) {
   }
   return {
     owner,
+    onAccessLost,
+    admitted: () => admitted && account(),
     version: () => version,
     call,
     approvals,
     pending,
     list,
+    verifiedProjects,
     manifest,
     resources,
     folder,

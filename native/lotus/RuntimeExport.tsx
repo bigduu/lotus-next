@@ -165,6 +165,7 @@ export function RuntimeExport(props: {
               : "导出并复制"
   return (
     <Modal
+      guardDismiss
       title={title()}
       width={528}
       danger={step() === "unlock" || sensitive()}

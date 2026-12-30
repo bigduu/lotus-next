@@ -89,6 +89,7 @@ export function CatalogDialog(props: {
   }
   return (
     <Modal
+      guardDismiss
       title={action.title}
       width={520}
       danger={review() && action.danger}

@@ -166,6 +166,26 @@ test("native export verifies scoped fields and server protection before explicit
   privateScreen(app)
   expect(app.requests().filter((r) => r.method === "POST").length).toBe(2)
 })
+test("guarded dismissal leaves export locked until the user confirms and returns to the options", async () => {
+  const app = await start()
+  await pick(app)
+  for (const way of ["backdrop", "escape"]) {
+    await app.press("id:export-secrets")
+    if (way === "escape") await app.keyboard.press("escape")
+    else await app.press("id:dismiss", { position: { x: 5, y: 6 } })
+    await app.waitFor("id:export-secrets")
+    expect(app.enabled("id:export-key-main")).toBe(false)
+    expect(app.value("id:export-pass")).toBe("")
+  }
+  await app.keyboard.press("escape")
+  await app.waitUntil(() => !app.count("id:modal"))
+  await app.press("id:runtime-copy")
+  await app.waitFor("id:export-secrets")
+  expect(app.enabled("id:export-key-main")).toBe(false)
+  expect(app.clipboard()).toBe(untouched)
+  expect(app.requests().filter((r) => r.method === "POST")).toEqual([])
+})
+
 test("unlocking requires confirmation and per-key opt-in; short and unmatched passphrases are refused", async () => {
   const app = await start()
   await app.press("id:runtime-provider:main")

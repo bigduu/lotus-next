@@ -319,6 +319,7 @@ export function RuntimeImport(props: {
       </View>
       <If when={open()}>
         <Modal
+          guardDismiss
           title="预览配置"
           action="预览"
           cancel={() => {

@@ -9,6 +9,7 @@ import { BrowserPanel } from "./BrowserPanel"
 import { ChangeReview } from "./ChangeReview"
 import { taskStatus } from "./WorkbenchLabels"
 import { TaskGraph } from "./TaskGraph"
+import type { ManagerGoals } from "./ProjectGoalController"
 import { ProjectWorkbench } from "./ProjectWorkbench"
 const panes = (): { value: InspectorTab; label: string }[] => [
   {
@@ -105,7 +106,7 @@ function WorkbenchMenu(p: { chat: Conversation; items: ReturnType<typeof panes>;
   )
 }
 
-export function SidePanel(props: { chat: Conversation; width: number }) {
+export function SidePanel(props: { chat: Conversation; goals: ManagerGoals; width: number }) {
   const c = props.chat
   const work = () =>
     c.owner() && !!c.selected() && (c.selected() === "bamboo-default-supervisor" || !!c.info()?.projectId)
@@ -262,23 +263,19 @@ export function SidePanel(props: { chat: Conversation; width: number }) {
                       <TaskGraph chat={c} />
                     </If>
                     <If when={c.inspectorTab() === "work"}>
-                      <If
-                        when={work()}
-                        else={
-                          <Text class="text-sm text-muted-foreground">
-                            {l(
-                              "等待确认工单权限",
-                              "Checking work access",
-                              "檢查工單權限",
-                              "権限を確認中",
-                              "Vérification des droits",
-                              "अनुमति की जाँच",
-                            )}
-                          </Text>
-                        }
-                      >
-                        <ProjectWorkbench chat={c} />
+                      <If when={!work()}>
+                        <Text class="text-sm text-muted-foreground">
+                          {l(
+                            "等待确认工单权限",
+                            "Checking work access",
+                            "檢查工單權限",
+                            "権限を確認中",
+                            "Vérification des droits",
+                            "अनुमति की जाँच",
+                          )}
+                        </Text>
                       </If>
+                      <ProjectWorkbench chat={c} goals={props.goals} available={work()} />
                     </If>
                     <If when={c.inspectorTab() === "actors"}>
                       <Actors chat={c} />

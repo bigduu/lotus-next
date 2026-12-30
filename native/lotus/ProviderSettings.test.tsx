@@ -319,6 +319,32 @@ test("editable limit dropdown commits only a chosen custom value and drops a can
   expect(app.requests().some((r) => r.method === "PATCH")).toBe(false)
 })
 
+test("guarded dismissal returns to the provider draft and wipes it only when cancelled", async () => {
+  const state = { ...payload, provider_create_operation_v1: true, provider_credential_actions_v1: true }
+  const app = await fixture("providers", { [providers]: { body: state } })
+  await app.waitFor("id:instance-add")
+  await app.press("id:instance-add")
+  await app.waitFor("id:instance-label")
+  await app.type("id:instance-label", "Fixture")
+  await app.type("id:instance-key", "test-only")
+  for (const way of ["escape", "backdrop"]) {
+    await app.press("id:confirm")
+    await app.waitFor("text:确认连接设置")
+    if (way === "escape") await app.keyboard.press("escape")
+    else await app.press("id:dismiss", { position: { x: 5, y: 6 } })
+    await app.waitFor("id:instance-label")
+    expect(app.value("id:instance-label")).toBe("Fixture")
+    expect(app.texts().join("").includes("test-only")).toBe(false)
+  }
+  await app.keyboard.press("escape")
+  await app.waitUntil(() => !app.count("id:modal"))
+  await app.press("id:instance-add")
+  await app.waitFor("id:instance-label")
+  expect(app.value("id:instance-label")).toBe("")
+  expect(app.value("id:instance-key")).toBe("")
+  expect(app.requests().filter((r) => r.method === "POST")).toEqual([])
+})
+
 test("masked key and idempotent provider creation are confirmed from the fresh inventory", async () => {
   let created = false
   const state = { ...payload, provider_create_operation_v1: true, provider_credential_actions_v1: true }

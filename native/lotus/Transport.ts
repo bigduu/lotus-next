@@ -9,8 +9,16 @@ type AuthHeaders = Record<string, string>
 // Never put a credential in NSH storage, a URL, a request log or an error.
 // A different origin, including a new port on localhost, gets no credentials.
 const sessions = new Map<string, AuthHeaders>()
+// Wake visible authorization guards on a login, rollback or engine revocation.
+// Only the existing origin-specific identity comparison can admit a request.
+const authorizationChanged = signal(0)
+function setAuthorization(origin: string, auth?: AuthHeaders) {
+  if (auth) sessions.set(origin, auth)
+  else sessions.delete(origin)
+  authorizationChanged.update(n => n + 1)
+}
 export function signOut(origin: string) {
-  sessions.delete(origin)
+  setAuthorization(origin)
 }
 
 // Only an owned, verified local engine may serve the reserved origin in a managed build.
@@ -22,6 +30,16 @@ const tools = signal<BrowserBridge | null>(null)
 export function sameAuthorization(origin: string) {
   const account = sessions.get(origin), engine = origin === managedOrigin ? lease : undefined
   return () => account === sessions.get(origin) && (origin !== managedOrigin || (engine !== null && engine === lease))
+}
+
+// Subscribe only where the UI must invalidate an existing selection. A request
+// checking its initial grant must never restart under a replacement account.
+export function watchAuthorization(origin: string) {
+  const current = sameAuthorization(origin)
+  return () => {
+    authorizationChanged()
+    return current()
+  }
 }
 export function browserAccess(origin: string) {
   return origin === managedOrigin ? tools() : null
@@ -227,12 +245,9 @@ export async function signIn(origin: string, options: SignIn, current: () => boo
       ),
     )
   const previous = sessions.get(origin)
-  sessions.set(origin, auth)
+  setAuthorization(origin, auth)
   return () => {
-    if (sessions.get(origin) === auth) {
-      if (previous) sessions.set(origin, previous)
-      else sessions.delete(origin)
-    }
+    if (sessions.get(origin) === auth) setAuthorization(origin, previous)
   }
 }
 

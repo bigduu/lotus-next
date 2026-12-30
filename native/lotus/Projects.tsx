@@ -8,12 +8,17 @@ import { Scroll, Text, View, signal, computed, cleanup, untracked, windowSize } 
 import { text } from "./preferences"
 import { ProjectDialog, type ProjectPrompt } from "./ProjectDialog"
 import { ProjectWork } from "./ProjectWork"
+import { ProjectAccount } from "./ProjectAccount"
+import { sameAuthorization } from "./Transport"
 import {
   hostPath,
   projectClient,
   projectErrorKey,
   ensure,
   type ProjectSummary,
+  type ProjectTicketLink,
+  verifyTicketActor,
+  verifyTicketProject,
   type ProjectManifest,
   type Inventory,
   type ProjectSessions,
@@ -26,6 +31,7 @@ interface ProjectHost {
   selected(): string
   features(): string[]
   projectTab?(): string
+  takeProjectLink?(): ProjectTicketLink | undefined
   refreshList?(): unknown
   projectId(): string
   workspacePath(): string
@@ -99,21 +105,29 @@ const muted = "text-sm text-muted-foreground"
 export function Projects(props: { chat: ProjectHost }) {
   return (
     <Each of={[props.chat.base()]} key={(base) => base}>
-      {(base) => <ProjectPage chat={props.chat} base={base()} />}
+      {(base) => (
+        <ProjectAccount
+          origin={base()}
+          back={() => props.chat.panel.set(null)}
+          render={() => <ProjectPage chat={props.chat} base={base()} />}
+        />
+      )}
     </Each>
   )
 }
 function ProjectPage(props: { chat: ProjectHost; base: string }) {
   const c = props.chat,
-    base = props.base
+    base = props.base,
+    account = sameAuthorization(base)
   let alive = true
   cleanup(() => {
     alive = false
   })
-  const current = () => alive && c.base() === base && !c.connecting()
+  const current = () => alive && account() && c.base() === base && !c.connecting()
   const api = projectClient(base, current)
+  let link = c.takeProjectLink?.()
   const id = signal(
-      c.projectTab?.() === "supervisor" ||
+      link ? link.project.id : c.projectTab?.() === "supervisor" ||
         (c.selected() === "bamboo-default-supervisor" && c.projectTab?.() !== "sections")
         ? "@supervisor"
         : c.list().find((s) => s.id === c.selected())?.project_id || c.info?.()?.projectId || c.projectId(),
@@ -174,6 +188,10 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
       project.set(null)
       projects.set([])
       const list = await api.list()
+      if (link) {
+        verifyTicketProject(link.project, list.find((p) => p.id === next))
+        verifyTicketActor(link, await api.session(c.selected(), null, link.created))
+      }
       projects.set(list)
       admitted.set(true)
       const choice =
@@ -181,13 +199,18 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
           ? next
           : list.find((p) => p.status === "active")?.id || list[0]?.id || ""
       id.set(choice)
-      if (choice && choice !== "@supervisor") project.set(await api.manifest(choice))
+      if (choice && choice !== "@supervisor") {
+        const fresh = await api.manifest(choice)
+        if (link) verifyTicketProject(link.project, fresh)
+        project.set(fresh)
+      }
       reset()
       notice.set(message)
     })
   }
   function select(next: string) {
     if (sessionBusy() || !next) return
+    link = undefined
     return task(async () => {
       project.set(null)
       id.set(next)
@@ -313,6 +336,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
   }
   const choose = (value: string) => {
     if (sessionBusy() || tab() === value) return
+    link = undefined
     tab.set(value)
     reset()
     void content()
@@ -842,6 +866,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                         allowBind={c.features().includes("work_session_binding")}
                         api={api}
                         project={project()!}
+                        initialTicketId={link?.ticket}
                         sessionId={c.selected()}
                         locked={sessionBusy()}
                         lock={busy.set}
