@@ -9,6 +9,7 @@ import { filePath } from "./FileReferences"
 import { localize as l, text as tr } from "./preferences"
 
 export type FileDrop = Parameters<NonNullable<ViewProps["onFileDrop"]>>[0]
+type DropContent = Pick<FileDrop, "uris" | "mimeTypes" | "links" | "files">
 type Picture = { name: string } & ({ path: string } | { item: FileDrop["files"][number] })
 type Source = { name: string; size: number; read(): Promise<Uint8Array> }
 type Failure = "read" | "format"
@@ -32,7 +33,7 @@ export const skippedImages = (reason: Failure = "format") => reason === "read" ?
 
 // Finder gives URLs. A promised file (e.g. a dragged screenshot) can arrive
 // instead as a File. The two lists describe distinct entries, not pairs.
-export function splitDrop(event: FileDrop) {
+export function splitDrop(event: DropContent) {
   const references: string[] = [], pictures: Picture[] = []
   for (const uri of event.uris) {
     const path = filePath(uri)
