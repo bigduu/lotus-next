@@ -559,7 +559,16 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     authorityBlocked: () => rootAuthority.unsafe,
     deferRead: () => rootAuthority.loading && !rootAuthority.authority && !rootAuthority.unsafe,
   })
-  const ingress = createTicketIngress(currentSession, () => rootAuthority.unsafe || chat.executionCompatibility.blocked)
+  const ingress = createTicketIngress(currentSession, () => rootAuthority.unsafe || chat.executionCompatibility.blocked, {
+    owner: () => {
+      const session = chat.currentChat
+      if (!props.ownerAccess || !session || session.id !== currentSession()) return
+      return JSON.stringify([getBackendStorageScope(), session.id, session.createdAtExact ?? session.createdAt,
+        appStore.getState().getSessionNavigationRevision([session.id])])
+    },
+    messages: () => chat.messages,
+    draft: createStoreSelector(appStore, state => state.inputStates[state.currentSessionId ?? ""]),
+  })
   const ticketScope = () => tickets.state?.current.scope
   const semanticIngress = () => ingress.pending ||
     (ticketScope()?.capabilities?.semantic_messages_v1 === true && ticketScope()?.mutation_enabled === true &&
@@ -2611,7 +2620,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               },
             }}>
             <Loading fallback={<div class="min-h-0 flex-1" aria-busy="true" />}>
-            <ChatViewport chat={chat} guidanceQueue={guidanceQueue} workspace={displayWorkspace()}
+            <ChatViewport chat={chat} outgoing={ingress.outbox.visible()} guidanceQueue={guidanceQueue} workspace={displayWorkspace()}
               emptyContent={personalBot() && <Show when={!runTimeline().length && !supervisorApprovals.entries().length && personalBot()}>
                 {actions => <Errored fallback={() => null}>
                   <Loading fallback={null}><PersonalBotHome actions={actions()} /></Loading>

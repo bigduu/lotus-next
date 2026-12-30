@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page } from "@playwright/test"
 import { ticketSnapshot } from "../src/services/tickets/testFixtures.js"
 import { installArtifactRuntime, secureRemoteScenario, standaloneScenario } from "./support/artifactRuntime.js"
 import { expectComposerText } from "./support/composer.js"
@@ -93,19 +93,24 @@ for (const requestState of ["unauthenticated", "local_bypass", "authenticated"] 
   })
 }
 
-test("clears the saved message before startup settles and preserves the next draft through activation recovery", async ({ page }, testInfo) => {
+async function installSupervisor(page: Page) {
   const sessionId = "bamboo-default-supervisor"
   await page.addInitScript((sessionId) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_next_last_session", sessionId)
   }, sessionId)
-  await installArtifactRuntime(page, standaloneScenario, [], { bootstrapRequestState: "local_bypass", sessionId })
+  const history: unknown[] = []
+  const runtime = await installArtifactRuntime(page, standaloneScenario, history, { bootstrapRequestState: "local_bypass", sessionId })
   const { scope } = ticketSnapshot()
   scope.binding.supervisor_session_id = sessionId
   scope.overview.data = { ticket_count: 0, work_count: 0, states: {}, open_questions: 0, open_approvals: 0, needs_acceptance: 0 }
   await page.route("**/api/v1/tickets/scope", (route) => route.fulfill({ json: scope }))
   await page.route("**/api/v1/tickets/{search,changes}", (route) => route.fulfill({ json: { ...scope.overview, data: [] } }))
+  return { history, runtime, sessionId }
+}
 
+test("shows the outgoing Supervisor message immediately and preserves the next draft through activation recovery", async ({ page }, testInfo) => {
+  const { sessionId } = await installSupervisor(page)
   let saves = 0, starts = 0
   let acknowledge!: () => void, confirm!: () => void
   const acknowledgement = new Promise<void>((resolve) => { acknowledge = resolve })
@@ -136,14 +141,19 @@ test("clears the saved message before startup settles and preserves the next dra
     await composer.fill("Prepare a report")
     await page.getByRole("button", { name: "发送消息", exact: true }).click()
     await expect.poll(() => saves).toBe(1)
-    await expectComposerText(composer, "Prepare a report")
+    const pending = page.locator("[data-pending-user-message]")
+    await expect(pending).toContainText("Prepare a report")
+    await expect(pending.getByRole("status")).toHaveText("发送中…")
+    await expectComposerText(composer, "")
     await expect(composer).toHaveAttribute("aria-busy", "true")
+    await composer.fill("Keep this next instruction")
+    await composer.press("Enter")
+    expect(saves).toBe(1)
     expect(starts).toBe(0)
     acknowledge()
-    await expectComposerText(composer, "")
     await expect(error).toBeVisible()
+    await expect(pending).toContainText("已保存")
     await testInfo.attach("saved-message-after-start-failure", { body: await page.screenshot(), contentType: "image/png" })
-    await composer.fill("Keep this next instruction")
     await expect(progress).toHaveCount(0)
     await expect(error).toBeVisible()
     await expectComposerText(composer, "Keep this next instruction")
@@ -166,6 +176,106 @@ test("clears the saved message before startup settles and preserves the next dra
     confirm()
   }
 })
+
+test("retries the exact unconfirmed instruction without replacing the next draft or duplicating history", async ({ page }) => {
+  const { history, runtime, sessionId } = await installSupervisor(page)
+  const posts: Array<{ message_id: string; message: string }> = []
+  let fail!: () => void
+  const lost = new Promise<void>(resolve => { fail = resolve })
+  await page.route("**/api/v1/chat", async route => {
+    const body = route.request().postDataJSON()
+    posts.push(body)
+    if (posts.length === 1) {
+      await lost
+      return route.fulfill({ status: 503, json: { error: { message: "Admission unknown" } } })
+    }
+    history.push({ id: body.message_id, role: "user", content: body.message, created_at: "2026-10-15T00:00:00Z" })
+    return route.fulfill({ json: { session_id: sessionId, message_id: body.message_id, ingress_seq: 1, status: "queued" } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.getByTestId("ticket-work-status")).toBeVisible()
+  const editor = page.getByRole("textbox", { name: "消息", exact: true })
+  const pending = page.locator("[data-pending-user-message]")
+  const retry = page.getByRole("button", { name: "重试发送", exact: true })
+  const original = "Prepare a summary"
+  const next = "Draft for later"
+  const dialogs: string[] = []
+  page.on("dialog", async dialog => {
+    dialogs.push(dialog.type())
+    await dialog.dismiss()
+  })
+  const cancelReload = async () => {
+    const before = dialogs.length
+    await page.evaluate(() => location.reload())
+    await expect.poll(() => dialogs.slice(before)).toEqual(["beforeunload"])
+  }
+  const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+  try {
+    await editor.fill(original)
+    await page.locator('input[type="file"][accept="image/*"]').setInputFiles({
+      name: "supervisor-draft.png", mimeType: "image/png", buffer: Buffer.from(pixel, "base64"),
+    })
+    await expect(page.getByAltText("supervisor-draft.png", { exact: true })).toBeVisible()
+    await editor.press("Enter")
+    await expect(pending).toContainText(original)
+    await expectComposerText(editor, "")
+    await expect(page.locator("[data-composer-attachments] img")).toHaveCount(0)
+    await cancelReload()
+    await editor.fill(next)
+  } finally {
+    fail()
+  }
+  await expect(retry).toBeVisible()
+  await cancelReload()
+  await expectComposerText(editor, next)
+  expect(posts[0]).toMatchObject({ images: [{ name: "supervisor-draft.png" }] })
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(pixel)
+  await expect(page.getByRole("button", { name: "发送消息", exact: true })).toBeDisabled()
+  await retry.click()
+  await expect.poll(() => posts.length).toBe(2)
+  expect(posts[1]).toEqual(posts[0])
+  await expect(pending).toHaveCount(0)
+  await expect(page.getByText(original, { exact: true })).toHaveCount(1)
+  await expect(retry).toHaveCount(0)
+  await expectComposerText(editor, next)
+  expect(await page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true })))).toBe(true)
+  expect(runtime.pageErrors).toEqual([])
+})
+
+for (const status of [400, 503]) {
+  test(`restores the original draft behind a recalled Supervisor send after HTTP ${status}`, async ({ page }, info) => {
+    test.skip(info.project.name !== "desktop-chromium", "desktop history menu")
+    const { history } = await installSupervisor(page)
+    const recalled = "Recalled message"
+    const original = "Keep my previous draft"
+    history.push({ id: "previous", role: "user", content: recalled, created_at: "2026-10-15T00:00:00Z" })
+    let release!: () => void
+    const wait = new Promise<void>(resolve => { release = resolve })
+    await page.route("**/api/v1/chat", async route => {
+      await wait
+      return route.fulfill({ status, json: { error: { message: "Test admission failure" } } })
+    })
+    await page.goto(standaloneScenario.entryUrl)
+    await expect(page.getByTestId("ticket-work-status")).toBeVisible()
+    const editor = page.getByRole("textbox", { name: "消息", exact: true })
+    const historyButton = page.getByRole("button", { name: "已发送文本历史", exact: true })
+    await editor.fill(original)
+    await historyButton.click()
+    await page.getByRole("menuitem", { name: recalled, exact: true }).click()
+    await expectComposerText(editor, recalled)
+    try {
+      await editor.press("Enter")
+      await expect(page.locator("[data-pending-user-message]")).toContainText(recalled)
+      await expectComposerText(editor, "")
+    } finally {
+      release()
+    }
+    await expectComposerText(editor, recalled)
+    await historyButton.click()
+    await page.getByRole("menuitem", { name: "恢复原草稿", exact: true }).click()
+    await expectComposerText(editor, original)
+  })
+}
 
 test("Enter saves semantic ingress during an existing run without opening the legacy guidance queue", async ({ page }) => {
   const id = "bamboo-default-supervisor"

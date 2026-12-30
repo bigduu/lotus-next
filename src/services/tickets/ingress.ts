@@ -55,10 +55,15 @@ function canonicalRequest(value: unknown): unknown {
   return value
 }
 
+type Posting = {
+  retryId?: string
+  onPosting: (id: string, request: ChatRequest) => void
+}
+
 type IngressResult =
-  | { kind: "blocked" | "busy" }
+  | { kind: "blocked" | "busy"; rejected?: boolean }
   | { kind: "accepted"; operationId: number; sessionId: string; navigated: false }
-  | { kind: "unconfirmed"; operationId: number }
+  | { kind: "unconfirmed"; operationId: number; rejected?: boolean }
 
 export type TicketIngressView = Readonly<{ sessionId?: string | null }>
 export type TicketIngressFailure = { view: TicketIngressView; message: string } | null
@@ -123,7 +128,7 @@ export function createTicketIngressOperations(
       return false
     }
   }
-  const send = async (request: ChatRequest, canSend = () => true): Promise<IngressResult> => {
+  const send = async (request: ChatRequest, canSend = () => true, posting?: Posting): Promise<IngressResult> => {
     const sessionId = request.session_id
     if (!sessionId) return { kind: "blocked" }
     if (admittedSessions.has(sessionId)) return { kind: "busy" }
@@ -140,6 +145,10 @@ export function createTicketIngressOperations(
       const prior = readReceipt(sessionId)
       replay = !!prior
       if (prior?.phase === "activation") return { kind: "blocked" }
+      if (posting?.retryId && prior?.id !== posting.retryId) {
+        updateError(captured, sessionId, uiText("ticket_the_message_receipt_has_changed_refresh_and_c_5517657b"))
+        return { kind: "blocked" }
+      }
       if (prior?.references && Object.entries(prior.references).some(([key, value]) =>
         request[key as keyof References] !== undefined && request[key as keyof References] !== value)) {
         updateError(captured, sessionId, uiText("ticket_the_previous_message_is_not_confirmed_keep_th_18bb3408"))
@@ -153,6 +162,7 @@ export function createTicketIngressOperations(
         return { kind: "blocked" }
       }
       if (!canSend() || getRootModeFenceState(sessionId) !== "clear" || isSessionExecutionBlocked(sessionId)) return { kind: "blocked" }
+      if (readReceipt(sessionId)?.id !== prior?.id) return { kind: "blocked" }
       const saved = prior ?? { fingerprint, fingerprint_version: 2 as const, id: newChatRequestId(), references: {
         ...(request.thread_id ? { thread_id: request.thread_id } : {}),
         ...(request.in_reply_to ? { in_reply_to: request.in_reply_to } : {}),
@@ -161,6 +171,8 @@ export function createTicketIngressOperations(
       deliveryId = saved.id
       // No text/image/credential bytes in the reload receipt.
       sessionStorage.setItem(receiptKey(sessionId), JSON.stringify(saved))
+      posting?.onPosting(saved.id, restored)
+      notifyIngress()
       const response = await apiClient.postOnce<ChatResponse>("chat", { ...restored, message_id: saved.id, correlation_id: restored.correlation_id ?? saved.id }, { headers: { "Idempotency-Key": saved.id } })
       if (response.session_id !== sessionId || response.message_id !== saved.id
         || !Number.isSafeInteger(response.ingress_seq) || (response.ingress_seq ?? 0) < 1) throw new Error(uiText("ticket_no_persistence_confirmation_was_received_for__9144eecb"))
@@ -181,12 +193,14 @@ export function createTicketIngressOperations(
       return { kind: "accepted", operationId, sessionId, navigated: false }
     } catch (failure) {
       const compatibilityConflict = observeSessionExecutionConflict(sessionId, failure)
+      let rejected = false
       if (!replay && deliveryId && isApiError(failure) && failure.status >= 400 && failure.status < 500) {
-        try { clearOwnedReceipt(sessionId, deliveryId) } catch { /* Preserve an unreadable recovery receipt. */ }
+        try { rejected = clearOwnedReceipt(sessionId, deliveryId) } catch { /* Preserve an unreadable recovery receipt. */ }
       }
-      if (compatibilityConflict) return { kind: "blocked" }
-      updateError(captured, sessionId, getErrorMessage(failure) + uiText("ticket__draft_preserved_retrying_will_use_the_same_m_0c9ddb59"))
-      return { kind: "unconfirmed", operationId }
+      if (compatibilityConflict) return { kind: "blocked", rejected }
+      updateError(captured, sessionId, rejected ? getErrorMessage(failure) :
+        getErrorMessage(failure) + uiText("ticket__draft_preserved_retrying_will_use_the_same_m_0c9ddb59"))
+      return { kind: "unconfirmed", operationId, rejected }
     } finally {
       releaseAdmission()
     }
