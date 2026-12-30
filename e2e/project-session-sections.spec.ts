@@ -4,7 +4,7 @@ import { actorSnapshotFixture } from "../src/test/fixtures/actorSnapshot.js"
 import type { ChatRequest } from "../src/services/chat/AgentService.js"
 import type { PatchProjectRequest, ProjectManifest, ProjectSidebar } from "../src/services/project/types.js"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
-import { revealComposerSettings } from "./support/composer.js"
+import { clearComposerDraft, expectComposerText, revealComposerSettings } from "./support/composer.js"
 
 const preferenceKey = "lotus.sidebar.project-sections.v1"
 const alphaId = "project-alpha"
@@ -2033,15 +2033,18 @@ for (const host of ["other window", "web", "no caption"] as const) {
     const { task, editor, toggle, field, start, posts, writes, observation } =
       await pendingTask(page, host === "no caption" ? "web" : host)
     const message = host === "no caption" ? "" : task
-    if (!message) await editor.fill("")
+    if (host === "no caption") await clearComposerDraft(editor, task)
     await addTaskImage(page)
+    await expectComposerText(editor, message)
     await expect(page.getByRole("button", { name: "在本机保存此草稿 24 小时" })).toHaveCount(0)
     await editor.press("Enter")
     await expect(page.getByText("发送状态未确认，内容已保留")).toBeVisible()
     await expect(page.getByRole("button", { name: "核对发送结果" })).toHaveCount(0)
+    expect(posts).toHaveLength(1)
+    expect(posts[0]).toMatchObject({ project: alphaId, image: "held.png", id: undefined, message })
+    await expectComposerText(editor, message)
     await toggle.click()
     await expect(field).toHaveValue(message)
-    expect(posts[0]).toMatchObject({ project: alphaId, image: "held.png", id: undefined, message })
     await expect(field).toBeDisabled()
     await expect(start).toBeDisabled()
     await field.dispatchEvent("keydown", { key: "Enter" })
