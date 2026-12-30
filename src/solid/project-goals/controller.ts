@@ -1,6 +1,6 @@
 import { createSignal, onSettled } from "solid-js"
 import { getBackendStorageScope, isApiError } from "@services/api"
-import { projectGoalsApi, type GoalAction, type ProjectGoals, type ProjectReports } from "@services/projectGoals"
+import { canDecidePlan, projectGoalsApi, type GoalAction, type ProjectGoals, type ProjectReports } from "@services/projectGoals"
 import type { GoalDraft, GoalPanel } from "./launcher"
 
 type Snapshot = ProjectReports | ProjectGoals
@@ -72,6 +72,12 @@ export function createGoalController(panel: GoalPanel, projectId: string | null,
   }
   async function apply(source: Snapshot, action: GoalAction) {
     if (!current() || write || loading() || source !== displayed) return
+    if (action.action === "approve_plan" || action.action === "reject_plan") {
+      if (!("project_id" in source) || action.id !== source.goal?.id || !canDecidePlan(source)) {
+        void load("followups_conflict")
+        return
+      }
+    }
     cancelRead()
     const request = write = new AbortController()
     setWriting(true)
@@ -118,6 +124,12 @@ export function createGoalController(panel: GoalPanel, projectId: string | null,
   return {
     snapshot, error, loading, writing, saved, busy: () => loading() || writing(),
     refresh: () => void load(), apply,
+    openTicket(source: ProjectGoals, id: string) {
+      if (!current() || write || loading() || displayed !== source || source.project_id !== projectId
+        || !source.goal?.planned_tickets?.includes(id) || !panel.openTicket) return
+      panel.close()
+      panel.openTicket(projectId, id, panel.opener)
+    },
     draft: () => current() ? panel.drafts.get(scope) : undefined,
     saveDraft: (draft: GoalDraft) => { if (current()) panel.drafts.set(scope, draft) },
   }

@@ -130,3 +130,29 @@
   .project-goals .goal-objective { font-size: 1.125rem; }
   .project-goals .fu-banner button:not([data-slot]) { flex: 1 0 auto; }
 }
+.project-goals .goal-ticket-plan,
+.project-goals .goal-created { display: grid; min-width: 0; gap: .75rem; overflow-wrap: anywhere; }
+.project-goals .goal-ticket-plan h4 { font-weight: 650; }
+.project-goals .goal-ticket-plan ol { border-block: 1px solid var(--border); }
+.project-goals .goal-ticket-plan li {
+  display: grid;
+  grid-template-columns: 1.5rem minmax(0, 1fr);
+  gap: .75rem;
+  padding-block: .875rem;
+}
+.project-goals .goal-ticket-plan li + li { border-top: 1px solid var(--border); }
+.project-goals .goal-order {
+  background: var(--fu-tint);
+  color: var(--fu-accent);
+  border-radius: 50%;
+  align-self: start;
+  text-align: center;
+  font-weight: 650;
+  line-height: 1.5rem;
+}
+.project-goals .goal-ticket-plan li p { white-space: pre-wrap; margin-block-start: .25rem; }
+.project-goals .goal-ticket-plan li small { margin-inline-start: auto; }
+.project-goals .goal-criterion { font-size: .8125rem; }
+.project-goals .goal-criterion span, .project-goals .goal-created bdi { color: var(--muted-foreground); }
+.project-goals .goal-criterion span { margin-inline-end: .3rem; }
+.project-goals .goal-created bdi { font-family: monospace; font-size: .75rem; }
