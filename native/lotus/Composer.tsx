@@ -6,6 +6,7 @@ import { ContextChips, DraftOptions } from "./DraftContext"
 import { createComposerSuggestions, ComposerSuggestions } from "./ComposerSuggestions"
 import { ContextRing } from "./ContextRing"
 import { AttachmentStrip } from "./AttachmentStrip"
+import { FileStrip } from "./FileReview"
 import { fileLimit } from "./attachments"
 import { createDraftCompletion } from "./draftCompletion"
 import { text as tr, localize as l } from "./preferences"
@@ -239,6 +240,7 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
           </View>
         </If>
         <AttachmentStrip chat={c} />
+        <FileStrip chat={c} />
         <ContextChips chat={c} />
         <If when={c.contextOpen()}>
           <DraftOptions chat={c} close={() => c.contextOpen.set(false)} />
@@ -328,7 +330,7 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
               disabled={!c.base() || c.connecting() || c.busy() || c.images.loading()}
               onPress={() => void c.images.add()}
             >
-              <Icon name="plus" />
+              <Icon name="image" />
             </View>
           </If>
           <If when={!mode()}>
@@ -340,10 +342,19 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
           <If when={!props.welcome && !mode()}>
             <IconButton
               id="attach-photo"
-              icon="clip"
+              icon="image"
               label={tr("add_images_9f0d4e46")}
               disabled={!c.base() || c.connecting() || c.busy() || c.images.loading()}
               onPress={() => void c.images.add()}
+            />
+          </If>
+          <If when={!mode()}>
+            <IconButton
+              id="attach-file"
+              icon="clip"
+              label={tr("analysis_choose")}
+              disabled={c.files.locked() || c.files.pending() || !!c.workReference()}
+              onPress={c.pickFile}
             />
           </If>
           <If when={!props.welcome && !mode() && windowSize().width > 500}>

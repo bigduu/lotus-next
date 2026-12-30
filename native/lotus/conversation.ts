@@ -9,7 +9,9 @@ import { pendingImports } from "./PendingImports"
 import { isLocalTextChatId, loopback, observeLocalTurn } from "./LocalChat"
 import { isBundledEngine, sameAuthorization, signIn, signOut, type SignIn } from "./Transport"
 import { imageDraft, type Attachment } from "./attachments"
+import { fileDraft, fileMessage, unverifiedFiles, type ReviewedFile } from "./fileDraft"
 import { readConfirmedSession, changeRootMode } from "./RootMode"
+import { readProtectedSession } from "./ProtectedIngress"
 import { checkOwner } from "./settingsCatalog"
 import { loadSnapshot, type Snapshot as ProviderSnapshot } from "./ProviderAPI"
 import { modelPending, readVerification } from "./ModelVerification"
@@ -62,6 +64,7 @@ type Draft = {
   pickedEffort?: boolean
   text: string
   images?: Attachment[]
+  files?: ReviewedFile[]
   skillIds?: string[]
   sideQuestion?: string
   sideIntent?: SideIntent
@@ -112,6 +115,10 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
   function referenceWork(request: WorkReference) {
     if (!base() || !selected() || !owner() || localText() || busy() || connecting() || !request.work_id || !request.id)
       return
+    if (files.pending() || files.items().length) {
+      notice.set(l("引用工单前请先移除文件。", "Remove the files before citing a work item."))
+      return
+    }
     workReference.set({ ...request })
     if (panel() === "session") dock.close()
     else panel.set(null)
@@ -243,7 +250,24 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     const saved = drafts.get(draftKey(sid))
     if (saved?.birth !== undefined || saved?.created !== undefined) return saved
   }
-  const images = imageDraft(draftKey, () => !base() || busy() || connecting() || destroyed, notice.set)
+  const attachmentsLocked = () => !base() || busy() || connecting() || destroyed || localText()
+  const images = imageDraft(draftKey, attachmentsLocked, notice.set)
+  const fileTarget = (seen = info()) =>
+    JSON.stringify([
+      draftKey(), seen?.birth, seen?.created, seen?.projectId, seen?.workspace,
+      selected() ? seen?.provider : draftModel()?.provider, selected() ? seen?.model : draftModel()?.model,
+      seen?.expectedRootMode, selected() ? seen?.mode : draftUltra(),
+    ])
+  const files = fileDraft(
+    fileTarget,
+    () => attachmentsLocked() || images.loading() || Boolean(selected() && !info()),
+    notice.set,
+  )
+  function pickFile() {
+    if (workReference()) return
+    if (selected() && !info()?.expectedRootMode) return notice.set(unverifiedFiles())
+    void files.pick()
+  }
   const storeAllowed = () => localRecovery() && owner() && !destroyed && admittedHere() &&
     (!isBundledEngine(base()) || !!nativeProfileScope(base()))
   const recovery = composerRecovery({
@@ -258,7 +282,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     info,
     draft,
     hasWork: () => !!workReference(),
-    transient: () => !!images.items().length || !!skillIds().length || !!prompt(),
+    transient: () => !!images.items().length || !!files.items().length || !!skillIds().length || !!prompt(),
   })
   const target = (): Connection => ({ base: base(), session: selected() })
   const valid = (g: number) => !destroyed && g === generation
@@ -287,7 +311,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
   })
 
   function hasDraftContent() {
-    return Boolean(draft() || images.loading() || images.items().length || skillIds().length || prompt())
+    return Boolean(draft() || images.loading() || images.items().length || files.pending() || files.items().length || skillIds().length || prompt())
   }
   function remember() {
     if (!base()) return
@@ -302,6 +326,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       text: draft(),
       reference: workReference(),
       images: images.items(),
+      files: files.items(),
       skillIds: skillIds(),
       sideQuestion: sideQuestion(),
       sideIntent: sideIntent(),
@@ -582,6 +607,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       sideIntent.set(saved?.sideIntent)
       sideQuote.set(saved?.sideQuote ?? "")
       images.replace(saved?.images ?? [])
+      files.replace(saved?.files ?? [])
       skillIds.set(saved?.skillIds ?? [])
       prompt.set(saved?.prompt ?? "")
       info.set(null)
@@ -1044,10 +1070,13 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
         (loopback(base()) &&
           !draft().trimStart().startsWith("/") &&
           !images.items().length &&
+          !files.items().length &&
           !prompt() &&
           !skillIds().length &&
           (selected() || draftModel()))) &&
-      (draft().trim() || images.items().length) &&
+      (draft().trim() || images.items().length || files.items().length) &&
+      !files.pending() &&
+      (!files.items().length || (!workReference() && (!selected() || !!info()?.expectedRootMode) && files.items().every(files.verified))) &&
       !images.loading() &&
       !busy() &&
       !connecting() &&
@@ -1055,8 +1084,12 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       (!selected() || (online() && info()?.canSend)),
     )
   async function send() {
-    if (busy() || connecting() || running() || executionBlocked()) return
+    if (busy() || connecting() || running() || executionBlocked() || files.pending()) return
     const input = draft().trim()
+    if (files.items().length && /^\/(compact|workflow|side|loop|goal)(?:\s|$)/i.test(input)) {
+      notice.set(l("运行命令前请先移除文件。", "Remove the files before running a command."))
+      return
+    }
     if (localText() && !canSend()) {
       notice.set("本机快速对话仅支持纯文字，请确认所选模型和连接")
       return
@@ -1154,7 +1187,9 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       }
     }
     if (!canSend()) return
-    const text = draft(),
+    const original = draft(),
+      reviewed = files.items(),
+      text = fileMessage(original, reviewed),
       oldSid = selected(),
       key = draftKey(),
       model = draftModel()
@@ -1163,6 +1198,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     const inheritPermission =
       !pickedPermission && draftPermission() === defaultPermission && defaultPermission !== "default"
     const options = {
+      expectedRootMode: oldSid && reviewed.length ? info()?.expectedRootMode : undefined,
       model,
       reference: workReference(),
       projectId: projectId(),
@@ -1178,6 +1214,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     }
     const sig = JSON.stringify([
         text,
+        options.expectedRootMode,
         images.items().map((i) => i.id),
         skillIds(),
         prompt(),
@@ -1187,7 +1224,8 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       old = drafts.get(key)
     const id = old?.signature === sig && old.id ? old.id : crypto.randomUUID()
     drafts.set(key, {
-      text,
+      text: original,
+      files: reviewed,
       ...options,
       birth: info()?.birth,
       created: info()?.created,
@@ -1200,6 +1238,17 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     sessionBusy.set(true)
     notice.set("")
     try {
+      if (oldSid && reviewed.length) {
+        // Recheck before transmitting bytes, then bind the actual admission under
+        // Bamboo's persistence lock to the same Root and tool authority.
+        const fresh = await readProtectedSession(target(), info()?.mode, () => valid(sendingGeneration))
+        if (!valid(sendingGeneration)) return
+        if (!fresh.canSend || !options.expectedRootMode || executionBlocked() || workReference() ||
+          reviewed.some((file) => file.destination !== fileTarget(fresh))) {
+          void refreshInfo(sendingGeneration)
+          throw Error(unverifiedFiles())
+        }
+      }
       const receipt = await api.submit(base(), oldSid || undefined, text, id, options)
       if (!valid(sendingGeneration)) return
       recovery.finish(true)
@@ -1207,6 +1256,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       workReference.set(undefined)
       draft.set("")
       images.replace([])
+      files.replace([])
       skillIds.set([])
       prompt.set("")
       if (!oldSid) enter(receipt.session)
@@ -1515,6 +1565,8 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     automation,
     palette,
     images,
+    files,
+    pickFile,
     skillIds,
     prompt,
     reloadSession,

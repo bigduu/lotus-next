@@ -325,6 +325,8 @@ function GuidancePanel(props: { ctx: ActionContext }) {
   const extras = () =>
     Boolean(
       c.workReference?.() ||
+      c.files?.items().length ||
+      c.files?.pending() ||
       c.prompt?.() ||
       c.skillIds?.().length ||
       /^\/(?:goal|loop|side|compact|workflow)(?:\s|$)/i.test(c.draft().trim()),
@@ -464,7 +466,11 @@ function GuidancePanel(props: { ctx: ActionContext }) {
       <If when={canGuide()}>
         <View class="gap-2 rounded-xl border border-border p-3">
           <If when={extras()}>
-            <Text class="text-xs text-muted-foreground">补充消息仅支持文字和图片。请先移除技能、提示词或命令。</Text>
+            <Text class="text-xs text-muted-foreground">
+              {c.files?.items().length || c.files?.pending()
+                ? "文件需在运行结束后发送。"
+                : "补充消息仅支持文字和图片。请先移除技能、提示词或命令。"}
+            </Text>
           </If>
           <View class="flex-row flex-wrap items-center justify-end gap-2">
             <SelectField

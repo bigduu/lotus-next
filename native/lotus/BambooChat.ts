@@ -13,7 +13,7 @@ import {
   type ServerFrame,
 } from "./messageProjection"
 import type { OrdinaryEffort, PickerModelRef } from "./modelEffort"
-import { request, sessionURL, type Connection, type PermissionMode } from "./BambooSession"
+import { request, sessionURL, type Connection, type PermissionMode, type SessionSnapshot } from "./BambooSession"
 
 export interface SessionItem {
   id: string
@@ -36,6 +36,7 @@ export interface SessionItem {
   created_at?: string
 }
 export interface SendOptions {
+  expectedRootMode?: SessionSnapshot["expectedRootMode"]
   reference?: { work_id: string; id: string }
   localText?: boolean
   model?: PickerModelRef
@@ -197,6 +198,7 @@ export async function submit(
           headers: { "Content-Type": "application/json", "Idempotency-Key": id },
           body: JSON.stringify({
             session_id: session,
+            expected_root_mode: session ? options.expectedRootMode : undefined,
             message,
             message_id: id,
             ...(session && options.reference

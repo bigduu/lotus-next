@@ -1,0 +1,276 @@
+import { expect, test, type App } from "nsh/test"
+import { api, composerApp, root, supervisor, supervisorRoutes } from "./composerHarness"
+import { archiveLimit } from "./zipText"
+import { fileDraft } from "./fileDraft"
+
+const encode = (s: string) => new TextEncoder().encode(s)
+const file = { name: "source.ts", data: encode("const secret = 'local'\n```") }
+// Python zipfile fixture: deflated UTF-8 source, private.json, a non-text
+// photo, and a stored notes.md. No picker or file outside the test is used.
+const zip = {
+  name: "source.zip",
+  data: globalThis.Buffer.from(
+    "UEsDBBQAAAgIAAAAIQCnVH5SEgAAABAAAAAPAAAA5Luj56CBL2hlbGxvLnRzS87PKy5RKEvMKU1VsFUwMQIAUEsDBBQAAAAIAAAAIQAs/UCnEAAAAA4AAAAMAAAAcHJpdmF0ZS5qc29uS8nPK9EtTs1L0S3JyCwGAFBLAwQUAAAACAAAACEA4taIDQgAAAAGAAAACQAAAHBob3RvLnBuZ8tMz8svSgUAUEsDBBQAAAAAAAAAIQBdtDd8BAAAAAQAAAAIAAAAbm90ZXMubWR0YWlsUEsBAhQDFAAACAgAAAAhAKdUflISAAAAEAAAAA8AAAAAAAAAAAAAAIABAAAAAOS7o+eggS9oZWxsby50c1BLAQIUAxQAAAAIAAAAIQAs/UCnEAAAAA4AAAAMAAAAAAAAAAAAAACAAT8AAABwcml2YXRlLmpzb25QSwECFAMUAAAACAAAACEA4taIDQgAAAAGAAAACQAAAAAAAAAAAAAAgAF5AAAAcGhvdG8ucG5nUEsBAhQDFAAAAAAAAAAhAF20N3wEAAAABAAAAAgAAAAAAAAAAAAAAIABqAAAAG5vdGVzLm1kUEsFBgAAAAAEAAQA5AAAANIAAAAAAA==",
+    "base64",
+  ),
+}
+const writes = (a: App) => a.requests().filter((r) => r.url === api + "chat")
+async function attach(a: App) {
+  await a.waitUntil(() => a.enabled("id:attach-file"))
+  a.onPick(() => [file])
+  await a.press("id:attach-file")
+  await a.waitFor("id:file-confirm")
+  await a.press("id:file-confirm")
+  await a.waitFor("id:file-0")
+}
+
+test("the welcome composer cancels, previews, reopens and removes a local file without a grant or a send", async () => {
+  const a = await composerApp("", {}, {}, "./App.tsx")
+  await a.waitUntil(() => a.enabled("id:attach-file"))
+  await a.type("id:message-input", "/tmp/never-read.ts")
+  expect(a.picks().length).toBe(0)
+  a.onPick(() => null)
+  await a.press("id:attach-file")
+  expect(a.picks()[0].kind).toBe("files")
+  expect(a.picks()[0].multiple).toBe(false)
+  expect(a.picks()[0].maxSize).toBe(archiveLimit)
+  expect(a.shows("id:review-file")).toBe(false)
+  a.onPick(() => [file])
+  await a.press("id:attach-file")
+  await a.waitFor("id:preview-content")
+  await a.press("id:file-cancel")
+  expect(a.shows("id:file-0")).toBe(false)
+  await attach(a)
+  await a.press("id:file-0")
+  await a.waitFor("id:preview-content")
+  expect(a.shows("id:file-confirm")).toBe(false)
+  await a.press("id:file-cancel")
+  await a.press("id:remove-file-0")
+  expect(a.value("id:message-input")).toBe("/tmp/never-read.ts")
+  expect(a.shows("id:file-0")).toBe(false)
+  expect(writes(a).length).toBe(0)
+  expect(JSON.stringify(a.requests()).includes("secret")).toBe(false)
+})
+
+test("ZIP sends only explicitly reviewed members, keeping source names and excluding prediction and local recovery", async () => {
+  const a = await composerApp()
+  await a.waitUntil(() => a.enabled("id:attach-file"))
+  a.onPick(() => [zip])
+  await a.press("id:attach-file")
+  await a.waitFor("id:zip-entry-0")
+  expect(a.shows("id:zip-entry-3")).toBe(false)
+  expect(a.enabled("id:file-preview")).toBe(false)
+  await a.press("id:zip-entry-2")
+  await a.press("id:zip-entry-0")
+  await a.press("id:file-preview")
+  await a.waitFor("text:source.zip/notes.md")
+  await a.press("id:file-next")
+  await a.waitFor("text:source.zip/代码/hello.ts")
+  await a.waitFor("text:const value = 42")
+  await a.press("id:file-back")
+  await a.press("id:zip-entry-2")
+  await a.press("id:file-preview")
+  await a.waitFor("text:source.zip/代码/hello.ts")
+  await a.press("id:file-confirm")
+  await a.waitFor("id:file-0")
+  await a.type("id:message-input", "review")
+  await a.wait(850)
+  expect(JSON.stringify(a.requests()).includes("const value")).toBe(false)
+  expect(JSON.stringify(a.storage()).includes("const value")).toBe(false)
+  expect(a.value("id:message-input")).toBe("review")
+  await a.press("id:send")
+  await a.waitUntil(() => writes(a).length === 1 && !a.shows("id:file-0"))
+  const body = JSON.parse(writes(a)[0].body!)
+  expect(body.message).toBe('review\n\n[File] "source.zip/代码/hello.ts"\n```text\nconst value = 42\n```')
+  expect(body.workspace_path).toBe(undefined)
+  expect(body.images).toBe(undefined)
+  expect(body.expected_root_mode).toBe(undefined)
+  expect(JSON.stringify(a.requests()).includes("dont-send-this")).toBe(false)
+})
+
+test("a reviewed file stays with its actor and a failed send retries the same id and mode condition", async () => {
+  let attempt = 0
+  const a = await composerApp("one", {
+    ["POST " + api + "chat"]: (r) => {
+      const value = JSON.parse(r.body!)
+      return { body: { session_id: "one", message_id: ++attempt > 1 ? value.message_id : "other", status: "accepted" } }
+    },
+  })
+  await a.waitFor("text:First session")
+  await attach(a)
+  await a.press("id:session-two")
+  await a.waitFor("text:Second session")
+  expect(a.shows("id:file-0")).toBe(false)
+  await a.press("id:session-one")
+  await a.waitFor("id:file-0")
+  await a.waitUntil(() => a.enabled("id:send"))
+  await a.press("id:send")
+  await a.waitFor("text:无法确认消息归属")
+  expect(a.shows("id:file-0")).toBe(true)
+  await a.press("id:send")
+  await a.waitUntil(() => writes(a).length === 2 && !a.shows("id:file-0"))
+  const payload = JSON.parse(writes(a)[0].body!)
+  expect(payload.session_id).toBe("one")
+  expect(payload.message).toBe("[File] \"source.ts\"\n````text\nconst secret = 'local'\n```\n````")
+  expect(payload.expected_root_mode).toEqual({ birth_token: root.root_mode_birth_token, epoch: 7, tool_authority_revision: 16 })
+  expect(JSON.parse(writes(a)[1].body!)).toEqual(payload)
+})
+
+test("identity recycling before admission fails closed and never moves the attachment to the replacement", async () => {
+  let changed = false
+  const a = await composerApp("one", {
+    [api + "sessions/one"]: () => ({
+      headers: { etag: '"2"' },
+      body: { session: changed ? { ...root, root_mode_birth_token: "55".repeat(32), title: "Replacement" } : root },
+    }),
+  })
+  await a.waitFor("text:First session")
+  await attach(a)
+  await a.waitUntil(() => a.enabled("id:send"))
+  changed = true
+  await a.press("id:send")
+  await a.waitFor("text:Replacement")
+  expect(a.shows("id:file-0")).toBe(false)
+  expect(JSON.stringify(a.requests()).includes("secret")).toBe(false)
+  expect(writes(a).length).toBe(0)
+})
+
+test("malformed or oversized reads preserve the input and never fall back to reading a path", async () => {
+  const a = await composerApp()
+  await a.waitUntil(() => a.enabled("id:attach-file"))
+  await a.type("id:message-input", "/tmp/report.txt")
+  a.onPick(() => [{ name: "bad.txt", data: new Uint8Array([0x80]) }])
+  await a.press("id:attach-file")
+  await a.waitFor("text:无法读取，请选择 UTF-8 文本文件。")
+  a.onPick(() => [{ name: "large.md", data: new Uint8Array(2 * 1024 * 1024 + 1) }])
+  await a.press("id:attach-file")
+  await a.waitFor("text:最多 8 个文件，文本合计不超过 2 MiB。")
+  expect(a.value("id:message-input")).toBe("/tmp/report.txt")
+  expect(a.shows("id:review-file")).toBe(false)
+  expect(writes(a).length).toBe(0)
+})
+
+test("denial and late picker results cannot cross sessions, even after returning to the same draft", async () => {
+  let report = "", identity = "one"
+  const files = fileDraft(() => identity, () => false, (reason) => { report = reason })
+  await files.pick(async () => { throw Error("ERR_ACCESS_DENIED /private/secrets") })
+  expect(report).toBe("读取被拒绝。请检查权限并重新选择文件。")
+  let release: (() => void) | undefined
+  const picked = files.pick(async () => {
+    await new Promise<void>((resolve) => { release = resolve })
+    return [{ name: file.name, status: "read", size: file.data.length, type: "text/plain", file: new File([file.data], file.name) }]
+  })
+  expect(files.loading()).toBe(true)
+  identity = "two"
+  files.replace([])
+  identity = "one"
+  files.replace([])
+  release!()
+  await picked
+  expect(files.pending()).toBe(false)
+  expect(files.items()).toEqual([])
+  expect(report).toBe("")
+})
+
+test("a missing actor precondition disables access and a slash command cannot consume files", async () => {
+  const a = await composerApp("one", {
+    [api + "sessions/one"]: { headers: { etag: '"1"' }, body: { session: { ...root, root_tool_authority_revision: null } } },
+  })
+  await a.waitFor("text:First session")
+  await a.press("id:attach-file")
+  await a.waitFor("text:无法核对该会话身份，请刷新会话或升级 Bamboo。")
+  expect(a.picks().length).toBe(0)
+  await a.press("id:new-chat")
+  await attach(a)
+  await a.type("id:message-input", "/goal read")
+  await a.press("id:send")
+  await a.waitFor("text:运行命令前请先移除文件。")
+  expect(a.shows("id:file-0")).toBe(true)
+  expect(writes(a).length).toBe(0)
+  await a.press("id:local-chat")
+  await a.waitUntil(() => !a.shows("id:attach-file"))
+})
+
+test("a ticket reply and reviewed local files cannot silently share one destination", async () => {
+  const a = await composerApp("one")
+  await a.waitFor("text:First session")
+  await a.press("id:ticket")
+  await a.waitFor("id:ticket-reference")
+  expect(a.enabled("id:attach-file")).toBe(false)
+  await a.press("id:clear-ticket-reference")
+  await attach(a)
+  await a.press("id:ticket")
+  await a.waitFor("text:引用工单前请先移除文件。")
+  expect(a.shows("id:ticket-reference")).toBe(false)
+  await a.press("id:remove-file-0")
+  expect(writes(a).length).toBe(0)
+})
+
+const bound = { available: true, readable: true, mutation_enabled: true, binding: { supervisor_session_id: supervisor } }
+for (const [state, scope] of [
+  ["bound", bound], ["unknown", {}],
+  ["inconsistent", { ...bound, available: false, readable: false, mutation_enabled: false,
+    availability: { kind: "disabled", reason_code: "ticket_mutation_disabled" } }],
+] as const) {
+  test("an Ultra Supervisor with " + state + " ticket scope keeps reviewed files local", async () => {
+    const a = await composerApp(supervisor, supervisorRoutes(true, scope))
+    await a.waitFor("text:Supervisor")
+    await attach(a)
+    await a.type("id:message-input", "Read this")
+    expect(a.requests().some(r => r.url === api + "tickets/scope")).toBe(false)
+    await a.press("id:send")
+    await a.waitUntil(() => a.shows("text:无法确认为普通对话。请切换为标准模式或使用其他会话。草稿已保留。") || writes(a).length > 0)
+    expect(writes(a).length).toBe(0)
+    expect(JSON.stringify(a.requests()).includes("secret")).toBe(false)
+    expect(a.value("id:message-input")).toBe("Read this")
+    await a.press("id:remove-file-0")
+    expect(a.shows("id:file-0")).toBe(false)
+    await a.press("id:send")
+    await a.waitUntil(() => writes(a).length === 1)
+    expect(JSON.parse(writes(a)[0].body!).expected_root_mode).toBe(undefined)
+  })
+}
+
+for (const state of ["standard", "disabled", "uninitialized"]) {
+  test("a Supervisor with " + state + " ordinary input sends files with the Root precondition", async () => {
+    const ultra = state !== "standard"
+    const scope = ultra ? {
+      available: false, readable: false, mutation_enabled: state !== "disabled",
+      availability: { kind: state, reason_code: state === "disabled" ? "ticket_mutation_disabled" : "scope_uninitialized" },
+    } : bound
+    const a = await composerApp(supervisor, supervisorRoutes(ultra, scope))
+    await a.waitFor("text:Supervisor")
+    await attach(a)
+    await a.press("id:send")
+    await a.waitUntil(() => writes(a).length === 1)
+    expect(a.requests().filter(r => r.url === api + "tickets/scope").length).toBe(ultra ? 1 : 0)
+    expect(JSON.parse(writes(a)[0].body!).expected_root_mode.birth_token).toBe(root.root_mode_birth_token)
+  })
+}
+
+for (const [field, replacement] of [
+  ["provider", { provider: "other", model: "beta" }],
+  ["workspace", { workspace_path: "/different" }],
+  ["authority", { root_tool_authority_revision: 17 }],
+] as const) test("a changed " + field + " needs a new review before sending a file", async () => {
+  let changed = false
+  const a = await composerApp("one", {
+    [api + "sessions/one"]: () => ({
+      headers: { etag: '"2"' },
+      body: { session: changed ? { ...root, ...replacement } : root },
+    }),
+  })
+  await a.waitFor("text:First session")
+  await attach(a)
+  changed = true
+  await a.press("id:send")
+  await a.waitFor("text:请打开标记的文件，重新核对发送目标。")
+  expect(writes(a).length).toBe(0)
+  expect(a.enabled("id:send")).toBe(false)
+  await a.press("id:file-0")
+  await a.waitFor("text:确认发送目标")
+  await a.press("id:file-confirm")
+  await a.waitUntil(() => a.enabled("id:send"))
+  await a.press("id:send")
+  await a.waitUntil(() => writes(a).length === 1)
+})
