@@ -1070,7 +1070,7 @@ export function ComposerPanel(props: {
       </div>
       <div ref={(element) => { surface = element }} data-composer-surface="" data-submitting={submitting() ? "" : undefined}
         class={cn("min-w-0 rounded-2xl border border-input bg-card p-1.5", draftKey() && "session-composer")}
-        style={{ position: fileHover() ? "relative" : undefined }}>
+        style={fileHover() ? { position: "relative", "box-shadow": "none", "border-color": "transparent" } : undefined}>
         <Show when={fileHover()}>{hint => <DropHint label={text(hint())} />}</Show>
         <Show when={attachments().length}>
           <div data-composer-attachments=""
