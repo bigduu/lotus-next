@@ -174,3 +174,28 @@ it("aborts admission if the attachment changes during hashing", async () => {
   expect(draft().content).toBe(request.message)
   expect(f.outbox.visible()).toEqual([])
 })
+
+it("never creates a new delivery when an unknown operation loses its receipt", async () => {
+  const f = fixture()
+  const sending = f.submit()
+  await f.posted()
+  sessionStorage.removeItem(receipt)
+  f.reject(new Error("ACK lost"))
+  await sending
+  flush()
+  expect(draft()).toMatchObject({ content: request.message, attachments: [image] })
+  expect((await f.submit()).kind).toBe("blocked")
+  expect(f.post).toHaveBeenCalledTimes(1)
+})
+
+it("does not dispatch after the backend changes during request validation", async () => {
+  const f = fixture()
+  const previous = draft()
+  const sending = f.submit()
+  f.select("other-backend/A/1")
+  flush()
+  expect((await sending).kind).toBe("blocked")
+  expect(draft()).toBe(previous)
+  expect(f.post).not.toHaveBeenCalled()
+  expect(sessionStorage.getItem(receipt)).toBeNull()
+})

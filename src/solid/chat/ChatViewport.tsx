@@ -29,7 +29,7 @@ import { createSideChatSources } from "./history/SideChatSourceActions"
 import { createHistoryReveal, type HistoryRevealRequest } from "./history/createHistoryReveal"
 import { createStickyHistoryFollow } from "./history/createStickyHistoryFollow"
 import { buildDisplayItems, buildHistoryEntries, buildLiveItems, buildRenderItems, collectSideChatSourceKeys, liveInterjectionMessage, renderItemKey } from "./history/historyProjection"
-import type { createTicketOutbox } from "./createTicketOutbox"
+import type { TicketOutgoingMessage } from "./createTicketOutbox"
 import type { createChat } from "./createChat"
 import type { createGuidanceQueue } from "./guidance/createGuidanceQueue"
 import { createMessageActions, type MessageNotice } from "./message-actions/createMessageActions"
@@ -50,7 +50,7 @@ const savedHistoryContentReady = (viewport: HTMLDivElement) =>
 
 export function ChatViewport(props: {
   chat: Chat
-  outgoing?: ReturnType<ReturnType<typeof createTicketOutbox>["visible"]>
+  outgoing?: readonly TicketOutgoingMessage[]
   emptyContent?: JSX.Element
   activityUnconfirmed?: boolean
   activityMount?: HTMLDivElement

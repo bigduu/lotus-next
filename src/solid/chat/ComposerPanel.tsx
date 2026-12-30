@@ -729,9 +729,9 @@ export function ComposerPanel(props: {
   const retryIngress = async () => {
     if (!canRetryIngress() || props.ingress.busy || active) return
     const origin = worktree.capture()
-    const reference = props.reference
+    const reference = props.ingress.outbox.recovery()?.request.in_reply_to
     const result = await props.ingress.outbox.retry(() => origin.isCurrent() && canRetryIngress())
-    if (result?.kind === "accepted" && reference && origin.isCurrent() && props.reference?.id === reference.id)
+    if (result?.kind === "accepted" && reference && origin.isCurrent() && props.reference?.id === reference)
       props.onClearReference()
   }
   const send = async () => {
@@ -1098,7 +1098,8 @@ export function ComposerPanel(props: {
       <Show when={props.semantic && !props.ingress.starting &&
         (props.ingress.error || (props.ingress.pending || props.ingress.outbox.recovery()) && !props.ingress.busy)}>
         <div role="alert" class="mx-2 mb-2 text-xs text-destructive">
-          {props.ingress.error ?? text("ticket_the_previous_message_is_not_confirmed_retry_w_7369504e")}
+          {props.ingress.error ?? text(props.ingress.outbox.recovery()?.state === "rejected" ? "desktop_not_admitted"
+            : "ticket_the_previous_message_is_not_confirmed_retry_w_7369504e")}
           <Show when={props.ingress.outbox.recovery()}>{row => <>
             <button type="button" class="ml-2 underline" disabled={!canRetryIngress() || props.ingress.busy}
               onClick={() => void retryIngress()}>{text("discussion_retry_send")}</button>

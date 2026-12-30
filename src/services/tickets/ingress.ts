@@ -61,9 +61,9 @@ type Posting = {
 }
 
 type IngressResult =
-  | { kind: "blocked" | "busy" }
+  | { kind: "blocked" | "busy"; rejected?: boolean }
   | { kind: "accepted"; operationId: number; sessionId: string; navigated: false }
-  | { kind: "unconfirmed"; operationId: number }
+  | { kind: "unconfirmed"; operationId: number; rejected?: boolean }
 
 export type TicketIngressView = Readonly<{ sessionId?: string | null }>
 export type TicketIngressFailure = { view: TicketIngressView; message: string } | null
@@ -144,7 +144,11 @@ export function createTicketIngressOperations(
     try {
       const prior = readReceipt(sessionId)
       replay = !!prior
-      if (prior?.phase === "activation" || (posting?.retryId && prior?.id !== posting.retryId)) return { kind: "blocked" }
+      if (prior?.phase === "activation") return { kind: "blocked" }
+      if (posting?.retryId && prior?.id !== posting.retryId) {
+        updateError(captured, sessionId, uiText("ticket_the_message_receipt_has_changed_refresh_and_c_5517657b"))
+        return { kind: "blocked" }
+      }
       if (prior?.references && Object.entries(prior.references).some(([key, value]) =>
         request[key as keyof References] !== undefined && request[key as keyof References] !== value)) {
         updateError(captured, sessionId, uiText("ticket_the_previous_message_is_not_confirmed_keep_th_18bb3408"))
@@ -189,12 +193,14 @@ export function createTicketIngressOperations(
       return { kind: "accepted", operationId, sessionId, navigated: false }
     } catch (failure) {
       const compatibilityConflict = observeSessionExecutionConflict(sessionId, failure)
+      let rejected = false
       if (!replay && deliveryId && isApiError(failure) && failure.status >= 400 && failure.status < 500) {
-        try { clearOwnedReceipt(sessionId, deliveryId) } catch { /* Preserve an unreadable recovery receipt. */ }
+        try { rejected = clearOwnedReceipt(sessionId, deliveryId) } catch { /* Preserve an unreadable recovery receipt. */ }
       }
-      if (compatibilityConflict) return { kind: "blocked" }
-      updateError(captured, sessionId, getErrorMessage(failure) + uiText("ticket__draft_preserved_retrying_will_use_the_same_m_0c9ddb59"))
-      return { kind: "unconfirmed", operationId }
+      if (compatibilityConflict) return { kind: "blocked", rejected }
+      updateError(captured, sessionId, rejected ? getErrorMessage(failure) :
+        getErrorMessage(failure) + uiText("ticket__draft_preserved_retrying_will_use_the_same_m_0c9ddb59"))
+      return { kind: "unconfirmed", operationId, rejected }
     } finally {
       releaseAdmission()
     }

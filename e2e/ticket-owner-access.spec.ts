@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page } from "@playwright/test"
 import { ticketSnapshot } from "../src/services/tickets/testFixtures.js"
 import { installArtifactRuntime, secureRemoteScenario, standaloneScenario } from "./support/artifactRuntime.js"
 import { expectComposerText } from "./support/composer.js"
@@ -93,19 +93,24 @@ for (const requestState of ["unauthenticated", "local_bypass", "authenticated"] 
   })
 }
 
-test("shows the outgoing Supervisor message immediately and preserves the next draft through activation recovery", async ({ page }, testInfo) => {
+async function installSupervisor(page: Page) {
   const sessionId = "bamboo-default-supervisor"
   await page.addInitScript((sessionId) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_next_last_session", sessionId)
   }, sessionId)
-  await installArtifactRuntime(page, standaloneScenario, [], { bootstrapRequestState: "local_bypass", sessionId })
+  const history: unknown[] = []
+  const runtime = await installArtifactRuntime(page, standaloneScenario, history, { bootstrapRequestState: "local_bypass", sessionId })
   const { scope } = ticketSnapshot()
   scope.binding.supervisor_session_id = sessionId
   scope.overview.data = { ticket_count: 0, work_count: 0, states: {}, open_questions: 0, open_approvals: 0, needs_acceptance: 0 }
   await page.route("**/api/v1/tickets/scope", (route) => route.fulfill({ json: scope }))
   await page.route("**/api/v1/tickets/{search,changes}", (route) => route.fulfill({ json: { ...scope.overview, data: [] } }))
+  return { history, runtime, sessionId }
+}
 
+test("shows the outgoing Supervisor message immediately and preserves the next draft through activation recovery", async ({ page }, testInfo) => {
+  const { sessionId } = await installSupervisor(page)
   let saves = 0, starts = 0
   let acknowledge!: () => void, confirm!: () => void
   const acknowledgement = new Promise<void>((resolve) => { acknowledge = resolve })
@@ -170,6 +175,50 @@ test("shows the outgoing Supervisor message immediately and preserves the next d
     acknowledge()
     confirm()
   }
+})
+
+test("retries the exact unconfirmed instruction without replacing the next draft or duplicating history", async ({ page }) => {
+  const { history, runtime, sessionId } = await installSupervisor(page)
+  const posts: Array<{ message_id: string; message: string }> = []
+  let fail!: () => void
+  const lost = new Promise<void>(resolve => { fail = resolve })
+  await page.route("**/api/v1/chat", async route => {
+    const body = route.request().postDataJSON()
+    posts.push(body)
+    if (posts.length === 1) {
+      await lost
+      return route.fulfill({ status: 503, json: { error: { message: "Admission unknown" } } })
+    }
+    history.push({ id: body.message_id, role: "user", content: body.message, created_at: "2026-10-15T00:00:00Z" })
+    return route.fulfill({ json: { session_id: sessionId, message_id: body.message_id, ingress_seq: 1, status: "queued" } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.getByTestId("ticket-work-status")).toBeVisible()
+  const editor = page.getByRole("textbox", { name: "消息", exact: true })
+  const pending = page.locator("[data-pending-user-message]")
+  const retry = page.getByRole("button", { name: "重试发送", exact: true })
+  const original = "Prepare a summary"
+  const next = "Draft for later"
+  try {
+    await editor.fill(original)
+    await editor.press("Enter")
+    await expect(pending).toContainText(original)
+    await expectComposerText(editor, "")
+    await editor.fill(next)
+  } finally {
+    fail()
+  }
+  await expect(retry).toBeVisible()
+  await expectComposerText(editor, next)
+  await expect(page.getByRole("button", { name: "发送消息", exact: true })).toBeDisabled()
+  await retry.click()
+  await expect.poll(() => posts.length).toBe(2)
+  expect(posts[1]).toEqual(posts[0])
+  await expect(pending).toHaveCount(0)
+  await expect(page.getByText(original, { exact: true })).toHaveCount(1)
+  await expect(retry).toHaveCount(0)
+  await expectComposerText(editor, next)
+  expect(runtime.pageErrors).toEqual([])
 })
 
 test("Enter saves semantic ingress during an existing run without opening the legacy guidance queue", async ({ page }) => {

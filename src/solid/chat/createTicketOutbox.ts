@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, type Accessor } from "solid-js"
 import type { ChatRequest } from "@services/chat/AgentService"
-import { hasPendingTicketIngress, type createTicketIngressOperations } from "@services/tickets/ingress"
+import type { createTicketIngressOperations } from "@services/tickets/ingress"
 import { appStore } from "@shared/store/appStore/state"
 import type { InputState } from "@shared/store/appStore/slices/inputStateSlice"
 import type { Message, UserMessage } from "@shared/types/chatMessages"
@@ -11,11 +11,13 @@ export type TicketOutboxScope = {
   messages: Accessor<readonly Message[]>
   draft: Accessor<InputState | undefined>
 }
-type Outgoing = {
-  owner: string
+export type TicketOutgoingMessage = {
   message: UserMessage
-  request: ChatRequest
   state: "sending" | "saved" | "unconfirmed" | "rejected"
+}
+type Outgoing = TicketOutgoingMessage & {
+  owner: string
+  request: ChatRequest
   seen?: boolean
   restored?: InputState
 }
@@ -27,9 +29,10 @@ function matches(current: InputState | undefined, expected: InputState) {
 
 // Keep payloads in this shell only. The transport owns durable, content-free
 // receipts and admission. Never inject a provisional message into chat history.
-export function createTicketOutbox(send: Send, scope?: TicketOutboxScope) {
+export function createTicketOutbox(send: Send, scope: TicketOutboxScope | undefined, clearError: () => void) {
   const [rows, setRows] = createSignal<Outgoing[]>([])
-  const current = createMemo(() => rows().filter(row => row.owner === scope?.owner()))
+  const activeOwner = createMemo(() => scope?.owner())
+  const current = createMemo(() => rows().filter(row => row.owner === activeOwner()))
   const hydrated = createMemo(() => {
     const ids = new Set(current().filter(row => !row.seen).map(row => row.message.id))
     const found = new Set<string>()
@@ -39,7 +42,7 @@ export function createTicketOutbox(send: Send, scope?: TicketOutboxScope) {
     return found
   })
   // Remember a match even if pagination evicts the row before the ACK.
-  createEffect(() => ({ owner: scope?.owner(), found: hydrated() }), ({ owner, found }) => {
+  createEffect(() => ({ owner: activeOwner(), found: hydrated() }), ({ owner, found }) => {
     if (!found.size) return
     setRows(previous => previous.flatMap(row => {
       if (row.owner !== owner || !found.has(row.message.id)) return [row]
@@ -47,7 +50,7 @@ export function createTicketOutbox(send: Send, scope?: TicketOutboxScope) {
     }))
   })
   const inEditor = (row: Outgoing) => row.restored && matches(scope?.draft(), row.restored)
-  const visible = createMemo(() => current().filter(row => !row.seen && !hydrated().has(row.message.id) && !inEditor(row)))
+  const visible = createMemo<TicketOutgoingMessage[]>(() => current().filter(row => !row.seen && !hydrated().has(row.message.id) && !inEditor(row)))
   const recovery = createMemo(() => current().find(row =>
     (row.state === "unconfirmed" || row.state === "rejected") && !inEditor(row)))
 
@@ -65,16 +68,17 @@ export function createTicketOutbox(send: Send, scope?: TicketOutboxScope) {
         const message: UserMessage = {
           id: messageId, role: "user", content: restored.message, createdAt: "",
           images: retry?.message.images ?? draft?.attachments,
+          threadId: restored.thread_id, inReplyTo: restored.in_reply_to, correlationId: restored.correlation_id ?? messageId,
         }
         setRows(previous => [...previous.filter(row => row.owner !== owner ||
           (row.message.id !== retry?.message.id && row.message.id !== messageId)), {
-          owner, message, request: restored, state: "sending", seen: retry?.seen,
+          owner, message, request: restored, state: "sending", seen: retry?.message.id === messageId && retry.seen,
         }])
         if (draft) released = appStore.getState().takeSubmittedDraft(id, draft)
       },
     })
     if (!postingId) return result
-    const state = result.kind === "accepted" ? "saved" : hasPendingTicketIngress(id) ? "unconfirmed" : "rejected"
+    const state = result.kind === "accepted" ? "saved" : result.rejected ? "rejected" : "unconfirmed"
     // Only return a failed draft to the untouched editor of the original chat.
     // If a newer writer won, offer an exact retry without touching their draft.
     let restored: InputState | undefined
@@ -91,14 +95,16 @@ export function createTicketOutbox(send: Send, scope?: TicketOutboxScope) {
   return {
     visible, recovery,
     submit: (request: ChatRequest, draft: InputState, canSend: () => boolean) =>
-      dispatch(request, () => !recovery() && canSend(), draft),
+      dispatch(request, () => !recovery() && canSend(), draft, current().find(row => row.state === "unconfirmed")),
     retry: (canSend: () => boolean) => {
       const row = recovery()
       if (row) return dispatch(row.request, canSend, undefined, row)
     },
     dismissRejected: () => {
       const row = recovery()
-      if (row?.state === "rejected") setRows(previous => previous.filter(item => item !== row))
+      if (row?.state !== "rejected") return
+      setRows(previous => previous.filter(item => item !== row))
+      clearError()
     },
   }
 }

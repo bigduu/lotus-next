@@ -22,7 +22,7 @@ export function createTicketIngress(sessionId: Accessor<string | null>, authorit
   const operations = createTicketIngressOperations(() => mounted ? view() : null, setFailure)
   return {
     ...operations,
-    outbox: createTicketOutbox(operations.send, scope),
+    outbox: createTicketOutbox(operations.send, scope, () => setFailure(null)),
     get busy() { return state().busy },
     get activationPending() { return state().executePending !== null },
     get starting() { return state().starting },
