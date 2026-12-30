@@ -4,19 +4,24 @@ import { catalogText } from "./CatalogService"
 import { accessLost, skillPage, toggleSkill, verifyCallable, type ManagedSkill, type SkillPage } from "./SkillCatalog"
 import { sourceKeys, statusKeys } from "../../src/services/skill/skillCatalog"
 import { text } from "./preferences"
+import { sameAuthorization, watchAuthorization } from "./Transport"
 
 export type SkillSettingsProps = {
   base: string
   chat?: Conversation
   secondary?: Conversation
   onWriting?: (writing: boolean) => void
+  onDirty?: (dirty: boolean) => void
+  onMcp?: () => void
 }
+type ImportProblem = "skill_import_denied" | "skill_import_uncertain" | "skill_install_refresh"
 type Toggle = { skill: ManagedSkill; enabled: boolean }
 type Attachment = { skill: ManagedSkill; previous: string[]; same: () => boolean }
 
 export function canApplySkills(c: Conversation) {
+  // A photo transfer needs an empty context both to send and to return to its source.
   return c.owner() && !c.connecting() && !c.busy() && !c.running() && !c.localText() && !c.executionBlocked() &&
-    !c.retention?.editingBlocked() && !c.workReference() && (!c.selected() || c.info()?.editable === true)
+    !c.retention?.editingBlocked() && !c.workReference() && !c.photoReview() && (!c.selected() || c.info()?.editable === true)
 }
 
 export function draftTarget(c: Conversation) {
@@ -31,17 +36,26 @@ export function skillManager(props: SkillSettingsProps) {
   const query = signal(""), source = signal("all"), status = signal("all")
   const selected = signal(""), retained = signal(""), opened = signal(false), limit = signal(20)
   const loading = signal(false), failed = signal(false), writing = signal(""), applying = signal(false)
-  const changed = signal<Toggle | null>(null), pending = signal<Toggle | null>(null)
+  const verified = signal<(Toggle & { didWrite: boolean }) | null>(null), pending = signal<Toggle | null>(null)
+  // A fresh read can move a row outside its filter. Only a write from this
+  // window gives the user a change to undo.
+  const changed = () => {
+    const result = verified()
+    return result?.didWrite ? result : null
+  }
   const replacement = signal<Attachment | null>(null)
+  const importing = signal(false), installed = signal<ManagedSkill | null>(null)
+  const problem = signal<ImportProblem | null>(null)
   const failure = signal<"apply" | "save" | null>(null)
+  const visit = signal<ReturnType<typeof watchAuthorization> | null>(null)
   let generation = 0, navigation = 0
 
-  const busy = () => loading() || !!writing() || applying()
+  const busy = () => loading() || !!writing() || applying() || importing()
   const connected = () => !!props.base && (!props.chat ||
     (props.chat.base() === props.base && !props.chat.connecting() && props.chat.owner()))
   const capture = () => {
-    const seq = generation, origin = props.base
-    return () => seq === generation && origin === props.base && connected()
+    const seq = generation, origin = props.base, current = sameAuthorization(origin)
+    return () => seq === generation && origin === props.base && current() && connected()
   }
   const skills = () => page()?.skills ?? []
   const state = (skill: ManagedSkill) => skill.availability === "view_only" ? "view_only"
@@ -92,13 +106,15 @@ export function skillManager(props: SkillSettingsProps) {
   }
   function revoke() {
     generation++
+    importing.set(false)
+    installed.set(null)
     props.onWriting?.(false)
     writing.set("")
     applying.set(false)
     loading.set(false)
     page.set(null)
     failed.set(true)
-    changed.set(null)
+    verified.set(null)
     replacement.set(null)
     pending.set(null)
   }
@@ -113,13 +129,17 @@ export function skillManager(props: SkillSettingsProps) {
   async function refresh() {
     if (!connected() || busy()) return
     const active = capture()
+    if (!active()) return revoke()
+    visit.set(watchAuthorization(props.base))
     loading.set(true)
-    changed.set(null)
+    installed.set(null)
+    verified.set(null)
     failure.set(null)
     try {
       const next = await skillPage(props.base, active)
       if (active()) {
         sync(next)
+        problem.set(null)
         failed.set(false)
       }
     } catch {
@@ -132,20 +152,23 @@ export function skillManager(props: SkillSettingsProps) {
     }
   }
 
+  function reset() {
+    visit.set(null)
+    revoke()
+    problem.set(null)
+    selected.set("")
+    filter("all")
+  }
+  // Retire the old catalog and editor on a same-origin login. Only an
+  // explicit refresh can start a new visit under the replacement account.
+  effect(() => {
+    const current = visit()
+    if (current && !current()) untracked(reset)
+  })
   effect(() => {
     const origin = props.base, ready = connected()
     untracked(() => {
-      generation++
-      props.onWriting?.(false)
-      writing.set("")
-      applying.set(false)
-      loading.set(false)
-      pending.set(null)
-      replacement.set(null)
-      changed.set(null)
-      selected.set("")
-      filter("all")
-      page.set(null)
+      reset()
       failed.set(!ready)
       if (origin && ready) void refresh()
     })
@@ -155,6 +178,27 @@ export function skillManager(props: SkillSettingsProps) {
     props.onWriting?.(false)
   })
 
+  function openImport() {
+    if (busy() || !connected() || !page() || failed()) return
+    failure.set(null)
+    verified.set(null)
+    installed.set(null)
+    importing.set(true)
+  }
+  function importFailed(error: ImportProblem) {
+    revoke()
+    problem.set(error)
+  }
+  function importSucceeded(next: SkillPage, skill: ManagedSkill) {
+    batch(() => {
+      sync(next)
+      filter("all")
+      select(skill.id)
+      limit.set(Math.max(20, next.skills.indexOf(skill) + 1))
+      installed.set(skill)
+      importing.set(false)
+    })
+  }
   async function confirm() {
     const change = pending()
     pending.set(null)
@@ -164,14 +208,15 @@ export function skillManager(props: SkillSettingsProps) {
     const active = capture(), step = navigation
     if (current() === skill) retained.set(skill.id)
     writing.set(skill.id)
-    changed.set(null)
+    installed.set(null)
+    verified.set(null)
     failure.set(null)
     props.onWriting?.(true)
     try {
-      const verified = await toggleSkill(props.base, skill, enabled, active, () => step === navigation)
-      if (!active() || !verified) return
-      sync(verified)
-      changed.set({ skill: verified.skills.find((entry) => entry.id === skill.id)!, enabled })
+      const result = await toggleSkill(props.base, skill, enabled, active, () => step === navigation)
+      if (!active() || !result) return
+      sync(result.page)
+      verified.set({ skill: result.skill, enabled, didWrite: result.didWrite })
     } catch (error) {
       if (active()) {
         if (accessLost(error)) revoke()
@@ -199,7 +244,7 @@ export function skillManager(props: SkillSettingsProps) {
     if (previous.includes(skill.id)) return chat.panel.set(null)
     applying.set(true)
     failure.set(null)
-    changed.set(null)
+    verified.set(null)
     const active = capture(), step = navigation
     const same = () => active() && step === navigation && current() === skill && target.same()
     try {
@@ -215,7 +260,8 @@ export function skillManager(props: SkillSettingsProps) {
     }
   }
   return {
+    openImport, importing, installed, importSucceeded, importFailed, problem,
     skills, state, query, source, status, filtered, current, outside, sources, statuses, select, filter, opened, limit, back, revoke,
-    refresh, busy, loading, failed, failure, changed, pending, confirm, editable, apply, replacement, capture,
+    refresh, busy, loading, failed, failure, verified, changed, pending, confirm, editable, apply, replacement, capture,
   }
 }

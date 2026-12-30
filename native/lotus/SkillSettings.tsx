@@ -2,6 +2,7 @@ import { cleanup, Clipboard, computed, effect, Scroll, signal, Text, untracked, 
 import { Button, Icon, IconButton, Modal, SelectField, TextField } from "../lotus-kit"
 import { sourceKeys } from "../../src/services/skill/skillCatalog"
 import { skillManager, type SkillSettingsProps } from "./SkillManager"
+import { SkillImport } from "./SkillImport"
 import { accessLost, skillTools, type ManagedSkill } from "./SkillCatalog"
 import { catalogText as safe } from "./CatalogService"
 import { catalog } from "./locales/catalog"
@@ -138,13 +139,13 @@ export function SkillSettings(props: SkillSettingsProps) {
   const rows = new Map<string, ViewRef>()
   let search: InputRef | undefined, back: ViewRef | undefined
   let focusedRow: string | undefined
-  // Back may have focused the saved row while its PATCH was in flight.
-  // Only the verified change can move focus. Later filters are independent.
+  // Back may have focused the row while its status was being verified.
+  // Only that readback can move focus. Later filters are independent.
   effect(() => {
-    const saved = m.changed()
-    if (!saved || focusedRow !== saved.skill.id) return
+    const result = m.verified()
+    if (!result || focusedRow !== result.skill.id) return
     untracked(() => {
-      if (compact() && !showing() && !listed().some(row => row.id === saved.skill.id)) search?.focus()
+      if (compact() && !showing() && !listed().some(row => row.id === result.skill.id)) search?.focus()
     })
   })
   const navigate = (id?: string) => {
@@ -167,13 +168,23 @@ export function SkillSettings(props: SkillSettingsProps) {
     <View class="gap-3">
       <View class="flex-row flex-wrap items-center gap-2">
         <Text class="min-w-0 flex-1 text-sm leading-5 text-muted-foreground">{t("skill_page_hint")}</Text>
+        <Button id="skill-import" label={t("skill_import_title")} variant="primary" compact
+          disabled={m.busy() || m.failed()} onPress={m.openImport} />
         <IconButton id="catalog-refresh" icon="refresh" label={t("refresh_aee88743")} disabled={m.busy()}
           onPress={() => void m.refresh()} />
       </View>
       <If when={m.loading()}><Text class={muted}>{t("loading_4927a53b")}</Text></If>
+      <If when={!!m.installed()}>
+        <Text testID="skill-added" class={title}>{t("skill_install_verified")
+          .replace("{{name}}", () => safe(m.installed()?.name) + " · " + safe(m.installed()?.id))}</Text>
+      </If>
+      <If when={m.importing()}>
+        <SkillImport page={props} manager={m} />
+      </If>
       <If when={m.failed() || !!m.failure()}>
         <Text testID="catalog-error" class="text-sm text-destructive">
-          {m.failure() === "apply" ? t("skill_apply_error") : m.failure() === "save" ? catalog("unconfirmed") : catalog("loadError")}
+          {m.problem() ? t(m.problem()!) : m.failure() === "apply"
+            ? t("skill_apply_error") : m.failure() === "save" ? catalog("unconfirmed") : catalog("loadError")}
         </Text>
       </If>
       <If when={!!m.changed()}>

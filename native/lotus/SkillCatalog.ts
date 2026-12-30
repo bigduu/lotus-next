@@ -2,6 +2,7 @@ import { appToolChoices, managedSkills, type SkillInventory } from "../../src/se
 import { isSkillAppId, type ManagedSkill, type SkillDefinition } from "../../src/services/skill/types"
 import { BambooResponseError, request } from "./BambooSession"
 import { isRecord } from "./messageProjection"
+import { OwnerCheckUnavailable } from "./OwnerFeature"
 import { checkOwner } from "./settingsCatalog"
 
 export type { ManagedSkill }
@@ -16,11 +17,16 @@ function check(value: unknown): asserts value {
 }
 
 class AccessError extends Error {}
-export const accessLost = (error: unknown) => error instanceof AccessError ||
+export const accessLost = (error: unknown) => error instanceof AccessError || error instanceof OwnerCheckUnavailable ||
   (error instanceof BambooResponseError && (error.status === 401 || error.status === 403))
 export async function authorizeSkills(base: string, active: Active) {
   check(active())
-  if (!await checkOwner(base).catch(() => false)) throw new AccessError()
+  const allowed = await checkOwner(base).catch(error => {
+    if (error instanceof SyntaxError || (error instanceof BambooResponseError &&
+      error.status < 500 && error.status !== 408 && error.status !== 429)) return false
+    throw new OwnerCheckUnavailable()
+  })
+  if (!allowed) throw new AccessError()
   check(active())
 }
 
@@ -112,7 +118,8 @@ export async function toggleSkill(base: string, skill: ManagedSkill, enabled: bo
   if (!selected()) return
   const id = skill.id
   check(matches(current.skills.find((row) => row.id === id), skill))
-  if (current.disabled.has(id) === enabled) {
+  const didWrite = current.disabled.has(id) === enabled
+  if (didWrite) {
     if (enabled) current.disabled.delete(id)
     else current.disabled.add(id)
     const disabled = [...current.disabled].sort()
@@ -128,9 +135,10 @@ export async function toggleSkill(base: string, skill: ManagedSkill, enabled: bo
       })
     }
   }
-  const verified = await skillPage(base, active)
-  check(matches(verified.skills.find((row) => row.id === id), skill) && verified.disabled.has(id) !== enabled)
-  return verified
+  const page = await skillPage(base, active)
+  const verified = page.skills.find((row) => row.id === id)
+  check(verified && matches(verified, skill) && page.disabled.has(id) !== enabled)
+  return { page, skill: verified, didWrite }
 }
 
 // Only the callable endpoint can populate a chat. Never offer catalog-only rows.
@@ -161,12 +169,15 @@ export async function skillTools(base: string, server: string) {
   check(isSkillAppId(server))
   const result = await skillRequest(base, "mcp/servers/" + encodeURIComponent(server) + "/tools")
   check(Array.isArray(result.tools))
+  const supplied = new Set<string>()
   const tools = result.tools.flatMap((tool) => {
     if (!isRecord(tool)) return []
     const id = tool.server_id ?? tool.serverId
     const alias = tool.alias ?? tool.name
     const name = tool.original_name ?? tool.originalName
     if (id !== server || typeof alias !== "string") return []
+    check(!supplied.has(alias))
+    supplied.add(alias)
     return [{ server_id: server, alias, original_name: typeof name === "string" ? name : "" }]
   })
   return appToolChoices(server, tools)

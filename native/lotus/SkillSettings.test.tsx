@@ -11,6 +11,7 @@ const choose = async (app: App, index: number) => {
 async function filterStatus(app: App, status: "enabled" | "disabled" = "enabled") {
   await app.waitFor("id:catalog-card-2")
   await app.press("id:catalog-filter")
+  await app.waitFor("role:option[Enabled]")
   await app.keyboard.press("down")
   if (status === "disabled") await app.keyboard.press("down")
   await app.keyboard.press("enter")
@@ -112,6 +113,73 @@ test("only the disabled field is patched and the filtered-out skill stays select
   expect(app.requests().some((item) => item.url === api + "bamboo/config")).toBe(false)
 })
 
+for (const enabled of [true, false]) {
+  test("another window already " + (enabled ? "enabled" : "disabled") + " the skill before confirmation", async () => {
+    let disabled = enabled ? [first.id] : []
+    const app = await openSkills({ [section]: () => typed(disabled) }, 392)
+    await filterStatus(app, enabled ? "disabled" : "enabled")
+    await choose(app, 0)
+    await app.press("id:catalog-toggle")
+    await app.waitFor("id:confirm")
+    disabled = enabled ? [] : [first.id]
+    await app.press("id:confirm")
+    await app.waitFor("id:skill-outside")
+    expect(app.shows("text:" + first.description)).toBe(true)
+    expect(writeRequests(app)).toEqual([])
+    expect(app.shows("id:skill-undo")).toBe(false)
+    expect(app.shows("text:Settings saved and verified")).toBe(false)
+  })
+}
+
+test("an undo already applied elsewhere refreshes the original skill without offering a reverse write", async () => {
+  let disabled: string[] = []
+  const app = await openSkills({
+    [section]: () => typed(disabled),
+    ["PATCH " + section]: request => {
+      disabled = JSON.parse(request.body!).changes.skills.disabled
+      return typed(disabled)
+    },
+  }, 392)
+  await filterStatus(app)
+  await choose(app, 0)
+  await toggle(app)
+  await app.waitFor("id:skill-undo")
+  expect(app.shows("id:skill-outside")).toBe(true)
+  await app.press("id:skill-undo")
+  await app.waitFor("id:confirm")
+  disabled = []
+  await app.press("id:confirm")
+  await app.waitUntil(() => !app.shows("id:skill-outside") && app.enabled("id:catalog-toggle"))
+  expect(writeRequests(app).map(r => r.url)).toEqual([section])
+  expect(app.shows("id:skill-undo")).toBe(false)
+  expect(app.shows("text:Settings saved and verified")).toBe(false)
+})
+
+test("a readback of an already changed skill still restores compact focus when its row disappears", async () => {
+  let disabled: string[] = [], reads = 0, release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const app = await openSkills({
+    [section]: async () => {
+      if (++reads === 3) await gate
+      return typed(disabled)
+    },
+  }, 392)
+  await filterStatus(app)
+  await choose(app, 0)
+  disabled = [first.id]
+  await toggle(app)
+  try {
+    await app.waitUntil(() => reads === 3)
+    await app.press("id:skill-back")
+    await app.waitFor("id:catalog-card-0")
+  } finally { release() }
+  await app.waitUntil(() => !app.shows("id:catalog-card-1") && app.enabled("id:catalog-refresh"))
+  await app.keyboard.press("e")
+  expect(app.value("id:catalog-search")).toBe("e")
+  expect(app.shows("id:skill-undo")).toBe(false)
+  expect(writeRequests(app)).toEqual([])
+})
+
 test("moving to another selection before dispatch cancels the old toggle", async () => {
   let reads = 0
   const app = await openSkills({
@@ -129,19 +197,24 @@ test("moving to another selection before dispatch cancels the old toggle", async
 for (const reopen of [true, false]) {
   test("a pending toggle respects later compact selection, reopen original=" + reopen, async () => {
     let disabled: string[] = ["unrelated"]
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
     const app = await openSkills({
       [section]: () => typed(disabled),
-      ["PATCH " + section]: () => {
+      ["PATCH " + section]: async () => {
+        await held
         disabled = ["unrelated", first.id]
-        return { ...typed(disabled), delay: 1300 }
+        return typed(disabled)
       },
     }, 420)
     await filterStatus(app)
     await choose(app, 0)
     await toggle(app)
     await app.waitUntil(() => writeRequests(app).length === 1)
-    await app.press("id:skill-back")
-    await choose(app, reopen ? 0 : 1)
+    try {
+      await app.press("id:skill-back")
+      await choose(app, reopen ? 0 : 1)
+    } finally { release() }
     await app.waitFor("id:skill-undo")
     expect(app.shows("id:skill-outside")).toBe(reopen)
     expect(app.shows("text:" + (reopen ? first.description : second.description))).toBe(true)

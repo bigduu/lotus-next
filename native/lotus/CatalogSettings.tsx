@@ -33,6 +33,7 @@ import {
 interface CatalogProps {
   chat?: Conversation
   secondary?: Conversation
+  onMcp?: () => void
   sessionId?: string
   tab: string
   base: string
@@ -197,7 +198,8 @@ const saving = new Set<string>()
 export function CatalogSettings(props: CatalogProps) {
   return (
     <If when={props.tab === "skills"} else={<GenericCatalog {...props} />}>
-      <SkillSettings base={props.base} chat={props.chat} secondary={props.secondary} onWriting={props.onWriting} />
+      <SkillSettings base={props.base} chat={props.chat} secondary={props.secondary} onWriting={props.onWriting}
+        onDirty={props.onDirty} onMcp={props.onMcp} />
     </If>
   )
 }
