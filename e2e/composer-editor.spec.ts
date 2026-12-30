@@ -1273,7 +1273,13 @@ test("Bodhi drops file references only inside the composer and sends the exact p
   const reads: string[] = []
   await installBodhiDrops(page, async path => { reads.push(path); return "" })
   const { editor, chats, observation } = await openComposer(page, [], { selectRoot: true })
-  const paths = [workspace + "/docs/设计 文档@v2.md", workspace + "-other/a.txt", "https://example.org/", "/tmp/line\nbreak"]
+  const paths = [
+    workspace + "/Demo Space/资料/note.md",
+    workspace + "/docs/设计 文档@v2.md",
+    workspace + "-other/Demo Space/资料/note.md",
+    "https://example.org/",
+    "/tmp/line\nbreak",
+  ]
   const drag = dragFiles(editor, paths)
   await omitColorMixAndHas(page)
   expect(await editor.locator("p").first().evaluate(node => getComputedStyle(node, "::before").content)).not.toBe("none")
@@ -1295,12 +1301,14 @@ test("Bodhi drops file references only inside the composer and sends the exact p
   await drag("drop")
   await expect(hint).toHaveCount(0)
   const mentions = editor.locator('[data-type="mention"][contenteditable="false"]')
-  await expect(mentions).toHaveText(["@docs/设计 文档@v2.md", "@" + paths[1]])
+  // The Host checks the leading folder in the bare mention. Keep the local
+  // reference intact, including when another root shares the workspace prefix.
+  await expect(mentions).toHaveText(["@Demo Space/资料/note.md", "@docs/设计 文档@v2.md", "@" + paths[2]])
   expect(await mentions.first().evaluate(node => getComputedStyle(node).backgroundColor !== getComputedStyle(node).color)).toBe(true)
   await expect(editor).toBeFocused()
   await expect(editor).toHaveCSS("box-shadow", "none")
   await page.keyboard.insertText("please")
-  const message = "Check @docs/设计 文档@v2.md @" + paths[1] + " please"
+  const message = "Check @Demo Space/资料/note.md @docs/设计 文档@v2.md @" + paths[2] + " please"
   await expectComposerText(editor, message)
   expect(chats).toHaveLength(0)
   await selectSession(page, "Other composer draft")
