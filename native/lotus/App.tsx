@@ -6,7 +6,7 @@ import { EngineNotice, managed, startDesktop } from "./DesktopEngine"
 import { ResizeHandle, Button, Icon, IconButton, SelectField } from "../lotus-kit"
 import { text as tr, localize as l } from "./preferences"
 import { Text, View, mount, signal, windowSize, effect, token } from "nsh"
-import { PersonalTitle, createPersonalAssistant } from "./PersonalAssistant"
+import { PersonalTitle, createPersonalAssistant, type PersonalActions } from "./PersonalAssistant"
 import { Commands } from "./CommandPalette"
 import { createManagerGoals, type ManagerGoals } from "./ProjectGoalController"
 import { ProjectGoalPanel } from "./ProjectGoalPanel"
@@ -19,9 +19,7 @@ import { Transcript } from "./ChatView"
 import { Composer } from "./Composer"
 import { EnvironmentMenu } from "./DraftContext"
 import { WorkspaceHeader } from "./WorkspaceHeader"
-import { createFollowups, type Followups } from "./followups/Controller"
 import { FollowupPage } from "./followups/Page"
-import { createLedger, type Ledger } from "./ledger/Controller"
 import { LedgerPage, LedgerReminder } from "./ledger/Page"
 import { Navigation } from "./Navigation"
 import { SidePanel } from "./SidePanel"
@@ -34,8 +32,9 @@ function App() {
   installRenderers()
   const c = createConversation(false, !managed())
   const service = startDesktop(c)
-  const ledger = createLedger(c)
-  const followups = createFollowups(c)
+  // The connection outlives Chat while an editor or settings page is open.
+  const personal = createPersonalAssistant(c)
+  const { ledger, followups } = personal
   const preferences = panelPreferences(),
     split = signal(false)
   const secondary = createConversation(c)
@@ -62,8 +61,7 @@ function App() {
               else={
                 <Chat
                   chat={c}
-                  ledger={ledger}
-                  followups={followups}
+                  personal={personal}
                   secondary={secondary}
                   split={split}
                   preferences={preferences}
@@ -224,8 +222,7 @@ function SecondPane(p: { primary: Conversation; chat: Conversation; goals: Manag
 }
 function Chat(props: {
   chat: Conversation
-  ledger: Ledger
-  followups: Followups
+  personal: PersonalActions
   secondary: Conversation
   split: ReturnType<typeof signal<boolean>>
   service: ReturnType<typeof startDesktop>
@@ -233,7 +230,7 @@ function Chat(props: {
   preferences: ReturnType<typeof panelPreferences>
 }) {
   const c = props.chat,
-    personal = createPersonalAssistant(c, props.ledger, props.followups),
+    personal = props.personal,
     goals = createManagerGoals(c),
     nav = signal(false),
     prefs = props.preferences,
@@ -283,7 +280,7 @@ function Chat(props: {
   return (
     <View class="relative flex-1 flex-row bg-background">
       <If when={docked()}>
-        <Navigation chat={c} ledger={props.ledger} followups={props.followups} close={closeNav} collapse={toggle} width={left()} />
+        <Navigation chat={c} ledger={personal.ledger} followups={personal.followups} close={closeNav} collapse={toggle} width={left()} />
         <ResizeHandle
           id="nav-resize"
           label={l(
@@ -393,7 +390,7 @@ function Chat(props: {
           <UpdateNotice updates={props.updates!} review={() => c.openPanel("settings")} />
         </If>
         <SetupNotices chat={c} />
-        <LedgerReminder ledger={props.ledger} />
+        <LedgerReminder ledger={personal.ledger} />
         <If
           when={Boolean(c.selected())}
           else={
@@ -520,7 +517,7 @@ function Chat(props: {
             onPress={closeNav}
             class="absolute inset-0 bg-black/25"
           />
-          <Navigation chat={c} ledger={props.ledger} followups={props.followups} close={closeNav} collapse={closeNav} />
+          <Navigation chat={c} ledger={personal.ledger} followups={personal.followups} close={closeNav} collapse={closeNav} />
         </View>
       </If>
       <If when={secondGoals.opened() && !!secondGoals.entry()}>

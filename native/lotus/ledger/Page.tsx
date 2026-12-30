@@ -2,6 +2,7 @@ import { computed, Scroll, signal, Text, View, windowSize } from "nsh"
 import { Button, Checkbox, focusRing, Icon, IconButton, Modal, SelectField, TextField } from "../../lotus-kit"
 import { keyOf, local, tabs, type Tab } from "../../../src/lib/ledger/model"
 import type { Item } from "../../../src/lib/ledger/protocol"
+import { nativeText } from "../locales/native"
 import { text as t } from "../preferences"
 import type { Ledger } from "./Controller"
 import { LedgerEditor } from "./Editor"
@@ -193,6 +194,10 @@ function LedgerList(p: { ledger: Ledger; split: boolean }) {
 
 export function LedgerPage(p: { ledger: Ledger }) {
   const c = p.ledger, split = () => windowSize().width >= 850
+  const message = () => {
+    const key = c.problem() || c.notice() || "ledger_updated"
+    return key === "ownerCheckUnavailable" ? nativeText(key) : t(key)
+  }
   return (
     <View testID="ledger-page" class="flex-1 bg-background">
       <View class="h-[56px] flex-row items-center gap-2 border-b border-border px-4">
@@ -205,7 +210,7 @@ export function LedgerPage(p: { ledger: Ledger }) {
       <If when={!!c.problem() || !!c.notice()}>
         <View class="flex-row items-center gap-3 border-b border-border bg-muted px-5 py-2" accessibilityLiveRegion="polite">
           <Text testID="ledger-notice" class={c.problem() ? "flex-1 text-sm text-destructive" : "flex-1 text-sm text-foreground"}>
-            {t(c.problem() || c.notice() || "ledger_updated")}
+            {message()}
           </Text>
           <If when={!!c.undo() && !c.problem()}>
             <Button id="ledger-undo" compact label={t("ledger_undo")} disabled={c.blocked()} onPress={c.restore} />

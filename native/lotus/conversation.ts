@@ -608,10 +608,13 @@ export function createConversation(primary: Primary | false = false, restoreBack
       if (!sameService(service) || seq !== listRead) return
       const unique = new Map((more ? list() : []).map((s) => [s.id, s]))
       for (const item of page.items) unique.set(item.id, item)
-      list.set([...unique.values()])
-      total.set(page.total)
-      features.set(page.features)
-      supportsStateFirst.set(page.supportsStateFirst)
+      // A missing row means deletion only when this same index is complete.
+      batch(() => {
+        list.set([...unique.values()])
+        total.set(page.total)
+        features.set(page.features)
+        supportsStateFirst.set(page.supportsStateFirst)
+      })
     } catch (e) {
       if (sameService(service) && seq === listRead) notice.set(messageOf(e))
     }

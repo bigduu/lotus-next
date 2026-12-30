@@ -223,6 +223,68 @@ for (const result of [403, 409, 503, "wrong", "stale"] as const) {
   })
 }
 
+for (const [action, input, submit, value] of [
+  ["start", "follow-goal", "follow-start", "  Check invoices  "],
+  ["signal", "follow-note", "follow-submit-note", "  Reviewed  "],
+  ["configure", "follow-zone", "follow-save-briefs", "Asia/Shanghai"],
+] as const) {
+  test("a failed owner check preserves the edit until an explicit retry · " + action, async () => {
+    let verify = false, checks = 0
+    const writes: string[] = []
+    const app = await visit({
+      [path]: { body: action === "signal" ? first : empty },
+      [api + "bootstrap"]: () => verify && ++checks === 1 ? { status: 503 } : { body: bootstrap },
+      ["POST " + actions]: req => {
+        const body = JSON.parse(req.body!)
+        writes.push(body.goal ?? body.text ?? body.settings.timezone)
+        const settings = body.settings ?? {
+          language: body.language, timezone: body.timezone, morning: null, evening: null, quiet_from: null, quiet_until: null,
+        }
+        const row = body.action === "signal"
+          ? { ...watch, reason: null, next_check_at: "2034-01-01T00:00:00Z" }
+          : { ...watch, source: body.source, goal: body.goal }
+        return { body: { ...empty, revision: "r1", settings: body.action === "signal" ? null : settings,
+          watches: body.action === "configure" ? [] : [row] } }
+      },
+    })
+    if (action !== "start") {
+      const link = action === "configure" ? "id:follow-tab-briefs" : "id:follow-signal-one"
+      await app.waitFor(link)
+      await app.press(link)
+    }
+    const field = "id:" + input, save = "id:" + submit
+    await app.waitFor(field)
+    if (action === "configure") await app.clear(field)
+    await app.type(field, value)
+    verify = true
+    await app.press(save)
+    await app.waitUntil(() => checks > 0 && app.shows("id:follow-notice") &&
+      (app.shows("id:follow-retry") || (app.shows(save) && app.enabled(save))))
+    expect(writes).toEqual([])
+    expect(app.value(field)).toBe(value)
+    expect(app.texts().some(text => text.includes("未提交"))).toBe(true)
+    expect(checks).toBe(1)
+    await app.press(save)
+    await app.waitFor("text:已保存")
+    expect(checks).toBe(2)
+    expect(writes).toEqual([value.trim()])
+  })
+}
+
+test("a lost receipt after posting a note cannot be retried as a failed owner check", async () => {
+  const app = await visit({ [path]: { body: first }, ["POST " + actions]: { status: 503 } })
+  await app.waitFor("id:follow-signal-one")
+  await app.press("id:follow-signal-one")
+  await app.type("id:follow-note", "Private draft")
+  await app.press("id:follow-submit-note")
+  await app.waitFor("id:follow-retry")
+  expect(app.shows("id:follow-submit-note")).toBe(false)
+  expect(app.texts().some(text => text.includes("无法确认是否已保存"))).toBe(true)
+  await app.press("id:follow-retry")
+  await app.waitFor("id:follow-signal-one")
+  expect(app.requests().filter(r => r.url === actions).length).toBe(1)
+})
+
 test("a denied bootstrap before submission clears the owner panel without posting a note", async () => {
   let denied = false
   const app = await visit({

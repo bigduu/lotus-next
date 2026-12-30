@@ -6,10 +6,12 @@ import type {
   BriefSettings, FollowupAction, FollowupSnapshot, FollowupSource, FollowupStatus, Watch,
 } from "../../../src/lib/followups/protocol"
 import type { Conversation } from "../conversation"
+import { OwnerCheckUnavailable } from "../OwnerFeature"
 import { followupOwner } from "./Identity"
 import { AccessLost, ActionRejected, feature, followupService } from "./Service"
 
-type Notice = "followups_conflict" | "followups_action_denied" | "followups_uncertain" |
+type Rejection = "followups_conflict" | "followups_action_denied"
+type Notice = Rejection | "ownerCheckUnavailable" | "followups_uncertain" |
   "followups_invalid" | "followups_unavailable" | "followups_updated"
 type Source = FollowupSource["kind"]
 type Edit = { kind: "new"; goal: string; source: Source; ticket: string } |
@@ -26,11 +28,10 @@ export function validTicket(input: string) {
   return true
 }
 
-export function createFollowups(chat: Conversation) {
-  const supervisor = followupOwner(chat)
+export function createFollowups(chat: Conversation, currentAccount: () => boolean) {
   const denied = signal(false)
-  const enabled = () => !!chat.base() && !chat.connecting() && chat.owner() &&
-    chat.capabilities().includes(feature) && !!supervisor() && !denied()
+  const enabled = () => currentAccount() && !!chat.base() && !chat.connecting() && chat.owner() &&
+    chat.capabilities().includes(feature) && !!supervisor.created() && !denied()
   const opened = () => enabled() && chat.panel() === "followups"
   const view = signal<FollowupView>("watches")
   const status = signal<FollowupStatus | undefined>(undefined)
@@ -41,7 +42,7 @@ export function createFollowups(chat: Conversation) {
   const removing = signal<Watch | undefined>(undefined)
   const saving = signal(false), loading = signal(false), discarding = signal(false)
   const busy = () => loading() || saving()
-  const blocked = () => !opened() || busy() || discarding()
+  const blocked = () => !opened() || busy() || discarding() || !!supervisor.interrupted()
   const watches = computed(() => [...(snapshot()?.watches ?? [])].sort((a, b) => watchRank(a) - watchRank(b)))
   const full = () => watches().filter(ongoing).length >= watchLimit
   const unread = computed(() => snapshot()?.reports.filter((r) => !r.read) ?? [])
@@ -64,7 +65,11 @@ export function createFollowups(chat: Conversation) {
     if (edit?.kind === "signal") return !!edit.note
     return view() === "briefs" && !!settings() && JSON.stringify(settings()) !== JSON.stringify(original())
   }
+  const supervisor = followupOwner(chat, currentAccount, dirty)
   let afterDiscard: Step | undefined
+  // Identity verification can delay the read after a rejected action.
+  // Keep only its reason until this panel accepts a fresh snapshot or closes.
+  let rejection: Rejection | undefined
   let api: ReturnType<typeof followupService> | undefined
   let lifetime = 0
   let poll: AbortController | undefined, request: AbortController | undefined
@@ -83,6 +88,7 @@ export function createFollowups(chat: Conversation) {
   function close() {
     request?.abort()
     request = undefined
+    rejection = undefined
     batch(() => {
       if (chat.panel() === "followups") chat.panel.set(null)
       loading.set(false)
@@ -123,7 +129,7 @@ export function createFollowups(chat: Conversation) {
     })
   }
   async function summary() {
-    if (!api || !enabled() || poll || busy()) return
+    if (!api || !enabled() || supervisor.interrupted() || poll || busy()) return
     const controller = poll = new AbortController()
     const timer = setTimeout(() => controller.abort(), 12000)
     try {
@@ -136,7 +142,7 @@ export function createFollowups(chat: Conversation) {
       if (poll === controller) poll = undefined
     }
   }
-  async function load(after?: Notice) {
+  async function load() {
     if (blocked() || !api) return
     cancelPoll()
     resetEditor()
@@ -149,7 +155,8 @@ export function createFollowups(chat: Conversation) {
       const next = await api.load(controller.signal)
       if (request !== controller || !opened()) return
       accept(next)
-      notice.set(after)
+      notice.set(rejection)
+      rejection = undefined
     } catch (error) {
       if (request !== controller || !opened()) return
       if (error instanceof AccessLost) revoke()
@@ -164,8 +171,8 @@ export function createFollowups(chat: Conversation) {
   }
 
   effect(() => {
-    const base = chat.base(), caps = chat.capabilities(), account = supervisor()
-    const active = !!base && account && chat.owner() && !chat.connecting() && caps.includes(feature)
+    const base = chat.base(), caps = chat.capabilities(), account = supervisor.created()
+    const active = currentAccount() && !!base && account && chat.owner() && !chat.connecting() && caps.includes(feature)
     const session = ++lifetime
     untracked(() => {
       cancelPoll()
@@ -175,9 +182,9 @@ export function createFollowups(chat: Conversation) {
       api = undefined
     })
     if (!active) return
-    const current = () => session === lifetime && enabled() && account === supervisor() &&
+    const current = () => session === lifetime && enabled() && account === supervisor.created() &&
       base === chat.base() && caps === chat.capabilities()
-    api = followupService(base, current)
+    api = followupService(base, current, supervisor.verified)
     untracked(() => void summary())
     const interval = setInterval(() => { if (current()) void summary() }, 25000)
     cleanup(() => {
@@ -197,7 +204,7 @@ export function createFollowups(chat: Conversation) {
     notice.set(undefined)
     removing.set(undefined)
     const initial = !source.settings && (action.action === "start" || action.action === "resume")
-    let reload: Notice | undefined
+    rejection = undefined
     try {
       const next = await api.apply(initial ? { ...action, ...locale() } : action, source, controller.signal)
       if (request !== controller || !opened()) return
@@ -206,6 +213,10 @@ export function createFollowups(chat: Conversation) {
     } catch (error) {
       if (request !== controller || !opened()) return
       if (error instanceof AccessLost) return revoke()
+      if (error instanceof OwnerCheckUnavailable) {
+        notice.set("ownerCheckUnavailable")
+        return
+      }
       const code = error instanceof ActionRejected ? error.status : 0
       if (code === 400) {
         notice.set("followups_invalid")
@@ -216,20 +227,21 @@ export function createFollowups(chat: Conversation) {
       status.set(undefined)
       // A forbidden source may still permit cancellation. Check read access
       // once, without retrying the write. A lost receipt needs a manual read.
-      if (code === 403) reload = "followups_action_denied"
-      else if (code === 409 || code === 412) reload = "followups_conflict"
+      if (code === 403) rejection = "followups_action_denied"
+      else if (code === 409 || code === 412) rejection = "followups_conflict"
       else notice.set("followups_uncertain")
     } finally {
       clearTimeout(timer)
       if (request === controller) {
         request = undefined
         saving.set(false)
-        if (reload) void load(reload)
+        if (rejection) void load()
       }
     }
   }
   function open() {
     if (!enabled() || chat.busy() || opened()) return
+    rejection = undefined
     const state = status()
     view.set(state?.unread && !state.paused && !state.proposed ? "reports" : "watches")
     chat.panel.set("followups")
@@ -267,7 +279,12 @@ export function createFollowups(chat: Conversation) {
   return {
     enabled, opened, view, open, change, status, loading, saving, busy, blocked, snapshot, outdated,
     notice, watches, unread, full, editing, settings, removing, command, submit, locale,
-    refresh: () => guard(() => void load()),
+    interrupted: supervisor.interrupted,
+    refresh: () => {
+      if (busy() || discarding() || !opened()) return
+      if (supervisor.interrupted()) supervisor.retry()
+      else guard(() => void load())
+    },
     leave: () => guard(close),
     add: () => guard(startEdit),
     signal: (id: string) => guard(() => editing.set({ kind: "signal", id, note: "" })),

@@ -1,6 +1,7 @@
 import { Scroll, Text, View } from "nsh"
 import { Button, Icon, IconButton, Modal, focusRing } from "../../lotus-kit"
 import { snapshotStatus } from "../../../src/lib/followups/model"
+import { nativeText } from "../locales/native"
 import { localize, text as t } from "../preferences"
 import type { Followups } from "./Controller"
 import { Briefs } from "./Forms"
@@ -87,9 +88,23 @@ function Overview(p: { state: Followups }) {
 
 export function FollowupPage(p: { state: Followups }) {
   const c = p.state
-  const message = () => c.saving() ? t("followups_saving") : c.outdated() ? t("followups_refresh") :
-    c.notice() ? t(c.notice()!) : ""
-  const warning = () => !c.saving() && !!c.notice() && c.notice() !== "followups_updated"
+  const message = () => {
+    const notice = c.notice()
+    if (c.interrupted() === "checking") return t("ledger_loading")
+    if (notice === "followups_uncertain") return t(notice)
+    if (c.interrupted()) return localize(
+      "暂时无法确认个人助手。请点刷新重新核实，刷新不会提交输入。",
+      "Couldn’t verify the Personal Bot. Refresh to check again without submitting your edits.",
+      "暫時無法確認個人助理。請點重新整理再次確認，不會提交輸入內容。",
+      "パーソナルアシスタントを確認できませんでした。更新すると、入力を送信せずに再確認します。",
+      "Impossible de vérifier l’assistant personnel. Actualisez pour réessayer sans envoyer vos modifications.",
+      "निजी सहायक की पुष्टि नहीं हो सकी। अपने बदलाव भेजे बिना फिर से जाँचने के लिए रीफ़्रेश करें।",
+    )
+    if (c.saving()) return t("followups_saving")
+    if (notice === "ownerCheckUnavailable") return nativeText(notice)
+    return c.outdated() ? t("followups_refresh") : notice ? t(notice) : ""
+  }
+  const warning = () => c.interrupted() === "retry" || (!c.saving() && !!c.notice() && c.notice() !== "followups_updated")
   const lifetime = () => localize(
     "检查在 Bamboo 运行时进行。关闭客户端不会停止独立运行的服务。重启 Bamboo 后请手动恢复检查。",
     "Checks run while Bamboo is running. Closing the client leaves a separate server running. Resume checks here after restarting Bamboo.",
@@ -103,7 +118,8 @@ export function FollowupPage(p: { state: Followups }) {
       <View class="h-[56px] flex-row items-center gap-2 border-b border-border px-4">
         <IconButton id="follow-close" icon="close" label={t("ledger_close")} disabled={c.saving()} onPress={c.leave} />
         <Text class="min-w-0 flex-1 truncate text-lg font-semibold text-foreground">{t("followups_title")}</Text>
-        <IconButton id="follow-reload" icon="refresh" label={t("followups_reload")} disabled={c.blocked()} onPress={c.refresh} />
+        <IconButton id="follow-reload" icon="refresh" label={t("followups_reload")}
+          disabled={c.busy() || c.discarding() || c.interrupted() === "checking"} onPress={c.refresh} />
       </View>
       <If when={!!message() || c.loading()}>
         <View class="border-b border-border bg-muted px-5 py-2" accessibilityLiveRegion="polite">

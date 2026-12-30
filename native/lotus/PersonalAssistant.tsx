@@ -2,8 +2,9 @@ import { cleanup, computed, effect, signal, Scroll, Text, View, windowSize } fro
 import { type Glyph, DialogFrame, Icon, IconButton, focusRing, getKitLabels } from "../lotus-kit"
 import { PERSONAL_ASSISTANT_FEATURE, PERSONAL_STARTERS, sessionDisplayTitle } from "../../src/lib/supervisor"
 import type { Conversation } from "./conversation"
-import type { Ledger } from "./ledger/Controller"
-import type { Followups } from "./followups/Controller"
+import { createLedger } from "./ledger/Controller"
+import { createFollowups, type Followups } from "./followups/Controller"
+import { sameAuthorization, watchAuthorization } from "./Transport"
 import { createPersonalReports, showReportButton, reportTitle } from "./ProjectReportsController"
 import { text as t } from "./preferences"
 
@@ -12,14 +13,35 @@ const icons = { today: "calendar", reminder: "bell", follow_up: "chat", project:
 type Editor = { focus(): void; composing(): boolean }
 
 export type PersonalActions = ReturnType<typeof createPersonalAssistant>
-export function createPersonalAssistant(chat: Conversation, ledger: Ledger, followups: Followups) {
+
+// Only connect() publishes a fresh capabilities list. A same-host sign-in
+// from another pane retires this visit, even if the login is rolled back.
+function personalAccount(chat: Conversation) {
+  const connection = computed(() => {
+    const base = chat.base()
+    if (!base || !chat.capabilities().length) return
+    const same = sameAuthorization(base), retired = signal(false)
+    return { watch: watchAuthorization(base), retired, current: () => !retired() && same() }
+  })
+  effect(() => {
+    const grant = connection()
+    if (grant && !grant.watch()) grant.retired.set(true)
+  })
+  return () => !!connection()?.current()
+}
+
+export function createPersonalAssistant(chat: Conversation) {
+  const authorized = personalAccount(chat)
+  const ledger = createLedger(chat, authorized)
+  const followups = createFollowups(chat, authorized)
   const reports = createPersonalReports(chat)
   const editor = signal<Editor | null>(null)
   const drafting = () => chat.capabilities().includes(PERSONAL_ASSISTANT_FEATURE)
-  const identity = computed(() => drafting() || followups.enabled() || reports.entry() ? chat.personalTarget() : "")
+  const identity = computed(() => authorized() && (drafting() || followups.enabled() || reports.entry())
+    ? chat.personalTarget() : "")
   const opened = signal("")
   const close = () => opened.set("")
-  const current = (key: string) => !!key && key === identity()
+  const current = (key: string) => authorized() && !!key && key === identity()
   const label = () => sessionDisplayTitle({
     id: chat.selected(), title: chat.info()?.title ?? "", titleVersion: chat.info()?.assistantTitleVersion,
   }, t("personal_bot_title")) || t("personal_bot_title")

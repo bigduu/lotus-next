@@ -1,11 +1,12 @@
 import { expect, test, type App } from "nsh/test"
-import { api, bootstrap, feature, goalSession, preview, type Network } from "./ProjectGoalFixture"
+import { api, bootstrap, feature, goalSession, now, origin, preview, type Network } from "./ProjectGoalFixture"
 import { supervisorId as id } from "./ProjectService"
 
 const assistant = "supervisor.personal_ledger.v1"
 const all = [assistant, "ledger.todos.v1", "supervisor.personal_followups.v1", feature]
 const detail = api + "sessions/" + id, inbox = api + "personal/project-reports"
 const start = (options: {
+  entry?: string; seed?: Record<string, string>
   caps?: string[]; session?: Record<string, unknown>; width?: number; locale?: string; empty?: boolean; network?: Network
 } = {}) => {
   const session = { ...goalSession(id), root_tool_authority_revision: 7, title: "Supervisor", ...options.session }
@@ -24,7 +25,7 @@ const start = (options: {
       } },
     } : {}),
     ...options.network,
-  }, options.width ?? 430, id, options.locale ?? "zh-CN", "./ConnectedAppFixture.tsx")
+  }, options.width ?? 430, id, options.locale ?? "zh-CN", options.entry ?? "./ConnectedAppFixture.tsx", options.seed)
 }
 const menu = "id:personal-actions", dialog = "id:personal-dialog", editor = "id:message-input"
 const noWrite = (app: App) => expect(app.requests().every(r => r.method === "GET")).toBe(true)
@@ -33,6 +34,31 @@ async function open(app: App) {
   await app.press(menu)
   await app.waitFor(dialog)
 }
+
+test("a personal starter cannot overwrite a late automatic draft", async () => {
+  const key = "lotus.composer.recovery.v1", text = "Private unsent note"
+  const automatic = {
+    origin, resource: id, actor: goalSession(id).root_mode_birth_token, created: now, at: Date.now(), value: text,
+  }
+  const app = await start({
+    entry: "./PersonalRecoveryFixture.tsx", empty: true, caps: [assistant], width: 1240,
+    seed: { [key]: JSON.stringify([automatic]) },
+  })
+  await app.waitFor("text:Holding recovery")
+  const button = "id:personal-home-today"
+  await app.waitFor(button)
+  const early = app.enabled(button)
+  if (early) await app.press(button)
+  await app.press("id:release")
+  await app.waitUntil(() => app.value(editor) === text || !app.storage()[key])
+  expect([app.value(editor), !!app.storage()[key], early]).toEqual([text, true, false])
+  expect(JSON.parse(app.storage()[key])).toEqual([automatic])
+  await app.clear(editor)
+  await app.waitUntil(() => app.enabled(button))
+  await app.press(button)
+  await app.waitUntil(() => !!app.value(editor)?.includes("今天到期"))
+  noWrite(app)
+})
 
 for (const [name, part] of [
   ["today", "今天到期"], ["reminder", "个人提醒"], ["follow_up", "对方回复"], ["project", "哪个项目"],

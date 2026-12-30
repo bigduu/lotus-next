@@ -2,7 +2,7 @@ import {
   actionBody, checked, checkedStatus, followupRoot, type FollowupAction,
   type FollowupSnapshot, type BriefSettings, type Watch,
 } from "../../../src/lib/followups/protocol"
-import { ownerFeature } from "../OwnerFeature"
+import { OwnerCheckUnavailable, ownerFeature } from "../OwnerFeature"
 import { sendRequest } from "../Transport"
 
 export const feature = "supervisor.personal_followups.v1"
@@ -56,12 +56,13 @@ export function confirms(before: FollowupSnapshot, after: FollowupSnapshot, comm
   }
 }
 
-export function followupService(base: string, current: () => boolean) {
+export function followupService(base: string, current: () => boolean, verified: () => boolean) {
   const check = () => { if (!current()) throw new AccessLost() }
   async function call(path: string, signal: AbortSignal, body?: object) {
     check()
     if (body && !await ownerFeature(base, feature)) throw new AccessLost()
     check()
+    if (body && (signal.aborted || !verified())) throw new OwnerCheckUnavailable()
     if (signal.aborted) throw new Error("cancelled")
     const result = await sendRequest(base + "/api/v1/" + followupRoot + path, {
       method: body ? "POST" : "GET",

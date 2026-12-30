@@ -258,6 +258,44 @@ test("discarding a conflict reloads the exact selected item, even with overlappi
   expect(reads).toBe(2)
 })
 
+for (const creating of [false, true]) {
+  test("a failed owner check allows an explicit retry of a ledger " + (creating ? "creation" : "edit"), async () => {
+    let verify = false, checks = 0
+    const app = await review({
+      [api + "bootstrap"]: () => verify && ++checks === 1 ? { status: 503 } : { body: bootstrap },
+      [creating ? "POST " + records : projectPatch]: req => {
+        const fields = JSON.parse(req.body!)
+        return { body: {
+          ...patch, result: creating ? "create" : "update", synced: true, body: fields.body,
+          record: { ...(creating ? { id: "new", status: "open", scope: fields.scope, priority: fields.priority } : pending.record),
+            tags: [], title: fields.title, updated_at: updated },
+        } }
+      },
+    })
+    if (creating) await app.press("id:ledger-new")
+    await app.clear("id:ledger-title")
+    await app.type("id:ledger-title", "Review report")
+    await app.clear("id:ledger-body")
+    await app.type("id:ledger-body", "My notes")
+    verify = true
+    const writes = () => app.requests().filter(r => r.method !== "GET")
+    await app.press("id:ledger-save")
+    await app.waitFor("id:ledger-notice")
+    expect(writes().length).toBe(0)
+    expect(checks).toBe(1)
+    expect(app.value("id:ledger-title")).toBe("Review report")
+    expect(app.value("id:ledger-body")).toBe("My notes")
+    expect(app.enabled("id:ledger-save")).toBe(true)
+    expect(app.texts().some(text => text.includes("未提交"))).toBe(true)
+    await app.press("id:ledger-save")
+    await app.waitFor("id:ledger-finish")
+    expect(checks).toBe(2)
+    expect(writes().length).toBe(1)
+    const sent = JSON.parse(writes()[0].body!)
+    expect([sent.title, sent.body, sent.expected_updated_at]).toEqual(["Review report", "My notes", creating ? undefined : time])
+  })
+}
+
 test("a bootstrap denial on save closes the private panel without dispatching a mutation", async () => {
   let revoked = false
   const app = await review({

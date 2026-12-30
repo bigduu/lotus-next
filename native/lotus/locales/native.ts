@@ -3,6 +3,14 @@ import { localize } from "../preferences"
 // Native-only strings in the same order as localize(). Use the shared
 // Lotus dictionary directly for strings that also exist in the web client.
 const strings = {
+  ownerCheckUnavailable: [
+    "暂时无法核实权限，未提交操作。请稍后重试。",
+    "We couldn’t verify your access. Nothing was submitted. Try again later.",
+    "暫時無法確認權限，未提交操作。請稍後再試。",
+    "権限を確認できなかったため、送信していません。後でもう一度お試しください。",
+    "Impossible de vérifier vos droits. Aucune demande n’a été envoyée. Réessayez plus tard.",
+    "आपकी अनुमति की पुष्टि नहीं हो सकी। कुछ भी नहीं भेजा गया। थोड़ी देर बाद फिर कोशिश करें।",
+  ],
   credentialReviewRequired: [
     "请先在连接设置中确认本机草稿的清除范围。", "Review which local drafts will be cleared in connection settings first.",
     "請先在連線設定中確認本機草稿的清除範圍。", "接続設定で消去されるローカル下書きを先に確認してください。",

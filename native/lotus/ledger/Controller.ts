@@ -4,17 +4,18 @@ import {
   changes, draftOf, groupItems, inScope, keyOf, matchesItem, tabOf, type Draft, type Tab,
 } from "../../../src/lib/ledger/model"
 import type { Conversation } from "../conversation"
+import { OwnerCheckUnavailable } from "../OwnerFeature"
 import { projectClient, type ProjectSummary } from "../ProjectService"
 import { LedgerFailure, ledgerService } from "./Service"
 
 type Notice = "ledger_updated" | "ledger_added" | "ledger_done" | "ledger_ignored" | "ledger_synced"
-type Problem = "ledger_error" | "ledger_conflict" | "ledger_title_error" | "ledger_time_error"
+type Problem = "ownerCheckUnavailable" | "ledger_error" | "ledger_conflict" | "ledger_title_error" | "ledger_time_error"
 type Step = () => void
 const alertKey = (a: Alert) => JSON.stringify([keyOf(a), a.at, a.updated_at])
 
-export function createLedger(chat: Conversation) {
+export function createLedger(chat: Conversation, currentAccount: () => boolean) {
   const revoked = signal(false)
-  const enabled = () => !!chat.base() && chat.owner() && !chat.connecting() &&
+  const enabled = () => currentAccount() && !!chat.base() && chat.owner() && !chat.connecting() &&
     chat.capabilities().includes(LEDGER_FEATURE) && !revoked()
   const opened = () => enabled() && chat.panel() === "ledger"
   const pending = signal(0), alerts = signal<Alert[]>([])
@@ -125,6 +126,10 @@ export function createLedger(chat: Conversation) {
       if (chat.panel() === "ledger") chat.panel.set(null)
       return
     }
+    if (error instanceof OwnerCheckUnavailable) {
+      problem.set("ownerCheckUnavailable")
+      return
+    }
     if (mutation) needsRead.set(true)
     problem.set(error instanceof LedgerFailure && error.kind === "conflict" ? "ledger_conflict" : "ledger_error")
   }
@@ -175,7 +180,7 @@ export function createLedger(chat: Conversation) {
 
   effect(() => {
     const base = chat.base(), caps = chat.capabilities()
-    const authorized = base && chat.owner() && !chat.connecting() && caps.includes(LEDGER_FEATURE)
+    const authorized = currentAccount() && base && chat.owner() && !chat.connecting() && caps.includes(LEDGER_FEATURE)
     const lifetime = ++session
     untracked(() => {
       clear()
