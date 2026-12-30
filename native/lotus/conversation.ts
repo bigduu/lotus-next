@@ -10,6 +10,7 @@ import { imageDraft, type Attachment } from "./attachments"
 import { readConfirmedSession, changeRootMode } from "./RootMode"
 import { checkOwner } from "./settingsCatalog"
 import { loadSnapshot, type Snapshot as ProviderSnapshot } from "./ProviderAPI"
+import { modelPending, readVerification } from "./ModelVerification"
 import { watchMagpie, type MagpieConnection } from "./Magpie"
 import { localMagpieOrigin, type MagpieHandoff } from "../../src/services/config/magpieProtocol"
 import { createPreferences, localize as l } from "./preferences"
@@ -562,7 +563,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       pickedPermission = saved?.pickedPermission ?? false
       pickedEffort = saved?.pickedEffort ?? false
       const started = hasDraftContent()
-      draftModel.set(saved && (pickedModel || started) ? saved.model : defaultModel)
+      draftModel.set(saved && (pickedModel || (started && saved.model)) ? saved.model : defaultModel)
       draftPermission.set(saved ? inheritedPermission(saved.permission, started, pickedPermission) : defaultPermission)
       draftEffort.set(saved && (pickedEffort || started) ? saved.effort : defaultEffort)
       draftUltra.set(!quick && (saved && (pickedEffort || started) ? saved.ultra : defaultUltra))
@@ -777,8 +778,9 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
         checkOwner(origin, (value) => {
           caps = value
         })
-          .then((ok) => {
+          .then(async (ok) => {
             admitted = ok
+            if (ok) await readVerification(origin).catch(() => {})
             return ok ? loadSnapshot(origin) : undefined
           })
           .catch(() => undefined),
@@ -853,10 +855,13 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     defaultModel = provider && model ? { provider, model } : undefined
     defaultEffort = effort
     defaultUltra = snapshot.ultra
-    if (!selected() && !hasDraftContent() && !busy() && !connecting())
+    if (!selected() && !busy() && !connecting())
       batch(() => {
-        if (!pickedModel) draftModel.set(defaultModel)
-        if (!pickedEffort) {
+        const started = hasDraftContent()
+        // First-run drafts can predate any model. Fill only the missing
+        // binding, preserving a manual choice and the draft's other policies.
+        if (!pickedModel && (!started || !draftModel())) draftModel.set(defaultModel)
+        if (!pickedEffort && !started) {
           draftEffort.set(defaultEffort)
           draftUltra.set(defaultUltra)
         }
@@ -945,9 +950,11 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       refreshCurrent()
     }
   }
+  const verificationRequired = () => owner() && !selected() && modelPending(base())
   const canSend = () =>
     Boolean(
       base() &&
+      !verificationRequired() &&
       !routingStale() &&
       (!workReference() || (!!selected() && !localText() && owner())) &&
       (!localText() ||
@@ -965,7 +972,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       (!selected() || (online() && info()?.canSend)),
     )
   async function send() {
-    if (busy() || connecting() || running() || routingStale()) return
+    if (busy() || connecting() || running() || routingStale() || verificationRequired()) return
     const input = draft().trim()
     if (localText() && !canSend()) {
       notice.set("本机快速对话仅支持纯文字，请确认所选模型和连接")

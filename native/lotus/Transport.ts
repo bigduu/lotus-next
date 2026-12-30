@@ -44,6 +44,9 @@ export function admitEngine(bridge?: BrowserBridge) {
 export function isBundledEngine(origin: string) {
   return lease !== undefined && origin === managedOrigin
 }
+export function activeBundledEngine(origin: string) {
+  return !!lease && origin === managedOrigin
+}
 function engineSignal(origin: string) {
   if (lease === undefined) return
   if (origin !== managedOrigin) {
