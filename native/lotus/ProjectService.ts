@@ -160,6 +160,9 @@ export function projectClient(base: string, alive: () => boolean, capability?: s
   }
   async function list() {
     await owner()
+    return verifiedProjects()
+  }
+  async function verifiedProjects() {
     const result = await call<{ projects: ProjectSummary[] }>("projects")
     ensure(
       Array.isArray(result.projects) &&
@@ -278,13 +281,13 @@ export function projectClient(base: string, alive: () => boolean, capability?: s
     )
     return result.categories
   }
-  async function session(id: string, project: string, createdAt?: string) {
+  async function session(id: string, project: string | null, createdAt?: string) {
     ensure(safeId(id))
     const { session } = await call<{ session: ProjectSession }>("sessions/" + encodeURIComponent(id))
     ensure(
       session.id === id &&
         session.kind === "root" &&
-        session.project_id === project &&
+        (session.project_id ?? null) === project && (project !== null || id === supervisorId) &&
         (!createdAt || createdAt === session.created_at),
     )
     return session
@@ -358,6 +361,7 @@ export function projectClient(base: string, alive: () => boolean, capability?: s
     approvals,
     pending,
     list,
+    verifiedProjects,
     manifest,
     resources,
     folder,

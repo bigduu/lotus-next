@@ -1,21 +1,18 @@
-import { batch, cleanup, computed, effect, lifecycle, signal, untracked } from "nsh"
+import { cleanup, computed, effect, signal, untracked } from "nsh"
 import {
-  checkedProjectGoals,
-  projectGoalsPath,
   validTickets,
   type GoalAction,
   type ProjectGoal,
   type ProjectGoals,
 } from "../../src/services/project/goalProtocol"
 import { projectClient, safeId, supervisorId, type ProjectSummary } from "./ProjectService"
-import { BambooResponseError } from "./BambooSession"
+import { confirmedAck, createGoalExchange } from "./ProjectGoalExchange"
 import type { Conversation } from "./conversation"
-import type { LabelKey } from "./preferences"
-import { sendRequest } from "./Transport"
 
 export const goalCapability = "projects.manager_goals.v1"
 export type GoalDraft = { objective: string; acceptance: string; tickets: string }
 export type GoalVisit = {
+  personal?: boolean
   base: string
   session: string
   created: string
@@ -38,8 +35,8 @@ export function goalFields(draft: GoalDraft) {
 
 // A manager is verified against the manifest. A matching project_id alone
 // also describes workers, ordinary conversations and previous managers.
-type Host = Pick<Conversation, "base" | "owner" | "selected" | "connecting" | "capabilities" | "info" | "preferences">
-export function goalVisitKey(c: Host) {
+export type GoalHost = Pick<Conversation, "base" | "owner" | "selected" | "connecting" | "capabilities" | "info" | "preferences">
+export function goalVisitKey(c: GoalHost) {
   const info = c.info()
   if (!c.owner() || c.connecting() || !c.capabilities().includes(goalCapability) ||
       !info?.created || !Number.isFinite(Date.parse(info.created)) || info.localText ||
@@ -47,7 +44,7 @@ export function goalVisitKey(c: Host) {
   return JSON.stringify([c.base(), c.selected(), info.created, info.birth, info.projectId])
 }
 
-export function createManagerGoals(c: Host, enabled: () => boolean = () => true) {
+export function createManagerGoals(c: GoalHost, enabled: () => boolean = () => true) {
   const key = computed(() => enabled() ? goalVisitKey(c) : undefined)
   const entry = signal<GoalScope | undefined>(undefined)
   const opened = signal(false)
@@ -82,19 +79,24 @@ export function createManagerGoals(c: Host, enabled: () => boolean = () => true)
   }
 }
 
-async function verify(scope: GoalScope, current: () => boolean) {
+export async function verifyVisit(scope: GoalVisit, current: () => boolean, managerProject?: string) {
   const api = projectClient(scope.base, current, goalCapability)
-  const expected = scope.project
   await api.owner()
-  const session = await api.session(scope.session, expected.id, scope.created).catch((e) => {
+  const session = await api.session(scope.session, managerProject ?? null, scope.created).catch((e) => {
     // A changed actor or a project mismatch ends the draft's lifetime.
     if (e instanceof Error && e.message === "invalid") throw Error("forbidden")
     throw e
   })
   if (session.parent_session_id || (scope.birth && scope.birth !== session.root_mode_birth_token)) throw Error("forbidden")
+  return api
+}
+
+async function verify(scope: GoalScope, current: () => boolean) {
+  const expected = scope.project
+  const api = await verifyVisit(scope, current, scope.personal ? undefined : expected.id)
   const fresh = await api.manifest(expected.id)
   if (fresh.status !== "active" || fresh.created_at !== expected.created_at ||
-      fresh.project_path !== expected.project_path || fresh.project_manager_session_id !== scope.session)
+      fresh.project_path !== expected.project_path || (!scope.personal && fresh.project_manager_session_id !== scope.session))
     throw Error("forbidden")
 }
 
@@ -125,107 +127,22 @@ function committed(data: ProjectGoals, action: GoalAction, source: ProjectGoals)
     case "pause": return goal?.id === action.id && goal.status === "paused"
     case "stop": return goal?.id === action.id && goal.status === "stopped"
     case "complete": return goal?.id === action.id && goal.status === "completed"
-    case "ack": return action.ids.every((id) => data.reports.some((r) => r.id === id && r.read))
+    case "ack": return confirmedAck(source, data, action.ids)
   }
 }
 
-// A read may be superseded by an explicit action. Writes are single flight,
-// never follow redirects, and never repeat after a lost acknowledgement.
-export function createGoalController(scope: GoalScope) {
-  const view = signal<{ key: number; data: ProjectGoals } | undefined>(undefined)
-  const writing = signal(false), loading = signal(false)
-  const notice = signal<LabelKey | undefined>(undefined)
-  const denied = () => notice() === "goals_denied"
-  const busy = () => writing() || loading()
-  let pending: AbortController | undefined
-  let alive = true, serial = 0
-  function publish(data?: ProjectGoals) {
-    view.set(data && { key: ++serial, data })
-  }
-
-  async function exchange(edit?: { source: ProjectGoals; action: GoalAction }, background = false, message?: LabelKey) {
-    if (!alive || !scope.current() || busy() || denied()) return
-    if (edit && view()?.data !== edit.source) return
-    if (background && (!view() || pending || lifecycle() === "background")) return
-    pending?.abort()
-    const request = pending = new AbortController()
-    const current = () => alive && scope.current() && pending === request
-    if (edit) writing.set(true)
-    else if (!background) loading.set(true)
-    let recover: LabelKey | undefined
-    let sent = false
-    try {
+export function createGoalController(scope: GoalScope, replacing?: (before: ProjectGoals, after: ProjectGoals) => void) {
+  return createGoalExchange<ProjectGoals>({
+    base: scope.base, current: scope.current, projectId: scope.project.id,
+    async authorize(current) {
       await verify(scope, current)
-      if (!current()) return
-      const path = projectGoalsPath(scope.project.id)
-      const init: RequestInit = {
-        cache: "no-store",
-        signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]),
+      return (response) => {
+        if (!("project_id" in response)) throw Error("receipt")
+        return response as ProjectGoals
       }
-      if (edit) {
-        init.method = "POST"
-        init.headers = { "Content-Type": "application/json" }
-        init.body = JSON.stringify({ ...edit.action, expected_revision: edit.source.revision })
-        sent = true
-      }
-      const response = await sendRequest(scope.base + "/api/v1/" + path + (edit ? "/actions" : ""), init)
-      if (!current()) return
-      if (edit && [400, 403, 409, 412].includes(response.status)) {
-        publish()
-        recover = response.status === 400 ? "goals_invalid" :
-          response.status === 403 ? "goals_rejected" : "followups_conflict"
-        return
-      }
-      if ([401, 403, 404].includes(response.status)) throw Error("forbidden")
-      if (!response.ok) throw Error("unavailable")
-      const data = checkedProjectGoals(await response.json(), scope.project.id)
-      if (!current() || (background && view()?.data.revision === data.revision)) return
-      if (!("project_id" in data) || (edit &&
-          (data.revision === edit.source.revision || !committed(data, edit.action, edit.source)))) throw Error("receipt")
-      if (edit?.action.action === "start") scope.draft = undefined
-      batch(() => {
-        publish(data)
-        notice.set(edit ? "followups_updated" : message)
-      })
-    } catch (e) {
-      if (!current()) return
-      publish()
-      if ((e instanceof Error && e.message === "forbidden") ||
-          (e instanceof BambooResponseError && [401, 403].includes(e.status))) {
-        scope.draft = undefined
-        notice.set("goals_denied")
-      } else notice.set(sent ? "followups_uncertain" : "goals_unavailable")
-    } finally {
-      if (current()) {
-        pending = undefined
-        writing.set(false)
-        loading.set(false)
-        if (recover) void exchange(undefined, false, recover)
-      }
-    }
-  }
-  untracked(() => void exchange())
-  let suspended = false
-  effect(() => {
-    const hidden = lifecycle() === "background"
-    untracked(() => {
-      if (hidden && !busy()) {
-        pending?.abort()
-        pending = undefined
-      }
-      if (!hidden && suspended) void exchange(undefined, true)
-      suspended = hidden
-    })
+    },
+    committed, replacing,
+    saved: (action) => { if (action.action === "start") scope.draft = undefined },
+    revoke: () => { scope.draft = undefined },
   })
-  const timer = setInterval(() => void exchange(undefined, true), 25000)
-  cleanup(() => {
-    alive = false
-    pending?.abort()
-    clearInterval(timer)
-  })
-  return {
-    view, busy, loading, writing, notice, denied,
-    reload: () => void exchange(),
-    apply: (source: ProjectGoals, action: GoalAction) => void exchange({ source, action }),
-  }
 }

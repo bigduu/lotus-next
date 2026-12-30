@@ -1,6 +1,8 @@
 import { product } from "./Product"
 import type { ManagerGoals } from "./ProjectGoalController"
 import { ProjectGoalPanel } from "./ProjectGoalPanel"
+import { createPersonalReports } from "./ProjectReportsController"
+import { ProjectReportsPanel } from "./ProjectReportsPanel"
 import { runProjectDream, canDream, dreamRunning } from "./ProjectDream"
 import { DialogFrame, Icon, IconButton, Menu, TextField, type Choice } from "../lotus-kit"
 import { loopback } from "./LocalChat"
@@ -162,6 +164,9 @@ export function Commands(p: { chat: Conversation; goals: ManagerGoals; split: bo
     search = c.palette,
     exporting = signal(false)
   const goals = p.goals
+  const reports = createPersonalReports(c)
+  const reportLabel = () => text("goals_reports") + (reports.unread()
+    ? " · " + text("followups_unread").replace("{{count}}", String(reports.unread())) : "")
   const active = () => !!c.selected(),
     locked = () => c.connecting() || c.busy()
   const options = (): Choice[] => [
@@ -171,6 +176,7 @@ export function Commands(p: { chat: Conversation; goals: ManagerGoals; split: bo
     { id: "context", label: shell("context"), disabled: c.localText() || !c.owner() || locked() },
     { id: "projects", label: shell("projects"), disabled: !c.base() || locked() },
     ...(goals.entry() ? [{ id: "project-goals", label: text("goals_title"), disabled: locked() }] : []),
+    ...(reports.entry() ? [{ id: "project-reports", label: reportLabel(), disabled: locked() }] : []),
     ...(c.owner() && c.features().includes(roomFeature)
       ? [{ id: "discussions", label: text("discussion_title") }]
       : []),
@@ -232,12 +238,15 @@ export function Commands(p: { chat: Conversation; goals: ManagerGoals; split: bo
     }
   }
   const run = (key: string) => {
-    if (goals.opened()) return
+    if (goals.opened() || reports.opened()) return
     if (!options().some((v) => v.id === key && !v.disabled)) return
     close()
     switch (key) {
       case "project-goals":
         goals.open()
+        break
+      case "project-reports":
+        reports.open()
         break
       case "dream":
         void runProjectDream(c)
@@ -293,6 +302,18 @@ export function Commands(p: { chat: Conversation; goals: ManagerGoals; split: bo
       <If when={!!goals.entry() && !p.split && windowSize().width >= 1160}>
         <IconButton id="open-project-goals" icon="target" label={text("goals_title")} disabled={locked()} onPress={goals.open} />
       </If>
+      <If when={!!reports.entry() && !p.split && windowSize().width >= 1160}>
+        <View class="items-center">
+          <IconButton id="open-project-reports" icon="list" label={reportLabel()} disabled={locked()} onPress={reports.open} />
+          <If when={!!reports.unread()}>
+            <View style={{ pointerEvents: "none" }} class="absolute right-0 top-0 rounded-full bg-primary px-1">
+              <Text testID="project-reports-unread" class="text-xs font-medium text-primary-foreground">
+                {(reports.unread() ?? 0) > 99 ? "99+" : String(reports.unread())}
+              </Text>
+            </View>
+          </If>
+        </View>
+      </If>
       <Menu
         id="chat-menu"
         open={open()}
@@ -319,6 +340,9 @@ export function Commands(p: { chat: Conversation; goals: ManagerGoals; split: bo
       </If>
       <If when={goals.opened() && !!goals.entry()}>
         <ProjectGoalPanel scope={goals.entry()!} close={goals.close} />
+      </If>
+      <If when={reports.opened() && !!reports.entry()}>
+        <ProjectReportsPanel scope={reports.entry()!} close={reports.close} />
       </If>
     </View>
   )

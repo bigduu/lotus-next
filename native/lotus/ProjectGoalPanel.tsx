@@ -3,6 +3,8 @@ import { Button, Checkbox, DialogFrame, getKitLabels, Icon, IconButton, TextFiel
 import type { GoalAction, ProjectGoal, ProjectGoals } from "../../src/services/project/goalProtocol"
 import { createGoalController, goalFields, type GoalScope } from "./ProjectGoalController"
 import { GoalDetails } from "./ProjectGoalDetails"
+import { createReportFocus } from "./ProjectReportFocus"
+import { ProjectReportList } from "./ProjectReportList"
 import { localize, text as t } from "./preferences"
 
 type Controls = {
@@ -174,17 +176,37 @@ const lifetime = () => localize(
 )
 
 export function ProjectGoalPanel(p: { scope: GoalScope; close: (lost: boolean) => void }) {
-  const c = createGoalController(p.scope)
+  let dismiss: (() => void) | undefined
+  return (
+    <DialogFrame guardDismiss title={t("goals_title")} onDismiss={() => dismiss?.()} width={832} backdropId="goal-backdrop">
+      <ProjectGoalBody scope={p.scope} close={p.close} register={(fn) => { dismiss = fn }} />
+    </DialogFrame>
+  )
+}
+
+export function ProjectGoalBody(p: {
+  scope: GoalScope
+  close: (lost: boolean) => void
+  register: (dismiss: () => void) => void
+  back?: () => void
+}) {
+  const scope = p.scope
+  const focus = createReportFocus(false)
+  const c = createGoalController(scope, focus.replacing)
   const close = () => { if (!c.writing()) p.close(c.denied()) }
+  p.register(close)
   let scroll: ScrollRef | undefined
   return (
-    <DialogFrame guardDismiss title={t("goals_title")} onDismiss={close} width={832} backdropId="goal-backdrop">
       <View testID="goal-dialog" class="shrink rounded-2xl border border-border bg-background shadow-xl">
-        <View class="flex-row items-center gap-2 border-b border-border px-4 py-3">
+        <View class="flex-row items-center gap-2 border-b border-border px-4 py-3" onFocusIn={() => focus.enter()}>
+          <If when={!!p.back}>
+            <IconButton id="goal-back" icon="arrowLeft" label={t("goals_reports")} disabled={c.writing() || c.denied()}
+              onPress={() => { if (!c.writing() && !c.denied()) p.back?.() }} />
+          </If>
           <Icon name="target" size={20} />
           <View class="min-w-0 flex-1">
             <Text class="text-base font-semibold text-foreground">{t("goals_title")}</Text>
-            <Text class="truncate text-xs text-muted-foreground">{p.scope.project.name}</Text>
+            <Text class="truncate text-xs text-muted-foreground">{scope.project.name}</Text>
           </View>
           <IconButton id="goal-reload" icon="reset" label={t("followups_reload")} disabled={c.busy() || c.denied()} onPress={c.reload} />
           <IconButton id="goal-close" icon="close" label={getKitLabels().close} disabled={c.writing()} onPress={close} />
@@ -201,15 +223,21 @@ export function ProjectGoalPanel(p: { scope: GoalScope; close: (lost: boolean) =
               <Text class={muted}>{t("followups_saving")}</Text>
             </If>
             <Each of={c.view() ? [c.view()!] : []} key={(v) => v.key}>
-              {(v) => <GoalControls scope={p.scope} data={v().data} disabled={c.busy()} apply={(action) => {
+              {(v) => <GoalControls scope={scope} data={v().data} disabled={c.busy()} apply={(action) => {
                 scroll?.scrollTo({ y: 0, animated: false })
                 c.apply(v().data, action)
               }} />}
             </Each>
+            <If when={!!c.view()?.data.reports.length}>
+              <ProjectReportList focus={focus} reports={c.view()?.data.reports ?? []} disabled={c.busy()}
+                ack={(ids) => {
+                  const source = c.view()?.data
+                  if (source) c.apply(source, { action: "ack", ids })
+                }} />
+            </If>
             <Text class="text-xs leading-4 text-muted-foreground">{lifetime()}</Text>
           </View>
         </Scroll>
       </View>
-    </DialogFrame>
   )
 }
