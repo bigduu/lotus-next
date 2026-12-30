@@ -557,7 +557,7 @@ test("approval confirmation binds the exact action and fingerprint", async () =>
     ["POST " + work + "inspect"]: { body: reviewInspection(approvalRequest) },
     ["POST " + work + "requests/respond"]: (r) => {
       const body = JSON.parse(r.body!)
-      return { body: { operation_id: body.operation_id, committed_seq: 5 } }
+      return { body: { operation_id: body.operation_id, principal: "user:owner", committed_seq: 5 } }
     },
   })
   await app.waitFor("text:原生交互")

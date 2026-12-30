@@ -1,3 +1,4 @@
+import { checkReplyAuthority, clearReplyTexts, postReply, type ReplyVisit } from "./TicketReplies"
 import { projectText } from "./locales/project"
 import { supervisorLabels } from "./SupervisorLabels"
 import {
@@ -19,7 +20,7 @@ import {
   prepareHandoff,
   validDeadline,
 } from "./ProjectDelivery"
-import { provenSubmission, reviewCommand, type RequestDecision } from "./ProjectReview"
+import { provenSubmission, reviewable, reviewCommand, type RequestDecision } from "./ProjectReview"
 import { validActions, type ScopedAction } from "../../src/services/scopedActions"
 import {
   ensure,
@@ -123,6 +124,12 @@ export interface TicketScope {
 export function workUnavailable(s: TicketScope) {
   const key = workUnavailableKey(s)
   return key ? projectText(key) : ""
+}
+// An unreadable service may just be recovering. A live service that withdraws
+// access, the scope binding or the Ticket API must retire previous reply text.
+export function replyScopeRevoked(scope: TicketScope, state = workUnavailableKey(scope)) {
+  return scope.availability?.kind === "forbidden" || state === "scopeOff" || state === "initFromSupervisor" ||
+    (!!state && (scope.available === true || scope.readable === true || scope.availability?.kind === "ready"))
 }
 export function workUnavailableKey(s: TicketScope) {
   const a = s.availability
@@ -454,7 +461,18 @@ export function projectBoardReader(call: ProjectClient["call"], projectId: strin
     return page
   }
 }
-export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: string) {
+export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: string, visit: ReplyVisit = {}) {
+  let observed: TicketScope | undefined
+  function observeScope(scope: TicketScope) {
+    const state = workUnavailableKey(scope)
+    if (replyScopeRevoked(scope, state)) {
+      clearReplyTexts(visit)
+      observed = undefined
+    } else if (!state) {
+      checkReplyAuthority(visit, observed, scope)
+      observed = scope
+    }
+  }
   const read = projectBoardReader(api.call, p.id, api.version)
   async function inspect(page: Board, t: Ticket) {
     const result = await api.call<Envelope<Inspection[]>>("tickets/inspect", "POST", {
@@ -494,6 +512,7 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
     const project = await authority(page, t)
     const s = await api.call<TicketScope>("tickets/scope"),
       binding = s.binding
+    observeScope(s)
     ensure(
       !workUnavailable(s) &&
         s.readable === true &&
@@ -517,17 +536,14 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
       },
     }
   }
-  async function respond(page: Board, t: Ticket, decision: RequestDecision, prior: TicketScope) {
+  // Inspection is a read even though it uses POST. Only invoking the returned
+  // function can submit a response, so a failed lookup never needs a receipt.
+  async function prepareReply(page: Board, t: Ticket, decision: RequestDecision, prior: TicketScope) {
     const { binding, scope } = await checkedBinding(page, t, prior)
+    ensure(reviewable(scope, t, decision.request))
     const current = await inspect(page, t)
     const command = reviewCommand(page, binding, current, scope, decision)
-    const result = await api.call<{ operation_id: string; committed_seq: number }>(
-      "tickets/requests/respond",
-      "POST",
-      command,
-    )
-    ensure(result.operation_id === command.operation_id && valid(result.committed_seq, page.snapshot.seq + 1))
-    return result.committed_seq
+    return () => postReply(api, origin, decision.request, command, visit)
   }
   async function handoff(page: Board, t: Ticket, prior: TicketScope) {
     ensure(ticketActions(page, t, undefined, api.version()).includes("codex"))
@@ -718,7 +734,7 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
     pending.delete(key(s))
     return "bindSent" as const
   }
-  return { read, inspect, update, respond, plan, start, bindable, bind, handoff }
+  return { read, inspect, observeScope, update, prepareReply, plan, start, bindable, bind, handoff }
 }
 export type BoardPage = Board
 export type Details = Inspection

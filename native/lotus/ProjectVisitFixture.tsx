@@ -1,4 +1,4 @@
-import { mount, Scroll, signal, Text, View } from "nsh"
+import { cleanup, keymap, mount, Scroll, signal, Text, View } from "nsh"
 import { Button } from "../lotus-kit"
 import { installTheme } from "../lotus-theme"
 import { createPreferences } from "./preferences"
@@ -22,6 +22,8 @@ function Fixture() {
     await signIn(chat.base(), { remote: false, method: "device", secret: "" })
     login.update(n => n + 1)
   }
+  // Simulate a second window signing in while this one has an active modal.
+  cleanup(keymap.bind({ "mod+j": () => void replace() }, { when: "always", overFocused: true }))
   return (
     <View class="flex-1 bg-background">
       <View class="flex-row flex-wrap gap-1">

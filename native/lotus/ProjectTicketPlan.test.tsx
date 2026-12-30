@@ -985,3 +985,30 @@ for (const change of ["same", "recreated", "moved"]) {
     expect(writes()).toBe(change === "same" ? 1 : 0)
   })
 }
+
+for (const key of ["mod+n", "mod+,", "mod+k"]) {
+  test("a ticket reply keeps chat shortcuts out of its editor · " + key, async () => {
+    const app = await review({
+      ...board, [endpoint]: { body: approved },
+      [ticketApi + "scope"]: { body: {
+        ...board[ticketApi + "scope"].body, overview: state, health: "writable", mutation_enabled: true,
+        capabilities: { ticket_scope_v1: true, multi_pending_v1: true, precise_request_response_v1: true },
+      } },
+      ["POST " + ticketApi + "inspect"]: { body: { ...state, data: [{ ticket, assignments: [], submissions: [], requests: [ask] }] } },
+    })
+    await app.press(card)
+    await app.waitFor("id:work-answer-q")
+    await app.press("id:work-answer-q")
+    await app.waitFor("id:work-answer")
+    await app.type("id:work-answer", "工单待回复")
+    await app.keyboard.press(key)
+    expect(app.value("id:work-answer")).toBe("工单待回复")
+    expect(app.count("id:command-palette") + app.count("id:settings-back")).toBe(0)
+    expect(app.requests().some(r => r.url === ticketApi + "requests/respond")).toBe(false)
+    // The binding is still available as soon as this modal unmounts.
+    await app.press("id:close-dialog")
+    await app.waitUntil(() => !app.count("id:work-answer"))
+    await app.keyboard.press("mod+k")
+    await app.waitFor("id:command-palette")
+  })
+}

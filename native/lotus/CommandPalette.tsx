@@ -4,7 +4,7 @@ import { ProjectGoalPanel } from "./ProjectGoalPanel"
 import { createPersonalReports } from "./ProjectReportsController"
 import { ProjectReportsPanel } from "./ProjectReportsPanel"
 import { runProjectDream, canDream, dreamRunning } from "./ProjectDream"
-import { DialogFrame, Icon, IconButton, Menu, TextField, type Choice } from "../lotus-kit"
+import { DialogFrame, hasOpenDialog, Icon, IconButton, Menu, TextField, type Choice } from "../lotus-kit"
 import { loopback } from "./LocalChat"
 import { cleanup, effect, keymap, Scroll, signal, Text, View, windowSize } from "nsh"
 import { request } from "./BambooSession"
@@ -292,9 +292,12 @@ export function Commands(p: { chat: Conversation; goals: ManagerGoals; secondary
         break
     }
   }
+  // Keep local confirmation, dismissal and palette choices working. Only
+  // the always-on shortcuts belong to the background chat.
+  const shortcut = (key: string) => () => { if (!hasOpenDialog()) run(key) }
   cleanup(
     keymap.bind(
-      { "mod+k": () => run("search"), "mod+n": () => run("new"), "mod+,": () => run("settings") },
+      { "mod+k": shortcut("search"), "mod+n": shortcut("new"), "mod+,": shortcut("settings") },
       { when: "always" },
     ),
   )

@@ -86,7 +86,8 @@ test("a replacement login cannot send the previous account's reply after a delay
   await app.press("id:confirm")
   try {
     await app.waitUntil(() => reads === 2)
-    await app.press("id:replace-login")
+    expect(app.enabled("id:work-answer")).toBe(false)
+    await app.keyboard.press("mod+j")
     await app.waitFor("text:Login 1")
   } finally {
     release()

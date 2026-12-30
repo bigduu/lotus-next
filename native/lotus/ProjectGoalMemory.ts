@@ -1,4 +1,5 @@
 import { computed, effect, signal, untracked } from "nsh"
+import { clearReplyTexts, type ReplyVisit } from "./TicketReplies"
 import type { SessionSnapshot } from "./BambooSession"
 import { safeId, type ProjectSummary } from "./ProjectService"
 import { sameAuthorization, watchAuthorization } from "./Transport"
@@ -62,6 +63,7 @@ export function createGoalMemory(chat: GoalHost) {
     owner: NonNullable<ReturnType<typeof owner>>
     actor: string
     authorized: () => boolean
+    replies?: { project: ProjectSummary; visit: ReplyVisit }
     drafts: GoalCopies
     pendingPlans: Map<string, string>
   }
@@ -80,6 +82,7 @@ export function createGoalMemory(chat: GoalHost) {
   effect(() => {
     const visit = stored()
     if (visit && !visit.authorized()) {
+      clearReplyTexts(visit.replies?.visit)
       visit.drafts.clear()
       visit.pendingPlans.clear()
     }

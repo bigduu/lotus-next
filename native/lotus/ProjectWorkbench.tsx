@@ -18,6 +18,9 @@ import { projectBoardReader, type BoardPage } from "./ProjectTickets"
 import { ProjectWork } from "./ProjectWork"
 import { ProjectAccount } from "./ProjectAccount"
 import { sameAuthorization } from "./Transport"
+import type { Conversation } from "./conversation"
+import { sameProject } from "./ProjectGoalMemory"
+import { clearReplyTexts, type ReplyVisit } from "./TicketReplies"
 import type { ManagerGoals } from "./ProjectGoalController"
 
 interface Host {
@@ -32,6 +35,7 @@ interface Host {
   openWork?(ticketId?: string): void
 }
 interface WorkHost extends Host {
+  goalMemory?: Conversation["goalMemory"]
   select(sessionId: string): void
   workFocus(): string
   workRequest?(): { request: number; link?: ProjectTicketLink }
@@ -106,6 +110,8 @@ function WorkbenchVisit(props: WorkProps) {
 function Work(props: WorkProps) {
   const c = props.chat
   const link = c.workRequest?.().link
+  const memory = link ? untracked(() => c.goalMemory?.()) : undefined
+  let replies: ReplyVisit | undefined
   const { api, base, current, connect, id } = binding(c, link)
   const project = signal<ProjectManifest | undefined>(undefined)
   // The chat header and the board share one draft. Check the board's own
@@ -126,7 +132,11 @@ function Work(props: WorkProps) {
     try {
       await fn()
     } catch (e) {
-      if (current()) error.set(projectErrorKey(e))
+      if (current()) {
+        const failure = projectErrorKey(e)
+        if (failure === "forbidden") clearReplyTexts(memory?.replies?.visit)
+        error.set(failure)
+      }
     } finally {
       if (current()) locked.set(false)
     }
@@ -137,7 +147,16 @@ function Work(props: WorkProps) {
       if (!current()) return
       if (link) {
         verifyTicketProject(link.project, manifest)
-        if (manifest?.project_manager_session_id !== id) throw Error("forbidden")
+        if (!manifest || manifest.project_manager_session_id !== id) throw Error("forbidden")
+        // Reattach unfinished replies only after revalidating the same manager
+        // and project. The ephemeral client, selection and checks are fresh.
+        if (memory?.authorized() && memory === c.goalMemory?.()) {
+          if (!memory.replies || !sameProject(memory.replies.project, manifest)) {
+            clearReplyTexts(memory.replies?.visit)
+            memory.replies = { project: manifest, visit: {} }
+          }
+          replies = memory.replies.visit
+        }
       }
       project.set(manifest)
       ready.set(true)
@@ -174,6 +193,7 @@ function Work(props: WorkProps) {
           origin={base}
           sessionId={id}
           project={project()}
+          managerReplies={replies}
           initialTicketId={c.workFocus()}
           global={id === supervisorId}
           allowBind={c.features().includes("work_session_binding")}

@@ -2,6 +2,7 @@ import { ticketSummary, projectText, type ProjectMessage } from "./locales/proje
 import { supervisorLabels } from "./SupervisorLabels"
 import { text } from "./preferences"
 import { SupervisorWork } from "./SupervisorWork"
+import { clearReplyTexts, reconcileReplies, type ReplyVisit } from "./TicketReplies"
 import { ProjectHistory } from "./ProjectHistory"
 import { Button, Card, Checkbox, Modal, SelectField, TextField } from "../lotus-kit"
 import { localClaim, outputPaths, registeredPaths, validDeadline, validOutputs } from "./ProjectDelivery"
@@ -43,6 +44,7 @@ interface Props {
   allowBind: boolean
   global?: boolean
   reference?: (request: { work_id: string; id: string; title: string }) => void
+  managerReplies?: ReplyVisit
   initialTicketId?: string
   locked: boolean
   lock: (v: boolean) => void
@@ -51,7 +53,8 @@ export function ProjectWork(props: Props) {
   if (!props.project) return <Supervisor {...props} />
   const p = props.project,
     api = props.api,
-    service = projectTickets(api, p, props.origin)
+    replies = props.managerReplies ?? {},
+    service = projectTickets(api, p, props.origin, replies)
   const scope = signal<TicketScope | null>(null),
     notice = signal<ProjectMessage>("")
   const page = signal<BoardPage | null>(null),
@@ -106,14 +109,33 @@ export function ProjectWork(props: Props) {
     scope()?.mutation_enabled === true &&
     !!row() &&
     reviewable(scope()!, row()!, req)
-  function sendReply(decision: RequestDecision) {
-    if (disabled() || !replyAllowed(decision.request)) return
-    void run(async () => {
-      const seq = await service.respond(page()!, row()!, decision, scope()!)
+  async function sendReply(decision: RequestDecision): Promise<"retry" | undefined> {
+    const original = view()
+    if (!original || disabled() || !replyAllowed(decision.request)) return
+    let retry = false
+    await run(async () => {
+      let send: () => Promise<number>
+      try {
+        send = await service.prepareReply(page()!, row()!, decision, scope()!)
+      } catch (e) {
+        if (!alive || view() !== original) return
+        const failure = projectErrorKey(e)
+        if (failure === "loadFailed" && api.admitted()) {
+          retry = true
+          return
+        }
+        if (failure === "forbidden") clearReplyTexts(replies)
+        hideBoard()
+        error.set(failure)
+        return
+      }
+      if (!alive || view() !== original || !api.admitted()) return
+      const seq = await send()
       if (!alive) return
       await load()
       if (alive && page()) message.set(page()!.snapshot.seq >= seq ? "processed" : "refreshResult")
     }, true)
+    return retry ? "retry" : undefined
   }
   const disabled = () => busy() || props.locked
   let opening = true
@@ -164,6 +186,7 @@ export function ProjectWork(props: Props) {
   cleanup(api.onAccessLost(clearAccess))
   function clearAccess() {
     if (alive) {
+      clearReplyTexts(replies)
       hideBoard()
       message.set("")
       notice.set("")
@@ -188,6 +211,7 @@ export function ProjectWork(props: Props) {
       notice.set("")
       const status = await api.call<TicketScope>("tickets/scope")
       if (!alive) return
+      service.observeScope(status)
       const unavailable = workUnavailableKey(status)
       if (unavailable) {
         notice.set(unavailable)
@@ -269,7 +293,11 @@ export function ProjectWork(props: Props) {
         if (e instanceof Error && e.message === "forbidden") throw e
       }
     }
-    if (alive) view.set(result)
+    if (alive) {
+      const current = scope()
+      if (current) reconcileReplies(props.origin, current, result.requests)
+      view.set(result)
+    }
   }
   function edit(cmd: Command) {
     if (!commands().includes(cmd) || disabled()) return
@@ -505,6 +533,8 @@ export function ProjectWork(props: Props) {
           <Card>
             <Text class={title}>{projectText("runHistory")}</Text>
             <ProjectHistory
+              scope={scope()}
+              visit={replies}
               data={view()!}
               api={api}
               origin={props.origin}

@@ -463,24 +463,26 @@ function Chat(props: {
           onResize={(v) => prefs.right.set(clampWidth(v, 340, rightMax()))}
           onCommit={prefs.commit}
         />
-        <SidePanel chat={c} goals={goals} width={paneWidth()} />
       </If>
-      <If when={c.panel() === "session" && !canDock()}>
-        <View class="absolute inset-0 flex-row justify-end">
-          <View
-            testID="panel-backdrop"
-            accessibilityLabel={l(
-              "关闭侧栏",
-              "Close panel",
-              "關閉側欄",
-              "パネルを閉じる",
-              "Fermer le panneau",
-              "पैनल बंद करें",
-            )}
-            role="button"
-            onPress={c.dock.close}
-            class="absolute inset-0 bg-black/25"
-          />
+      <If when={c.panel() === "session"}>
+        {/* Keep the active editor and pending requests mounted while the panel moves. */}
+        <View class={canDock() ? "shrink-0 flex-row" : "absolute inset-0 flex-row justify-end"}>
+          <If when={!canDock()}>
+            <View
+              testID="panel-backdrop"
+              accessibilityLabel={l(
+                "关闭侧栏",
+                "Close panel",
+                "關閉側欄",
+                "パネルを閉じる",
+                "Fermer le panneau",
+                "पैनल बंद करें",
+              )}
+              role="button"
+              onPress={c.dock.close}
+              class="absolute inset-0 bg-black/25"
+            />
+          </If>
           <SidePanel chat={c} goals={goals} width={paneWidth()} />
         </View>
       </If>

@@ -90,6 +90,71 @@ function start(read = () => tasks, truncated = false) {
   })
 }
 
+test("workbench layout keeps the focused review editor while floating, docking and maximizing", async () => {
+  const app = await start()
+  const note = "id:review-note", panel = "id:right-panel"
+  await app.waitFor("text:Updated")
+  await app.press("id:inspector")
+  await app.waitFor("id:workbench-tab")
+  await app.press("id:workbench-tab")
+  await app.press("text:审查更改")
+  await app.waitFor(change)
+  await app.press(change)
+  await app.press("id:review-discuss")
+  await app.type(note, "Verify layout!?")
+  await app.setViewport(730, 1030)
+  await app.waitFor("id:panel-backdrop")
+  expect(app.value(note)).toBe("Verify layout!?")
+  await app.keyboard.press("backspace")
+  expect(app.value(note)).toBe("Verify layout!")
+  await app.setViewport(1180, 1030)
+  await app.waitFor("id:tools-resize")
+  await app.keyboard.press("backspace")
+  expect(app.value(note)).toBe("Verify layout")
+  const width = app.layout(panel)!.width
+  await app.press("id:maximize-panel")
+  await app.waitUntil(() => app.layout(panel)?.width === 1180)
+  expect(app.value(note)).toBe("Verify layout")
+  await app.press("id:maximize-panel")
+  await app.waitUntil(() => app.layout(panel)?.width === width)
+  expect(app.value(note)).toBe("Verify layout")
+  expect(app.requests().every(r => r.method === "GET")).toBe(true)
+})
+
+test("workbench layout preserves the divider width and accessible backdrop across resize", async () => {
+  const app = await start()
+  const panel = "id:right-panel", divider = "id:tools-resize", backdrop = "id:panel-backdrop"
+  await app.waitFor("text:Updated")
+  await app.press("id:inspector")
+  await app.waitFor(divider)
+  const initial = app.layout(panel)!.width
+  expect(initial).toBe(402)
+  expect(app.accessibility(divider)?.label).toBe("调整工作台宽度")
+  await app.drag(divider, { x: -40 })
+  const width = app.layout(panel)!.width
+  expect(width).toBe(initial + 40)
+  await app.setViewport(730, 790)
+  await app.waitFor(backdrop)
+  expect(app.count(divider)).toBe(0)
+  expect(app.accessibility(backdrop)?.role).toBe("button")
+  expect(app.accessibility(backdrop)?.label).toBe("关闭侧栏")
+  expect(app.layout("id:main")!.width).toBe(730)
+  expect(app.layout(panel)!.x).toBe(730 - width)
+  expect(app.layout(panel)!.height).toBe(790)
+  await app.setViewport(1180, 790)
+  await app.waitFor(divider)
+  expect(app.count(backdrop)).toBe(0)
+  expect(app.count(panel)).toBe(1)
+  expect(app.layout(panel)!.width).toBe(width)
+  expect(app.layout(panel)!.x).toBe(1180 - width)
+  const main = app.layout("id:main")!
+  expect(main.x + main.width + app.layout(divider)!.width).toBe(app.layout(panel)!.x)
+  await app.setViewport(730, 790)
+  await app.press(backdrop, { position: { x: 24, y: 350 } })
+  await app.waitUntil(() => !app.shows(panel))
+  expect(app.count(backdrop)).toBe(0)
+})
+
 test("maximized graph stays centered through zoom, focus, search and task replacement", async () => {
   let items = tasks
   const app = await start(() => items)
