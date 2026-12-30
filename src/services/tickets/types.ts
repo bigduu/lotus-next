@@ -54,6 +54,7 @@ export interface Assignment {
 }
 export interface Submission {
   id: string; work_id: string; assignment_id?: string; generation: number; contract_revision: number; stale: boolean
+  runtime?: Assignment["runtime"]
   artifacts: { uri: string; sha256: string }[]; evidence: string[]; updated_seq: number
   effects?: Record<string, { state: "planned" | "started" | "succeeded" | "failed_before_effect" | "outcome_unknown" }>
 }
