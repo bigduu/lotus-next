@@ -728,6 +728,61 @@ it("releases the pending notice when the DOM edit is reversed without a document
   expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true)
 })
 
+it("saves an Android deletion to its original session even if it is closed immediately", async () => {
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 14) Chrome/130.0 Mobile")
+  const device = desktopWindow()
+  const source = await device.open()
+  source.fill()
+  await source.save()
+  const editor = source.editor
+  editor.commands.setTextSelection(editor.state.doc.content.size - 1)
+  editor.commands.insertContent("x")
+  await vi.waitFor(() => {
+    flush()
+    expect([...device.rows.values()][0].content).toBe("Private importx")
+    expect(source.host.textContent).toContain("已在本机保存 24 小时。")
+  })
+  const dom = editor.view.dom
+  const deletion = { bubbles: true, inputType: "deleteContentBackward" }
+  dom.dispatchEvent(new InputEvent("beforeinput", deletion))
+  // ProseMirror detects the browser at module load. Arm its real deferred
+  // read as Android does, even in a non-Android DOM test environment.
+  const view = editor.view as typeof editor.view & { domObserver: { flushSoon(): void } }
+  view.domObserver.flushSoon()
+  dom.querySelector("p")!.firstChild!.textContent = "Private import"
+  dom.dispatchEvent(new InputEvent("input", deletion))
+  flush()
+  source.select("other")
+  expect(editor.isDestroyed).toBe(true)
+  expect(appStore.getState().getInputState("other").content).toBe("")
+  source.select(scope.sessionId)
+  await vi.waitFor(() => {
+    flush()
+    expect(source.host.textContent).toContain("已在本机保存 24 小时。")
+    expect(appStore.getState().getInputState(scope.sessionId).content).toBe("Private import")
+    expect([...device.rows.values()].map(row => row.content)).toEqual(["Private import"])
+  })
+  expect(source.send).not.toHaveBeenCalled()
+})
+
+it("does not force a deletion while Android is composing", async () => {
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 14) Chrome/130.0 Mobile")
+  const device = desktopWindow()
+  const source = await device.open()
+  source.fill()
+  await source.save()
+  const view = source.editor.view as typeof source.editor.view & { domObserver: { forceFlush(): void } }
+  const force = vi.spyOn(view.domObserver, "forceFlush")
+  const deletion = { bubbles: true, inputType: "deleteContentBackward", isComposing: true }
+  const line = view.dom.querySelector("p")!.firstChild!
+  view.dom.dispatchEvent(new InputEvent("beforeinput", deletion))
+  line.textContent = "Private impor"
+  view.dom.dispatchEvent(new InputEvent("input", deletion))
+  expect(force).not.toHaveBeenCalled()
+  expect(source.send).not.toHaveBeenCalled()
+  line.textContent = "Private import"
+})
+
 it("does not clear older uncertainty on a subsequent refusal of a manual desktop copy", async () => {
   const device = desktopWindow()
   const source = await device.open()

@@ -226,12 +226,22 @@ export function createComposerEditorState(
           }
           return false
         },
-        input: (view) => {
-          if (beforeDelete !== undefined) {
-            if (beforeDelete === view.dom.innerHTML) settled()
-            else if (!pending) {
+        input: (view, event) => {
+          if (beforeDelete === undefined) return false
+          if (beforeDelete === view.dom.innerHTML) settled()
+          else {
+            if (!pending) {
               pending = getProps().onPendingInput
               pending?.(true)
+            }
+            if (event.inputType === "deleteContentBackward" && !event.isComposing &&
+              !view.composing && !view.dom.dataset.composing) {
+              // Switching sessions can destroy the view before Android's
+              // deferred read. Let ProseMirror consume the actual mutation,
+              // just as on the next physical key. Keep the pending guard
+              // until onUpdate, even on versions without this internal hook.
+              const observing = view as typeof view & { domObserver?: { forceFlush?(): void } }
+              observing.domObserver?.forceFlush?.()
             }
           }
           return false
