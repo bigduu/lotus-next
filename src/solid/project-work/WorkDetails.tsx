@@ -12,6 +12,7 @@ import { createUiLocale, createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
 import { AssignmentHealthPanel } from "./AssignmentHealthPanel"
 import { makeAssignmentHealthCopy } from "./assignmentHealthCopy"
+import { SubmissionReport } from "./SubmissionReport"
 import { ProjectRequest } from "./ProjectRequest"
 import { CodexWorkHandoff } from "./CodexWorkHandoff"
 import { createAssignmentSessions } from "./createAssignmentSessions"
@@ -208,6 +209,11 @@ export function WorkDetails(props: {
                 : submission().id === ticket().accepted_submission ? "ticket_accepted_submission_a269d4af" : "ticket_submitted_awaiting_acceptance_14447588")}</p>
               <ul class="list-inside list-disc"><For each={submission().evidence}>{(evidence) => <li>{evidence}</li>}</For></ul>
               <p class="text-xs text-muted-foreground">{text("supervisor_work_result_count", { count: submission().artifacts.length })}</p>
+              <Show when={props.owner}>
+                <For each={submission().artifacts.filter(a => /^[a-f0-9]{64}$/.test(a.sha256) && a.uri === "artifact://ticket/" + a.sha256)}>
+                  {artifact => <SubmissionReport hash={artifact.sha256} />}
+                </For>
+              </Show>
             </div>
           )}</For>
           <Show when={!ticket().current_submission && !ticket().accepted_submission}><p>{text("project_work_evidence_none")}</p></Show>

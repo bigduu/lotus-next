@@ -1,9 +1,9 @@
 import { createSignal, For, onCleanup, Show } from "solid-js"
 
-import { getErrorMessage } from "@services/api"
+import { getBackendStorageScope, getErrorMessage } from "@services/api"
 import type { Maintenance } from "@services/tickets/ownerControlReceipts"
 import { projectBoardClient, type ProjectBoardTicket } from "@services/tickets/projectBoard"
-import { runInBamboo, runOptions, type RunOptions, updateTicket, validOutputs } from "@services/tickets/projectRun"
+import { codingOperation, runInBamboo, runOptions, type RunOptions, updateTicket, validOutputs } from "@services/tickets/projectRun"
 import type { SnapshotRef } from "@services/tickets/types"
 
 import { createUiText } from "../shell/uiText"
@@ -41,12 +41,14 @@ export function ProjectTicketActions(props: {
   const [message, setMessage] = createSignal("")
   const [error, setError] = createSignal("")
   const [plan, setPlan] = createSignal<RunOptions | null>(null)
+  const backend = getBackendStorageScope()
+  const [coding, setCoding] = createSignal(false)
   const [path, setPath] = createSignal("")
   const [section, setSection] = createSignal("")
   const [outputs, setOutputs] = createSignal((props.ticket.required_new_files ?? []).join("\n"))
   const [consent, setConsent] = createSignal(false)
   const files = () => outputs().split("\n").map((line) => line.trim()).filter(Boolean)
-  const locked = () => props.boardBusy || busy() || !!message() || controller.signal.aborted
+  const locked = () => backend !== getBackendStorageScope() || props.boardBusy || busy() || !!message() || controller.signal.aborted
     || control.checking() || !!control.pending() || control.awaitingReadback()
   const configurable = () => props.canConfigure && props.ticket.contract.allowed_tools?.every((tool) => ["Task", "Read", "Write"].includes(tool))
   const prepare = async () => {
@@ -57,7 +59,8 @@ export function ProjectTicketActions(props: {
     try {
       const result = await runOptions({ project_id: props.projectId, scope_id, work_id: id,
         record_revision, authority_epoch: props.snapshot.authority_epoch }, controller.signal)
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && backend === getBackendStorageScope()) {
+        setCoding(false)
         setPlan(result)
         setPath(result.worktrees.length === 1 ? result.worktrees[0].worktree : "")
         setSection(result.sections.length === 1 ? result.sections[0].id : "")
@@ -77,12 +80,15 @@ export function ProjectTicketActions(props: {
     setBusy(true)
     setError("")
     let sent = false
+    const useCoding = kind === "run" && coding()
     try {
-      const operationId = crypto.randomUUID()
+      const operationId = useCoding && selection ? codingOperation(selection, path(), section()) : crypto.randomUUID()
       if (kind === "run") {
         if (!selection) return
         sent = true
-        const receipt = await runInBamboo(selection, path(), section(), operationId)
+        const receipt = useCoding
+          ? await runInBamboo(selection, path(), section(), operationId, "allow_host_commands")
+          : await runInBamboo(selection, path(), section(), operationId)
         if (!controller.signal.aborted) setMessage(text(receipt.launchFailed ? "project_work_run_check" : "project_work_run_sent"))
       } else {
         const binding = await projectBoardClient.acceptanceBinding(props.ticket.scope_id, props.snapshot, controller.signal)
@@ -96,7 +102,11 @@ export function ProjectTicketActions(props: {
     } catch (failure) {
       if (!controller.signal.aborted) {
         setError(getErrorMessage(failure))
-        if (sent) setMessage(text("project_work_controls_outcome_unknown"))
+        if (sent && useCoding) {
+          setPlan(null)
+          setCoding(false)
+          setError(text("project_coding_uncertain") + " " + getErrorMessage(failure))
+        } else if (sent) setMessage(text("project_work_controls_outcome_unknown"))
       }
     } finally {
       if (!controller.signal.aborted) setBusy(false)
@@ -124,23 +134,42 @@ export function ProjectTicketActions(props: {
           <Show when={options().worktrees.length} fallback={<p>{text("project_work_run_no_tree")}</p>}>
             <Show when={options().sections.length}>
               <label class="grid gap-1">{text("project_work_run_section")}
-                <select class="min-w-0 rounded border bg-background p-1" value={section()} onChange={(e) => setSection(e.currentTarget.value)}>
+                <select class="min-w-0 rounded border bg-background p-1" value={section()} onChange={(e) => { setCoding(false); setSection(e.currentTarget.value) }}>
                   <option value="">—</option>
                   <For each={options().sections}>{(s) => <option value={s.id}>{s.name}</option>}</For>
                 </select>
               </label>
             </Show>
             <label class="grid gap-1">{text("project_work_run_tree")}
-              <select class="min-w-0 rounded border bg-background p-1" value={path()} onChange={(e) => setPath(e.currentTarget.value)}>
+              <select class="min-w-0 rounded border bg-background p-1" value={path()} onChange={(e) => { setCoding(false); setPath(e.currentTarget.value) }}>
                 <option value="">—</option>
                 <For each={options().worktrees}>{(tree) => <option value={tree.worktree}>{tree.branch} · {tree.worktree}</option>}</For>
               </select>
             </label>
-            <Show when={options().worktrees.find((item) => item.worktree === path())}>{(tree) =>
-              <p class="break-all font-mono text-xs">{tree().worktree} · {tree().head}</p>
-            }</Show>
+            <Show when={options().worktrees.find((item) => item.worktree === path())}>{(tree) => <>
+              <Show when={options().coding_available === true}
+                fallback={<p class="break-all font-mono text-xs">{tree().worktree} · {tree().head}</p>}>
+                <div class="grid min-w-0 gap-2 rounded-lg border p-3">
+                  <p class="break-all text-xs text-muted-foreground">{text("project_coding_target", {
+                    project: props.projectId, revision: options().project_revision, ticket: props.ticket.id,
+                    record: props.ticket.record_revision,
+                  })}</p>
+                  <div class="grid min-w-0 gap-1 break-all font-mono text-xs" dir="ltr">
+                    <span>{tree().worktree}</span>
+                    <span>{tree().branch} · {tree().head}</span>
+                  </div>
+                  <label class="flex cursor-pointer items-start gap-2 border-t pt-2">
+                    <input class="mt-1 shrink-0" type="checkbox" checked={coding()}
+                      disabled={!!options().sections.length && !section()} onChange={e => setCoding(e.currentTarget.checked)} />
+                    <span class="min-w-0 font-medium">{text("project_coding_allow")}
+                      <small class="mt-1 block text-xs font-normal leading-relaxed text-muted-foreground">{text("project_coding_scope")}</small>
+                    </span>
+                  </label>
+                </div>
+              </Show>
+            </>}</Show>
             <Button type="button" class="justify-self-start" disabled={!path() || (!!options().sections.length && !section())}
-              onClick={() => void send("run")}>{text("project_work_run_confirm")}</Button>
+              onClick={() => void send("run")}>{text(coding() ? "project_coding_confirm" : "project_work_run_confirm")}</Button>
           </Show>
         </fieldset>
       )}</Show>

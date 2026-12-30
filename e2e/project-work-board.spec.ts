@@ -526,7 +526,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       const { target, start } = route.request().postDataJSON()
       expect(start).toBeUndefined()
       expect(target).toEqual({ project_id: project.id, work_id: "work-0", scope_id: "scope", record_revision: 1, authority_epoch: 2 })
-      return route.fulfill({ json: { target, project_revision: 3, sections: [],
+      return route.fulfill({ json: { target, project_revision: 3, sections: [], coding_available: colorScheme === "dark" ? true : undefined,
         worktrees: [{ worktree: "/workspace/frontend/linked-checkout-with-a-long-path", branch: "topic", head: "d".repeat(40) }] } })
     })
     await openWork()
@@ -535,6 +535,19 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(pane.getByRole("button", { name: "确认派工", exact: true })).toBeEnabled()
     await expect(pane.getByRole("button", { name: "在 Codex 继续" })).toBeHidden()
     expect(await pane.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
+    const coding = pane.getByRole("checkbox", { name: /仅本次允许编辑文件和执行主机命令/ })
+    if (colorScheme === "dark") {
+      await expect(coding).not.toBeChecked()
+      await expect(pane.getByText(/项目 project-board · 版本 3.*工单 work-0 · 版本 1/)).toBeVisible()
+      await coding.check()
+      const confirm = pane.getByRole("button", { name: "确认并开始编码", exact: true })
+      await expect(confirm).toBeEnabled()
+      await confirm.scrollIntoViewIfNeeded()
+      expect(await pane.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+      await page.screenshot({ path: info.outputPath("coding-consent.png"), animations: "disabled" })
+      await coding.uncheck()
+      await expect(pane.getByRole("button", { name: "确认派工", exact: true })).toBeEnabled()
+    } else await expect(coding).toHaveCount(0)
     await info.attach("native-dispatch", { body: await pane.screenshot(), contentType: "image/png" })
     if (colorScheme === "light" && info.project.name === "desktop-chromium") {
       const offerId = "11a11111-22b2-43c3-84d4-55e555555555"

@@ -51,9 +51,9 @@ beforeEach(async () => {
   vi.mocked(runInBamboo).mockResolvedValue({ assignmentId: "a", launchFailed: false })
 })
 afterEach(() => view.dispose())
-async function open() {
+async function open(artifacts: { uri: string; sha256: string }[] = []) {
   const ticket = board.data.rows[0].ticket
-  vi.mocked(projectBoardClient.inspect).mockResolvedValue({ ticket, assignments: [], submissions: [submission],
+  vi.mocked(projectBoardClient.inspect).mockResolvedValue({ ticket, assignments: [], submissions: [{ ...submission, artifacts }],
     requests: ticket.state === "blocked" ? fixture.views[0].requests : [] })
   await view.update({ ownerAccess: true, project })
   await settle(() => document.querySelector<HTMLButtonElement>('[data-testid="project-work-A"]')!.click())
@@ -532,4 +532,54 @@ it.each([true, false])("blocks a new binding and the saved retry while a control
   view = mountProjectWorkBoard()
   await view.update({ ownerAccess: true, project, executionSession })
   expect(button("Retry binding")?.disabled).toBe(true)
+})
+
+const codingBox = () => [...document.querySelectorAll("label")].find(label => label.textContent?.includes("Allow edits and host commands"))?.querySelector("input")
+it("requires renewed coding consent after changing checkouts and after uncertain delivery", async () => {
+  vi.mocked(runOptions).mockImplementation(async target => ({ target, project_revision: 3, sections: [], coding_available: true,
+    worktrees: ["one", "two"].map(branch => ({ worktree: "/repo/" + branch, head: "a".repeat(40), branch })) }))
+  const choose = async (value: string) => settle(() => {
+    const picker = [...document.querySelectorAll("select")].find(s => s.textContent?.includes("/repo/one"))!
+    picker.value = value
+    picker.dispatchEvent(new Event("change", { bubbles: true }))
+  })
+  await open()
+  await click("Run in Bamboo")
+  await choose("/repo/one")
+  expect(codingBox()?.checked).toBe(false)
+  await settle(() => codingBox()!.click())
+  await choose("/repo/two")
+  expect(codingBox()?.checked).toBe(false)
+  await settle(() => codingBox()!.click())
+  vi.mocked(runInBamboo).mockRejectedValueOnce(new Error("offline"))
+  await click("Start coding run")
+  await settle()
+  const first = vi.mocked(runInBamboo).mock.calls[0]
+  expect(first).toEqual([expect.anything(), "/repo/two", "", expect.any(String), "allow_host_commands"])
+  await click("Run in Bamboo")
+  await choose("/repo/two")
+  expect(codingBox()?.checked).toBe(false)
+  await settle(() => codingBox()!.click())
+  await click("Start coding run")
+  expect(vi.mocked(runInBamboo).mock.calls[1]).toEqual(first)
+  expect(projectBoardClient.page).toHaveBeenCalledTimes(3)
+})
+
+it.each([true, false])("reads a worker report only on demand and checks its digest (valid %s)", async valid => {
+  const report = "Checks failed on ab12cd. https://forge.invalid/fixture/pull/7 <img src='bad'>"
+  const bytes = new TextEncoder().encode(report)
+  const sha256 = valid ? Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+    n => n.toString(16).padStart(2, "0")).join("") : "b".repeat(64)
+  const read = vi.spyOn(ticketClient, "artifact").mockResolvedValue({ size: bytes.length, arrayBuffer: async () => bytes.buffer } as Blob)
+  try {
+    board.owner_actions = { A: ["reject", "accept"] }
+    Object.assign(board.data.rows[0].ticket, { state: "submitted", current_submission: "result" })
+    await open([{ uri: "artifact://ticket/" + sha256, sha256 }])
+    expect(read).not.toHaveBeenCalled()
+    await click("Read submission")
+    await vi.waitFor(() => expect(document.body.textContent).toContain(valid ? "Checks failed on ab12cd" : "artifact could not be read"))
+    expect(!!button("https://forge.invalid/fixture/pull/7")).toBe(valid)
+    expect(document.querySelector("img[src=bad]")).toBeNull()
+    expect(projectBoardClient.acceptSubmission).not.toHaveBeenCalled()
+  } finally { read.mockRestore() }
 })
