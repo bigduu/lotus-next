@@ -1,5 +1,5 @@
 import { projectText } from "./locales/project"
-import { BambooResponseError } from "./BambooSession"
+import { BambooResponseError, validSessionBirth } from "./BambooSession"
 import { sameAuthorization, sendRequest } from "./Transport"
 import type {
   ProjectManifest,
@@ -32,7 +32,7 @@ export type ProjectSession = {
   title: string
   kind: string
   project_id?: string
-  root_mode_birth_token?: string
+  root_mode_birth_token?: string | null
   worker_origin?: string | null
   parent_session_id?: string | null
   created_at: string
@@ -346,7 +346,11 @@ export function projectClient(base: string, alive: () => boolean, capability?: s
         (session.project_id ?? null) === project && (project !== null || id === supervisorId) &&
         (!createdAt || createdAt === session.created_at),
     )
-    return session
+    // Legacy roots can omit the token or send null. Keep all project visits
+    // and linked tickets on the same representation as the chat snapshot.
+    const birth = session.root_mode_birth_token ?? undefined
+    ensure(birth === undefined || validSessionBirth(birth))
+    return { ...session, root_mode_birth_token: birth }
   }
   async function inventory(id: string) {
     const result = await call<Inventory>(projectPath(id) + "/worktrees")

@@ -74,6 +74,10 @@ export function bambooStatus(status: number) {
   )
 }
 
+export function validSessionBirth(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f]{64}$/i.test(value)
+}
+
 function responseMessage(status: number) {
   return status === 412 || status === 409
     ? localize(
@@ -155,8 +159,7 @@ export async function readSession(connection: Connection): Promise<SessionSnapsh
         ? "standard"
         : null
   const rootMode =
-    typeof session.root_mode_birth_token === "string" &&
-    /^[0-9a-f]{64}$/i.test(session.root_mode_birth_token) &&
+    validSessionBirth(session.root_mode_birth_token) &&
     Number.isSafeInteger(session.root_mode_transition_epoch) &&
     session.root_mode_transition_epoch >= 0 &&
     session.kind === "root" &&

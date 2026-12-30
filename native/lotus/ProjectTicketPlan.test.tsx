@@ -549,7 +549,7 @@ for (const denial of [false, true]) {
   })
 }
 
-async function actorVisit(caller: string, birth: () => string | undefined, extra: Network = {}) {
+async function actorVisit(caller: string, birth: () => string | null | undefined, extra: Network = {}) {
   const actor = () => ({ ...goalSession(caller), root_mode_birth_token: birth() })
   const routes = {
     [api + "sessions/" + caller]: () => ({ headers: { etag: '"3"' }, body: { session: actor() } }),
@@ -565,6 +565,42 @@ for (const caller of [manager, supervisorId]) {
     expect(app.count("id:goal-objective")).toBe(1)
     expect(app.count(approve) + app.count(reject) + app.count("id:goal-notice")).toBe(0)
     expect(posts(app)).toEqual([])
+  })
+
+  for (const initiallyNull of [true, false]) {
+    test(caller + " opens a legacy goal and its linked ticket with a null birth, initially null=" + initiallyNull, async () => {
+      let birth: null | undefined = initiallyNull ? null : undefined
+      const app = await actorVisit(caller, () => birth, { ...board, [endpoint]: { body: approved } })
+      await app.waitFor(card)
+      birth = null
+      await app.press(card)
+      await app.waitFor("id:work-back")
+      await app.waitUntil(() => inspections(app).length > 0)
+      expect(inspections(app)).toEqual([["win-test"]])
+      expect(app.requests().some(r => r.method + " " + r.url === write)).toBe(false)
+    })
+  }
+
+  test(caller + " cannot open a linked ticket when a null birth changes to an empty string", async () => {
+    let birth: string | null = null
+    const app = await actorVisit(caller, () => birth, { ...board, [endpoint]: { body: approved } })
+    await app.waitFor(card)
+    birth = ""
+    await app.press(card)
+    await app.waitFor(caller === manager ? "id:work-reconnect" : "id:project-error")
+    expect(app.requests().some(r => r.url.startsWith(ticketApi))).toBe(false)
+    expect(posts(app)).toEqual([])
+  })
+
+  test(caller + " cannot approve or reject after a real birth becomes null", async () => {
+    let birth: string | null = "ab".repeat(32)
+    const app = await actorVisit(caller, () => birth, { [write]: { body: caller === manager ? approved : declined } })
+    await choose(app, caller === manager ? approve : reject)
+    birth = null
+    await app.press(confirm)
+    await app.waitFor("id:goal-notice")
+    expect(posts(app)).toEqual([])
+    expect(app.count("id:goal-objective")).toBe(0)
   })
 
   for (const adding of [true, false]) test(caller + " rejects a changed lifetime before confirmation, adding=" + adding, async () => {
