@@ -9,6 +9,8 @@ export type DesktopDraft = {
   content: string
   attachments: Attachment[]
   updatedAt: number
+  // No request body is required to keep an ambiguous delivery out of a new chat.
+  unconfirmed?: true
   attempt?: FirstImageRequest & { revision: string; startedAt: number }
 }
 
@@ -32,6 +34,7 @@ export function validDesktopDraft(row: DesktopDraft, now: number) {
     length += image.base64.length + image.name.length + image.id.length
   }
   const attempt = row.attempt
+  if (row.unconfirmed !== undefined && (row.unconfirmed !== true || attempt)) return false
   return length <= maxLength && (!attempt || (
     typeof attempt.id === "string" && /^[a-f\d-]{36}$/i.test(attempt.id) && typeof attempt.revision === "string"
     && typeof attempt.body === "string" && attempt.body.length <= maxLength
@@ -76,7 +79,7 @@ export async function writeDesktopDraft(row: DesktopDraft) {
   })
 }
 
-export const removeDesktopDraft = (scope: string) => drafts.delete(scope)
+export const removeDesktopDraft = (scope: string): Promise<void> => drafts.delete(scope)
 export async function clearDesktopDrafts() {
   try { localStorage.removeItem(admittedKey) }
   finally { await drafts.clear() }

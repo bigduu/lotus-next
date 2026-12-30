@@ -19,13 +19,13 @@ export type Recalled = { original: string; recalled: string }
 export function composerRecovery(input: RecoveryInput) {
   const recall = signal<Recalled | undefined>(undefined)
   const saveFailed = signal(false)
+  const status = signal<"pending" | "ready" | "failed">("pending")
   const blocked = new Set<string>()
   let scope: RecoveryScope | undefined
   let visit = 0,
     revision = 0,
     suppressed = false,
-    dirty = false,
-    loaded = false
+    dirty = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let pending: Promise<void> | undefined
   // Managed profiles can reuse both the loopback address and the Actor ID.
@@ -51,7 +51,7 @@ export function composerRecovery(input: RecoveryInput) {
   }
   function flush() {
     clearTimeout(timer)
-    if (!scope || !dirty || suppressed || !loaded) return pending
+    if (!scope || !dirty || suppressed || status() !== "ready") return pending
     dirty = false
     const epoch = visit, seq = revision
     const current = input.writeGuard?.()
@@ -67,8 +67,9 @@ export function composerRecovery(input: RecoveryInput) {
     saveFailed.set(false)
     visit++
     revision = 0
-    dirty = loaded = suppressed = false
+    dirty = suppressed = false
     scope = undefined
+    status.set("pending")
   }
   cleanup(leave)
   function forget(origin: string, sid?: string, exact?: RecoveryScope) {
@@ -116,7 +117,7 @@ export function composerRecovery(input: RecoveryInput) {
         blocked.add(key())
       } else if (!text) blocked.delete(key())
       dirty = true
-      if (!scope || !loaded || suppressed) return
+      if (!scope || status() !== "ready" || suppressed) return
       clearTimeout(timer)
       if (!text || transient || hasWork) flush()
       else timer = setTimeout(flush, 300)
@@ -124,24 +125,36 @@ export function composerRecovery(input: RecoveryInput) {
   })
   // Only the canonical Actor read supplies a lifetime witness. Never persist
   // unbound text, credentials, attachments, or a detached ticket reply.
-  async function attach() {
+  function automaticScope() {
     const info = input.info()
     if (!input.enabled() || !input.session() || !info?.birth || info.localText || !/^[a-f0-9]{64}$/i.test(info.birth))
       return
     const profile = input.profile()
-    const next = {
+    return {
       origin: input.base(), resource: input.session(),
       actor: profile ? profile + ":" + info.birth : info.birth, created: info.created,
     }
-    if (scope && sameRecoveryScope(scope, next)) return
+  }
+  function readStatus() {
+    const expected = automaticScope()
+    if (!expected) return "ready"
+    const state = status()
+    return scope && sameRecoveryScope(scope, expected) ? state : "pending"
+  }
+  async function attach() {
+    const next = automaticScope()
+    if (!next) return
+    if (scope && sameRecoveryScope(scope, next) && status() !== "failed") return
     const epoch = ++visit,
       before = revision
     scope = next
-    loaded = false
+    status.set("pending")
     if (input.hasWork()) blocked.add(key())
-    const saved = await drafts.get(next)
+    // A missing row proves the editor is empty only after a successful read.
+    const rows = await drafts.inspect(next.origin, actor => actor === next.actor)
     if (visit !== epoch || !input.enabled()) return
-    loaded = true
+    if (!rows) return status.set("failed")
+    const saved = rows.find(row => sameRecoveryScope(row, next))?.value
     if (
       saved &&
       !suppressed &&
@@ -154,10 +167,9 @@ export function composerRecovery(input: RecoveryInput) {
       dirty = false
       input.draft.set(saved)
       dirty = false
-    } else if (input.draft() || input.hasWork() || input.transient() || revision !== before) {
-      dirty = true
-      flush()
-    } else dirty = false
+    } else dirty = !!input.draft() || input.hasWork() || input.transient() || revision !== before
+    status.set("ready")
+    if (dirty) flush()
   }
-  return { recall, canRestore, choose, attach, leave, forget, submit, finish, flush, detach, saveFailed }
+  return { recall, canRestore, choose, attach, leave, forget, submit, finish, flush, detach, saveFailed, readStatus }
 }

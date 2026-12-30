@@ -8,8 +8,8 @@ import Link from "@tiptap/extension-link"
 import { Placeholder } from "@tiptap/extensions/placeholder"
 import { UndoRedo } from "@tiptap/extensions/undo-redo"
 import { exitSuggestion, type SuggestionProps } from "@tiptap/suggestion"
-import { closeHistory } from "@tiptap/pm/history"
-import { PluginKey, TextSelection } from "@tiptap/pm/state"
+import { closeHistory, isHistoryTransaction } from "@tiptap/pm/history"
+import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state"
 import type { DraftCompletion } from "@services/chat/draftCompletion"
 import { ComposerDraftCompletion, refreshDraftCompletion } from "./composerDraftCompletion"
 import { composerDocument, composerSlice, composerText, isComposerLink } from "./composerDocument"
@@ -64,7 +64,8 @@ export type ComposerEditorProps = {
   busy: boolean
   mentionsEnabled: boolean
   mentionScope?: string | null
-  onChange: (text: string) => void
+  protectedDraft?: boolean
+  onChange: (text: string, protectedDraft?: boolean) => void
   onSubmit: () => void
   onAddFiles: (files: File[]) => void
   onSuggestionChange: (suggestion: FileSuggestion | null) => void
@@ -83,9 +84,24 @@ export function createComposerEditorState(
 ) {
   const initial = getProps()
   let publishedDraft = { text: normalizeDraft(initial.value), references: "[]" }
+  // Keep a single, non-rendered flag in the same undo event as the text.
+  // Clearing the editor can start an ordinary draft. Undoing that deletion
+  // restores the original flag before the text reaches store subscribers.
+  const DraftDocument = Document.extend({
+    addAttributes: () => ({ protectedDraft: { default: false, rendered: false } }),
+    addProseMirrorPlugins: () => [new Plugin({
+      appendTransaction(transactions, _before, state) {
+        if (!transactions.some(t => t.docChanged) ||
+          transactions.some(t => isHistoryTransaction(t.getMeta("appendedTransaction") ?? t))) return null
+        const { doc } = state
+        const protect = !!getProps().protectedDraft && (doc.childCount > 1 || !!doc.firstChild?.content.size)
+        return doc.attrs.protectedDraft === protect ? null : state.tr.setDocAttribute("protectedDraft", protect)
+      },
+    })],
+  })
   const options: Partial<EditorOptions> = {
     extensions: [
-      Document, Paragraph, Text, HardBreak, UndoRedo,
+      DraftDocument, Paragraph, Text, HardBreak, UndoRedo,
       ComposerDraftCompletion.configure({
         getCompletion: () => getProps().draftCompletion,
         announce,
@@ -127,7 +143,7 @@ export function createComposerEditorState(
         },
       }),
     ],
-    content: composerDocument(initial.value),
+    content: { ...composerDocument(initial.value), attrs: { protectedDraft: !!initial.protectedDraft && !!initial.value } },
     editorProps: {
       attributes: {
         id: initial.id,
@@ -209,7 +225,7 @@ export function createComposerEditorState(
         },
       },
     },
-    onUpdate: ({ editor }) => {
+    onUpdate: ({ editor, transaction }) => {
       const text = composerText(editor.state.doc)
       const references = referenceSignature(editor)
       // Link/format transactions are document updates, but not new plaintext
@@ -217,7 +233,9 @@ export function createComposerEditorState(
       // is unchanged, so an in-flight send cannot clear that newer selection.
       if (text === publishedDraft.text && references === publishedDraft.references) return
       publishedDraft = { text, references }
-      getProps().onChange(text)
+      if (editor.state.doc.attrs.protectedDraft) getProps().onChange(text, true)
+      else if (isHistoryTransaction(transaction) && getProps().protectedDraft) getProps().onChange(text, false)
+      else getProps().onChange(text)
     },
   }
 
@@ -225,7 +243,12 @@ export function createComposerEditorState(
     options,
     syncDraft(editor: Editor, value: string) {
       if (composerText(editor.state.doc) !== value) {
+        // An external quote or removal is a separate undo action, even
+        // when the next keystroke arrives within the typing group delay.
+        const isolate = editor.state.doc.attrs.protectedDraft || getProps().protectedDraft
+        if (isolate) editor.view.dispatch(closeHistory(editor.state.tr))
         editor.commands.setContent(composerDocument(value), { emitUpdate: false })
+        if (isolate) editor.view.dispatch(closeHistory(editor.state.tr))
       }
       publishedDraft = { text: value, references: referenceSignature(editor) }
     },

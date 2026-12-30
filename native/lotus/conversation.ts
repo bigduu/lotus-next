@@ -395,7 +395,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     stale: () => protectedScope() !== undefined && hasContent(content()) && protectedScope() !== authority(),
     locked,
     matchesContext,
-    recalled: () => recovery.canRestore(),
+    recovery: () => recovery,
     content,
     apply: applyDraft,
     resolved(session) {

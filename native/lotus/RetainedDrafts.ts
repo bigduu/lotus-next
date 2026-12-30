@@ -11,6 +11,7 @@ import {
   type Copy, type DraftContent, type Retained,
 } from "./DraftStorage"
 import { forProfile, sameRecoveryScope, type RecoveryScope } from "./LocalRecovery"
+import type { composerRecovery } from "./ComposerRecovery"
 
 type Context = Pick<SendOptions, "prompt" | "skillIds">
 
@@ -28,7 +29,7 @@ interface Input {
   stale(): boolean
   locked(): boolean
   matchesContext(expected?: Context): boolean
-  recalled(): boolean
+  recovery(): Pick<ReturnType<typeof composerRecovery>, "canRestore" | "readStatus" | "attach">
   content(): DraftContent
   apply(next: DraftContent): void
   pendingElsewhere(): boolean
@@ -49,7 +50,7 @@ const same = (left: DraftContent, right: DraftContent) =>
     file.parts.every((part, j) => part.path === right.files[i].parts[j].path && part.text === right.files[i].parts[j].text))
 
 export function createRetention(input: Input) {
-  const rows = signal<Retained[]>([]), loading = signal(false), unavailable = signal(false)
+  const rows = signal<Retained[]>([]), loading = signal(false), shelfFailed = signal(false)
   const temporary = signal<Retained[]>([])
   // A recovery request must match the original chat payload. Prompts and skill
   // choices stay with the in-memory attempt, never in storage or draft files.
@@ -80,7 +81,9 @@ export function createRetention(input: Input) {
   }
   const working = () => loading() || saving() || checking()
   const busy = () => working() || input.locked()
-  const canSave = () => !!scope() && !unavailable() && !uncertain() && input.matchesContext() && !input.recalled() &&
+  const textStatus = () => scope() ? input.recovery().readStatus() : "ready"
+  const unavailable = () => shelfFailed() || textStatus() === "failed"
+  const canSave = () => !!scope() && !unavailable() && !uncertain() && input.matchesContext() && !input.recovery().canRestore() &&
     hasContent(input.content()) && !busy()
   const blocksSend = (guidance?: Timing) => {
     if (input.stale() || working() || (!!scope() && unavailable())) return true
@@ -106,7 +109,7 @@ export function createRetention(input: Input) {
     const allowed = input.allowed()
     clearTimeout(timer)
     loading.set(allowed)
-    unavailable.set(false)
+    shelfFailed.set(false)
     rows.set([])
     if (!allowed) return
     const entries = await retainedDrafts.list(origin)
@@ -114,7 +117,7 @@ export function createRetention(input: Input) {
     batch(() => {
       const include = forProfile(profile)
       publish((entries ?? []).filter((entry) => include(entry.actor)))
-      unavailable.set(!entries)
+      shelfFailed.set(!entries)
       loading.set(false)
     })
   }
@@ -187,8 +190,8 @@ export function createRetention(input: Input) {
       saved.at + lifetime <= Date.now()) return
     input.apply(copyContent(saved.value.content))
   }
-  const canBackup = () => !!scope() && !busy() && !input.recalled() && input.matchesContext()
-  const canExchange = () => !unavailable() && canBackup()
+  const canBackup = () => !!scope() && !busy() && !input.recovery().canRestore() && input.matchesContext()
+  const canExchange = () => !shelfFailed() && textStatus() === "ready" && canBackup()
   // A previous lifetime has no editor in this session. It can still be
   // backed up from the local shelf, with no retry identity or send options.
   function backup(entry?: Retained) {
@@ -330,6 +333,10 @@ export function createRetention(input: Input) {
     save, discard, continueAsNew, restore, canExchange, exchange, backup, importContent, forget, check, begin, accepted, blocksSend,
     guidanceTarget, guidanceChanged,
     blocksHandoff: () => working() || unavailable() || !!entries().length || input.pendingElsewhere(),
-    reload: load, stale: input.stale,
+    async reload() {
+      if (textStatus() === "failed") await input.recovery().attach()
+      if (shelfFailed()) await load()
+    },
+    stale: input.stale,
   }
 }

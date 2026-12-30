@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import { actorSnapshotFixture } from "../src/test/fixtures/actorSnapshot.js"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
-import { clearComposerDraft, composerText, expectComposerText } from "./support/composer.js"
+import { clearComposerDraft, composerText, expectComposerText, revealComposerSettings } from "./support/composer.js"
 import { omitColorMixAndHas } from "./support/legacyWebview.js"
 
 const mainId = "all-surface-session"
@@ -1619,9 +1619,216 @@ test("file analysis retains the image and question when a new chat reviews a sel
   expect(chats).toEqual([])
 })
 
+async function transferDialog(page: Page) {
+  await revealComposerSettings(page)
+  await page.getByRole("button", { name: "Transfer draft", exact: true }).click()
+  const dialog = page.getByRole("dialog", { name: "Transfer draft" })
+  await expect(dialog).toBeVisible()
+  return dialog
+}
+
+async function recordDraftFiles(page: Page) {
+  const exports: string[] = []
+  await page.exposeFunction("saveTransfer", (json: string) => exports.push(json))
+  await page.addInitScript(port => {
+    const record = (window as unknown as { saveTransfer: (data: string) => Promise<void> }).saveTransfer
+    Object.assign(window, {
+      __BAMBOO_BACKEND_PORT__: port,
+      __TAURI_INTERNALS__: {
+        metadata: { currentWindow: { label: "main" } },
+        transformCallback() { return 1 },
+        async invoke(command: string, args: Uint8Array) {
+          if (command === "plugin:dialog|save") return "/private/chosen.json"
+          if (command === "plugin:fs|write_text_file") return record(new TextDecoder().decode(args))
+          return null
+        },
+      },
+      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
+    })
+  }, Number(new URL(standaloneScenario.origin).port))
+  return exports
+}
+
+test("draft transfer exports only the current input and requires confirmation in an empty editor", async ({ page }) => {
+  const exports = await recordDraftFiles(page)
+  const { editor, chats, observation } = await openComposer(page, [], { selectRoot: true })
+  await editor.fill("Review this")
+  await attachDesktopImages(page, ["item.png"])
+  const saving = await transferDialog(page)
+  await expect(saving.getByRole("button", { name: "Choose draft file" })).toHaveCount(0)
+  expect(exports).toEqual([])
+  await saving.getByRole("button", { name: "Export JSON" }).click()
+  await expect(saving.getByText("Draft exported.")).toBeVisible()
+  expect(exports).toHaveLength(1)
+  expect(JSON.parse(exports[0])).toEqual({
+    format: "lotus-draft", version: 1, status: "draft", text: "Review this",
+    images: [{ name: "item.png", type: "image/png", size: 68, base64: pixel }], files: [],
+  })
+  await saving.getByRole("button", { name: "Export JSON" }).press("Escape")
+  await expect(saving).toHaveCount(0)
+  await expectComposerText(editor, "Review this")
+  await selectSession(page, "Other composer draft")
+  const dialog = await transferDialog(page)
+  const fill = dialog.getByRole("button", { name: "Fill empty draft" })
+  const select = async (json: string) => {
+    const chooser = page.waitForEvent("filechooser")
+    await dialog.getByRole("button", { name: "Choose draft file" }).click()
+    await (await chooser).setFiles({ name: "draft.json", mimeType: "application/json", buffer: Buffer.from(json) })
+  }
+  await select(exports[0].replace('"draft"', '"unconfirmed"'))
+  await expect(dialog.getByText(/file is read-only/)).toBeVisible()
+  await expect(dialog.getByText("Review this")).toBeVisible()
+  await expect(fill).toHaveCount(0)
+  const corrupted = Buffer.from(pixel, "base64")
+  corrupted[41] ^= 1
+  await select(exports[0].replace(pixel, corrupted.toString("base64")))
+  await expect(dialog.getByText(/Could not open/)).toBeVisible()
+  await expect(fill).toHaveCount(0)
+  const imported = { ...JSON.parse(exports[0]), files: [{ name: "notes.md", parts: [{ path: "", text: "Prepared locally" }] }] }
+  imported.images.push(await page.evaluate(() => {
+    const canvas = document.createElement("canvas")
+    canvas.width = 3
+    canvas.height = 2
+    const base64 = canvas.toDataURL("image/jpeg").split(",")[1]
+    return { name: "photo.jpg", type: "image/jpeg", size: atob(base64).length, base64 }
+  }))
+  await select(JSON.stringify(imported))
+  await expect(dialog.getByText(/Prepared locally/)).toBeVisible()
+  await expect(dialog.getByText("item.png")).toBeVisible()
+  await expectComposerText(page.locator("[data-composer-editor]").first(), "")
+  await fill.click()
+  await expect(dialog).toHaveCount(0)
+  await expectComposerText(editor, 'Review this\n\n[File] "notes.md"\n' + "\x60\x60\x60text\nPrepared locally\n\x60\x60\x60")
+  await expect(page.getByAltText("item.png")).toBeVisible()
+  await expect(page.getByAltText("photo.jpg")).toBeVisible()
+  expect(chats).toEqual([])
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("draft transfer stays hidden without a local owner and cancellation leaves the editor empty", async ({ page }) => {
+  const { editor, chats } = await openComposer(page, [], { selectRoot: true })
+  await expect(page.getByRole("button", { name: "Transfer draft" })).toHaveCount(0)
+  await installBodhiComposerHost(page)
+  await page.reload()
+  await selectSession(page, "Composer editor acceptance")
+  const dialog = await transferDialog(page)
+  const json = { format: "lotus-draft", version: 1, status: "draft", text: "preview only", images: [], files: [] }
+  await dialog.locator('input[type="file"]').setInputFiles({
+    name: "Lotus-draft.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(json)),
+  })
+  await expect(dialog.getByText("preview only")).toBeVisible()
+  await dialog.getByRole("button", { name: "Close", exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expectComposerText(editor, "")
+  const again = await transferDialog(page)
+  await again.locator('input[type="file"]').setInputFiles({
+    name: "Lotus-draft.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(json)),
+  })
+  await expect(again.getByRole("button", { name: "Fill empty draft" })).toBeVisible()
+  // Revoking local ownership must invalidate even an already decoded preview.
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")))
+  await expect(again.getByRole("alert")).toHaveText(/draft or chat changed/)
+  await expect(again.getByText("preview only")).toHaveCount(0)
+  await expect(again.getByRole("button", { name: "Fill empty draft" })).toHaveCount(0)
+  await expectComposerText(page.locator("[data-composer-editor]").first(), "")
+  expect(chats).toEqual([])
+})
+
+test("draft transfer never predicts imported text or captions and resumes for a fresh input", async ({ page }) => {
+  await installBodhiComposerHost(page)
+  await page.addInitScript(() => localStorage.setItem("lotus_draft_completion", "true"))
+  const { editor, chats } = await openComposer(page, [], { selectRoot: true })
+  const predictions: string[] = []
+  await page.route("**/api/v1/chat/draft-completion", async route => {
+    predictions.push(route.request().postDataJSON().draft)
+    await route.fulfill({ json: { suffix: " complete" } })
+  })
+  const choose = async (text: string, image = false) => {
+    const dialog = await transferDialog(page)
+    const images = image ? [{ name: "photo.png", type: "image/png", size: 68, base64: pixel }] : []
+    const json = { format: "lotus-draft", version: 1, status: "draft", text, images, files: [] }
+    await dialog.locator('input[type="file"]').setInputFiles({
+      name: "Lotus-draft.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(json)),
+    })
+    await dialog.getByRole("button", { name: "Fill empty draft" }).click()
+    await expect(dialog).toHaveCount(0)
+    await expectComposerText(editor, text)
+  }
+  await choose("Private text")
+  await page.clock.install()
+  await page.clock.pauseAt(Date.now() + 1_000)
+  await editor.fill("Edited private text")
+  await page.clock.runFor(900)
+  expect.soft(predictions).toEqual([])
+  await editor.fill("")
+  await editor.fill("Ordinary again")
+  await page.clock.runFor(900)
+  await expect.poll(() => predictions).toContain("Ordinary again")
+  await page.clock.resume()
+  await selectSession(page, "Other composer draft")
+  await choose("Private caption", true)
+  await page.clock.pauseAt(Date.now() + 5_000)
+  await editor.fill("[File] Private caption")
+  await editor.fill("Edited private caption")
+  await page.clock.runFor(900)
+  expect(predictions).toEqual(["Ordinary again"])
+  expect(chats).toEqual([])
+})
+
 const savedDraft = "Saved on this device for 24 hours."
 const saveDraft = "Save this draft locally for 24 hours"
 const restoreDraft = "Restore saved draft"
+
+test("draft transfer keeps a saved message read-only when edits restore the original text before a restart", async ({ page }) => {
+  const exports = await recordDraftFiles(page)
+  const { editor, observation } = await openComposer(page, [], { selectRoot: true })
+  const posts: Array<{ body: ChatRequest; key?: string }> = []
+  await page.route("**/api/v1/chat", route => {
+    posts.push({ body: route.request().postDataJSON(), key: route.request().headers()["idempotency-key"] })
+    return route.abort("failed")
+  })
+  const incoming = { format: "lotus-draft", version: 1, status: "draft", text: "保留的草稿 🌿", images: [], files: [] }
+  const dialog = await transferDialog(page)
+  await dialog.locator('input[type="file"]').setInputFiles({
+    name: "Lotus-draft.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(incoming)),
+  })
+  await dialog.getByRole("button", { name: "Fill empty draft" }).click()
+  await expectComposerText(editor, incoming.text)
+  await page.getByRole("button", { name: saveDraft }).click()
+  await expect(page.getByText(savedDraft)).toBeVisible()
+  await editor.press("Enter")
+  await expect.poll(() => posts.length).toBe(1)
+  await expect(page.getByText("Delivery unconfirmed. Check before resending.", { exact: true })).toBeVisible()
+  expect(posts[0].key).toBeTruthy()
+  expect(posts[0].body).toMatchObject({ message: incoming.text, session_id: mainId })
+
+  await editor.press("End")
+  await editor.press("x")
+  await expectComposerText(editor, incoming.text + "x")
+  await editor.press("Backspace")
+  await expectComposerText(editor, incoming.text)
+  await expect(page.getByText(savedDraft)).toBeVisible()
+  await page.reload()
+  await selectSession(page, "Composer editor acceptance")
+  await page.getByRole("button", { name: restoreDraft }).click()
+  await expectComposerText(editor, incoming.text)
+  const fresh = page.getByRole("button", { name: "Treat as a new draft" })
+  await expect(fresh).toBeVisible()
+  await editor.press("Enter")
+  await expectComposerText(editor, incoming.text)
+  const saving = await transferDialog(page)
+  const save = saving.getByRole("button", { name: "Export JSON" })
+  await save.click()
+  await expect(saving.getByText("Draft exported.")).toBeVisible()
+  expect(exports).toHaveLength(1)
+  expect(JSON.parse(exports[0])).toEqual({ ...incoming, status: "unconfirmed" })
+  await save.press("Escape")
+  await fresh.click()
+  await expect(fresh).toHaveCount(0)
+  await expect(page.getByText(savedDraft)).toBeVisible()
+  expect(posts).toHaveLength(1)
+  expect(observation.pageErrors).toEqual([])
+})
 
 async function attachDesktopImages(page: Page, names = ["second.png", "first.png"]) {
   const input = page.locator('input[type="file"][accept="image/*"]')

@@ -501,14 +501,17 @@ export function createChat(
   // Per-pane, retained across navigation and ambiguous creation/message responses.
   let quickAttempt: (QuickTaskAttempt & { editableTarget?: string }) | undefined
   const [quickFeedback, setQuickFeedback] = createSignal<{ sessionId?: string; text: string; error?: boolean; created?: boolean; category?: string | null }>()
-  let unconfirmedSend: {
+  // The New Session input survives visits to existing conversations. A send
+  // there must not overwrite the only key that can retry its first message.
+  type SubmissionAttempt = {
     backend: string
     navigationEpoch: number
     request: ChatRequest
     id: string
     operationId: number
     local: boolean
-  } | null = null
+  }
+  const attempts: { first?: SubmissionAttempt; turn?: SubmissionAttempt } = {}
   // A pane that started a run retains that identity even if another pane
   // later starts a successor in the same session.
   const paneStopFencesRef = cell<Map<string, ContinuousStopFence>>(new Map())
@@ -844,6 +847,34 @@ export function createChat(
 
   const getSendFailure = (sessionId: string | null) => {
     return sendFailuresRef.current.get(sessionId) ?? null
+  }
+
+  const firstFailure = () => {
+    const failure = sendFailures().get(null)
+    const attempt = attempts.first
+    // Quick already owns a created session and retries its own message key.
+    if (!mountedRef.current || failure?.kind !== "submission-unconfirmed" || failure.rejectionCode || failure.workspaceConflict ||
+      !attempt || attempt.operationId !== failure.operationId || attempt.backend !== getBackendStorageScope() ||
+      attempt.request.session_id) return
+    return failure
+  }
+  const sameFirstInput = (message: string, images: ChatRequest["images"]) => {
+    const request = attempts.first?.request
+    if (!request || request.session_id || request.message !== message) return false
+    // File names and preview IDs can change when reattaching an image.
+    // Compare bytes only after the caption, operation and counts match.
+    const sent = request.images
+    return (sent?.length ?? 0) === (images?.length ?? 0) &&
+      !sent?.some((image, index) => image.base64 !== images?.[index]?.base64)
+  }
+  const unconfirmedFirstDraft = (message: string, images: ChatRequest["images"]) => {
+    const failure = firstFailure()
+    return failure && sameFirstInput(message, images) ? failure : undefined
+  }
+  const discardFirstAttempt = (failure: SendFailure) => {
+    if (activeSendRef.current || readSessionId() || failure !== firstFailure()) return
+    delete attempts.first
+    clearSendFailure(null, failure.operationId)
   }
 
   const clearPendingOperation = (operationId: number) => {
@@ -2743,7 +2774,7 @@ export function createChat(
         liveBootstrapResume?: boolean
       },
     ): Promise<SendSubmissionResult> => {
-      if (opts?.isOriginCurrent && !opts.isOriginCurrent()) return { kind: "blocked" }
+      if (!mountedRef.current || opts?.isOriginCurrent && !opts.isOriginCurrent()) return { kind: "blocked" }
       const startSid = readSessionId()
       if (startSid && opts?.quickTask) return { kind: "blocked" }
       if (!startSid && quickAttempt && !opts?.quickTask) {
@@ -2755,6 +2786,11 @@ export function createChat(
       if (!body.trim() && !opts?.images?.length) return { kind: "ignored" }
       const submittedImages = opts?.images?.map((image) => ({ ...image })) ?? []
       if (activeSendRef.current) return { kind: "busy" }
+      const slot = startSid ? "turn" : "first"
+      const sameInput = !startSid && sameFirstInput(body.trim(), submittedImages)
+      const first = sameInput && firstFailure()
+      if ((first && opts?.quickTask) || (sameInput && attempts.first?.backend !== getBackendStorageScope()))
+        return { kind: "blocked", reason: "unconfirmed-request-changed" }
 
       // Re-read saved admission at submission so a cached callback cannot
       // submit a removed model or a disabled provider.
@@ -2921,13 +2957,17 @@ export function createChat(
           return { kind: "blocked", reason: "image_request_too_large" }
         }
         const navigationEpoch = operation.originNavigationEpoch
-        const previous = unconfirmedSend
+        const previous = attempts[slot]
         // Compare wire content only after an ambiguous submission. Successful sends
         // serialize their attachments once in the transport.
-        repeatedAttempt = previous !== null && previous.backend === backend && previous.navigationEpoch === navigationEpoch
+        repeatedAttempt = !!previous && previous.backend === backend
+          && (!!first || previous.navigationEpoch === navigationEpoch)
           && previous.local === local
           && JSON.stringify(previous.request) === JSON.stringify(request)
-        if (retryUnconfirmed !== undefined && (!repeatedAttempt || previous?.operationId !== retryUnconfirmed)) {
+        // Identical text and image bytes alone do not prove the destination,
+        // model or other wire fields. Never mint a second key implicitly.
+        if ((first && !repeatedAttempt) ||
+          (retryUnconfirmed !== undefined && (!repeatedAttempt || previous?.operationId !== retryUnconfirmed))) {
           releaseSubmission()
           return { kind: "blocked", reason: "unconfirmed-request-changed" }
         }
@@ -2940,7 +2980,7 @@ export function createChat(
         }
         noteSessionOperation(startSid, operation.id)
         clearSendFailure(startSid)
-        unconfirmedSend = { backend, navigationEpoch, request, id, operationId: operation.id, local }
+        attempts[slot] = { backend, navigationEpoch, request, id, operationId: operation.id, local }
         const submit = () => agentClient.sendMessage({
           ...request,
           ...(local ? { localMessageId: id } : { idempotencyKey: id }),
@@ -2975,7 +3015,7 @@ export function createChat(
             text: category ? uiText("quick_classified", { name: category }) : uiText("quick_unclassified") } : undefined)
           quickAttempt = undefined
         }
-        unconfirmedSend = null
+        delete attempts[slot]
         recordUsedModel(submittedModel, submittedModelRef?.provider)
       } catch (err) {
         if (opts?.quickTask) setQuickFeedback(undefined)
@@ -2992,7 +3032,7 @@ export function createChat(
         const rejectionCode = firstRejected ? "first_chat_rejected" : submissionRejectionCode(err)
         const conflict = !startSid && !opts?.projectId && !opts?.quickTask ? workspaceConflict(err, opts?.workspacePath) : undefined
         releaseSubmission()
-        if (retryUnconfirmed !== undefined && unconfirmedSend?.operationId !== operation.id)
+        if (retryUnconfirmed !== undefined && attempts[slot]?.operationId !== operation.id)
           return { kind: "blocked", reason: "unconfirmed-request-changed" }
         if (mountedRef.current) {
           setPendingState((current) => {
@@ -3014,11 +3054,11 @@ export function createChat(
         }
         if (imageRefused) {
           if (imageRefused === "image_request_too_large") allowQuickRevision()
-          unconfirmedSend = null
+          delete attempts[slot]
           return { kind: "blocked", reason: imageRefused }
         }
         if (opts?.prepareFirstImage && (conflict || rejectionCode || compatibilityConflict)) {
-          unconfirmedSend = null
+          delete attempts[slot]
           return { kind: "blocked" }
         }
         if (compatibilityConflict) return { kind: "blocked" }
@@ -3604,17 +3644,23 @@ export function createChat(
       return feedback
     },
     resolveFirstImage(id: string) {
-      if (unconfirmedSend?.id !== id || unconfirmedSend.request.session_id) return
-      clearSendFailure(null, unconfirmedSend.operationId)
-      unconfirmedSend = null
+      const attempt = attempts.first
+      if (attempt?.id !== id || attempt.request.session_id) return
+      delete attempts.first
+      clearSendFailure(null, attempt.operationId)
     },
     takeCreatedTask() {
       if (activeSendRef.current || readSessionId() || !quickAttempt?.session || quickAttempt.backend !== getBackendStorageScope()) return
       const target = { id: quickAttempt.session.id, project: quickAttempt.session.project_id ?? null }
-      if (unconfirmedSend?.id === quickAttempt.messageKey) unconfirmedSend = null
+      // The root can be created even when checking its mode fails before
+      // Quick posts a message. In that case the failure is still another draft's.
+      const attempt = attempts.first
+      if (attempt?.id === quickAttempt.messageKey) {
+        delete attempts.first
+        clearSendFailure(null, attempt.operationId)
+      }
       quickAttempt = undefined
       setQuickFeedback(undefined)
-      clearSendFailure(null)
       return target
     },
     get sending() { return sending() },
@@ -3634,6 +3680,8 @@ export function createChat(
     resumeInterrupted,
     editMessage,
     get sendFailure() { return sendFailure() },
+    unconfirmedFirstDraft,
+    discardFirstAttempt,
     get pendingQuestion() { return pendingQuestion() },
     get recordedPermission() { return visibleQuestionState()?.recordedPermission },
     get questionLoading() { return visibleQuestionState()?.loading ?? false },

@@ -1,4 +1,4 @@
-import { effect, host, mount, signal, Text, View } from "nsh"
+import { effect, host, mount, signal, Storage, Text, View } from "nsh"
 import { bindProfile } from "./ProfileIdentity"
 import { admitEngine, managedOrigin, revokeEngine } from "./Transport"
 import { flushBeforeQuit } from "./DesktopUpdates"
@@ -72,6 +72,7 @@ function Restarts(props: {
         <Text>{"handshakes-" + attempts()}</Text>
       </View>
       <View class="flex-row gap-1">
+        <DeferredRecovery />
         <Button id="peer-toggle" label="Switch editor" onPress={() => props.show(!props.split())} />
         <Button id="peer-new" label="Split draft" onPress={() => peer.select("")} />
         <Text>{[peer.selected(), peer.draft(), peer.sideQuestion(), peer.unsavedForHandoff()].join("|")}</Text>
@@ -79,6 +80,32 @@ function Restarts(props: {
       <If when={props.split() && !!peer.base()}>
         <Composer chat={peer} secondary />
       </If>
+    </View>
+  )
+}
+
+// Hold just the next automatic text read. The explicit shelf uses a
+// separate key and stays available throughout the simulated slow read.
+function DeferredRecovery() {
+  const held = signal(false)
+  let release: ((readable: boolean) => void) | undefined
+  function defer() {
+    const read = Storage.getItem
+    Storage.getItem = async (key) => {
+      if (key !== "lotus.composer.recovery.v1") return read(key)
+      Storage.getItem = read
+      const value = await read(key)
+      const readable = await new Promise<boolean>((resolve) => { release = resolve; held.set(true) })
+      held.set(false)
+      if (!readable) throw Error("Storage temporarily unavailable")
+      return value
+    }
+  }
+  return (
+    <View class="flex-row gap-1">
+      <Button id="defer-recovery" label={held() ? "Release recovery" : "Delay recovery"}
+        onPress={() => held() ? release?.(true) : defer()} />
+      <If when={held()}><Button id="fail-recovery" label="Fail" onPress={() => release?.(false)} /></If>
     </View>
   )
 }

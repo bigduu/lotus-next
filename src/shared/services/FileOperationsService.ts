@@ -13,6 +13,8 @@ export interface SaveFileOptions {
   content: Uint8Array | string;
   filters: ReadonlyArray<FileFilter>;
   defaultPath: string;
+  /** Recheck the active source after a native Save As panel returns. */
+  valid?: () => boolean;
 }
 
 export interface SaveFileResult {
@@ -127,6 +129,7 @@ class TauriFileOperations implements PlatformFileOperations {
       throw new Error("User cancelled save operation");
     }
 
+    if (options.valid && !options.valid()) throw new Error("Source changed");
     if (typeof content === "string") {
       await writeTextFile(filePath, content);
     } else {
@@ -155,6 +158,7 @@ class BrowserFileOperations implements PlatformFileOperations {
       throw new Error("File save is unavailable in this environment");
     }
 
+    if (options.valid && !options.valid()) throw new Error("Source changed");
     const mimeType = inferMimeType(filters, content);
     const blob =
       typeof content === "string"
