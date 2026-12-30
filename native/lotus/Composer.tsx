@@ -151,6 +151,21 @@ function editorSurface(
   const c = props.chat
   const mode = () => !!c.localText?.()
   const readOnly = () => mode() && !loopback(c.base())
+  const recovering = () => c.retention?.editingBlocked()
+  const placeholder = () => {
+    if (c.priorText?.review()) return l("请先核对自动备份", "Review the text backup first", "請先核對自動備份", "下書きを確認してください", "Vérifiez la sauvegarde", "पहले बैकअप जाँचें")
+    if (recovering() && !c.retention.unavailable()) return l("正在读取本机草稿…", "Reading local draft…", "正在讀取本機草稿…", "下書きを読み込み中…", "Lecture du brouillon…", "ड्राफ़्ट पढ़ा जा रहा है…")
+    if (props.welcome) return tr("home_draft_hint")
+    if (c.base()) return tr("send_a_message_ae2f86f0")
+    return l(
+      "连接 Bamboo 后开始对话",
+      "Connect to Bamboo to start chatting",
+      "連線至 Bamboo 後開始對話",
+      "Bamboo に接続して会話を開始",
+      "Connectez-vous à Bamboo pour discuter",
+      "चैट शुरू करने के लिए Bamboo से जुड़ें",
+    )
+  }
   const visit = c.editor?.visit()
   let live = true
   const current = () => live && visit === c.editor?.visit()
@@ -288,7 +303,7 @@ function editorSurface(
           testID="message-input"
           pasteMaxSize={fileLimit}
           onPaste={(e) => {
-            if (!current()) return
+            if (!current() || recovering()) return
             if (mode() && !c.canStagePhotos?.() && (e.tooLarge.length || e.files.length))
               c.notice.set(
                 l(
@@ -322,23 +337,10 @@ function editorSurface(
           multiline
           submitBehavior="submit"
           value={c.draft()}
-          placeholder={
-            props.welcome
-              ? tr("home_draft_hint")
-              : c.base()
-                ? tr("send_a_message_ae2f86f0")
-                : l(
-                    "连接 Bamboo 后开始对话",
-                    "Connect to Bamboo to start chatting",
-                    "連線至 Bamboo 後開始對話",
-                    "Bamboo に接続して会話を開始",
-                    "Connectez-vous à Bamboo pour discuter",
-                    "चैट शुरू करने के लिए Bamboo से जुड़ें",
-                  )
-          }
-          disabled={readOnly() || !c.base() || c.busy() || c.connecting()}
-          onChange={(e) => { if (current()) c.draft.set(e.value) }}
-          onSubmit={() => { if (current()) suggestions.submit() }}
+          placeholder={placeholder()}
+          disabled={readOnly() || recovering() || !c.base() || c.busy() || c.connecting()}
+          onChange={(e) => { if (current() && !recovering()) c.draft.set(e.value) }}
+          onSubmit={() => { if (current() && !recovering()) suggestions.submit() }}
           variant="plain"
           class={props.welcome ? "h-[59px] w-full px-2 pt-2 text-base" : "h-11 w-full px-2 pt-2 text-base"}
         />
@@ -384,7 +386,7 @@ function editorSurface(
               id="attach-photo"
               icon="image"
               label={tr("add_images_9f0d4e46")}
-              disabled={!c.base() || c.connecting() || c.busy() || c.images.loading()}
+              disabled={recovering() || !c.base() || c.connecting() || c.busy() || c.images.loading()}
               onPress={() => void c.images.add()}
             />
           </If>

@@ -25,7 +25,7 @@ export function DraftOptions(p: { chat: Conversation; close: () => void }) {
     seq++
   })
   const current = () => alive && scope(c) === context && c.owner() && !c.connecting()
-  const locked = () => !current() || c.busy() || c.running()
+  const locked = () => !current() || c.busy() || c.running() || c.retention?.editingBlocked()
   async function read(next: Source) {
     const request = ++seq
     tab.set(next)

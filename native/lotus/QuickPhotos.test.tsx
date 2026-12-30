@@ -609,3 +609,52 @@ test("an unbound ordinary first photo keeps manual review on the source after a 
   expect(a.requests().some(r => r.url.endsWith("/chat/recover"))).toBe(false)
   expect(posts(a).length).toBe(1)
 })
+
+for (const change of [403, 404]) {
+  test("a Quick caption can be cleared after losing access · " + change, async () => {
+    let failed = false
+    const a = await open({ [path]: () => failed ? { status: change } : { body: { session } } })
+    await ready(a)
+    failed = true
+    await a.press("id:refresh-current")
+    await a.waitFor("text:Bamboo 返回 HTTP " + change)
+    await a.press("id:remove-photo-0")
+    expect(a.value("id:message-input")).toBe("Look here")
+    expect(a.enabled("id:message-input")).toBe(true)
+    expect(a.enabled("id:send")).toBe(false)
+    await a.clear("id:message-input")
+    expect(a.value("id:message-input")).toBe("")
+    expect(a.shows("text:ready")).toBe(true)
+    expect(posts(a)).toEqual([])
+  })
+}
+
+for (const change of ["allowed", "read-only", 403, 404]) {
+  test("removing a Quick photo releases handoff after refresh · " + change, async () => {
+    let refreshed = false
+    const next = typeof change === "number" ? { status: change } : { body: { session: {
+      ...session, title: "Refreshed Quick chat", execution_compatibility: { execution_allowed: change === "allowed" },
+    } } }
+    const a = await open({ [path]: () => refreshed ? next : { body: { session } } })
+    await a.waitFor("id:quick-photo")
+    await add(a)
+    await a.waitFor("text:blocked")
+    refreshed = true
+    await a.press("id:refresh-current")
+    await a.waitFor(typeof change === "number" ? "text:Bamboo 返回 HTTP " + change : "text:Refreshed Quick chat")
+    expect(a.enabled("id:move-photos")).toBe(change === "allowed")
+    expect(a.shows("id:quick-photo")).toBe(change === "allowed")
+    expect(a.enabled("id:remove-photo-0")).toBe(true)
+    await a.press("id:remove-photo-0")
+    expect(a.shows("id:photo-0")).toBe(false)
+    expect(a.shows("text:ready")).toBe(true)
+    if (change !== "allowed") {
+      await a.paste("id:message-input", { files: ["./fixtures/icon.png"] })
+      await a.waitFor("text:快速对话仅支持纯文字")
+      expect(a.shows("id:photo-0")).toBe(false)
+      expect(a.shows("text:ready")).toBe(true)
+    }
+    expect(posts(a)).toEqual([])
+    expect(checks(a)).toEqual([])
+  })
+}

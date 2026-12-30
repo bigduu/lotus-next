@@ -3,7 +3,7 @@ import type { SideIntent } from "./SideExchange"
 import { separateDraft, type DetachedDraft } from "./DetachedDraft"
 import { drafts as recoveryRecords, forProfile } from "./LocalRecovery"
 import { discardDiscussionDrafts } from "./DiscussionRecovery"
-import { composerRecovery, type Recalled } from "./ComposerRecovery"
+import { composerRecovery, type Recalled, type TextCheckpoint } from "./ComposerRecovery"
 import { draftScope, hasContent, type DraftContent } from "./DraftStorage"
 import { createRetention } from "./RetainedDrafts"
 import { withdrawnDrafts } from "./WithdrawnDrafts"
@@ -85,6 +85,7 @@ type Draft = {
   lifetime?: SessionLifetime
   detached?: DetachedDraft
   recall?: Recalled
+  checkpoint?: TextCheckpoint
   reference?: WorkReference
   permission: PermissionMode
   pickedPermission?: boolean
@@ -159,7 +160,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     inspect("work")
   }
   function referenceWork(request: WorkReference) {
-    if (!base() || !selected() || !owner() || localText() || busy() || connecting() || !request.work_id || !request.id)
+    if (!base() || !selected() || !owner() || localText() || busy() || connecting() || retention.editingBlocked() || !request.work_id || !request.id)
       return
     if (files.pending() || files.items().length) {
       notice.set(l("引用工单前请先移除文件。", "Remove the files before citing a work item."))
@@ -327,10 +328,15 @@ export function createConversation(primary: Primary | false = false, restoreBack
     return !!saved || !!peer()?.hasDetachedDraft(sid)
   }
   const attachmentsLocked = () => !base() || busy() || connecting() || destroyed
+  const cannotAttach = (): boolean => attachmentsLocked() || retention.editingBlocked()
   const activePhotoSource = () => photoSource(base(), selected(), info(), refusedPhotos())
   const canStagePhotos = () => owner() && admittedHere() && localText() && !!activePhotoSource()
   const textOnlyPhotos = () => localText() || refusedPhotos()
-  const images = imageDraft(draftKey, () => attachmentsLocked() || (localText() && !canStagePhotos()), notice.set)
+  const images = imageDraft(draftKey, {
+    add: () => cannotAttach() || (localText() && !canStagePhotos()),
+    // A Quick chat can become read-only or disappear with a local photo still blocking handoff.
+    remove: attachmentsLocked,
+  }, notice.set)
   const vision = imageAdmission(() => textOnlyPhotos() ? [] : images.items(), owner, () => {
     if (!selected()) return draftModel()
     const current = info()
@@ -363,7 +369,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
   }
   const files = fileDraft(
     fileTarget,
-    () => attachmentsLocked() || localText() || !!photoReview() || images.loading() || Boolean(selected() && !info()),
+    () => cannotAttach() || localText() || !!photoReview() || images.loading() || Boolean(selected() && !info()),
     notice.set,
   )
   function pickFile() {
@@ -402,6 +408,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
   const withdrawals: ReturnType<typeof withdrawnDrafts> = withdrawnDrafts({
     target,
     snapshot: info,
+    captureAccount,
     free: () => info()?.executionAllowed === true && !locked() && matchesContext() && !hasContent(content()) && !retention.current() && !retention.busy(),
     apply: applyDraft,
     report: notice.set,
@@ -476,15 +483,20 @@ export function createConversation(primary: Primary | false = false, restoreBack
     info,
     draft,
     hasWork: () => !!workReference(),
+    copiesReady: retention.copiesReady,
     transient: () => !!firstDelivery() || protectedDraft() || !!retention.current() || !!images.items().length || !!files.items().length || !!skillIds().length || !!prompt(),
   })
   const valid = (g: number) => !destroyed && g === generation
   const sameService = (g: number) => !destroyed && g === serviceGeneration
-  function captureVisit() {
-    const g = generation, service = serviceGeneration, visit = connected(), admitted = owner()
+  function captureAccount() {
+    const service = serviceGeneration, visit = connected(), admitted = owner()
     const account = sameAuthorization(base())
-    return () => valid(g) && sameService(service) && visit === connected() && admitted === owner() &&
+    return () => sameService(service) && visit === connected() && admitted === owner() &&
       account() && admittedHere() && (!primary || primary.base() === base())
+  }
+  function captureVisit() {
+    const g = generation, account = captureAccount()
+    return () => valid(g) && account()
   }
   let closeLocal: (() => void) | undefined
   const clearStream = () => {
@@ -533,6 +545,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       lifetime: activeLifetime ?? old?.lifetime,
       detached: detached(),
       recall: recovery.recall(),
+      checkpoint: suspending ? recovery.checkpoint() : undefined,
       text: draft(),
       reference: workReference(),
       images: images.items(),
@@ -650,8 +663,11 @@ export function createConversation(primary: Primary | false = false, restoreBack
     const seq = ++infoRead,
       ref = target(),
       liveAtRead = lines().liveVersion
+    let readingSession = true
+    withdrawals.inaccessible.set(false)
     try {
       const value = await readConfirmedSession(ref)
+      readingSession = false
       if (!valid(g) || seq !== infoRead) return
       const previous = observedLifetime(ref.session)
       if (previous && !matchesLifetime(previous, value)) {
@@ -712,6 +728,8 @@ export function createConversation(primary: Primary | false = false, restoreBack
           ? e.status === 408 || e.status === 429 || e.status >= 500
           : e instanceof TypeError || (e instanceof Error && e.name === "AbortError")
         interruptedWithdrawal = temporary ? info() ?? interruptedWithdrawal : undefined
+        // A failure of the later active-run lookup says nothing about the session.
+        withdrawals.inaccessible.set(readingSession && e instanceof BambooResponseError && (e.status === 403 || e.status === 404))
         info.set(null)
         notice.set(messageOf(e))
         if (isLocalTextChatId(ref.session) && running() && attempt < 3) {
@@ -850,6 +868,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       todo.set([])
       todoError.set("")
       taskLoading.set(false)
+      recovery.resume(saved?.checkpoint)
       recovery.recall.set(saved?.recall)
       draft.set(saved?.text ?? "")
       pickedModel = saved?.pickedModel ?? false
@@ -2095,6 +2114,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     protectedDraft,
     editor,
     textSaveFailed: recovery.saveFailed,
+    priorText: recovery.priorText,
     waitingDrafts,
     recall: recovery.choose,
     canRestore: recovery.canRestore,

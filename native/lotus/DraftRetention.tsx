@@ -4,6 +4,7 @@ import type { Conversation } from "./conversation"
 import { type Retained } from "./DraftStorage"
 import { localize as l, text as tr } from "./preferences"
 import { saveFile } from "./nativeExport"
+import { EarlierText } from "./EarlierText"
 import { checkOwner } from "./settingsCatalog"
 
 type Decision = { kind: "remove" | "replace" | "restart"; entry: Retained }
@@ -16,8 +17,7 @@ function ReadOnlyWithdrawals(props: { chat: Conversation }) {
   const label = () => l("丢弃本会话的撤回副本", "Discard this chat’s withdrawn copies",
     "捨棄本對話的撤回副本", "この会話の取り消し済みのコピーを破棄",
     "Supprimer les copies retirées de cette discussion", "इस चैट की वापस ली गई प्रतियाँ हटाएँ")
-  const ready = () => !!c.info()?.birth && c.info()?.executionAllowed === false &&
-    !!w.items().length && !c.busy() && !c.connecting() && !w.reading()
+  const ready = () => w.discardOnly() && !c.busy() && !c.connecting() && !w.reading()
   function ask() {
     if (!ready()) return
     const visit = c.captureVisit(), copies = w.items()
@@ -170,6 +170,9 @@ export function DraftRetention(props: { chat: Conversation; save?: typeof saveFi
           {l("会话身份已变化。请清空原稿后重新导入。", "This conversation changed. Clear this draft before importing again.")}
         </Text>
       </If>
+      <If when={!!c.priorText?.review()}>
+        <EarlierText chat={c} />
+      </If>
       <If when={r.unavailable()}>
         <View class="flex-row items-center gap-2 px-2">
           <Text class="min-w-0 flex-1 text-xs text-destructive">
@@ -235,7 +238,7 @@ export function DraftRetention(props: { chat: Conversation; save?: typeof saveFi
           <Button id="drop-withdrawn" compact label={tr("remove_6135d415")} disabled={locked()} onPress={() => w.drop(selected())} />
         </View>
       </If>
-      <If when={!!c.info()?.birth && c.info()?.executionAllowed === false && !!w.items().length}>
+      <If when={w.discardOnly()}>
         <ReadOnlyWithdrawals chat={c} />
       </If>
       <If when={managing()}>

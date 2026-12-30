@@ -59,7 +59,11 @@ export async function attachImages(current: Attachment[], files: File[]): Promis
   return [...current, ...additions]
 }
 
-export function imageDraft(identity: () => string, locked: () => boolean, report: (message: string) => void) {
+export function imageDraft(
+  identity: () => string,
+  locked: { add(): boolean; remove(): boolean },
+  report: (message: string) => void,
+) {
   const items = signal<Attachment[]>([]),
     loading = signal(false)
   let revision = 0
@@ -83,7 +87,7 @@ export function imageDraft(identity: () => string, locked: () => boolean, report
     read: (current: Attachment[], valid: () => boolean) => Promise<Attachment[] | undefined>,
     active?: () => boolean,
   ) {
-    if (loading() || locked() || (active && !active())) return false
+    if (loading() || locked.add() || (active && !active())) return false
     const key = identity(),
       seq = ++revision
     const valid = () => seq === revision && key === identity() && (!active || active())
@@ -92,7 +96,7 @@ export function imageDraft(identity: () => string, locked: () => boolean, report
     report("")
     try {
       const result = await read(items(), valid)
-      if (result && valid() && !locked()) items.set(result)
+      if (result && valid() && !locked.add()) items.set(result)
     } catch (err) {
       if (valid()) report(err instanceof Error ? err.message : "无法读取图片")
     } finally {
@@ -117,7 +121,7 @@ export function imageDraft(identity: () => string, locked: () => boolean, report
     replace,
     loading,
     remove: (id: string) => {
-      if (!locked()) replace(items().filter((i) => i.id !== id))
+      if (!locked.remove()) replace(items().filter((i) => i.id !== id))
     },
   }
 }

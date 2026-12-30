@@ -42,6 +42,15 @@ function Restarts(props: {
   effect(() => {
     if (peer.base() && peer.base() !== c.base() && !peer.busy() && !peer.connecting()) peer.disconnect()
   })
+  const changed = signal(false)
+  async function replaceBackup(text: boolean) {
+    const key = "lotus.composer.recovery.v1"
+    const rows = JSON.parse((await Storage.getItem(key))!)
+    if (text) rows[0].value = "separate text"
+    else rows[0].at--
+    await Storage.setItem(key, JSON.stringify(rows))
+    changed.set(true)
+  }
   function exitHost() {
     bindProfile()
     revokeEngine()
@@ -73,6 +82,10 @@ function Restarts(props: {
       </View>
       <View class="flex-row gap-1">
         <DeferredRecovery />
+        <If when={!c.base()}>
+          <Button id="another-text" label={changed() ? "Replaced" : "New text"} onPress={() => void replaceBackup(true)} />
+          <Button id="another-time" label="New time" onPress={() => void replaceBackup(false)} />
+        </If>
         <Button id="peer-toggle" label="Switch editor" onPress={() => props.show(!props.split())} />
         <Button id="peer-new" label="Split draft" onPress={() => peer.select("")} />
         <Text>{[peer.selected(), peer.draft(), peer.sideQuestion(), peer.unsavedForHandoff()].join("|")}</Text>

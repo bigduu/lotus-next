@@ -90,14 +90,17 @@ export function createRetention(input: Input) {
     const pending = current()?.value.delivery
     return !!pending?.guidance && (!pending.guidanceTarget || pending.guidanceTarget !== guidanceTarget())
   }
+  // Automatic text and explicitly retained copies share one editor. An
+  // empty control is not an empty destination while the former is loading.
+  const textStatus = () => input.recovery().readStatus()
+  const editingBlocked = () => textStatus() !== "ready"
   const working = () => loading() || saving() || checking()
-  const busy = () => working() || input.locked()
-  const textStatus = () => scope() ? input.recovery().readStatus() : "ready"
+  const busy = () => working() || editingBlocked() || input.locked()
   const unavailable = () => shelfFailed() || textStatus() === "failed"
   const canSave = () => !input.photoOrigin?.() && !!scope() && !unavailable() && !uncertain() && input.matchesContext() && !input.recovery().canRestore() &&
     hasContent(input.content()) && !busy()
   const blocksSend = (guidance?: Timing) => {
-    if (input.stale() || working() || (!!scope() && unavailable())) return true
+    if (input.stale() || working() || editingBlocked() || (!!scope() && unavailable())) return true
     const entry = current()
     if (!entry) return false
     if (!matches() || !input.matchesContext(contexts.get(entry.value)) || guidanceChanged()) return true
@@ -114,7 +117,22 @@ export function createRetention(input: Input) {
       timer = setTimeout(() => void load(), Math.max(1, expiry - Date.now()))
     }
   }
-  async function load() {
+  let indexRead: Promise<void> | undefined
+  function load() {
+    indexRead = loadIndex()
+    return indexRead
+  }
+  // Manual copies and automatic text use distinct storage queues. Wait for
+  // the current index, even if a change notification supersedes a read.
+  async function copiesReady() {
+    let previous: Promise<void> | undefined
+    do {
+      previous = indexRead
+      await previous
+    } while (indexRead !== previous)
+    return !loading() && !shelfFailed()
+  }
+  async function loadIndex() {
     const seq = ++generation
     const origin = input.origin(), profile = nativeProfileScope(origin)
     const allowed = input.allowed()
@@ -202,7 +220,7 @@ export function createRetention(input: Input) {
     input.apply(copyContent(saved.value.content))
   }
   const canBackup = () => !!scope() && !busy() && !input.recovery().canRestore() && input.matchesContext()
-  const canExchange = () => !input.photoOrigin?.() && !shelfFailed() && textStatus() === "ready" && canBackup()
+  const canExchange = () => !input.photoOrigin?.() && !shelfFailed() && canBackup()
   // A previous lifetime has no editor in this session. It can still be
   // backed up from the local shelf, with no retry identity or send options.
   function backup(entry?: Retained) {
@@ -341,13 +359,13 @@ export function createRetention(input: Input) {
     void retainedDrafts.remove(origin, session, include)
   }
   return {
-    current, rows: entries, issue, unavailable, saving, checking, scope, occupied, matches, uncertain, memoryOnly, busy, canSave,
+    current, rows: entries, issue, unavailable, editingBlocked, saving, checking, scope, occupied, matches, uncertain, memoryOnly, busy, canSave,
     save, discard, continueAsNew, restore, canExchange, exchange, backup, importContent, forget, check, begin, accepted, blocksSend,
-    guidanceTarget, guidanceChanged,
+    guidanceTarget, guidanceChanged, copiesReady,
     blocksHandoff: () => working() || unavailable() || !!entries().length || input.pendingElsewhere(),
     async reload() {
-      if (textStatus() === "failed") await input.recovery().attach()
       if (shelfFailed()) await load()
+      if (!shelfFailed() && textStatus() === "failed") await input.recovery().attach()
     },
     stale: input.stale,
   }

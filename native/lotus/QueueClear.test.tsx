@@ -382,3 +382,99 @@ for (const outcome of ["complete", "partial", "revoked", "outage"]) {
     expect(a.requests().some(r => r.method === "POST")).toBe(false)
   })
 }
+
+const discardCopies = "id:forget-disabled-withdrawals"
+async function confirmedCopy() {
+  const item = { ...message("private"), images: ["photo.png"] }
+  const server = service([item])
+  let detail: number | "run" = 200
+  const a = await composerApp("one", {
+    ...server.routes,
+    [session]: () => typeof detail === "number" && detail !== 200 ? { status: detail } :
+      { headers: { etag: '"1"' }, body: { session: { ...root, is_running: detail === "run" } } },
+    [api + "runs/active"]: { status: 403 },
+  }, {}, undefined, "ab".repeat(16), true)
+  await a.waitFor(clear)
+  await a.waitUntil(() => a.enabled(clear))
+  await a.press(clear)
+  await a.waitFor(restore)
+  await a.waitFor("text:blocked")
+  const images = () => a.requests().filter(r => r.url.endsWith("/attachments/photo.png")).length
+  const previews = images()
+  const hidden = () => {
+    expect(a.shows(restore)).toBe(false)
+    expect(a.shows("id:restore-withdrawn-text")).toBe(false)
+    expect(a.shows("id:drop-withdrawn")).toBe(false)
+    expect(a.texts().some(t => t.includes(item.text))).toBe(false)
+    expect(a.value("id:message-input")).toBe("")
+    expect(images()).toBe(previews)
+    expect(a.requests().filter(r => r.method === "POST")).toEqual([])
+    expect(deleted(a)).toEqual([item.id])
+  }
+  async function refresh(status: typeof detail) {
+    detail = status
+    await a.press("id:refresh-current")
+    if (status === 200) return a.waitFor(restore)
+    await a.waitFor("text:Bamboo 返回 HTTP " + (status === "run" ? 403 : status))
+    expect(a.shows("text:blocked")).toBe(true)
+    hidden()
+  }
+  return { a, refresh, hidden }
+}
+
+for (const status of [403, 404]) {
+  test("confirmed withdrawal · inaccessible session allows only confirmed local discard · " + status, async () => {
+    const { a, refresh, hidden } = await confirmedCopy()
+    await refresh(status)
+    expect(a.shows(discardCopies)).toBe(true)
+    await a.press(discardCopies)
+    await a.waitFor("id:cancel")
+    await a.press("id:cancel")
+    expect(a.shows("text:blocked")).toBe(true)
+    await a.press(discardCopies)
+    await a.waitFor("id:confirm")
+    await a.press("id:confirm")
+    await a.waitFor("text:ready")
+    expect(a.shows(discardCopies)).toBe(false)
+    hidden()
+  })
+}
+
+for (const status of [401, 503, "run"] as const) {
+  test("confirmed withdrawal · authentication, outage or run status cannot release a copy · " + status, async () => {
+    const { a, refresh } = await confirmedCopy()
+    await refresh(status)
+    expect(a.shows(discardCopies)).toBe(false)
+    await refresh(200)
+    expect(a.shows("text:blocked")).toBe(true)
+  })
+}
+
+test("confirmed withdrawal · a new authorization cannot discard an unverified old copy", async () => {
+  const { a, refresh, hidden } = await confirmedCopy()
+  await refresh(403)
+  expect(a.shows(discardCopies)).toBe(true)
+  await a.press("id:host-exit")
+  await a.press("id:host-return")
+  await a.waitFor("text:handshakes-1")
+  await a.waitFor("text:Bamboo 返回 HTTP 403")
+  hidden()
+  expect(a.shows("text:blocked")).toBe(true)
+  expect(a.shows(discardCopies)).toBe(false)
+  await refresh(200)
+})
+
+test("confirmed withdrawal · reentering on the original login needs a fresh denial", async () => {
+  const { a, refresh, hidden } = await confirmedCopy()
+  await refresh(404)
+  await a.press("id:session-two")
+  await a.waitFor("text:Second session")
+  expect(a.shows(discardCopies)).toBe(false)
+  await a.press("id:session-one")
+  await a.waitFor("text:Bamboo 返回 HTTP 404")
+  hidden()
+  expect(a.shows(discardCopies)).toBe(true)
+  await refresh(503)
+  expect(a.shows(discardCopies)).toBe(false)
+  await refresh(200)
+})

@@ -68,6 +68,7 @@ export function createComposerSuggestions(c: Host, completion: ReturnType<typeof
       !completion.focused() ||
       completion.composing() ||
       c.busy() ||
+      c.retention?.editingBlocked() ||
       c.connecting() ||
       dismissed() === signature()
     )
