@@ -15,7 +15,7 @@ import { isSessionLoopCommand, supportsAutomaticSessionLoopStatus } from "@servi
 import { getDraftCompletionEnabled, subscribeDraftCompletionEnabled } from "@shared/store/draftCompletionPreferenceState"
 import type { SideChatIntent } from "@/lib/sideChatIntent"
 import { createImageReview } from "./createImageReview"
-import { fileToAttachment, localImageAttachment, splitImageDrop, type ChatImageAttachment } from "@/lib/chatImageAttachments"
+import { fileToAttachment, imageFailureKey, localImageAttachment, splitImageDrop, type ChatImageAttachment } from "@/lib/chatImageAttachments"
 import { peekPendingTemplatePrompt } from "@/lib/pendingTemplatePrompt"
 import { isDefaultSupervisor, sessionDisplayTitle } from "@/lib/supervisor"
 import { getRootModeFenceState } from "@/lib/rootModeTransitionState"
@@ -583,7 +583,8 @@ export function ComposerPanel(props: {
     draft: draftIdentity(), epoch: draftKey() ? undefined : props.draftEpoch, origin: draftOrigin(),
     birth: imageSessionBirth(),
   }))
-  const [imageFailure, setImageFailure] = createSignal<{ owner: ReturnType<typeof imageOwner>; names: string }>()
+  type ImageFailure = [ReturnType<typeof imageFailureKey>, string[]]
+  const [imageFailure, setImageFailure] = createSignal<{ owner: ReturnType<typeof imageOwner>; groups: ImageFailure[] }>()
   const [imageRead, setImageRead] = createSignal<{ owner: ReturnType<typeof imageOwner>; done: Promise<void> }>()
   const readingImages = () => imageRead()?.owner === imageOwner()
   const addFiles = async (files: FileList | File[] | string[]) => {
@@ -598,19 +599,22 @@ export function ComposerPanel(props: {
     try {
       await previous
       const converted: ChatImageAttachment[] = []
-      const failed: string[] = []
+      const failed = new Map<ReturnType<typeof imageFailureKey>, string[]>()
       for (const image of images) {
         if (!surface.isConnected || owner !== imageOwner()) return
         const name = typeof image === "string" ? image.split(/[\\/]/).pop()! : image.name
         try {
           converted.push(typeof image === "string"
             ? localImageAttachment(name, await readLocalImage(image)) : await fileToAttachment(image))
-        } catch {
-          failed.push(name)
+        } catch (error) {
+          const reason = imageFailureKey(error)
+          const names = failed.get(reason)
+          if (names) names.push(name)
+          else failed.set(reason, [name])
         }
       }
       if (!surface.isConnected || owner !== imageOwner()) return
-      setImageFailure(failed.length ? { owner, names: failed.join(", ") } : undefined)
+      setImageFailure(failed.size ? { owner, groups: [...failed] } : undefined)
       if (!converted.length) return
       const additions = converted.map((preview, index) => {
         const { id, name, base64, size, type } = preview
@@ -966,9 +970,11 @@ export function ComposerPanel(props: {
         {commandNotice()?.message}
       </p></Show>
       <Show when={imageFailure()?.owner === imageOwner() && imageFailure()}>{failure =>
-        <p role="alert" class="mx-2 mb-2 line-clamp-2 break-words text-xs text-destructive">
-          {text("image_attach_failed", { names: failure().names })}
-        </p>
+        <div role="alert" class="mx-2 mb-2 break-words text-xs text-destructive">
+          <For each={failure().groups}>{([reason, names]) =>
+            <p class="line-clamp-2">{text(reason, { names: names.join(", ") })}</p>
+          }</For>
+        </div>
       }</Show>
       <Show when={allowAnalysis() && hasPath() && !keepAsText()}>
         <div class="mx-2 mb-1 flex flex-wrap items-center gap-x-3 text-xs">

@@ -7,6 +7,23 @@ export type ChatImageAttachment = {
   url: string
 }
 
+// Tauri rejects with strings. Never display raw errors containing local paths.
+export function imageFailureKey(error: unknown) {
+  const reason = error instanceof Error ? error.message : error
+  switch (reason) {
+    case "Command read_local_image not allowed by ACL":
+      return "image_attach_update"
+    case "preview_large":
+    case "Image exceeds the 10 MiB preview limit":
+      return "image_attach_too_large"
+    case "preview_unsupported":
+    case "Unsupported image format":
+      return "image_attach_unsupported"
+    default:
+      return "image_attach_failed"
+  }
+}
+
 // The desktop reader verifies the bytes and only returns these raster formats.
 export function splitImageDrop(paths: readonly string[]) {
   const images: string[] = []

@@ -1372,6 +1372,27 @@ test("Bodhi drops images as attachments, keeps other references and never sends 
   expect(observation.pageErrors).toEqual([])
 })
 
+test("Bodhi drops explain desktop access, size and format errors without exposing paths", async ({ page }) => {
+  await installBodhiDrops(page, async path => {
+    if (path.endsWith("frame_85s_menu.png")) throw new Error("Command read_local_image not allowed by ACL")
+    if (path.endsWith("large.jpg")) throw new Error("preview_large")
+    if (path.endsWith("invalid.webp")) throw new Error("preview_unsupported")
+    throw new Error("Could not open " + path)
+  })
+  const { editor, chats } = await openComposer(page, [], { selectRoot: true })
+  await editor.fill("Keep this draft")
+  await dragFiles(editor, ["C:\\private\\frame_85s_menu.png", "/private/large.jpg", "/private/invalid.webp", "/private/missing.png"])("drop")
+  const alert = page.getByRole("alert").filter({ hasText: "frame_85s_menu.png" })
+  await expect(alert).toContainText("Update the desktop app")
+  await expect(alert).toContainText("large.jpg exceeds 10 MiB")
+  await expect(alert).toContainText("Could not recognize invalid.webp")
+  await expect(alert).toContainText("Could not read missing.png")
+  await expect(alert).not.toContainText("private")
+  await expectComposerText(editor, "Keep this draft")
+  await expect(page.locator("[data-composer-attachments] img")).toHaveCount(0)
+  expect(chats).toHaveLength(0)
+})
+
 test("Bodhi holds submission while reading and discards late images after a draft switch", async ({ page }) => {
   let finish!: (url: string) => void
   const pending = new Promise<string>(resolve => { finish = resolve })
