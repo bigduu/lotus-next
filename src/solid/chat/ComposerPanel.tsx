@@ -771,6 +771,8 @@ export function ComposerPanel(props: {
     setCommandNotice(null)
     setImageFailure(undefined)
     const reference = props.reference
+    const recalled = semantic ? ownedRecall(key, draft.contentRevision) : undefined
+    const editor = recalled && draftIdentity()
     const sessionCreated = props.captureSessionCreated()
     const origin = worktree.capture()
     const submission = {
@@ -877,7 +879,11 @@ export function ComposerPanel(props: {
             images: payload,
             ...(reference ? { thread_id: reference.work_id, in_reply_to: reference.id } : {}),
           }, draft, () => origin.isCurrent() && props.semantic && props.canSendIngress &&
-            !interactionBlocked() && !models.busy && !models.rootAdmissionBlocked)
+            !interactionBlocked() && !models.busy && !models.rootAdmissionBlocked, revision => {
+            // Reattach the hidden original only when this editor got the recalled text back.
+            if (recalled && origin.isCurrent() && draftIdentity() === editor)
+              rememberDraft(key, { ...recalled, revision })
+          })
         : useQueue ? await queue.send(draft.content, payload) : await props.chat.send(draft.content, {
         ...submission,
         prepareFirstImage: firstImage,

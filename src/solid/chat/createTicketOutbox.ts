@@ -54,7 +54,12 @@ export function createTicketOutbox(send: Send, scope: TicketOutboxScope | undefi
   const recovery = createMemo(() => current().find(row =>
     (row.state === "unconfirmed" || row.state === "rejected") && !inEditor(row)))
 
-  const dispatch = async (request: ChatRequest, canSend: () => boolean, draft?: InputState, retry?: Outgoing) => {
+  const dispatch = async (request: ChatRequest, canSend: () => boolean, options: {
+    draft?: InputState
+    retry?: Outgoing
+    onRestore?: (revision: number) => void
+  }) => {
+    const { draft, retry } = options
     const id = request.session_id
     const owner = scope?.owner()
     if (!owner || !id || (retry && owner !== retry.owner)) return { kind: "blocked" } as const
@@ -84,7 +89,13 @@ export function createTicketOutbox(send: Send, scope: TicketOutboxScope | undefi
     let restored: InputState | undefined
     if (state !== "saved" && released && draft && scope?.owner() === owner &&
       !hydrated().has(postingId) && !current().some(row => row.message.id === postingId && row.seen) &&
-      appStore.getState().fillEmptyDraft(id, released, draft)) restored = appStore.getState().getInputState(id)
+      appStore.getState().fillEmptyDraft(id, released, draft)) {
+      const current = appStore.getState().getInputState(id)
+      if (current.content === draft.content && current.attachments === draft.attachments) {
+        restored = current
+        options.onRestore?.(current.contentRevision)
+      }
+    }
     setRows(previous => previous.flatMap(row => {
       if (row.owner !== owner || row.message.id !== postingId) return [row]
       if ((row.seen && state === "saved") || (restored && state === "rejected")) return []
@@ -94,11 +105,13 @@ export function createTicketOutbox(send: Send, scope: TicketOutboxScope | undefi
   }
   return {
     visible, recovery,
-    submit: (request: ChatRequest, draft: InputState, canSend: () => boolean) =>
-      dispatch(request, () => !recovery() && canSend(), draft, current().find(row => row.state === "unconfirmed")),
+    submit: (request: ChatRequest, draft: InputState, canSend: () => boolean, onRestore?: (revision: number) => void) =>
+      dispatch(request, () => !recovery() && canSend(), {
+        draft, onRestore, retry: current().find(row => row.state === "unconfirmed"),
+      }),
     retry: (canSend: () => boolean) => {
       const row = recovery()
-      if (row) return dispatch(row.request, canSend, undefined, row)
+      if (row) return dispatch(row.request, canSend, { retry: row })
     },
     dismissRejected: () => {
       const row = recovery()

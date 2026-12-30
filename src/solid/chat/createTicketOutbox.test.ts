@@ -46,14 +46,15 @@ function fixture() {
   })
   onTestFinished(view.dispose)
   flush()
-  const submit = () => view.outbox.submit(request, draft(), () => true)
+  const onRestore = vi.fn()
+  const submit = () => view.outbox.submit(request, draft(), () => true, onRestore)
   const sent = () => post.mock.calls.at(-1)?.[1] as ChatRequest
   const accept = () => resolve({ session_id: id, message_id: sent().message_id, status: "queued", ingress_seq: 1 } as ChatResponse)
   const posted = async (count = 1) => {
     await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(count))
     flush()
   }
-  return { ...view, submit, post, sent, posted, reject: (error: Error) => reject(error), accept }
+  return { ...view, submit, onRestore, post, sent, posted, reject: (error: Error) => reject(error), accept }
 }
 
 it("swaps only the exact user row to history, even if it is paged out before the acknowledgement", async () => {
@@ -64,7 +65,7 @@ it("swaps only the exact user row to history, even if it is paged out before the
   const outgoing = f.outbox.visible()[0]
   expect(outgoing).toMatchObject({ state: "sending", message: { content: request.message, images: [image], id: f.sent().message_id } })
   expect(await f.submit()).toMatchObject({ kind: "busy" })
-  f.history([{ ...outgoing.message, id: "other" }, { ...outgoing.message, role: "assistant" }])
+  f.history([{ ...outgoing.message, id: "other" }, { id: outgoing.message.id, role: "assistant", type: "text", content: "Reply", createdAt: "" }])
   flush()
   expect(f.outbox.visible()).toHaveLength(1)
   f.history([outgoing.message])
@@ -112,6 +113,7 @@ it("scopes failures to one backend and session birth and retries only the captur
   await sending
   flush()
   expect(f.outbox.recovery()).toBeUndefined()
+  expect(f.onRestore).not.toHaveBeenCalled()
   expect(draft()).toBe(newer)
   f.select(owner)
   flush()
@@ -136,6 +138,7 @@ it("restores an untouched editor and keeps an exact retry available if it is sub
   await sending
   flush()
   expect(draft()).toMatchObject({ content: request.message, attachments: [image] })
+  expect(f.onRestore).toHaveBeenCalledExactlyOnceWith(draft().contentRevision)
   expect(f.outbox.visible()).toEqual([])
   state().setInputContent(id, "New")
   flush()
@@ -157,6 +160,7 @@ it("does not overwrite an edited-then-emptied draft after a definite rejection",
   await sending
   flush()
   expect(f.outbox.recovery()?.state).toBe("rejected")
+  expect(f.onRestore).not.toHaveBeenCalled()
   expect(draft()).toBe(newer)
   f.outbox.dismissRejected()
   flush()

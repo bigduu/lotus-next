@@ -221,6 +221,41 @@ test("retries the exact unconfirmed instruction without replacing the next draft
   expect(runtime.pageErrors).toEqual([])
 })
 
+for (const status of [400, 503]) {
+  test(`restores the original draft behind a recalled Supervisor send after HTTP ${status}`, async ({ page }, info) => {
+    test.skip(info.project.name !== "desktop-chromium", "desktop history menu")
+    const { history } = await installSupervisor(page)
+    const recalled = "Recalled message"
+    const original = "Keep my previous draft"
+    history.push({ id: "previous", role: "user", content: recalled, created_at: "2026-10-15T00:00:00Z" })
+    let release!: () => void
+    const wait = new Promise<void>(resolve => { release = resolve })
+    await page.route("**/api/v1/chat", async route => {
+      await wait
+      return route.fulfill({ status, json: { error: { message: "Test admission failure" } } })
+    })
+    await page.goto(standaloneScenario.entryUrl)
+    await expect(page.getByTestId("ticket-work-status")).toBeVisible()
+    const editor = page.getByRole("textbox", { name: "消息", exact: true })
+    const historyButton = page.getByRole("button", { name: "已发送文本历史", exact: true })
+    await editor.fill(original)
+    await historyButton.click()
+    await page.getByRole("menuitem", { name: recalled, exact: true }).click()
+    await expectComposerText(editor, recalled)
+    try {
+      await editor.press("Enter")
+      await expect(page.locator("[data-pending-user-message]")).toContainText(recalled)
+      await expectComposerText(editor, "")
+    } finally {
+      release()
+    }
+    await expectComposerText(editor, recalled)
+    await historyButton.click()
+    await page.getByRole("menuitem", { name: "恢复原草稿", exact: true }).click()
+    await expectComposerText(editor, original)
+  })
+}
+
 test("Enter saves semantic ingress during an existing run without opening the legacy guidance queue", async ({ page }) => {
   const id = "bamboo-default-supervisor"
   await page.addInitScript((sessionId) => {
