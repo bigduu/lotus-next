@@ -1,3 +1,4 @@
+import type { SideIntent } from "./SideExchange"
 import { drafts as recoveryRecords, forProfile } from "./LocalRecovery"
 import { discardDiscussionDrafts } from "./DiscussionRecovery"
 import { composerRecovery, type Recalled } from "./ComposerRecovery"
@@ -45,14 +46,6 @@ type Appearance = "system" | "light" | "dark"
 const backendKey = "lotus.backend"
 const sessionKey = (base: string) => "lotus.session." + base
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
-type SideIntent = {
-  generation: string
-  chatId: string | null
-  question: string
-  quote: string
-  signature: string
-  id: string
-}
 type WorkReference = { work_id: string; id: string; title: string }
 type Draft = {
   birth?: string
