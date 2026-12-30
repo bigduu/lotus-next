@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+import { omitColorMixAndHas } from "./support/legacyWebview.js"
 
 const failedId = "failed-run-session"
 const healthyId = "healthy-session"
@@ -107,4 +108,24 @@ test("a failed session has a sidebar marker and actionable recovery guidance", a
     body: await page.screenshot({ fullPage: true }),
     contentType: "image/png",
   })
+
+  await omitColorMixAndHas(page)
+  const newSession = page.locator("#sidebar-new-session")
+  await newSession.hover()
+  const corner = await newSession.locator("..").evaluate(node => getComputedStyle(node).borderTopLeftRadius)
+  await expect(newSession).toHaveCSS("border-top-left-radius", corner)
+  await expect(newSession).toHaveCSS("border-top-right-radius", "0px")
+  await expect(newSession).toHaveCSS("background-color", /^rgba\(.*, 0\.\d+\)$/)
+  await expect(guidance).toHaveCSS("background-color", /^rgba\(.*, 0\.\d+\)$/)
+  await expect(guidance.locator("p").first()).toHaveCSS("color", colors.destructive)
+  await failedRow.hover()
+  await failedRow.getByRole("button", { name: "会话操作" }).click()
+  const remove = page.getByRole("menuitem", { name: "删除", exact: true })
+  await remove.hover()
+  await expect(remove).toBeFocused()
+  await expect(remove).toHaveCSS("background-color", /^rgba\(.*, 0\.\d+\)$/)
+  await expect(remove).toHaveCSS("color", colors.destructive)
+  await expect(remove.locator("svg")).toHaveCSS("color", colors.destructive)
+  await page.keyboard.press("Escape")
+  await expect(remove).toBeHidden()
 })

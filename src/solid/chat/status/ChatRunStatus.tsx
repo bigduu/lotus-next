@@ -155,10 +155,11 @@ export function ChatRunStatus(props: {
     </Show>
     <Show when={visibleFailure() || persistedError()}>
       <div role="alert" aria-live="assertive"
-        class="mx-auto mb-1 flex w-[calc(100%-1.5rem)] max-w-full shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm">
-        <div class="min-w-0 flex-1 text-destructive">
-          <p class="font-medium">{title()}</p>
+        class="mb-2 flex min-w-0 shrink-0 flex-wrap items-center gap-2 rounded-lg bg-destructive-soft px-3 py-2 text-sm">
+        <div class="min-w-0 flex-1 basis-56 break-words">
+          <p class="font-medium text-destructive">{title()}</p>
           <Show when={instruction()}>{(message) => <p class="mt-1 text-xs">{message()}</p>}</Show>
+          <Show when={localPrompt()}><p class="mt-1 text-xs">{text("local_chat_new_turn")}</p></Show>
           <Show when={errorDetail()}>{(detail) => (
             <Show when={visibleFailure()?.kind === "submission-unconfirmed"} fallback={
               <details class="mt-1 text-xs">
@@ -170,27 +171,26 @@ export function ChatRunStatus(props: {
             </Show>
           )}</Show>
         </div>
-        <Show when={!currentlyRunning()}><RunDiagnosticsEntry subject={subject()} /></Show>
-        <Show when={!props.rootUnsafe}>
-          <Show when={generationFailed()} fallback={
-            <Button type="button" size="sm" variant="secondary" onClick={props.onContinueEditing}>{text("continue_editing_fd4b9e3b")}</Button>
-          }>
-            <Show when={localPrompt()} keyed>{(prompt) =>
-              <div class="flex flex-wrap items-center gap-2">
+        <div class="flex min-w-0 flex-wrap items-center gap-2">
+          <Show when={!currentlyRunning()}><RunDiagnosticsEntry subject={subject()} /></Show>
+          <Show when={!props.rootUnsafe}>
+            <Show when={generationFailed()} fallback={
+              <Button type="button" size="sm" variant="secondary" onClick={props.onContinueEditing}>{text("continue_editing_fd4b9e3b")}</Button>
+            }>
+              <Show when={localPrompt()} keyed>{(prompt) =>
                 <Button type="button" size="sm" variant="secondary" disabled={localEditDisabled()} onClick={() => {
                   if (prompt === localPrompt() && !localEditDisabled()) props.onEditLocal(prompt.id, prompt.content)
                 }}>{text("edit_and_resend_f857c444")}</Button>
-                <span class="text-xs">{text("local_chat_new_turn")}</span>
-              </div>
-            }</Show>
-            <Show when={!chat.currentChat?.localTextChat}>
-              <Button type="button" size="sm" variant="secondary"
-                disabled={chat.sending || props.retryDisabled || chat.executionCompatibility.blocked} onClick={retry}>
-                <RotateCcw class="size-3.5" />{text("retry_generation_37960b38")}
-              </Button>
+              }</Show>
+              <Show when={!chat.currentChat?.localTextChat}>
+                <Button type="button" size="sm" variant="secondary"
+                  disabled={chat.sending || props.retryDisabled || chat.executionCompatibility.blocked} onClick={retry}>
+                  <RotateCcw class="size-3.5" />{text("retry_generation_37960b38")}
+                </Button>
+              </Show>
             </Show>
           </Show>
-        </Show>
+        </div>
       </div>
     </Show>
     <Show when={chat.upstreamRetryNotice}>{(notice) =>

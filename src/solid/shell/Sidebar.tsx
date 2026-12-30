@@ -1391,14 +1391,14 @@ export function Sidebar(props: Props) {
         </div>
         <div class="px-3 pb-2">
           <div class="sidebar-compose flex min-w-0 items-center">
-            <Button id="sidebar-new-session" variant="ghost" class="min-w-0 flex-1 justify-start rounded-l-xl rounded-r-none" onClick={() => {
+            <Button id="sidebar-new-session" variant="ghost" class="min-w-0 flex-1 justify-start rounded-r-none" onClick={() => {
               props.onNewChat()
               props.onClose()
             }}>
               <SquarePen class="size-4" /><span class="truncate">{text("new_session_58e21b87")}</span>
             </Button>
             <DropdownMenu>
-              <DropdownMenuTrigger as={Button} type="button" variant="ghost" size="icon" class="rounded-l-none border-s border-primary-foreground/30"
+              <DropdownMenuTrigger as={Button} type="button" variant="ghost" size="icon" class="rounded-l-none border-s border-white/30 dark:border-black/20"
                 ref={(element: HTMLButtonElement) => { newActionsTrigger = element }}
                 aria-label={text("discussion_manage_new_actions")} title={text("discussion_manage_new_actions")}>
                 <Plus class="size-4" />

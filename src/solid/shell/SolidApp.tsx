@@ -36,6 +36,7 @@ import type { ChatImageAttachment } from "@/lib/chatImageAttachments"
 import type { OpenWorkSession } from "../project-work/WorkDetails"
 import { Badge } from "../ui/badge"
 import { Button } from "../ui/button"
+import { DropHint } from "../ui/DropHint"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu"
 import type { HistoryReadingAnchor } from "../history/VirtualHistory"
 import { ScheduleHistory } from "./ScheduleHistory"
@@ -2312,11 +2313,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             if (transfer.files.length) addDroppedImages?.(transfer.files)
           }}>
           <Show when={sessionDrop.active() || imageDropActive()}>
-            <div class="pointer-events-none absolute inset-0 z-[60] m-3 flex items-center justify-center rounded-2xl border-2 border-dashed border-primary bg-primary/10 text-sm font-medium text-primary">
-              <span class="chat-arrival rounded-lg bg-background px-3 py-2 shadow-sm">
-                {text(sessionDrop.active() ? "drop_to_open_session" : "drop_to_add_images_6ccb05f2")}
-              </span>
-            </div>
+            <DropHint inset label={text(sessionDrop.active() ? "drop_to_open_session" : "drop_to_add_images_6ccb05f2")} />
           </Show>
           <Show when={focused()}>
             <Button data-exit-focus="" variant="ghost" size="sm" class="mx-3 mt-2 self-end text-xs text-muted-foreground"
