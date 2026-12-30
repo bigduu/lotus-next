@@ -20,6 +20,31 @@ export function createDraftLifetime(session: Accessor<string | null>, birthToken
   return () => observed().version
 }
 
+// Each editor and the shell outbox own independent lifetimes. Share one
+// browser prompt and keep all draft keys, text and attachments out of it.
+const unloadOwners = new Set<symbol>()
+function confirmUnload(event: BeforeUnloadEvent) {
+  event.preventDefault()
+  event.returnValue = true
+}
+
+export function createDraftUnloadGuard() {
+  const owner = Symbol()
+  let disposed = false
+  const protect = (active: boolean) => {
+    if (disposed || unloadOwners.has(owner) === active) return
+    if (active) {
+      if (!unloadOwners.size) window.addEventListener("beforeunload", confirmUnload)
+      unloadOwners.add(owner)
+    } else {
+      unloadOwners.delete(owner)
+      if (!unloadOwners.size) window.removeEventListener("beforeunload", confirmUnload)
+    }
+  }
+  onSettled(() => () => { protect(false); disposed = true })
+  return protect
+}
+
 // New and local chats have no Actor birth token. Keep the text in memory
 // and protect each dirty input until it is cleared, even after switching away.
 export function protectTransientDrafts(
@@ -27,23 +52,17 @@ export function protectTransientDrafts(
   unsaved: (key: string) => boolean,
 ) {
   const guarded = new Set<string>()
-  const confirm = (event: BeforeUnloadEvent) => {
-    event.preventDefault()
-    event.returnValue = true
-  }
+  const protect = createDraftUnloadGuard()
   // A late acknowledgement can clear a background draft. Observe only
   // protected inputs, without scanning the session list on each keystroke.
   createEffect(() => ({
     key: active(),
     cleared: Array.from(guarded).filter(id => !unsaved(id)),
   }), ({ key, cleared }) => {
-    const listening = guarded.size > 0
     for (const id of cleared) guarded.delete(id)
     if (key !== null) guarded.add(key)
-    if (!listening && guarded.size) window.addEventListener("beforeunload", confirm)
-    if (listening && !guarded.size) window.removeEventListener("beforeunload", confirm)
+    protect(guarded.size > 0)
   })
-  onSettled(() => () => window.removeEventListener("beforeunload", confirm))
 }
 
 export function createComposerDraftRecovery(
