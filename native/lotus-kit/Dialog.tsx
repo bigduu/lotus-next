@@ -8,6 +8,9 @@ import { focusRing, fitWidth, overlay } from "./tokens"
 export interface DialogFrameProps {
   title: string
   onDismiss: () => void
+  /** Ask the owner before Escape, backdrop or swipe can close this frame.
+   * When omitted, the platform dismisses it and then notifies the owner. */
+  guardDismiss?: boolean
   description?: string
   width?: number
   variant?: "standard" | "palette" | "preview"
@@ -35,6 +38,10 @@ export function DialogFrame(props: DialogFrameProps) {
       backdropStyle={{ backgroundColor: frame().backdrop }}
       backdropTestID={props.backdropId}
       onOpen={props.onOpen}
+      closeOnEscape={!props.guardDismiss}
+      closeOnBackdropPress={!props.guardDismiss}
+      closeOnSwipe={!props.guardDismiss}
+      onCancel={() => { if (props.guardDismiss) props.onDismiss() }}
       onOpenChange={({ open }) => {
         if (!open) props.onDismiss()
       }}
@@ -51,6 +58,7 @@ export function DialogFrame(props: DialogFrameProps) {
 
 export interface ModalProps {
   title: string
+  guardDismiss?: boolean
   width?: number
   compact?: boolean
   subject?: string
@@ -70,6 +78,7 @@ export function Modal(props: ModalProps) {
   return (
     <DialogFrame
       title={props.title}
+      guardDismiss={props.guardDismiss}
       description={[props.subject, props.description, props.detail].filter(Boolean).join("\n")}
       danger={props.danger}
       width={props.width}
