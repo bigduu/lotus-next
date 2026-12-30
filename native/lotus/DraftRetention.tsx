@@ -8,6 +8,43 @@ import { checkOwner } from "./settingsCatalog"
 
 type Decision = { kind: "remove" | "replace" | "restart"; entry: Retained }
 
+// A change to read-only access hides the text. The same visit still needs
+// a deliberate way to discard its in-memory copies before desktop handoff.
+function ReadOnlyWithdrawals(props: { chat: Conversation }) {
+  const c = props.chat, w = c.withdrawals
+  const decision = signal<{ current(): boolean } | null>(null)
+  const label = () => l("丢弃本会话的撤回副本", "Discard this chat’s withdrawn copies",
+    "捨棄本對話的撤回副本", "この会話の取り消し済みのコピーを破棄",
+    "Supprimer les copies retirées de cette discussion", "इस चैट की वापस ली गई प्रतियाँ हटाएँ")
+  const ready = () => !!c.info()?.birth && c.info()?.executionAllowed === false &&
+    !!w.items().length && !c.busy() && !c.connecting() && !w.reading()
+  function ask() {
+    if (!ready()) return
+    const visit = c.captureVisit(), copies = w.items()
+    decision.set({ current: () => visit() && ready() && w.items() === copies })
+  }
+  function confirm() {
+    if (!decision()?.current()) return
+    decision.set(null)
+    w.replace([])
+  }
+  return (
+    <View class="flex-row flex-wrap items-center gap-2 px-2 py-1">
+      <Button id="forget-disabled-withdrawals" label={label()} compact disabled={!ready()} onPress={ask} />
+      <If when={!!decision()}>
+        <Modal title={label()} action={label()} danger disabled={!decision()?.current()}
+          description={l("当前权限下无法恢复。丢弃后，所有已撤回消息的本机副本都无法找回。",
+            "You cannot restore these messages with the current permissions. Discarding all withdrawn copies in this chat is permanent.",
+            "目前權限無法還原。捨棄後，本對話的所有撤回副本都無法找回。",
+            "現在の権限では復元できません。この会話の取り消し済みコピーをすべて破棄すると元に戻せません。",
+            "Vos droits actuels empêchent la restauration. Toutes les copies retirées de cette discussion seront supprimées définitivement.",
+            "मौजूदा अनुमति से इन्हें बहाल नहीं कर सकते। इस चैट की सभी वापस ली गई प्रतियाँ हमेशा के लिए हट जाएँगी।")}
+          cancel={() => decision.set(null)} confirm={confirm} />
+      </If>
+    </View>
+  )
+}
+
 function FirstDeliveryNotice(props: { chat: Conversation }) {
   const c = props.chat, attempt = c.firstDelivery()!
   const confirming = signal(false)
@@ -186,6 +223,9 @@ export function DraftRetention(props: { chat: Conversation; save?: typeof saveFi
           </If>
           <Button id="drop-withdrawn" compact label={tr("remove_6135d415")} disabled={w.reading()} onPress={() => w.drop(w.items()[0])} />
         </View>
+      </If>
+      <If when={!!c.info()?.birth && c.info()?.executionAllowed === false && !!w.items().length}>
+        <ReadOnlyWithdrawals chat={c} />
       </If>
       <If when={managing()}>
         <DialogFrame title={manageLabel()} onDismiss={() => managing.set(false)}>

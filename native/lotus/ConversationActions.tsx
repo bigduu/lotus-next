@@ -12,9 +12,9 @@ import {
   type Question,
   type Guidance,
 } from "./SessionActions"
-import type { SessionSnapshot } from "./BambooSession"
+import { matchesLifetime, type SessionSnapshot } from "./BambooSession"
 import { SessionAutomation } from "./SessionAutomation"
-import { localize as l } from "./preferences"
+import { localize as l, text as tr } from "./preferences"
 
 type Details = SessionSnapshot & { birth?: string; planStatus?: string; executionAllowed?: boolean }
 function context(c: InteractiveConversation) {
@@ -409,6 +409,10 @@ function GuidancePanel(props: { ctx: ActionContext }) {
     !extras() &&
     !c.images?.loading() &&
     !!(c.draft().trim() || c.images?.items().length)
+  function queueVisit() {
+    const visit = c.captureVisit?.() ?? active
+    return () => visit() && !c.connecting() && c.base() === target.base && c.selected() === target.session
+  }
   function enqueue() {
     if (!ready()) return
     const sig = signature(),
@@ -420,26 +424,46 @@ function GuidancePanel(props: { ctx: ActionContext }) {
       id: c.retention?.current()?.value.delivery?.id ?? (previous?.signature === sig ? previous.id : crypto.randomUUID()),
       images,
     }
+    const seen = info()
+    if (!seen) return
+    const sameVisit = queueVisit()
+    // The transcript can disappear after POST. Only its original, still
+    // identifiable conversation may consume that specific receipt.
+    const receiving = () => {
+      const live = info()
+      return sameVisit() && live?.executionAllowed === true && matchesLifetime(seen, live) &&
+        (active() || !!(seen.birth && seen.created))
+    }
+    const client = sessionActions(target, () => active() && receiving(), receiving)
     const saved = c.retention?.current()
-    const seen = saved && !c.retention.memoryOnly(saved) ? info() : undefined
+    const retained = saved && !c.retention.memoryOnly(saved) ? seen : undefined
     const destination = saved && c.retention.guidanceTarget()
-    const current = () => active() && canGuide() && info()?.executionAllowed === true && !c.executionBlocked?.() &&
+    const current = () => active() && receiving() && canGuide() && !c.executionBlocked?.() &&
       signature() === sig && !extras() && (!saved || destination === c.retention.guidanceTarget())
     void write(async () => {
       if (!current()) throw Error()
-      const dispatch = await api.prepareGuidance(item, info()?.birth, seen ?? undefined)
+      const dispatch = await client.prepareGuidance(item, seen.birth, retained, seen.created)
       if (!current() || deferDraft() || c.retention?.current() !== saved) throw Error()
       cache.set(key, { id: item.id, signature: sig })
       const held = await c.retention?.begin(item.id, undefined, item.mode)
       if (!current() || (saved && !held)) throw Error()
-      await dispatch()
-      if (active() && held) await c.retention.accepted(held)
+      try {
+        await dispatch()
+      } catch (error) {
+        if (!sameVisit()) return
+        if (active()) throw error
+        c.notice?.set(tr("desktop_still_unknown"))
+        return
+      }
+      if (!receiving()) return
+      if (held) await c.retention.accepted(held)
+      if (!receiving()) return
+      if (cache.get(key)?.id === item.id) cache.delete(key)
+      if (sig === signature() && !extras()) {
+        c.draft.set("")
+        c.images?.replace([])
+      }
       if (active()) {
-        cache.delete(key)
-        if (sig === signature() && !extras()) {
-          c.draft.set("")
-          c.images?.replace([])
-        }
         const visible = { ...item, images: images.map((file) => "data:" + file.type + ";base64," + file.base64) }
         if (item.mode === "after_round") accepted.update((items) => [...items.slice(-7), visible])
         queued.update((items) => [...items.filter((m) => m.id !== item.id), visible])
@@ -472,12 +496,11 @@ function GuidancePanel(props: { ctx: ActionContext }) {
   // belongs to the surviving conversation and its original login.
   function withdrawal() {
     const seen = info()
-    const visit = c.captureVisit?.() ?? active
+    const visit = queueVisit()
     const witness = () => info() ?? c.withdrawalWitness?.()
     const receiving = () => {
       const latest = witness()
-      return visit() && !c.connecting() && c.base() === target.base && c.selected() === target.session &&
-        !!seen?.birth && seen.birth === latest?.birth && seen.created === latest?.created && latest?.executionAllowed === true
+      return visit() && !!seen?.birth && latest?.executionAllowed === true && matchesLifetime(seen, latest)
     }
     return { seen, receiving, client: sessionActions(target, () => active() && !!info() && receiving(), receiving) }
   }

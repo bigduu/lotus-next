@@ -69,6 +69,7 @@ for (const conflict of ["text", "different image", "timing", "none"]) {
       },
     }, { [retentionKey]: JSON.stringify(shelf) })
     await a.waitFor("id:check-delivery")
+    await a.waitFor("id:withdraw-" + id)
     await a.waitUntil(() => a.enabled("id:withdraw-" + id))
     await a.press("id:withdraw-" + id)
     await a.waitFor("id:restore-withdrawn")
@@ -98,6 +99,7 @@ for (const outcome of ["reconnected", "replaced", "revoked", "denied", "not foun
     }, {}, "./WithdrawVisitFixture.tsx", "ab".repeat(16))
     await app.waitUntil(() => app.enabled("id:open-peer"))
     await app.press("id:open-peer")
+    await app.waitFor(action)
     await app.waitUntil(() => app.enabled(action))
     await app.press(action)
     await app.waitUntil(() => removed)
@@ -116,6 +118,20 @@ for (const outcome of ["reconnected", "replaced", "revoked", "denied", "not foun
     await app.waitFor("text:read")
     const restore = "id:restore-withdrawn"
     expect(app.shows(restore)).toBe(outcome === "reconnected")
+    if (outcome === "denied") {
+      const discard = "id:forget-disabled-withdrawals"
+      expect(app.shows("text:" + row.text)).toBe(false)
+      expect(app.shows(discard)).toBe(true)
+      await app.press(discard)
+      await app.waitFor("id:cancel")
+      await app.press("id:cancel")
+      expect(app.shows("text:1 copies")).toBe(true)
+      await app.press(discard)
+      await app.waitFor("id:confirm")
+      await app.press("id:confirm")
+      await app.waitFor("text:0 copies")
+      expect(app.shows(discard)).toBe(false)
+    }
     if (outcome === "reconnected") {
       await app.press(restore)
       await app.waitUntil(() => app.value("id:message-input") === row.text)

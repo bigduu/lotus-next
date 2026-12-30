@@ -164,10 +164,17 @@ export function pendingQuestion(sid: string, data: unknown, workspace?: string):
   }
 }
 
-export function sessionActions(target: Connection, active: () => boolean, acceptWithdrawal = active) {
+export function sessionActions(target: Connection, active: () => boolean, acceptQueueReceipt = active) {
   const sid = target.session,
     path = sessionURL(target),
     api = target.base + "/api/v1/"
+  // Dispatch always requires a mounted view. The two queue mutations have
+  // conversation-owned receipts. Reads and other writes remain view-bound.
+  const received = (url: string, method: string) => {
+    if (method === "POST" && url === path + "/guidance") return acceptQueueReceipt()
+    if (method === "DELETE" && url.startsWith(path + "/guidance/")) return acceptQueueReceipt()
+    return active()
+  }
   async function send(url: string, method = "GET", body?: unknown, etag?: string, nonce?: string) {
     check(active())
     const response = await request(url, {
@@ -180,7 +187,7 @@ export function sessionActions(target: Connection, active: () => boolean, accept
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
-    check(method === "DELETE" ? acceptWithdrawal() : active())
+    check(received(url, method))
     return response
   }
   async function call(url: string, method = "GET", body?: unknown, etag?: string, nonce?: string): Promise<unknown> {
@@ -191,7 +198,7 @@ export function sessionActions(target: Connection, active: () => boolean, accept
     }
     if (response.status === 204) return null
     const data = await response.json()
-    check(active())
+    check(received(url, method))
     return data
   }
   async function verify(birth?: string, ordinary = false) {
@@ -309,8 +316,10 @@ export function sessionActions(target: Connection, active: () => boolean, accept
     item: Omit<Guidance, "images"> & { images: GuidanceUpload[] },
     birth?: string,
     retained?: SessionSnapshot,
+    created?: string,
   ) {
     const { session: current } = await verify(birth)
+    if (created !== undefined) check(current.created_at === created)
     check(
       current.is_running === true && current.has_pending_question === false && current.has_pending_approval !== true,
     )

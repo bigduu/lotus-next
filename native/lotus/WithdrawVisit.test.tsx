@@ -20,6 +20,7 @@ async function split(status = 204, preflight = false) {
   }, {}, "./WithdrawVisitFixture.tsx", "ab".repeat(16))
   await app.waitUntil(() => app.enabled("id:open-peer"))
   await app.press("id:open-peer")
+  await app.waitFor(action)
   await app.waitUntil(() => app.enabled(action))
   const before = reads
   await app.press(action)
