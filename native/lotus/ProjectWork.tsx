@@ -124,6 +124,7 @@ export function ProjectWork(props: Props) {
     if (board.search() || board.status() || board.localOrder() || board.localPriority()) linkedTicket = undefined
   })
   const hide = () => {
+    plan.set(null)
     command.set("")
     selected.set("")
     view.set(null)
@@ -159,6 +160,15 @@ export function ProjectWork(props: Props) {
     scope.set(null)
     sprints.set(null)
     sprintError.set("")
+  }
+  cleanup(api.onAccessLost(clearAccess))
+  function clearAccess() {
+    if (alive) {
+      hideBoard()
+      message.set("")
+      notice.set("")
+      error.set("forbidden")
+    }
   }
   async function loadSprints(snapshot: BoardPage["snapshot"], more = false) {
     try {

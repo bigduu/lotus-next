@@ -8,6 +8,8 @@ import { Scroll, Text, View, signal, computed, cleanup, untracked, windowSize } 
 import { text } from "./preferences"
 import { ProjectDialog, type ProjectPrompt } from "./ProjectDialog"
 import { ProjectWork } from "./ProjectWork"
+import { ProjectAccount } from "./ProjectAccount"
+import { sameAuthorization } from "./Transport"
 import {
   hostPath,
   projectClient,
@@ -103,18 +105,25 @@ const muted = "text-sm text-muted-foreground"
 export function Projects(props: { chat: ProjectHost }) {
   return (
     <Each of={[props.chat.base()]} key={(base) => base}>
-      {(base) => <ProjectPage chat={props.chat} base={base()} />}
+      {(base) => (
+        <ProjectAccount
+          origin={base()}
+          back={() => props.chat.panel.set(null)}
+          render={() => <ProjectPage chat={props.chat} base={base()} />}
+        />
+      )}
     </Each>
   )
 }
 function ProjectPage(props: { chat: ProjectHost; base: string }) {
   const c = props.chat,
-    base = props.base
+    base = props.base,
+    account = sameAuthorization(base)
   let alive = true
   cleanup(() => {
     alive = false
   })
-  const current = () => alive && c.base() === base && !c.connecting()
+  const current = () => alive && account() && c.base() === base && !c.connecting()
   const api = projectClient(base, current)
   let link = c.takeProjectLink?.()
   const id = signal(

@@ -1,6 +1,6 @@
 import { projectText } from "./locales/project"
 import { BambooResponseError } from "./BambooSession"
-import { sendRequest } from "./Transport"
+import { sameAuthorization, sendRequest } from "./Transport"
 import type {
   ProjectManifest,
   ProjectSummary,
@@ -120,8 +120,24 @@ export function projectErrorKey(e: unknown, write = false) {
   return code === "invalid" ? "invalid" : "loadFailed"
 }
 export function projectClient(base: string, alive: () => boolean, capability?: string) {
-  const valid = () => ensure(alive())
+  // Never continue a multi-step operation or publish its result using a
+  // replacement login, even if the URL, session and project still match.
+  const account = sameAuthorization(base)
+  const valid = () => {
+    if (!account()) throw new ProjectAccessLost()
+    ensure(alive())
+  }
   let admitted = false
+  const revocations = new Set<() => void>()
+  function onAccessLost(listener: () => void) {
+    revocations.add(listener)
+    return () => { revocations.delete(listener) }
+  }
+  function revoke() {
+    admitted = false
+    version = ""
+    for (const listener of revocations) listener()
+  }
   let requested = 0
   let admission = 0
   let version = ""
@@ -143,7 +159,10 @@ export function projectClient(base: string, alive: () => boolean, capability?: s
     admission = check
     admitted = allowed && (!capability || capabilities.includes(capability))
     version = admitted ? observed : ""
-    if (!admitted) throw Error("forbidden")
+    if (!admitted) {
+      revoke()
+      throw Error("forbidden")
+    }
   }
   async function call<T>(path: string, method = "GET", body?: unknown, revision?: number): Promise<T> {
     valid()
@@ -164,7 +183,7 @@ export function projectClient(base: string, alive: () => boolean, capability?: s
     if ([401, 403].includes(response.status)) {
       // A late denial still fails its own request, but cannot revoke a
       // subsequent owner check completed by an explicit board refresh.
-      if (verified === admission) admitted = false
+      if (verified === admission) revoke()
       // Bamboo also uses 403 for a valid owner planning a Sprint before the
       // first verified project link. Never echo a server-provided diagnostic.
       if (response.status === 403 && path === "tickets/sprints/command") {
@@ -393,7 +412,8 @@ export function projectClient(base: string, alive: () => boolean, capability?: s
   }
   return {
     owner,
-    admitted: () => admitted,
+    onAccessLost,
+    admitted: () => admitted && account(),
     version: () => version,
     call,
     approvals,

@@ -10,7 +10,7 @@ import {
 } from "../../src/services/project/goalProtocol"
 import { projectClient, safeId, supervisorId, type ProjectSummary, type ProjectTicketLink } from "./ProjectService"
 import { confirmedAck, createGoalExchange } from "./ProjectGoalExchange"
-import { sameAuthorization } from "./Transport"
+import { sameAuthorization, watchAuthorization } from "./Transport"
 import type { Conversation } from "./conversation"
 
 export const goalCapability = "projects.manager_goals.v1"
@@ -40,9 +40,27 @@ export function goalFields(draft: GoalDraft) {
   return { objective, acceptance, ticket_ids }
 }
 
-// A manager is verified against the manifest. A matching project_id alone
-// also describes workers, ordinary conversations and previous managers.
 export type GoalHost = Pick<Conversation, "base" | "owner" | "selected" | "connecting" | "capabilities" | "info" | "preferences">
+
+// A login belongs to the connection, even when its panel is hidden. Observe
+// changes separately so replacing an account cannot restart discovery, and
+// rolling back a sign-in cannot revive a retired confirmation.
+export function goalConnection(c: GoalHost) {
+  const connection = computed(() => {
+    const base = c.base()
+    // Only an admitted connection publishes a fresh capability list. A
+    // failed reconnect also clears connecting(), but leaves the old grant.
+    if (!base || !c.owner() || !c.capabilities().includes(goalCapability)) return
+    const same = sameAuthorization(base), retired = signal(false)
+    return { watch: watchAuthorization(base), retired, authorized: () => !retired() && same() }
+  })
+  effect(() => {
+    const grant = connection()
+    if (grant && !grant.watch()) grant.retired.set(true)
+  })
+  return () => connection()?.authorized
+}
+
 export function goalVisitKey(c: GoalHost) {
   const info = c.info()
   if (!c.owner() || c.connecting() || !c.capabilities().includes(goalCapability) ||
@@ -51,27 +69,29 @@ export function goalVisitKey(c: GoalHost) {
   return JSON.stringify([c.base(), c.selected(), info.created, info.birth, info.projectId])
 }
 
+// A manager is verified against the manifest. A matching project_id alone
+// also describes workers, ordinary conversations and previous managers.
 export function createManagerGoals(c: GoalHost & Pick<Conversation, "openWork">, enabled: () => boolean = () => true) {
+  const connection = goalConnection(c)
   const key = computed(() => enabled() ? goalVisitKey(c) : undefined)
   const entry = signal<GoalScope | undefined>(undefined)
   const opened = signal(false)
   const refresh = signal(0)
   effect(() => {
-    const visit = key()
+    const visit = key(), authorized = connection()
     refresh()
     opened.set(false)
     entry.set(undefined)
-    if (!visit) return
+    if (!visit || !authorized || !untracked(authorized)) return
     const { projectId, created, birth } = untracked(() => c.info()!)
     const base = untracked(c.base), session = untracked(c.selected)
-    const authorized = sameAuthorization(base)
     if (!safeId(projectId) || !created || session === supervisorId) return
     let alive = true
     cleanup(() => { alive = false })
     const current = () => alive && key() === visit
     const api = projectClient(base, () => current() && authorized(), goalCapability)
-    void api.owner().then(() => api.manifest(projectId)).then((project) => {
-      if (current() && project.status === "active" && project.project_manager_session_id === session &&
+    void untracked(api.owner).then(() => api.manifest(projectId)).then((project) => {
+      if (current() && authorized() && project.status === "active" && project.project_manager_session_id === session &&
           Number.isFinite(Date.parse(project.created_at))) {
         entry.set({
           base, session, created, birth, project, current, authorized, language: () => c.preferences.prefs().locale,
@@ -80,12 +100,19 @@ export function createManagerGoals(c: GoalHost & Pick<Conversation, "openWork">,
       }
     }).catch(() => {})
   })
+  effect(() => {
+    const scope = entry()
+    if (!scope || scope.authorized()) return
+    scope.draft = undefined
+    if (!opened()) entry.set(undefined)
+  })
   return {
     entry, opened,
-    open() { if (entry()?.current()) opened.set(true) },
+    open() { if (entry()?.current() && entry()?.authorized()) opened.set(true) },
     close(lost: boolean) {
+      const refreshAccess = lost && entry()?.authorized()
       opened.set(false)
-      if (lost) refresh.update((v) => v + 1)
+      if (refreshAccess) refresh.update((v) => v + 1)
     },
   }
 }
@@ -173,7 +200,7 @@ export function createGoalController(scope: GoalScope, replacing?: (before: Proj
   const key = JSON.stringify([project, scope.project.created_at, scope.project.project_path])
   const readOnly = (data: ProjectGoals) => scope.pendingPlans.get(key) === data.revision
   const exchange = createGoalExchange<ProjectGoals>({
-    base: scope.base, current: scope.current, projectId: scope.project.id,
+    base: scope.base, current: scope.current, authorized: scope.authorized, projectId: scope.project.id,
     async authorize(current, edit) {
       if (edit && readOnly(edit.source)) throw Error("conflict")
       const api = await verify(scope, current)

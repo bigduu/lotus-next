@@ -81,7 +81,11 @@ export function ProjectReportsPanel(p: Props) {
   let filter: Filter = "all"
   let dismiss: (() => void) | undefined
   const register = (fn: () => void) => { dismiss = fn }
+  effect(() => {
+    if (!scope.authorized()) drafts.clear()
+  })
   function navigate(project: ProjectSummary, selectedFilter: Filter) {
+    if (!scope.current() || !scope.authorized()) return
     filter = selectedFilter
     const entry = drafts.get(project.id)
     selected.set({
@@ -91,7 +95,7 @@ export function ProjectReportsPanel(p: Props) {
   }
   function back() {
     const visit = selected()
-    if (!visit?.current()) return
+    if (!visit?.current() || !visit.authorized()) return
     const { project, draft } = visit
     if (draft) drafts.set(project.id, { project, draft })
     else drafts.delete(project.id)

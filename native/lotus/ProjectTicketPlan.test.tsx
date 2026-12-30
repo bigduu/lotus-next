@@ -531,6 +531,8 @@ for (const stage of ["confirm", "receipt", "reload"]) {
       [endpoint]: { body: offered },
       [write]: stage === "receipt" ? { body: approved, delay: 1800 } : { status: 503 },
     }, 1180, manager, "zh-CN", "./ProjectPlanLoginFixture.tsx")
+    await app.waitFor("id:open-goals")
+    await app.press("id:open-goals")
     await app.waitFor(approve)
     await choose(app)
     if (stage !== "confirm") {
@@ -538,11 +540,16 @@ for (const stage of ["confirm", "receipt", "reload"]) {
       if (stage === "reload") await app.waitFor(uncertain)
       else await app.waitUntil(() => posts(app).length === 1)
     }
+    const reads = app.requests().filter(r => r.url === endpoint).length
     await app.press("id:replace-login")
     await app.waitFor("id:new-login")
-    if (stage !== "receipt") await app.press(stage === "reload" ? "id:goal-reload" : confirm)
-    await app.waitFor("text:你已无权查看此内容。")
-    expect(app.count("id:goal-plan") + app.count(card)).toBe(0)
+    // The old confirmation and reload must retire without another click.
+    expect(app.count("id:goal-plan") + app.count(card) + app.count(confirm)).toBe(0)
+    expect(app.enabled("id:goal-reload")).toBe(false)
+    expect(app.count("text:你已无权查看此内容。")).toBe(1)
+    if (stage === "receipt") await app.wait(1950)
+    expect(app.count("text:已保存") + app.count(card)).toBe(0)
+    expect(app.requests().filter(r => r.url === endpoint).length).toBe(reads)
     expect(posts(app).length).toBe(stage === "confirm" ? 0 : 1)
   })
 }
@@ -644,23 +651,44 @@ for (const status of [401, 403, 503]) {
   })
 }
 
+function deferredResponse() {
+  let release!: () => void
+  const wait = new Promise<void>((resolve) => { release = resolve })
+  return { wait, release }
+}
+
 for (const late of [false, true]) {
   test("a delayed denial clears manual details under the same admission, late inspect=" + late, async () => {
     let reads = 0
+    const denial = deferredResponse(), inspection = deferredResponse()
     const app = await personal({
-      [pageRoute]: () => ++reads === 1 ? { body: page("manual", 0, 2) } : { status: 401, delay: 2200 },
-      ["POST " + ticketApi + "inspect"]: { delay: late ? 3200 : 0, body: { ...state, data: [{
-        ticket: { ...ticket, id: "manual" }, assignments: [], submissions: [], requests: [],
-      }] } },
+      [pageRoute]: async () => {
+        if (++reads === 1) return { body: page("manual", 0, 2) }
+        await denial.wait
+        return { status: 401 }
+      },
+      ["POST " + ticketApi + "inspect"]: async () => {
+        if (late) await inspection.wait
+        return { body: { ...state, data: [{
+          ticket: { ...ticket, id: "manual" }, assignments: [], submissions: [], requests: [],
+        }] } }
+      },
     })
-    await app.press(card)
-    await app.waitFor("id:ticket-manual")
-    await app.waitUntil(() => reads === 2)
-    await app.press("id:ticket-manual")
-    await app.waitUntil(() => inspections(app).length === 1)
-    if (!late) await app.waitUntil(() => app.enabled("id:work-back"))
-    await app.wait(2300)
-    expect(app.count("id:work-back") + app.count("id:ticket-manual")).toBe(0)
+    try {
+      await app.press(card)
+      await app.waitFor("id:ticket-manual")
+      await app.waitUntil(() => reads === 2)
+      await app.press("id:ticket-manual")
+      await app.waitUntil(() => inspections(app).length === 1)
+      if (!late) await app.waitUntil(() => app.enabled("id:work-back"))
+      denial.release()
+      await app.waitFor("id:work-error", { timeout: 2300 })
+      expect(app.count("id:work-back") + app.count("id:ticket-manual")).toBe(0)
+      if (late) expect(app.enabled("id:work-refresh")).toBe(false)
+    } finally {
+      denial.release()
+      inspection.release()
+    }
     await app.waitUntil(() => app.enabled("id:work-refresh"))
     expect(app.count("id:work-error")).toBe(1)
     expect(app.count("id:work-back") + app.count("id:ticket-manual")).toBe(0)
@@ -711,12 +739,13 @@ for (const granted of [true, false]) {
   })
 }
 
+const ask = {
+  id: "q", work_id: ticket.id, assignment_id: null, generation: 0, contract_revision: 1,
+  prompt_revision: 1, updated_seq: 4, kind: { kind: "question" }, prompt: "Which build?", status: "open",
+}
+
 test("an older artifact owner denial cannot discard a later user reply receipt", async () => {
   let checking = false, checks = 0, sent = false
-  const ask = {
-    id: "q", work_id: ticket.id, assignment_id: null, generation: 0, contract_revision: 1,
-    prompt_revision: 1, updated_seq: 4, kind: { kind: "question" }, prompt: "Which build?", status: "open",
-  }
   const next = { ...state, snapshot: { ...state.snapshot, seq: 5, commit: "B" }, index_seq: 5 }
   const app = await personal({
     [api + "bootstrap"]: () => checking && ++checks === 1 ? { status: 403, delay: 3000 } : { body: bootstrap },
@@ -762,5 +791,70 @@ for (const status of [200, 403]) {
     expect(app.count("text:forbidden/" + (status === 200 ? "unconfirmed" : "forbidden"))).toBe(1)
     expect(checks).toBe(2)
     expect(posts(app)).toEqual([{ operation_id: "one" }])
+  })
+}
+
+for (const status of [401, 403, 200, 503]) {
+  test("an artifact owner check retires an open reply only on access loss · " + status, async () => {
+    let checking = false, checks = 0
+    const held = deferredResponse()
+    const extra: Network = {
+      [api + "bootstrap"]: async () => {
+        if (!checking || ++checks > 1) return { body: bootstrap }
+        await held.wait
+        return status === 200 ? { body: { ...bootstrap, auth: {
+          password_enabled: true, device_auth_enabled: false, policy: "credential_required", request_state: "unauthenticated",
+        } } } : { status }
+      },
+      [ticketApi + "scope"]: { body: {
+        ...board[ticketApi + "scope"].body, overview: state, health: "writable", mutation_enabled: true,
+        capabilities: { ticket_scope_v1: true, multi_pending_v1: true, precise_request_response_v1: true },
+      } },
+      ["POST " + ticketApi + "inspect"]: { body: { ...state, data: [{ ...delivery, requests: [ask] }] } },
+      ["POST " + ticketApi + "requests/respond"]: (r) => ({
+        body: { operation_id: JSON.parse(r.body!).operation_id, principal: "user:owner", committed_seq: 5 },
+      }),
+    }
+    const app = status === 401 ? await review({ ...board, [endpoint]: { body: approved }, ...extra }) : await personal(extra)
+    await app.press(card)
+    await app.waitFor(artifact)
+    await app.waitUntil(() => app.enabled(artifact))
+    checking = true
+    try {
+      await app.press(artifact)
+      await app.waitUntil(() => checks === 1)
+      await app.press("id:work-answer-q")
+      await app.waitFor("id:work-answer")
+      await app.type("id:work-answer", "private reply")
+      expect(app.enabled("id:confirm")).toBe(true)
+    } finally { held.release() }
+    // Wait for the result to reach the board, not just for the mock to return.
+    await app.waitUntil(() => !!(app.count("id:work-error") || app.count("text:未能保存交付物，请检查主机权限、文件摘要和保存位置。")))
+    expect(app.requests().some(r => r.url === ticketApi + "artifacts/" + hash)).toBe(false)
+    const writes = () => app.requests().filter(r => r.url === ticketApi + "requests/respond").length
+    expect(writes()).toBe(0)
+    if (status === 503) {
+      expect(app.value("id:work-answer")).toBe("private reply")
+      expect(app.enabled("id:confirm")).toBe(true)
+      expect(app.count("id:work-error")).toBe(0)
+      return
+    }
+    // A subsequent owner check would succeed. The old confirmation must be gone.
+    if (app.count("id:confirm") && app.enabled("id:confirm")) {
+      await app.press("id:confirm")
+      await app.waitUntil(() => !!(writes() || app.count("id:work-error")))
+    }
+    expect(writes()).toBe(0)
+    expect(app.count("id:work-answer") + app.count("id:confirm") + app.count(artifact) + app.count("id:work-back")).toBe(0)
+    expect(app.count("id:work-error")).toBe(1)
+    await app.press("id:work-refresh")
+    await app.waitFor("id:ticket-win-test")
+    await app.press("id:ticket-win-test")
+    await app.waitFor("id:work-answer-q")
+    await app.press("id:work-answer-q")
+    await app.waitFor("id:work-answer")
+    expect(app.value("id:work-answer")).toBe("")
+    expect(writes()).toBe(0)
+    expect(checks).toBe(2)
   })
 }

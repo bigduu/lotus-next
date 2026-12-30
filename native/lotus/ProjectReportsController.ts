@@ -1,14 +1,15 @@
 import { batch, cleanup, computed, effect, lifecycle, signal, untracked } from "nsh"
 import { projectGoalsPath, type ProjectReports } from "../../src/services/project/goalProtocol"
-import { goalVisitKey, verifyVisit, type GoalHost, type GoalVisit } from "./ProjectGoalController"
+import { goalConnection, goalVisitKey, verifyVisit, type GoalHost, type GoalVisit } from "./ProjectGoalController"
 import { confirmedAck, createGoalExchange } from "./ProjectGoalExchange"
 import type { Conversation } from "./conversation"
 import { supervisorId, type ProjectSummary } from "./ProjectService"
-import { sameAuthorization, sendRequest } from "./Transport"
+import { sendRequest } from "./Transport"
 
 export type ReportInbox = ProjectReports & { projects: Map<string, ProjectSummary> }
 
 export function createPersonalReports(chat: GoalHost & Pick<Conversation, "panel" | "openProjects">) {
+  const connection = goalConnection(chat)
   const key = computed(() => chat.selected() === supervisorId && !chat.info()?.projectId && !chat.panel()
     ? goalVisitKey(chat) : undefined)
   const entry = signal<GoalVisit | undefined>(undefined)
@@ -22,9 +23,9 @@ export function createPersonalReports(chat: GoalHost & Pick<Conversation, "panel
     })
   }
   effect(() => {
-    const visit = key()
+    const visit = key(), authorized = connection()
     clear()
-    if (!visit) return
+    if (!visit || !authorized || !untracked(authorized)) return
     let alive = true
     cleanup(() => { alive = false })
     const { created, birth } = untracked(() => chat.info()!)
@@ -33,15 +34,21 @@ export function createPersonalReports(chat: GoalHost & Pick<Conversation, "panel
       base, session: supervisorId, created: created!, birth, personal: true,
       language: () => chat.preferences.prefs().locale,
       current: () => alive && key() === visit,
-      authorized: sameAuthorization(base), pendingPlans: new Map(),
+      authorized, pendingPlans: new Map(),
       openTicket: (link) => chat.openProjects("work", link),
     })
   })
   effect(() => {
     const visit = entry()
-    if (!visit || opened() || lifecycle() === "background") return
+    if (!visit) return
+    if (!visit.authorized()) {
+      unread.set(undefined)
+      if (!opened()) clear()
+      return
+    }
+    if (opened() || lifecycle() === "background") return
     const abort = new AbortController()
-    const visible = () => !abort.signal.aborted && visit.current()
+    const visible = () => !abort.signal.aborted && visit.current() && visit.authorized()
     let pending = false
     const read = async () => {
       if (!visible() || pending) return
@@ -70,7 +77,7 @@ export function createPersonalReports(chat: GoalHost & Pick<Conversation, "panel
   })
   return {
     entry, opened, unread,
-    open() { if (entry()?.current()) opened.set(true) },
+    open() { if (entry()?.current() && entry()?.authorized()) opened.set(true) },
     close(lost: boolean) { if (lost) clear(); else opened.set(false) },
   }
 }
@@ -81,7 +88,7 @@ export function sameProject(a?: ProjectSummary, b?: ProjectSummary) {
 
 export function createInbox(scope: GoalVisit, replacing: (before: ReportInbox, after: ReportInbox) => void) {
   return createGoalExchange<ReportInbox>({
-    base: scope.base, projectId: null, current: scope.current,
+    base: scope.base, projectId: null, current: scope.current, authorized: scope.authorized,
     async authorize(current, edit) {
       if (!scope.personal || scope.session !== supervisorId) throw Error("forbidden")
       const api = await verifyVisit(scope, current)

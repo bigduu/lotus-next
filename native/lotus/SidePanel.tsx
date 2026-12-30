@@ -263,23 +263,19 @@ export function SidePanel(props: { chat: Conversation; goals: ManagerGoals; widt
                       <TaskGraph chat={c} />
                     </If>
                     <If when={c.inspectorTab() === "work"}>
-                      <If
-                        when={work()}
-                        else={
-                          <Text class="text-sm text-muted-foreground">
-                            {l(
-                              "等待确认工单权限",
-                              "Checking work access",
-                              "檢查工單權限",
-                              "権限を確認中",
-                              "Vérification des droits",
-                              "अनुमति की जाँच",
-                            )}
-                          </Text>
-                        }
-                      >
-                        <ProjectWorkbench chat={c} goals={props.goals} />
+                      <If when={!work()}>
+                        <Text class="text-sm text-muted-foreground">
+                          {l(
+                            "等待确认工单权限",
+                            "Checking work access",
+                            "檢查工單權限",
+                            "権限を確認中",
+                            "Vérification des droits",
+                            "अनुमति की जाँच",
+                          )}
+                        </Text>
                       </If>
+                      <ProjectWorkbench chat={c} goals={props.goals} available={work()} />
                     </If>
                     <If when={c.inspectorTab() === "actors"}>
                       <Actors chat={c} />

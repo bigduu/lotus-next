@@ -16,6 +16,8 @@ import {
 } from "./ProjectService"
 import { projectBoardReader, type BoardPage } from "./ProjectTickets"
 import { ProjectWork } from "./ProjectWork"
+import { ProjectAccount } from "./ProjectAccount"
+import { sameAuthorization } from "./Transport"
 import type { ManagerGoals } from "./ProjectGoalController"
 
 interface Host {
@@ -38,6 +40,7 @@ interface WorkHost extends Host {
 
 function binding(c: Host, link?: ProjectTicketLink) {
   const base = c.base(),
+    account = sameAuthorization(base),
     id = c.selected(),
     birth = c.info()?.created,
     projectId = c.info()?.projectId
@@ -47,6 +50,7 @@ function binding(c: Host, link?: ProjectTicketLink) {
   })
   const current = () =>
     live &&
+    account() &&
     c.owner() &&
     !c.connecting() &&
     base === c.base() &&
@@ -71,18 +75,31 @@ function binding(c: Host, link?: ProjectTicketLink) {
 }
 
 type WorkProps = { chat: WorkHost; goals?: ManagerGoals }
-export function ProjectWorkbench(props: WorkProps) {
+export function ProjectWorkbench(props: WorkProps & { available?: boolean }) {
   const c = props.chat
   return (
-    <If when={c.owner() && !!c.base() && !c.connecting() && !!c.selected() && !!c.info()?.created}>
-      <Each
-        of={[JSON.stringify([c.base(), c.selected(), c.info()?.created, c.info()?.projectId,
-          c.workFocus(), c.workRequest?.().request])]}
-        key={(k) => k}
-      >
-        {() => <Work chat={c} goals={props.goals} />}
-      </Each>
-    </If>
+    <Each of={[c.base()]} key={(base) => base}>
+      {(base) => (
+        <ProjectAccount
+          origin={base()}
+          available={props.available !== false && c.owner() && !!c.base() && !c.connecting() && !!c.selected() && !!c.info()?.created}
+          render={() => <WorkbenchVisit chat={c} goals={props.goals} />}
+        />
+      )}
+    </Each>
+  )
+}
+
+function WorkbenchVisit(props: WorkProps) {
+  const c = props.chat
+  return (
+    <Each
+      of={[JSON.stringify([c.base(), c.selected(), c.info()?.created, c.info()?.projectId,
+        c.workFocus(), c.workRequest?.().request])]}
+      key={(k) => k}
+    >
+      {() => <Work chat={c} goals={props.goals} />}
+    </Each>
   )
 }
 
@@ -177,6 +194,14 @@ function Work(props: WorkProps) {
 }
 
 export function ManagerInspector(props: { chat: Host }) {
+  return (
+    <Each of={[props.chat.base()]} key={(base) => base}>
+      {(base) => <ProjectAccount origin={base()} id="manager-reconnect" render={() => <ManagerVisit chat={props.chat} />} />}
+    </Each>
+  )
+}
+
+function ManagerVisit(props: { chat: Host }) {
   const c = props.chat
   const { api, current, connect, id } = binding(c)
   const manager = signal(false)
@@ -187,6 +212,9 @@ export function ManagerInspector(props: { chat: Host }) {
   const busy = signal(false),
     error = signal<{ key: ProjectMessage; overview?: boolean } | null>(null)
   const disabled = () => busy() || c.busy() || !current()
+  const openWork = (ticket?: string) => {
+    if (!disabled()) c.openWork?.(ticket)
+  }
   const isWorker = (s: ProjectSession) =>
     s.id !== id &&
     !s.parent_session_id &&
@@ -238,7 +266,7 @@ export function ManagerInspector(props: { chat: Host }) {
       <Card>
         <Text class="text-base font-medium text-foreground">{labels.manager}</Text>
         <View class="flex-row flex-wrap gap-2">
-          <Button id="manager-board" label={labels.board} disabled={disabled()} onPress={() => c.openWork?.()} />
+          <Button id="manager-board" label={labels.board} disabled={disabled()} onPress={() => openWork()} />
           <Button
             id="manager-refresh"
             label={labels.refresh}
@@ -271,7 +299,7 @@ export function ManagerInspector(props: { chat: Host }) {
                 id={"manager-ticket-" + row().ticket.id}
                 disabled={disabled()}
                 label={row().ticket.contract.title + " · " + ticketState(row().ticket.state)}
-                onPress={() => c.openWork?.(row().ticket.id)}
+                onPress={() => openWork(row().ticket.id)}
               />
             )}
           </Each>

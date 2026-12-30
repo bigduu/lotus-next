@@ -26,7 +26,7 @@ function Consent(p: Controls & { proposed?: ProjectGoal }) {
   const dispatch = p.data.dispatch_enabled === true
   const fields = () => goalFields(draft())
   const update = (key: keyof ReturnType<typeof draft>, value: string) => {
-    if (p.disabled) return
+    if (p.disabled || !p.scope.current() || !p.scope.authorized()) return
     p.scope.draft = { ...draft(), [key]: value }
     draft.set(p.scope.draft)
   }
@@ -211,7 +211,9 @@ export function ProjectGoalBody(p: {
           <Icon name="target" size={20} />
           <View class="min-w-0 flex-1">
             <Text class="text-base font-semibold text-foreground">{t("goals_title")}</Text>
-            <Text class="truncate text-xs text-muted-foreground">{scope.project.name}</Text>
+            <If when={!c.denied()}>
+              <Text class="truncate text-xs text-muted-foreground">{scope.project.name}</Text>
+            </If>
           </View>
           <IconButton id="goal-reload" icon="reset" label={t("followups_reload")} disabled={c.busy() || c.denied()} onPress={c.reload} />
           <IconButton id="goal-close" icon="close" label={getKitLabels().close} disabled={c.writing()} onPress={close} />

@@ -17,6 +17,7 @@ export function confirmedAck(before: ProjectReports, after: ProjectReports, ids:
 type Authority<T extends ProjectReports> = {
   base: string
   current: () => boolean
+  authorized: () => boolean
   projectId: string | null
   // Project membership and visibility are checked before the request. Bind
   // that lookup to this response only, even if another read supersedes it.
@@ -43,9 +44,24 @@ export function createGoalExchange<T extends ProjectReports>(scope: Authority<T>
   function publish(data?: T) {
     view.set(data && { key: ++serial, data })
   }
+  function deny() {
+    pending?.abort()
+    pending = undefined
+    scope.revoke?.()
+    batch(() => {
+      publish()
+      writing.set(false)
+      loading.set(false)
+      notice.set("goals_denied")
+    })
+  }
+  effect(() => {
+    if (!scope.authorized()) untracked(deny)
+  })
 
   async function exchange(edit?: { source: T; action: GoalAction }, background = false, message?: LabelKey) {
     if (!alive || !scope.current() || busy() || denied()) return
+    if (!scope.authorized()) return deny()
     if (edit && (view()?.data !== edit.source || (scope.projectId === null && edit.action.action !== "ack"))) return
     if (edit?.action.action === "ack") {
       const ids = edit.action.ids
@@ -55,7 +71,7 @@ export function createGoalExchange<T extends ProjectReports>(scope: Authority<T>
     if (background && (!view() || pending || lifecycle() === "background")) return
     pending?.abort()
     const request = pending = new AbortController()
-    const current = () => alive && scope.current() && pending === request
+    const current = () => alive && scope.current() && scope.authorized() && pending === request
     if (edit) writing.set(true)
     else if (!background) loading.set(true)
     let recover: LabelKey | undefined
@@ -85,7 +101,9 @@ export function createGoalExchange<T extends ProjectReports>(scope: Authority<T>
       }
       if ([401, 403, 404].includes(response.status)) throw Error("forbidden")
       if (!response.ok) throw Error("unavailable")
-      const data = await authorized(checkedProjectGoals(await response.json(), scope.projectId))
+      const value = await response.json()
+      if (!current()) return
+      const data = await authorized(checkedProjectGoals(value, scope.projectId))
       if (!current()) return
       const prior = view()?.data
       if (background && prior?.revision === data.revision && (!scope.same || scope.same(prior, data))) return
@@ -98,12 +116,10 @@ export function createGoalExchange<T extends ProjectReports>(scope: Authority<T>
       })
     } catch (e) {
       if (!current()) return
-      publish()
       if ((e instanceof Error && e.message === "forbidden") ||
-          (e instanceof BambooResponseError && [401, 403].includes(e.status))) {
-        scope.revoke?.()
-        notice.set("goals_denied")
-      } else if (edit && !sent && e instanceof Error && e.message === "conflict") {
+          (e instanceof BambooResponseError && [401, 403].includes(e.status))) return deny()
+      publish()
+      if (edit && !sent && e instanceof Error && e.message === "conflict") {
         recover = "followups_conflict"
       } else {
         if (edit && sent) scope.uncertain?.(edit.source, edit.action)
