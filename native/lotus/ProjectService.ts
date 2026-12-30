@@ -1,4 +1,5 @@
 import { projectText } from "./locales/project"
+import { BambooResponseError } from "./BambooSession"
 import { sendRequest } from "./Transport"
 import type {
   ProjectManifest,
@@ -9,6 +10,22 @@ import type {
 import type { BrowseFolderResponse, Workspace } from "../../src/services/workspace/types"
 import { checkOwner } from "./settingsCatalog"
 export type { ProjectManifest, ProjectSummary }
+export type ProjectTicketLink = {
+  project: Pick<ProjectSummary, "id" | "created_at" | "project_path">
+  ticket: string
+  session: string
+  created: string
+  birth?: string
+}
+export function verifyTicketActor(link: ProjectTicketLink, actor: ProjectSession) {
+  if (actor.id !== link.session || actor.created_at !== link.created || actor.parent_session_id ||
+      actor.root_mode_birth_token !== link.birth) throw Error("forbidden")
+}
+export function verifyTicketProject(expected: ProjectTicketLink["project"], fresh?: ProjectSummary) {
+  if (!fresh || fresh.status !== "active" || fresh.id !== expected.id ||
+      fresh.id === "@supervisor" || fresh.created_at !== expected.created_at || fresh.project_path !== expected.project_path)
+    throw Error("forbidden")
+}
 export const supervisorId = "bamboo-default-supervisor"
 export type ProjectSession = {
   id: string
@@ -83,7 +100,13 @@ function verify(p: ProjectManifest, id?: string) {
 export function projectError(e: unknown, write = false) {
   return projectText(projectErrorKey(e, write))
 }
+// A separate request revoked access while this response was in flight.
+// Clear protected views, but never treat this as proof a write was rejected.
+export class ProjectAccessLost extends Error {
+  constructor() { super("forbidden") }
+}
 export function projectErrorKey(e: unknown, write = false) {
+  if (write && e instanceof ProjectAccessLost) return "unconfirmed"
   const code = e instanceof Error ? e.message : ""
   if (code === "planning-unsupported") return "planningUnsupported"
   if (code === "sprint-unlinked") return "sprintUnlinked"
@@ -99,22 +122,33 @@ export function projectErrorKey(e: unknown, write = false) {
 export function projectClient(base: string, alive: () => boolean, capability?: string) {
   const valid = () => ensure(alive())
   let admitted = false
+  let requested = 0
+  let admission = 0
   let version = ""
   const owner = async () => {
     valid()
+    const check = ++requested
     let observed = ""
     let capabilities: string[] = []
     const allowed = await checkOwner(base, (items) => { capabilities = items }, (value) => {
       observed = value
+    }).catch((error) => {
+      if (error instanceof BambooResponseError && [401, 403].includes(error.status)) return false
+      throw error
     })
-    admitted = allowed && (!capability || capabilities.includes(capability))
     valid()
+    // Artifact reads can overlap a board refresh or a reply. A completed
+    // newer decision supersedes both an old grant and an old refusal.
+    if (check < admission) throw Error("superseded")
+    admission = check
+    admitted = allowed && (!capability || capabilities.includes(capability))
     version = admitted ? observed : ""
     if (!admitted) throw Error("forbidden")
   }
   async function call<T>(path: string, method = "GET", body?: unknown, revision?: number): Promise<T> {
     valid()
     if (!admitted) throw Error("forbidden")
+    const verified = admission
     const response = await sendRequest(base + "/api/v1/" + path, {
       method,
       redirect: "error",
@@ -128,7 +162,9 @@ export function projectClient(base: string, alive: () => boolean, capability?: s
     })
     valid()
     if ([401, 403].includes(response.status)) {
-      admitted = false
+      // A late denial still fails its own request, but cannot revoke a
+      // subsequent owner check completed by an explicit board refresh.
+      if (verified === admission) admitted = false
       // Bamboo also uses 403 for a valid owner planning a Sprint before the
       // first verified project link. Never echo a server-provided diagnostic.
       if (response.status === 403 && path === "tickets/sprints/command") {
@@ -152,6 +188,7 @@ export function projectClient(base: string, alive: () => boolean, capability?: s
     if (!response.ok) throw Error("request")
     const result: T = await response.json()
     valid()
+    if (!admitted) throw new ProjectAccessLost()
     return result
   }
   const projectPath = (id: string) => {
@@ -356,6 +393,7 @@ export function projectClient(base: string, alive: () => boolean, capability?: s
   }
   return {
     owner,
+    admitted: () => admitted,
     version: () => version,
     call,
     approvals,

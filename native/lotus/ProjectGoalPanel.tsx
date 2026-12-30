@@ -3,6 +3,7 @@ import { Button, Checkbox, DialogFrame, getKitLabels, Icon, IconButton, TextFiel
 import type { GoalAction, ProjectGoal, ProjectGoals } from "../../src/services/project/goalProtocol"
 import { createGoalController, goalFields, type GoalScope } from "./ProjectGoalController"
 import { GoalDetails } from "./ProjectGoalDetails"
+import { ProjectTicketPlan } from "./ProjectTicketPlan"
 import { createReportFocus } from "./ProjectReportFocus"
 import { ProjectReportList } from "./ProjectReportList"
 import { localize, text as t } from "./preferences"
@@ -11,6 +12,8 @@ type Controls = {
   scope: GoalScope
   data: ProjectGoals
   disabled: boolean
+  readOnly: boolean
+  openTicket: (id: string) => void
   apply: (action: GoalAction) => void
 }
 const body = "text-sm leading-5 text-foreground"
@@ -148,9 +151,11 @@ function GoalControls(p: Controls) {
   const starting = signal(!goal || !!p.scope.draft)
   return (
     <View class="gap-4">
+      <If when={p.readOnly}><Text role="status" class="text-sm text-destructive">{t("followups_uncertain")}</Text></If>
       <If when={paused}><Activity {...p} paused /></If>
       <If when={!!goal}>
         <GoalDetails goal={goal!} paused={paused} ended={ended} />
+        <ProjectTicketPlan {...p} />
         <If when={!ended}><Decisions {...p} goal={goal!} paused={paused} /></If>
       </If>
       <If when={!paused && (!goal || ended)}>
@@ -223,13 +228,19 @@ export function ProjectGoalBody(p: {
               <Text class={muted}>{t("followups_saving")}</Text>
             </If>
             <Each of={c.view() ? [c.view()!] : []} key={(v) => v.key}>
-              {(v) => <GoalControls scope={scope} data={v().data} disabled={c.busy()} apply={(action) => {
-                scroll?.scrollTo({ y: 0, animated: false })
-                c.apply(v().data, action)
-              }} />}
+              {(v) => (
+                <GoalControls scope={scope} data={v().data} readOnly={c.readOnly(v().data)}
+                  disabled={c.busy() || c.readOnly(v().data)}
+                  openTicket={(id) => c.openTicket(v().data, id, close)}
+                  apply={(action) => {
+                    scroll?.scrollTo({ y: 0, animated: false })
+                    c.apply(v().data, action)
+                  }} />
+              )}
             </Each>
             <If when={!!c.view()?.data.reports.length}>
-              <ProjectReportList focus={focus} reports={c.view()?.data.reports ?? []} disabled={c.busy()}
+              <ProjectReportList focus={focus} reports={c.view()?.data.reports ?? []}
+                disabled={c.busy() || (!!c.view() && c.readOnly(c.view()!.data))}
                 ack={(ids) => {
                   const source = c.view()?.data
                   if (source) c.apply(source, { action: "ack", ids })

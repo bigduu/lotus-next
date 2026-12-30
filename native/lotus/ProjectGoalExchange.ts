@@ -21,8 +21,9 @@ type Authority<T extends ProjectReports> = {
   // Project membership and visibility are checked before the request. Bind
   // that lookup to this response only, even if another read supersedes it.
   authorize: (current: () => boolean, edit?: { source: T; action: GoalAction }) =>
-    Promise<(response: ProjectReports) => T>
+    Promise<(response: ProjectReports) => T | Promise<T>>
   committed: (result: T, action: GoalAction, source: T) => boolean
+  uncertain?: (source: T, action: GoalAction) => void
   revoke?: () => void
   saved?: (action: GoalAction) => void
   same?: (before: T, after: T) => boolean
@@ -84,7 +85,7 @@ export function createGoalExchange<T extends ProjectReports>(scope: Authority<T>
       }
       if ([401, 403, 404].includes(response.status)) throw Error("forbidden")
       if (!response.ok) throw Error("unavailable")
-      const data = authorized(checkedProjectGoals(await response.json(), scope.projectId))
+      const data = await authorized(checkedProjectGoals(await response.json(), scope.projectId))
       if (!current()) return
       const prior = view()?.data
       if (background && prior?.revision === data.revision && (!scope.same || scope.same(prior, data))) return
@@ -102,7 +103,12 @@ export function createGoalExchange<T extends ProjectReports>(scope: Authority<T>
           (e instanceof BambooResponseError && [401, 403].includes(e.status))) {
         scope.revoke?.()
         notice.set("goals_denied")
-      } else notice.set(sent ? "followups_uncertain" : "goals_unavailable")
+      } else if (edit && !sent && e instanceof Error && e.message === "conflict") {
+        recover = "followups_conflict"
+      } else {
+        if (edit && sent) scope.uncertain?.(edit.source, edit.action)
+        notice.set(sent ? "followups_uncertain" : "goals_unavailable")
+      }
     } finally {
       if (current()) {
         pending = undefined

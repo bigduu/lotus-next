@@ -40,9 +40,9 @@ export function goalSession(id: string) {
     model: "offline", provider: "test",
   }
 }
-export function preview(extra: Network = {}, width = 1180, id = manager, language = "zh-CN") {
+export function preview(extra: Network = {}, width = 1180, id = manager, language = "zh-CN", entry = "./App.tsx") {
   const session = goalSession(id)
-  return open("./App.tsx", {
+  return open(entry, {
     platform: "macos", width, height: 750,
     storage: {
       "lotus.preferences.v1": JSON.stringify({ locale: language }),

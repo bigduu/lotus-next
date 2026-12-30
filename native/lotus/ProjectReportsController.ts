@@ -4,11 +4,11 @@ import { goalVisitKey, verifyVisit, type GoalHost, type GoalVisit } from "./Proj
 import { confirmedAck, createGoalExchange } from "./ProjectGoalExchange"
 import type { Conversation } from "./conversation"
 import { supervisorId, type ProjectSummary } from "./ProjectService"
-import { sendRequest } from "./Transport"
+import { sameAuthorization, sendRequest } from "./Transport"
 
 export type ReportInbox = ProjectReports & { projects: Map<string, ProjectSummary> }
 
-export function createPersonalReports(chat: GoalHost & Pick<Conversation, "panel">) {
+export function createPersonalReports(chat: GoalHost & Pick<Conversation, "panel" | "openProjects">) {
   const key = computed(() => chat.selected() === supervisorId && !chat.info()?.projectId && !chat.panel()
     ? goalVisitKey(chat) : undefined)
   const entry = signal<GoalVisit | undefined>(undefined)
@@ -28,10 +28,13 @@ export function createPersonalReports(chat: GoalHost & Pick<Conversation, "panel
     let alive = true
     cleanup(() => { alive = false })
     const { created, birth } = untracked(() => chat.info()!)
+    const base = untracked(chat.base)
     entry.set({
-      base: untracked(chat.base), session: supervisorId, created: created!, birth, personal: true,
+      base, session: supervisorId, created: created!, birth, personal: true,
       language: () => chat.preferences.prefs().locale,
       current: () => alive && key() === visit,
+      authorized: sameAuthorization(base), pendingPlans: new Map(),
+      openTicket: (link) => chat.openProjects("work", link),
     })
   })
   effect(() => {

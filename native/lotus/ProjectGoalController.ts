@@ -1,12 +1,16 @@
 import { cleanup, computed, effect, signal, untracked } from "nsh"
 import {
+  canDecidePlan,
+  checkedProjectGoals,
+  projectGoalsPath,
   validTickets,
   type GoalAction,
   type ProjectGoal,
   type ProjectGoals,
 } from "../../src/services/project/goalProtocol"
-import { projectClient, safeId, supervisorId, type ProjectSummary } from "./ProjectService"
+import { projectClient, safeId, supervisorId, type ProjectSummary, type ProjectTicketLink } from "./ProjectService"
 import { confirmedAck, createGoalExchange } from "./ProjectGoalExchange"
+import { sameAuthorization } from "./Transport"
 import type { Conversation } from "./conversation"
 
 export const goalCapability = "projects.manager_goals.v1"
@@ -19,6 +23,9 @@ export type GoalVisit = {
   birth?: string
   language: () => string
   current: () => boolean
+  authorized: () => boolean
+  openTicket: (link: ProjectTicketLink) => void
+  pendingPlans: Map<string, string>
 }
 export type ManagerGoals = ReturnType<typeof createManagerGoals>
 export type GoalScope = GoalVisit & { project: ProjectSummary; draft?: GoalDraft }
@@ -44,7 +51,7 @@ export function goalVisitKey(c: GoalHost) {
   return JSON.stringify([c.base(), c.selected(), info.created, info.birth, info.projectId])
 }
 
-export function createManagerGoals(c: GoalHost, enabled: () => boolean = () => true) {
+export function createManagerGoals(c: GoalHost & Pick<Conversation, "openWork">, enabled: () => boolean = () => true) {
   const key = computed(() => enabled() ? goalVisitKey(c) : undefined)
   const entry = signal<GoalScope | undefined>(undefined)
   const opened = signal(false)
@@ -57,15 +64,19 @@ export function createManagerGoals(c: GoalHost, enabled: () => boolean = () => t
     if (!visit) return
     const { projectId, created, birth } = untracked(() => c.info()!)
     const base = untracked(c.base), session = untracked(c.selected)
+    const authorized = sameAuthorization(base)
     if (!safeId(projectId) || !created || session === supervisorId) return
     let alive = true
     cleanup(() => { alive = false })
     const current = () => alive && key() === visit
-    const api = projectClient(base, current, goalCapability)
+    const api = projectClient(base, () => current() && authorized(), goalCapability)
     void api.owner().then(() => api.manifest(projectId)).then((project) => {
       if (current() && project.status === "active" && project.project_manager_session_id === session &&
           Number.isFinite(Date.parse(project.created_at))) {
-        entry.set({ base, session, created, birth, project, current, language: () => c.preferences.prefs().locale })
+        entry.set({
+          base, session, created, birth, project, current, authorized, language: () => c.preferences.prefs().locale,
+          pendingPlans: new Map(), openTicket: c.openWork,
+        })
       }
     }).catch(() => {})
   })
@@ -80,14 +91,17 @@ export function createManagerGoals(c: GoalHost, enabled: () => boolean = () => t
 }
 
 export async function verifyVisit(scope: GoalVisit, current: () => boolean, managerProject?: string) {
-  const api = projectClient(scope.base, current, goalCapability)
+  if (!scope.authorized()) throw Error("forbidden")
+  const api = projectClient(scope.base, () => current() && scope.authorized(), goalCapability)
   await api.owner()
   const session = await api.session(scope.session, managerProject ?? null, scope.created).catch((e) => {
     // A changed actor or a project mismatch ends the draft's lifetime.
     if (e instanceof Error && e.message === "invalid") throw Error("forbidden")
     throw e
   })
-  if (session.parent_session_id || (scope.birth && scope.birth !== session.root_mode_birth_token)) throw Error("forbidden")
+  // Legacy visits stay valid only while both sides omit the birth token.
+  if (!scope.authorized() || session.parent_session_id ||
+      scope.birth !== session.root_mode_birth_token) throw Error("forbidden")
   return api
 }
 
@@ -95,15 +109,32 @@ async function verify(scope: GoalScope, current: () => boolean) {
   const expected = scope.project
   const api = await verifyVisit(scope, current, scope.personal ? undefined : expected.id)
   const fresh = await api.manifest(expected.id)
-  if (fresh.status !== "active" || fresh.created_at !== expected.created_at ||
+  if (!scope.authorized() || fresh.status !== "active" || fresh.created_at !== expected.created_at ||
       fresh.project_path !== expected.project_path || (!scope.personal && fresh.project_manager_session_id !== scope.session))
     throw Error("forbidden")
+  return api
 }
 
 function sameObjective(goal: ProjectGoal, expected: Pick<ProjectGoal, "objective" | "acceptance" | "ticket_ids">) {
   return goal.objective === expected.objective && goal.acceptance === expected.acceptance &&
     goal.ticket_ids.length === expected.ticket_ids.length &&
     goal.ticket_ids.every((id, i) => id === expected.ticket_ids[i])
+}
+
+// A server may update dispatch availability without advancing the goal revision.
+// Compare the displayed contract, including order, independently of JSON key order.
+function planIdentity(source: ProjectGoals) {
+  const g = source.goal
+  if (!g?.proposed_plan && !g?.planned_tickets) return
+  return JSON.stringify([
+    source.project_id, source.revision, source.dispatch_enabled, source.activity.paused, source.activity.needs_resume,
+    g.id, g.created_at, g.expires_at, g.mode, g.language, g.status, g.objective, g.acceptance, g.planned_tickets,
+    g.proposed_plan?.map((item) => [item.title, item.objective, item.acceptance, item.depends_on]),
+  ])
+}
+
+function deciding(action?: GoalAction): action is { action: "approve_plan" | "reject_plan"; id: string } {
+  return action?.action === "approve_plan" || action?.action === "reject_plan"
 }
 
 function committed(data: ProjectGoals, action: GoalAction, source: ProjectGoals) {
@@ -122,6 +153,10 @@ function committed(data: ProjectGoals, action: GoalAction, source: ProjectGoals)
   switch (action.action) {
     case "pause_activity": return data.activity.paused
     case "resume_activity": return !data.activity.paused && !data.activity.needs_resume
+    case "approve_plan": return goal?.id === action.id && goal.status === "active" &&
+      !!goal.planned_tickets && goal.planned_tickets.length === prior?.proposed_plan?.length
+    case "reject_plan": return goal?.id === action.id && goal.status === "paused" &&
+      !goal.proposed_plan && !goal.planned_tickets
     case "approve":
     case "resume": return goal?.id === action.id && goal.status === "active"
     case "pause": return goal?.id === action.id && goal.status === "paused"
@@ -132,17 +167,46 @@ function committed(data: ProjectGoals, action: GoalAction, source: ProjectGoals)
 }
 
 export function createGoalController(scope: GoalScope, replacing?: (before: ProjectGoals, after: ProjectGoals) => void) {
-  return createGoalExchange<ProjectGoals>({
+  const project = scope.project.id
+  // A report can reopen an earlier project during this visit. Keep only its
+  // unconfirmed revision, and never carry the decision to another project.
+  const key = JSON.stringify([project, scope.project.created_at, scope.project.project_path])
+  const readOnly = (data: ProjectGoals) => scope.pendingPlans.get(key) === data.revision
+  const exchange = createGoalExchange<ProjectGoals>({
     base: scope.base, current: scope.current, projectId: scope.project.id,
-    async authorize(current) {
-      await verify(scope, current)
-      return (response) => {
+    async authorize(current, edit) {
+      if (edit && readOnly(edit.source)) throw Error("conflict")
+      const api = await verify(scope, current)
+      if (edit && deciding(edit.action)) {
+        const { source, action } = edit
+        if (action.id !== source.goal?.id || !canDecidePlan(source)) throw Error("conflict")
+        const latest = checkedProjectGoals(await api.call<ProjectGoals>(projectGoalsPath(project)), project) as ProjectGoals
+        await verify(scope, current)
+        if (planIdentity(source) !== planIdentity(latest) || !canDecidePlan(latest)) throw Error("conflict")
+      }
+      return async (response) => {
         if (!("project_id" in response)) throw Error("receipt")
-        return response as ProjectGoals
+        const data = response as ProjectGoals
+        if (deciding(edit?.action) || data.goal?.proposed_plan || data.goal?.planned_tickets)
+          await verify(scope, current)
+        return data
       }
     },
     committed, replacing,
+    same: (before, after) => planIdentity(before) === planIdentity(after),
+    uncertain(source, action) {
+      if (deciding(action)) scope.pendingPlans.set(key, source.revision)
+    },
     saved: (action) => { if (action.action === "start") scope.draft = undefined },
     revoke: () => { scope.draft = undefined },
   })
+  function openTicket(source: ProjectGoals, id: string, close: () => void) {
+    if (exchange.busy() || readOnly(source) || !scope.current() || !scope.authorized() ||
+        exchange.view()?.data !== source || !source.goal?.planned_tickets?.includes(id)) return
+    const { session, created, birth } = scope
+    const { id: projectId, project_path, created_at } = scope.project
+    close()
+    scope.openTicket({ project: { id: projectId, project_path, created_at }, ticket: id, session, created, birth })
+  }
+  return { ...exchange, readOnly, openTicket }
 }

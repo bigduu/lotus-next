@@ -10,7 +10,7 @@ import { boardView, priorities, ProjectBoard } from "./ProjectBoard"
 import { ProjectSprints, projectSprintClient } from "./ProjectSprints"
 import type { SprintPage } from "../../src/services/tickets/sprintProtocol"
 import { reviewable, type RequestDecision } from "./ProjectReview"
-import { Clipboard, Text, View, signal, computed, cleanup, untracked } from "nsh"
+import { Clipboard, Text, View, signal, computed, cleanup, effect, untracked } from "nsh"
 import {
   projectErrorKey,
   supervisorId,
@@ -116,6 +116,13 @@ export function ProjectWork(props: Props) {
     }, true)
   }
   const disabled = () => busy() || props.locked
+  let opening = true
+  let linkedTicket = props.initialTicketId
+  // Local filters do not pass through run(). Keep the incoming page subject
+  // to the usual access checks, but never take over a user's new selection.
+  if (linkedTicket) effect(() => {
+    if (board.search() || board.status() || board.localOrder() || board.localPriority()) linkedTicket = undefined
+  })
   const hide = () => {
     command.set("")
     selected.set("")
@@ -125,6 +132,7 @@ export function ProjectWork(props: Props) {
   }
   async function run(work: () => Promise<void>, write = false) {
     if (!alive || busy() || props.locked) return
+    opening = false
     busy.set(true)
     props.lock(true)
     error.set("")
@@ -163,7 +171,7 @@ export function ProjectWork(props: Props) {
       if (alive) sprintError.set(projectErrorKey(e))
     }
   }
-  async function load(more = false) {
+  async function load(more = false, linkedPage?: BoardPage) {
     if (!more) {
       hideBoard()
       board.asOf.set(board.criteria().overdueAsOf ?? new Date().toISOString())
@@ -179,6 +187,7 @@ export function ProjectWork(props: Props) {
       if (status.health !== "writable" || status.mutation_enabled !== true) notice.set("readOnly")
     }
     const next = await service.read(more && page() ? page()! : undefined, board.criteria())
+    if (linkedPage && (!alive || !opening || page() !== linkedPage)) return
     if (alive && next.data.rows.some((r) => r.ticket.scope_id !== scope()?.binding?.scope_id)) throw Error("invalid")
     if (next.snapshot.seq < sprintCommit) {
       if (alive) message.set("sprintSent")
@@ -187,23 +196,43 @@ export function ProjectWork(props: Props) {
     if (alive && !more) await loadSprints(next.snapshot)
     if (alive) page.set(next)
   }
+  // Follow only this board's verified cursor. Leave the visible rows usable
+  // between pages and yield the selection and busy state to a manual action.
+  async function openLinkedTicket() {
+    while (alive && opening && linkedTicket) {
+      const id = linkedTicket
+      const loaded = page()
+      if (!loaded) return
+      const row = loaded.data.rows.find(({ ticket }) => ticket.id === id)
+      if (row) {
+        if (row.ticket.kind !== "work" || row.ticket.archived) return
+        busy.set(true)
+        return showDetails(id)
+      }
+      if (!loaded.next_cursor) return
+      busy.set(false)
+      await load(true, loaded)
+      if (page() === loaded) return
+    }
+  }
   // Mounting may happen while the owning page is finishing a manifest load.
   untracked(() => {
     busy.set(true)
     void load()
-      .then(() => {
-        if (
-          alive &&
-          props.initialTicketId &&
-          page()?.data.rows.some(({ ticket }) => ticket.id === props.initialTicketId)
-        )
-          return showDetails(props.initialTicketId)
-      })
+      .then(openLinkedTicket)
       .catch((e) => {
-        if (alive) error.set(projectErrorKey(e))
+        if (!alive) return
+        // A manual selection supersedes the link, but shares its access
+        // until a fresh owner check succeeds.
+        if (e instanceof Error && e.message === "forbidden") {
+          if (!opening && api.admitted()) return
+          hideBoard()
+        } else if (!opening) return
+        error.set(projectErrorKey(e))
       })
       .finally(() => {
-        if (alive) busy.set(false)
+        if (alive && opening) busy.set(false)
+        opening = false
       })
   })
   function inspect(ticketId: string) {
@@ -323,7 +352,10 @@ export function ProjectWork(props: Props) {
             compact
             label={sprintMode() ? projectText("backTickets") : projectText("sprint")}
             disabled={disabled()}
-            onPress={() => sprintMode.set(!sprintMode())}
+            onPress={() => {
+              opening = false
+              sprintMode.set(!sprintMode())
+            }}
           />
         </If>
         <Button

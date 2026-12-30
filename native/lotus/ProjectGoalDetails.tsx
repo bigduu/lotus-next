@@ -47,10 +47,12 @@ export function GoalEvidenceView(p: { evidence: GoalEvidence; id: string }) {
 function Assessment(p: { goal: ProjectGoal; paused: boolean }) {
   const g = p.goal
   const next = !p.paused && (g.status === "active" || g.status === "blocked") && g.next_check_at
-  const reason = g.reason === "changes" && (p.paused || g.status !== "active" || next) ? null : g.reason
+  const reviewing = g.status === "active" && !!g.proposed_plan?.length
+  const reason = (g.reason === "changes" && (p.paused || g.status !== "active" || next)) ||
+    (reviewing && g.reason === "owner") ? null : g.reason
   return (
     <View class="gap-3">
-      <If when={!!g.blocker}>
+      <If when={!!g.blocker && !reviewing}>
         <View class="gap-1 rounded-xl border border-border p-3">
           <Text class="text-sm font-semibold text-destructive">{t("goals_blocked")}</Text>
           <Text testID="goal-blocker" class={body}>{g.blocker}</Text>

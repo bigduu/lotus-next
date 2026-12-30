@@ -7,8 +7,11 @@ import {
   ensure,
   projectClient,
   projectErrorKey,
+  verifyTicketActor,
+  verifyTicketProject,
   supervisorId,
   type ProjectManifest,
+  type ProjectTicketLink,
   type ProjectSession,
 } from "./ProjectService"
 import { projectBoardReader, type BoardPage } from "./ProjectTickets"
@@ -29,10 +32,11 @@ interface Host {
 interface WorkHost extends Host {
   select(sessionId: string): void
   workFocus(): string
+  workRequest?(): { request: number; link?: ProjectTicketLink }
   referenceWork(request: { work_id: string; id: string; title: string }): void
 }
 
-function binding(c: Host) {
+function binding(c: Host, link?: ProjectTicketLink) {
   const base = c.base(),
     id = c.selected(),
     birth = c.info()?.created,
@@ -59,6 +63,7 @@ function binding(c: Host) {
     }
     ensure(projectId)
     const session = await api.session(id, projectId, birth)
+    if (link) verifyTicketActor(link, session)
     ensure(!session.parent_session_id)
     return api.manifest(projectId)
   }
@@ -71,7 +76,8 @@ export function ProjectWorkbench(props: WorkProps) {
   return (
     <If when={c.owner() && !!c.base() && !c.connecting() && !!c.selected() && !!c.info()?.created}>
       <Each
-        of={[JSON.stringify([c.base(), c.selected(), c.info()?.created, c.info()?.projectId, c.workFocus()])]}
+        of={[JSON.stringify([c.base(), c.selected(), c.info()?.created, c.info()?.projectId,
+          c.workFocus(), c.workRequest?.().request])]}
         key={(k) => k}
       >
         {() => <Work chat={c} goals={props.goals} />}
@@ -82,7 +88,8 @@ export function ProjectWorkbench(props: WorkProps) {
 
 function Work(props: WorkProps) {
   const c = props.chat
-  const { api, base, current, connect, id } = binding(c)
+  const link = c.workRequest?.().link
+  const { api, base, current, connect, id } = binding(c, link)
   const project = signal<ProjectManifest | undefined>(undefined)
   // The chat header and the board share one draft. Check the board's own
   // current manifest as well as the manager entry before opening it.
@@ -111,6 +118,10 @@ function Work(props: WorkProps) {
     action(async () => {
       const manifest = await connect()
       if (!current()) return
+      if (link) {
+        verifyTicketProject(link.project, manifest)
+        if (manifest?.project_manager_session_id !== id) throw Error("forbidden")
+      }
       project.set(manifest)
       ready.set(true)
     })

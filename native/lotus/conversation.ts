@@ -1,5 +1,6 @@
 import { createEditorBinding } from "./EditorBinding"
 import type { SideIntent } from "./SideExchange"
+import type { ProjectTicketLink } from "./ProjectService"
 import { separateDraft, type DetachedDraft } from "./DetachedDraft"
 import { drafts as recoveryRecords, forProfile } from "./LocalRecovery"
 import { discardDiscussionDrafts } from "./DiscussionRecovery"
@@ -153,10 +154,12 @@ export function createConversation(primary: Primary | false = false, restoreBack
   const automation = signal<AutomationActions | null>(null)
   const browserAttached = signal(false)
   const browserRequest = signal<{ base: string; session: string; url: string; id: string } | null>(null)
-  const workFocus = signal("")
+  const workFocus = signal<{ ticket: string; request: number; link?: ProjectTicketLink }>({ ticket: "", request: 0 })
   const workReference = signal<WorkReference | undefined>(undefined)
-  function openWork(ticketId = "") {
-    workFocus.set(ticketId)
+  function openWork(target: string | ProjectTicketLink = "") {
+    workFocus.update((last) => typeof target === "string"
+      ? { ticket: target, request: 0 }
+      : { ticket: target.ticket, link: target, request: last.request + 1 })
     inspect("work")
   }
   function referenceWork(request: WorkReference) {
@@ -220,10 +223,17 @@ export function createConversation(primary: Primary | false = false, restoreBack
   const projectTab = signal("sessions"),
     showAutomation = signal(false),
     palette = signal(false)
-  function openProjects(tab = "sessions") {
+  let projectLink: ProjectTicketLink | undefined
+  function openProjects(tab = "sessions", link?: ProjectTicketLink) {
     if (!base() || busy() || connecting()) return
+    projectLink = link
     projectTab.set(tab)
     panel.set("projects")
+  }
+  function takeProjectLink() {
+    const link = projectLink
+    projectLink = undefined
+    return link
   }
   const inspectorTab = signal<InspectorTab>("details")
   const draftUltra = signal(false),
@@ -853,7 +863,8 @@ export function createConversation(primary: Primary | false = false, restoreBack
       searchJump.set(null)
       browserAttached.set(false)
       browserRequest.set(null)
-      workFocus.set("")
+      workFocus.set({ ticket: "", request: 0 })
+      projectLink = undefined
       contextOpen.set(false)
       showAutomation.set(false)
       photoReview.set(review)
@@ -2153,7 +2164,8 @@ export function createConversation(primary: Primary | false = false, restoreBack
     searchJump,
     browserAttached,
     browserRequest,
-    workFocus,
+    workFocus: () => workFocus().ticket,
+    workRequest: workFocus,
     openWork,
     referenceWork,
     workReference,
@@ -2177,6 +2189,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     setWorkspace,
     contextOpen,
     openProjects,
+    takeProjectLink,
     projectTab,
     showAutomation,
     automation,
