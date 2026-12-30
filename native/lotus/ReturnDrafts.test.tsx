@@ -148,3 +148,15 @@ for (const [key, raw] of [[chat, "{broken"], [rooms + "." + profile, JSON.string
     expect(app.shows("text:stops-0")).toBe(true)
   })
 }
+
+for (const replacement of [false, true])
+  test("leaving the editor before its save timer, replaced=" + replacement, async () => {
+    const app = await launch()
+    await app.waitUntil(() => app.enabled("id:transfer-return"))
+    await app.press(replacement ? "id:recycle-editor" : "id:switch-editor")
+    await app.waitFor("text:opened-newly typed")
+    if (!replacement) await app.waitUntil(() => !!app.storage()[chat])
+    await app.wait(350)
+    if (replacement) expect(app.storage()[chat]).toBe(undefined)
+    else expect(JSON.parse(app.storage()[chat])[0].value).toBe("newly typed")
+  })

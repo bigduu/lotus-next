@@ -54,6 +54,13 @@ function Fixture() {
     select: (id: string) => opened.set(id),
     panel: { set: (id: string) => { if (id || showRooms()) opened.set(id ?? "") } },
   } as unknown as Conversation
+  async function leaveEditor(replacement: boolean) {
+    await local.attach()
+    // Leave in the same JS turn, before the save timer can run.
+    composer.set("newly typed")
+    opened.set(replacement ? local.detach() : composer())
+    local.leave()
+  }
   async function save() {
     const room = { group_id: "room1", member: { id: "member1" } } as Binding
     const recovery = discussionRecovery(managedOrigin, true)
@@ -77,6 +84,10 @@ function Fixture() {
         <Button id="render-rooms" label="Rooms" onPress={() => showRooms.set(true)} />
         <Button id="toggle-running" label="Run" onPress={() => sideRunning.set(!sideRunning())} />
         <Text>{"stops-" + stops()}</Text><Text>{"opened-" + opened()}</Text>
+      </View>
+      <View class="flex-row">
+        <Button id="switch-editor" label="Switch" onPress={() => void leaveEditor(false)} />
+        <Button id="recycle-editor" label="Replace" onPress={() => void leaveEditor(true)} />
       </View>
       <If when={showRooms() && opened() === "discussions"} else={
         <If when={!!flow.page()} else={<If when={ready() && active()}><SwitchBack desktop={desktop} chat={chat} locked={no} /></If>}>

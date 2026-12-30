@@ -234,10 +234,11 @@ test("consecutive replacements keep both main drafts and separate side edits", a
   expect(app.requests().some(r => r.method === "POST")).toBe(false)
 })
 
-test("replacement cannot flush the isolated text to local recovery", async () => {
+test("replacement cannot edit or erase the original text backup", async () => {
   const { app, replace } = await replaceable()
   const key = "lotus.composer.recovery.v1"
   await app.type("id:message-input", "old editor")
+  await app.waitUntil(() => !!app.storage()[key])
   const stored = app.storage()[key]
   await replace()
   await app.waitFor("id:copy-detached")
@@ -356,12 +357,9 @@ test("an old visit cannot read another profile's text before its owner reconnect
 
 test("a revoked visit cannot reopen or submit stored editors from the previous profile", async () => {
   const { app } = await replaceable()
-  await app.type("id:message-input", "first owner's main draft")
-  await app.type("id:side-question", "first owner's side draft")
-  // Compare the actual editor strings, including AppKit smart quotes.
-  const main = app.value("id:message-input"), side = app.value("id:side-question")
-  expect(main?.includes("main draft")).toBe(true)
-  expect(side?.includes("side draft")).toBe(true)
+  const main = "profile A main draft", side = "profile A side draft"
+  await app.type("id:message-input", main)
+  await app.type("id:side-question", side)
   await app.press("id:switch-imported")
   await app.press("id:other-profile")
   await app.press("id:switch-imported")
