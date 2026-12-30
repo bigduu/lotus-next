@@ -446,6 +446,27 @@ function GuidancePanel(props: { ctx: ActionContext }) {
       }
     })
   }
+  function consistentWithDraft(item: Guidance) {
+    const saved = c.retention?.current()?.value
+    if (saved?.delivery?.id !== item.id) return true
+    // A retained upload contains bytes. The queue contains server references.
+    // Equal list lengths do not establish that they identify the same upload.
+    return saved.delivery.guidance === item.mode && saved.content.text === item.text &&
+      !saved.content.images.length && !item.images.length
+  }
+  function rememberRemoval(item: Guidance) {
+    if (info()?.birth) c.withdrawals?.hold(item)
+    if (cache.get(key)?.id === item.id) cache.delete(key)
+    if (!active()) return
+    queued.update(items => items.filter(m => m.id !== item.id))
+    accepted.update(items => items.filter(m => m.id !== item.id))
+  }
+  async function retire(removed: Guidance[]) {
+    const held = c.retention?.current()
+    const attempt = held?.value.delivery
+    if (held && attempt?.guidance && removed.some(item => item.id === attempt.id && consistentWithDraft(item)))
+      await c.retention.accepted(held)
+  }
   // A DELETE sent from a split pane can finish after its transcript unmounts.
   // New requests require the visible panel. Only the terminal acknowledgement
   // belongs to the surviving conversation and its original login.
@@ -459,16 +480,11 @@ function GuidancePanel(props: { ctx: ActionContext }) {
   function withdraw(item: Guidance) {
     void write(async () => {
       const { seen, receiving, client } = withdrawal()
+      const held = c.retention?.current()
       const removed = await client.withdraw(item, seen?.birth, seen?.created)
       if (!receiving()) return
-      if (seen?.birth) c.withdrawals?.hold(removed)
-      if (cache.get(key)?.id === item.id) cache.delete(key)
-      if (active()) {
-        queued.update((items) => items.filter((m) => m.id !== item.id))
-        accepted.update((items) => items.filter((m) => m.id !== item.id))
-      }
-      const held = c.retention?.current()
-      if (held?.value.delivery?.guidance && held.value.delivery.id === item.id) await c.retention.accepted(held)
+      rememberRemoval(removed)
+      if (held && c.retention.current() === held) await retire([removed])
     })
   }
   return (
@@ -496,7 +512,7 @@ function GuidancePanel(props: { ctx: ActionContext }) {
                   id={"withdraw-" + item().id}
                   label="撤回"
                   compact
-                  disabled={disabled() || failed()}
+                  disabled={disabled() || failed() || !info()?.birth}
                   onPress={() => withdraw(item())}
                 />
               </If>

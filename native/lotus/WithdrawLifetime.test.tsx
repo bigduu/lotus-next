@@ -1,0 +1,80 @@
+import { expect, test } from "nsh/test"
+import { api, composerApp, root, origin } from "./composerHarness"
+import { retentionKey } from "./DraftStorage"
+
+const path = api + "sessions/one", queue = path + "/guidance"
+const action = "id:withdraw-first"
+const row = { id: "first", text: "queued message", mode: "after_run", images: [] }
+const actor = root.root_mode_birth_token
+
+for (const [label, seen, latest] of [
+  ["unknown", undefined, undefined],
+  ["unresolved at first read", undefined, actor],
+  ["initially malformed", "invalid", actor],
+  ["missing at recheck", actor, undefined],
+  ["replaced", actor, "ab".repeat(32)],
+  ["matching", actor, actor],
+] as const) {
+  test("a split withdrawal requires the same verified session actor · " + label, async () => {
+    let recheck = false, reads = 0, deleted = false
+    const app = await composerApp("two", {
+      [path]: () => {
+        if (recheck) reads++
+        return { headers: { etag: '"1"' }, body: {
+          session: { ...root, root_mode_birth_token: recheck ? latest : seen },
+        } }
+      },
+      [queue]: () => ({ body: { messages: deleted ? [] : [row] } }),
+      ["DELETE " + queue + "/first"]: () => {
+        deleted = true
+        return { status: 204 }
+      },
+    }, {}, "./WithdrawVisitFixture.tsx", "ab".repeat(16))
+    await app.waitUntil(() => app.enabled("id:open-peer"))
+    await app.press("id:open-peer")
+    await app.waitFor(action)
+    await app.waitFor("text:settled")
+    recheck = true
+    if (app.enabled(action)) {
+      await app.press(action)
+      await app.waitUntil(() => reads > 0 && app.shows("text:settled"))
+    }
+    const allowed = seen === actor && latest === actor
+    expect(app.requests().filter(row => row.method === "DELETE").length).toBe(allowed ? 1 : 0)
+    expect(app.shows(allowed ? "text:1 copies" : "text:0 copies")).toBe(true)
+    if (seen !== actor) expect(reads).toBe(0)
+  })
+}
+
+for (const conflict of ["text", "different image", "timing", "none"]) {
+  test("withdrawing a queue entry also retires only a matching local receipt · " + conflict, async () => {
+    const id = "7c265d9a-79a4-42ba-a349-525979ba9db9"
+    const row = { id, text: "from queue", mode: "after_run", images: conflict === "different image" ? ["x.png"] : [] }
+    const images = conflict === "different image" ? [{
+      id: "img", name: "original.gif", type: "image/gif", size: 34, base64: "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+    }] : []
+    const shelf = [{
+      origin, resource: "one", actor: root.root_mode_birth_token, created: root.created_at, at: Date.now() - 1000,
+      value: {
+        revision: "original", content: { text: conflict === "text" ? "original" : row.text, images, files: [] },
+        delivery: { id, guidance: conflict === "timing" ? "after_round" : "after_run" },
+      },
+    }]
+    let removed = false
+    const a = await composerApp("one", {
+      [queue]: () => ({ body: { messages: removed ? [] : [row] } }),
+      ["DELETE " + queue + "/" + id]: () => {
+        removed = true
+        return { status: 204 }
+      },
+    }, { [retentionKey]: JSON.stringify(shelf) })
+    await a.waitFor("id:check-delivery")
+    await a.waitUntil(() => a.enabled("id:withdraw-" + id))
+    await a.press("id:withdraw-" + id)
+    await a.waitFor("id:restore-withdrawn")
+    await a.waitUntil(() => !a.shows("id:check-delivery") || a.enabled("id:check-delivery"))
+    expect(a.requests().filter(row => row.method === "DELETE").length).toBe(1)
+    if (conflict === "none") expect(a.shows("id:check-delivery")).toBe(false)
+    else expect(a.storage()[retentionKey]).toBe(JSON.stringify(shelf))
+  })
+}

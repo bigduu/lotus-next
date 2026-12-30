@@ -338,13 +338,14 @@ export function sessionActions(target: Connection, active: () => boolean, accept
     }
   }
   async function withdraw(item: Guidance, birth?: string, created?: string) {
-    check(key(item.id))
+    // A later lookup cannot supply the missing identity of the displayed row.
+    check(!!birth && key(item.id))
     const queued = (await queue()).find((entry) => entry.id === item.id)
     check(queued && queued.text === item.text && queued.mode === item.mode &&
       !item.incomplete && !queued.incomplete && JSON.stringify(queued.images) === JSON.stringify(item.images))
     // The same queue ID and payload may exist in a replacement session.
     const { session } = await verify(birth)
-    check(session.created_at === created)
+    check(session.kind === "root" && !session.parent_session_id && session.created_at === created)
     await call(path + "/guidance/" + encodeURIComponent(item.id), "DELETE")
     return queued
   }
