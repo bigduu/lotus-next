@@ -112,6 +112,12 @@ export function handoffController(host: ProfileProtocol, service: Service) {
         if (!allowed()) throw new HandoffError("busy")
         if (verify && !(await verify())) throw new HandoffError("draftsChanged")
         if (disposed || !allowed()) throw new HandoffError("busy")
+        const expected = profile()
+        if (expected?.state !== "imported") throw new HandoffError("conflict")
+        // The side panel may already be closed. A successful POST only
+        // acknowledges the start of work and a stop request may still drain.
+        await host.checkReturn(expected.profileId)
+        if (disposed || expected !== profile() || !allowed()) throw new HandoffError("busy")
         if (!(await service.stop())) {
           service.release()
           throw new HandoffError("shutdown")

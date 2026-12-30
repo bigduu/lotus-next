@@ -10,6 +10,24 @@ function launch(storage?: Record<string, string>) {
   return open("./ReturnDraftFixture.tsx", { platform: "macos", width: 790, height: 980, storage })
 }
 
+test("running side chat stays online after switching away and permits a fresh review when done", async () => {
+  const app = await launch()
+  await app.waitUntil(() => app.enabled("id:transfer-return"))
+  await app.press("id:toggle-running")
+  await app.press("id:transfer-return")
+  await app.press("id:transfer-stop")
+  await app.waitFor("id:transfer-error")
+  expect(app.texts().join("").includes("侧聊")).toBe(true)
+  expect(app.shows("text:stops-0")).toBe(true)
+  await app.press("id:transfer-retry")
+  await app.waitUntil(() => app.enabled("id:transfer-return"))
+  await app.press("id:toggle-running")
+  await app.press("id:transfer-return")
+  await app.press("id:transfer-stop")
+  await app.waitFor("id:transfer-saved")
+  expect(app.shows("text:stops-1")).toBe(true)
+})
+
 test("return lists an unselected chat plus a discussion awaiting delivery in this run and after restarting", async () => {
   const app = await launch()
   await app.waitUntil(() => app.enabled("id:transfer-return"))

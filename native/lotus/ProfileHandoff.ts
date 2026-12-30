@@ -21,7 +21,7 @@ export type Preview = {
   componentBytes: number
 }
 const failures = ["busy", "version", "conflict", "pending", "unsupported", "unsafe", "io"] as const
-export type HandoffReason = (typeof failures)[number] | "invalid" | "shutdown" | "draftsChanged"
+export type HandoffReason = (typeof failures)[number] | "invalid" | "shutdown" | "draftsChanged" | "sideActive"
 export class HandoffError extends Error {
   constructor(readonly reason: HandoffReason) {
     super(reason)
@@ -38,12 +38,12 @@ export type Invoke = (args: string[]) => Promise<Result>
 // user-supplied path, program, environment, profile ID or destination.
 const invokeHost: Invoke = (args) =>
   new Promise((resolve, reject) => {
-    const read = args[1] === "status" || args[1].startsWith("inspect")
+    const quick = args[1] === "status" || args[1] === "check-return"
     const child = spawn("asset:/@bodhi/host", args, {
       lines: true,
       // Never kill a committing process from a UI timeout. It publishes
       // atomically and the next launch re-reads the authoritative receipt.
-      ...(read ? { timeoutMs: args[1] === "status" ? 15000 : 300000 } : {}),
+      ...(quick ? { timeoutMs: 15000 } : args[1].startsWith("inspect") ? { timeoutMs: 300000 } : {}),
     })
     const lines: string[] = []
     child.on("stdout", (line) => {
@@ -105,6 +105,19 @@ export function profileProtocol(invoke: Invoke = invokeHost) {
     return { state: value.state, profileId: value.profileId }
   }
 
+  // The live service still owns the database. Only ask the supervisor about
+  // active side writers here. Full inspection remains an offline operation.
+  async function checkReturn(profileId: string) {
+    requireReply(typeof profileId === "string" && /^[0-9a-f]{32}$/.test(profileId))
+    try {
+      const value = await request(["check-return", profileId])
+      requireReply(value.state === "idle" && value.profileId === profileId && Object.keys(value).length === 3)
+    } catch (error) {
+      if (error instanceof HandoffError && error.reason === "busy") throw new HandoffError("sideActive")
+      throw error
+    }
+  }
+
   async function inspect(direction: Direction): Promise<Preview> {
     const value = await request([direction === "return" ? "inspect-return" : "inspect"])
     const fields = [
@@ -143,6 +156,6 @@ export function profileProtocol(invoke: Invoke = invokeHost) {
     return result
   }
 
-  return { status: () => status(), inspect, commit }
+  return { status: () => status(), checkReturn, inspect, commit }
 }
 export type ProfileProtocol = ReturnType<typeof profileProtocol>

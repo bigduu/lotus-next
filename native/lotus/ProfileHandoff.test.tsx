@@ -13,12 +13,12 @@ const plan = (direction: Direction = "import") => ({
 })
 const reply = (data: object, code = 0) => ({ code, lines: [JSON.stringify(data)] })
 
-function setup(invoke: Invoke) {
+function setup(invoke: Invoke, preflight: Invoke = async () => clearReturn()) {
   const events: string[] = []
   let stopping = true
   const protocol = profileProtocol(async (args) => {
     events.push(args.join(" "))
-    return invoke(args)
+    return args[1] === "check-return" ? preflight(args) : invoke(args)
   })
   const flow = handoffController(protocol, {
     launch: () => events.push("launch"),
@@ -188,6 +188,68 @@ test("only a fresh, separately approved partial plan can be committed and a doub
   expect(await flow.bind()).toBe(profileId)
 })
 
+const clearReturn = () => reply({ v: 1, state: "idle", profileId })
+const check = "handoff check-return " + profileId
+
+test("running side chat keeps the writer online until the next explicit return review", async () => {
+  let busy = true
+  const { flow, events } = setup(async args =>
+    reply(args[1] === "inspect-return" ? plan("return") : imported),
+    async () => busy ? reply({ v: 1, error: "busy" }, 75) : clearReturn(),
+  )
+  await flow.startup()
+  const review = async () => { events.push("review"); return true }
+  flow.requestReturn(() => true, review)
+  await flow.inspect()
+  expect(events).toEqual(["handoff status", "launch", "review", check])
+  expect(flow.page()).toBe("error")
+  expect(flow.problem()).toBe("sideActive")
+  expect(flow.stopped()).toBe(false)
+  busy = false
+  flow.retry()
+  expect(flow.page()).toBe(null)
+  await flow.inspect()
+  expect(events.length).toBe(4)
+  flow.requestReturn(() => true, review)
+  await flow.inspect()
+  expect(events.slice(4)).toEqual(["review", check, "stop", "handoff status", "handoff inspect-return"])
+  expect(flow.page()).toBe("review")
+})
+
+test("running side chat check fails closed for an old host, a replaced profile or an invalid receipt", async () => {
+  for (const result of [
+    reply({ ...imported, state: "idle", profileId: "c".repeat(32) }),
+    reply({ ...imported, state: "idle", extra: true }),
+    reply({ ...imported, state: "idle", v: 2 }), reply(imported), reply({ v: 1, error: "pending" }, 65),
+    reply({ v: 1, error: "unsafe" }, 65), reply({ v: 1, error: "unsupported" }, 65),
+    { code: 64, lines: [] }, { code: null, lines: [] }, { code: 0, lines: ["{}"] },
+  ]) {
+    const { flow, events } = setup(async () => reply(imported), async () => result)
+    await flow.startup()
+    flow.requestReturn(() => true)
+    await flow.inspect()
+    expect(flow.page()).toBe("error")
+    expect(events).toEqual(["handoff status", "launch", check])
+    expect(flow.stopped()).toBe(false)
+  }
+})
+
+for (const change of ["draft", "disposed"]) {
+  test("running side chat check cannot authorize a stale stop after " + change, async () => {
+    let idle = true
+    const { flow, events } = setup(async () => reply(imported), async () => {
+      if (change === "draft") idle = false
+      else flow.dispose()
+      return clearReturn()
+    })
+    await flow.startup()
+    flow.requestReturn(() => idle)
+    await flow.inspect()
+    expect(events).toEqual(["handoff status", "launch", check])
+    expect(flow.stopped()).toBe(false)
+  })
+}
+
 test("pending work and host shutdown failure block switch-back before reading the source", async () => {
   const { flow, events, setStop } = setup(async () => reply(imported))
   await flow.startup()
@@ -204,7 +266,7 @@ test("pending work and host shutdown failure block switch-back before reading th
   flow.requestReturn(() => true)
   await flow.inspect()
   expect(flow.problem()).toBe("shutdown")
-  expect(events).toEqual(["handoff status", "launch", "stop", "release"])
+  expect(events).toEqual(["handoff status", "launch", check, "stop", "release"])
 })
 
 test("a return error cannot resume a writer and a lost receipt is checked without publishing twice", async () => {

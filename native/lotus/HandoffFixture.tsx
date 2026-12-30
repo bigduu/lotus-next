@@ -14,6 +14,7 @@ function Fixture() {
   const host = profileProtocol(async (args) => {
     const name = args[1]
     const reply = (data: object) => ({ lines: [JSON.stringify({ v: 1, ...data })], code: 0 })
+    if (name === "check-return" && state === "imported") return reply({ state: "idle", profileId: "f".repeat(32) })
     if (name === "inspect" || name === "inspect-return") return reply({
       state: "preview", version: "2026.12.41", direction: name === "inspect" ? "import" : "return",
       token: "a".repeat(64), sessions: 31, projects: 2, attachments: 7, bytes: 12345,

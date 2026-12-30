@@ -6,6 +6,14 @@ const labels = {
     "正在檢查此檔案的本機草稿…", "このプロファイルの下書きを確認中…",
     "Vérification des brouillons de ce profil…", "इस प्रोफ़ाइल के स्थानीय ड्राफ़्ट जाँचे जा रहे हैं…",
   ],
+  sideActive: [
+    "侧聊仍在运行，服务未停止。请返回预览，等回复完成或确认侧聊已停止，再尝试回切。",
+    "A side chat is still running. The service stayed online. Return to the preview and wait for the reply or confirm the side chat has stopped before trying again.",
+    "側聊仍在執行，服務尚未停止。請返回預覽，等回覆完成或確認側聊已停止，再試一次。",
+    "サイドチャットが進行中のため、サービスは停止していません。プレビューに戻り、応答の完了または停止を確認してから再試行してください。",
+    "Une discussion parallèle est en cours. Le service reste actif. Revenez à l’aperçu et attendez la fin de la réponse ou vérifiez l’arrêt de la discussion avant de réessayer.",
+    "साइड चैट चल रही है। सेवा चालू है। पूर्वावलोकन में लौटें और फिर से कोशिश करने से पहले जवाब पूरा होने दें या पुष्टि करें कि साइड चैट रुक गई है।",
+  ],
   draftsChanged: [
     "本机草稿已变化或无法读取。服务仍在运行，请检查本机存储并重新核对。",
     "Local drafts changed or could not be read. The service is still running. Check storage and review again.",

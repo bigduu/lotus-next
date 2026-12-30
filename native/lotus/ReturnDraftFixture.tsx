@@ -25,8 +25,11 @@ function Fixture() {
     session: () => "previous", info: () => ({ birth: "c".repeat(64) }) as SessionSnapshot,
     draft: composer, hasWork: () => false, transient: () => false,
   })
+  const sideRunning = signal(false)
   const host = profileProtocol(async (args) => ({
-    code: 0, lines: [JSON.stringify(args[1] === "status" ? { v: 1, state: "imported", profileId }
+    code: args[1] === "check-return" && sideRunning() ? 75 : 0,
+    lines: [JSON.stringify(args[1] === "status" ? { v: 1, state: "imported", profileId }
+      : args[1] === "check-return" ? sideRunning() ? { v: 1, error: "busy" } : { v: 1, state: "idle", profileId }
       : { v: 1, state: "preview", version: "2026.12.40", direction: "return", token: "e".repeat(64),
         sessions: 4, projects: 2, attachments: 1, bytes: 800, componentBytes: 256,
         excludedSessions: 0, excludedProjects: 0, excludedAttachments: 0 })],
@@ -72,6 +75,7 @@ function Fixture() {
         <Button id="legacy-host" label="Legacy" onPress={bindLegacyHost} />
         <Button id="other-profile" label="Other" onPress={() => bindProfile(other, false)} />
         <Button id="render-rooms" label="Rooms" onPress={() => showRooms.set(true)} />
+        <Button id="toggle-running" label="Run" onPress={() => sideRunning.set(!sideRunning())} />
         <Text>{"stops-" + stops()}</Text><Text>{"opened-" + opened()}</Text>
       </View>
       <If when={showRooms() && opened() === "discussions"} else={
