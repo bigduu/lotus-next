@@ -7,12 +7,14 @@ export const nativeProfileId = signal<string | undefined>(undefined)
 
 const imported = signal<string | undefined>(undefined)
 const legacy = signal(false)
+const visit = signal(0)
 
 export function bindProfile(id?: string, transferred = false) {
   batch(() => {
     legacy.set(false)
     imported.set(transferred ? id : undefined)
     nativeProfileId.set(id)
+    visit.update((value) => value + 1)
   })
 }
 
@@ -36,5 +38,21 @@ export function importedProfile(base: string) {
 }
 
 export function nativeProfileScope(base: string) {
-  return activeBundledEngine(base) ? nativeProfileId() : undefined
+  if (!isBundledEngine(base)) return
+  // Suspended panes still need to observe the next verified binding.
+  const id = nativeProfileId()
+  return activeBundledEngine(base) ? id : undefined
+}
+
+// A reconnect can reuse the port and profile id while reads from the
+// previous supervisor are still pending. Only verified profiles can
+// recover in-memory content across those visits.
+export function profileVisit(base: string) {
+  if (!isBundledEngine(base)) return
+  const epoch = visit(), id = nativeProfileScope(base)
+  return {
+    id,
+    ephemeral: "visit." + epoch,
+    current: () => visit() === epoch && profileAvailable(base) && nativeProfileScope(base) === id,
+  }
 }

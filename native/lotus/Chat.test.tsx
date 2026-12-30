@@ -1,3 +1,4 @@
+import { bootstrap } from "./composerHarness"
 import { expect, test, open, type OpenOptions } from "nsh/test"
 import {
   applyMessageChannelEvent as receive,
@@ -317,4 +318,25 @@ test("reloading the selected row keeps the calling menu busy through its list re
   expect(app.requests().some((req) => req.method === "PATCH")).toBe(false)
   await app.press("id:end-reload")
   await app.waitFor("text:发送工单回复")
+})
+
+test("a ticket reference cannot erase backups from another session lifetime", async () => {
+  const network = routes()
+  const key = "lotus.composer.recovery.v1", actor = "a6".repeat(32)
+  const now = { origin: base, actor, resource: "one", created: created_at, value: "current note", at: Date.now() - 1000 }
+  const earlier = { ...now, created: "2026-12-19T02:59:59Z", value: "earlier note" }
+  const different = { ...now, actor: "b7".repeat(32), value: "another identity" }
+  network[base + "/api/v1/bootstrap"] = bootstrap
+  network[endpoint] = { headers: { etag: '"5"' }, body: { session: {
+    ...session, created_at, root_mode_birth_token: actor, root_mode_transition_epoch: 0,
+  } } }
+  const app = await open("./ChatFixture.tsx", {
+    platform: "macos", network,
+    storage: { "lotus.backend": base, ["lotus.session." + base]: "one", [key]: JSON.stringify([now, earlier, different]) },
+  })
+  await app.waitFor("text:初始标题")
+  await app.press("id:reference-work")
+  await app.waitFor("text:核对工单")
+  await app.waitUntil(() => !(app.storage()[key] || "").includes("current note"))
+  expect(JSON.parse(app.storage()[key] || "[]")).toEqual([earlier, different])
 })

@@ -6,6 +6,7 @@ type TextSignal = { (): string; set: (s: string) => void }
 interface RecoveryInput {
   enabled: () => boolean
   profile: () => string | undefined
+  writeGuard?: () => (() => boolean) | undefined
   base: () => string
   session: () => string
   info: () => SessionSnapshot | null
@@ -26,7 +27,12 @@ export function composerRecovery(input: RecoveryInput) {
     dirty = false,
     loaded = false
   let timer: ReturnType<typeof setTimeout> | undefined
-  const key = () => JSON.stringify([input.base(), input.session()])
+  let pending: Promise<void> | undefined
+  // Managed profiles can reuse both the loopback address and the Actor ID.
+  // Suppress persistence of a detached ticket only under its own profile.
+  const prefix = (origin: string) => JSON.stringify([input.profile(), origin]) + "\0"
+  const sessionKey = (origin: string, sid: string) => prefix(origin) + JSON.stringify(sid) + "\0"
+  const key = () => sessionKey(input.base(), input.session()) + JSON.stringify([scope?.actor, scope?.created])
   const canRestore = () => !!recall() && recall()?.recalled === input.draft()
   const original = () => (canRestore() ? recall()!.original : input.draft())
   // An identity replacement is not a normal session switch. Leave existing
@@ -45,13 +51,16 @@ export function composerRecovery(input: RecoveryInput) {
   }
   function flush() {
     clearTimeout(timer)
-    if (!scope || !dirty || suppressed || !loaded) return
+    if (!scope || !dirty || suppressed || !loaded) return pending
     dirty = false
     const epoch = visit, seq = revision
+    const current = input.writeGuard?.()
+    if (current && !current()) return pending
     const value = input.transient() || blocked.has(key()) ? undefined : original() || undefined
-    void drafts.retain([{ scope, value }]).then((result) => {
+    pending = drafts.retain([{ scope, value }], current).then((result) => {
       if (visit === epoch && revision === seq) saveFailed.set(result !== "saved")
     })
+    return pending
   }
   function leave() {
     flush()
@@ -67,14 +76,14 @@ export function composerRecovery(input: RecoveryInput) {
       dirty = false
       leave()
     }
-    if (sid) blocked.delete(JSON.stringify([origin, sid]))
-    else blocked.clear()
+    const current = sid ? sessionKey(origin, sid) : prefix(origin)
+    for (const entry of blocked) if (entry.startsWith(current)) blocked.delete(entry)
     if (input.enabled()) void drafts.remove(origin, sid, forProfile(input.profile()))
   }
   function submit() {
     suppressed = true
     clearTimeout(timer)
-    if (scope) void drafts.retain([{ scope }])
+    if (scope) pending = drafts.retain([{ scope }], input.writeGuard?.()).then(() => {})
   }
   function finish(success: boolean) {
     suppressed = false
@@ -96,7 +105,9 @@ export function composerRecovery(input: RecoveryInput) {
       revision++
       if (!input.enabled() || !input.session()) return
       if (hasWork) {
-        if (!blocked.has(key())) void drafts.remove(input.base(), input.session(), forProfile(input.profile()))
+        // An older lifetime can share both this session ID and the profile.
+        // A ticket hides only its own text backup. flush() clears that exact
+        // scope once the confirmed session has attached.
         blocked.add(key())
       } else if (!text) blocked.delete(key())
       dirty = true
@@ -138,7 +149,7 @@ export function composerRecovery(input: RecoveryInput) {
       dirty = false
       input.draft.set(saved)
       dirty = false
-    } else if (input.draft() || input.transient() || revision !== before) {
+    } else if (input.draft() || input.hasWork() || input.transient() || revision !== before) {
       dirty = true
       flush()
     } else dirty = false

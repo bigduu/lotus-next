@@ -28,7 +28,7 @@ const replacement = { provider: "replacement", model: "sample" }
 
 function launch(
   mode: "empty" | "same-name" | "conflict" | "side", birth = () => session.root_mode_birth_token,
-  storage: Record<string, string> = {},
+  storage: Record<string, string> = {}, created: () => string | undefined = () => session.created_at,
 ) {
   let changed = mode === "side"
   const catalog = mode !== "empty"
@@ -55,7 +55,7 @@ function launch(
       } },
       [endpoint]: () => ({
         headers: { etag: changed ? '"3"' : '"2"' },
-        body: { session: { ...session, root_mode_birth_token: birth(), model_ref: changed ? replacement : session.model_ref } },
+        body: { session: { ...session, created_at: created(), root_mode_birth_token: birth(), model_ref: changed ? replacement : session.model_ref } },
       }),
       [base + "history/one"]: { body: {
         session_id: "one", projection: "messages", is_delta: false, truncated: false, total_message_count: 1,
@@ -351,6 +351,66 @@ test("an old visit cannot read another profile's text before its owner reconnect
   expect(app.storage()[key]).toBe(record)
   await app.press("id:reconnect")
   await app.waitUntil(() => app.value("id:message-input") === "second owner's local note")
+  expect(app.requests().some(request => request.method === "POST")).toBe(false)
+})
+
+test("a revoked visit cannot reopen or submit stored editors from the previous profile", async () => {
+  const { app } = await replaceable()
+  await app.type("id:message-input", "first owner's main draft")
+  await app.type("id:side-question", "first owner's side draft")
+  await app.press("id:switch-imported")
+  await app.press("id:other-profile")
+  await app.press("id:switch-imported")
+  expect(app.value("id:message-input")).toBe("")
+  expect(app.shows("id:side-question")).toBe(false)
+  await app.press("id:send-from-keyboard")
+  expect(app.requests().some(request => request.method === "POST")).toBe(false)
+  await app.press("id:reconnect")
+  await app.waitFor("text:birth-1b1b")
+  expect(app.value("id:message-input")).toBe("")
+  expect(app.value("id:side-question")).toBe("")
+  await app.press("id:other-profile")
+  await app.press("id:reconnect")
+  await app.waitFor("text:birth-1b1b")
+  await app.waitUntil(() => app.value("id:message-input") === "first owner's main draft")
+  expect(app.value("id:side-question")).toBe("first owner's side draft")
+})
+
+test("a revoked visit cannot erase an unresolved original with another identity change", async () => {
+  const { app, replace } = await replaceable()
+  await app.type("id:side-question", "preserve the original question")
+  await app.waitUntil(() => app.enabled("id:side-send"))
+  await app.press("id:side-send")
+  await app.waitFor("id:side-acknowledge")
+  await replace()
+  await app.waitFor("id:detached-delivery-unknown")
+  await app.press("id:other-profile")
+  if (app.shows("text:Leave chat")) await replace("dd")
+  expect(app.shows("id:copy-detached")).toBe(false)
+  await app.press("id:other-profile")
+  await app.press("id:reconnect")
+  await app.waitFor("id:detached-delivery-unknown")
+  expect(app.shows("text:Return blocked")).toBe(true)
+  await app.press("id:copy-detached")
+  await app.waitUntil(() => app.clipboard() === "preserve the original question")
+  expect(app.requests().filter(request => request.method === "POST").length).toBe(1)
+})
+
+test("learning a creation time cannot rebind edits from the previous undated chat", async () => {
+  let time: string | undefined
+  const key = "lotus.composer.recovery.v1"
+  const app = await launch("side", undefined, {}, () => time)
+  await app.waitFor("text:birth-1b1b")
+  await app.type("id:message-input", "undated original")
+  await app.waitUntil(() => !!app.storage()[key])
+  const saved = app.storage()[key]
+  time = session.created_at
+  await app.press("id:refresh-imported")
+  await app.waitFor("id:copy-detached")
+  expect(app.value("id:message-input")).toBe("")
+  await app.press("id:copy-detached")
+  await app.waitUntil(() => app.clipboard() === "undated original")
+  expect(app.storage()[key]).toBe(saved)
   expect(app.requests().some(request => request.method === "POST")).toBe(false)
 })
 

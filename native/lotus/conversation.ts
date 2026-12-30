@@ -7,13 +7,13 @@ import { commandWait, canCancelCommand, cancelCommand } from "./CommandObservati
 import { createDock } from "./WorkbenchLayout"
 import { pendingImports } from "./PendingImports"
 import { isLocalTextChatId, loopback, observeLocalTurn } from "./LocalChat"
-import { isBundledEngine, signIn, signOut, type SignIn } from "./Transport"
+import { isBundledEngine, sameAuthorization, signIn, signOut, type SignIn } from "./Transport"
 import { imageDraft, type Attachment } from "./attachments"
 import { readConfirmedSession, changeRootMode } from "./RootMode"
 import { checkOwner } from "./settingsCatalog"
 import { loadSnapshot, type Snapshot as ProviderSnapshot } from "./ProviderAPI"
 import { modelPending, readVerification } from "./ModelVerification"
-import { importedProfile, nativeProfileScope } from "./ProfileIdentity"
+import { importedProfile, nativeProfileScope, profileVisit } from "./ProfileIdentity"
 import { watchMagpie, type MagpieConnection } from "./Magpie"
 import { localMagpieOrigin, type MagpieHandoff } from "../../src/services/config/magpieProtocol"
 import { createPreferences, localize as l } from "./preferences"
@@ -36,7 +36,6 @@ import {
   saveSession,
   type Connection,
   type SessionEdit,
-  matchesLifetime,
   type SessionSnapshot,
 } from "./BambooSession"
 import * as api from "./BambooChat"
@@ -149,7 +148,10 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     lines = signal<MessageTranscriptState>(emptyMessageTranscript())
   const rows = computed(() => messageTranscriptToUi(lines()))
   const detached = signal<DetachedDraft | undefined>(undefined)
-  const connectedProfile = signal<{ id: string; owner: boolean } | undefined>(undefined)
+  type ManagedVisit = NonNullable<ReturnType<typeof profileVisit>> & {
+    memory: string; owner: boolean; sameAccount(): boolean
+  }
+  const connected = signal<ManagedVisit | undefined>(undefined)
   let activeLifetime: Pick<SessionSnapshot, "birth" | "created"> | undefined
   const draft = signal(""),
     draftModel = signal<PickerModelRef | undefined>(undefined),
@@ -215,12 +217,12 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
   const localText = () => quickDraft() || info()?.localText === true || (isLocalTextChatId(selected()) && !info())
   // Save the departing editor under the connection that populated it, even
   // if a different profile has already been admitted on the same port.
-  const draftPrefix = () => JSON.stringify([base(), connectedProfile()?.id, connectedProfile()?.owner]) + "\0"
+  const draftPrefix = () => JSON.stringify([base(), connected()?.memory, connected()?.owner ?? owner()]) + "\0"
   const admittedHere = () => {
-    const profile = connectedProfile()
-    return profile?.id === nativeProfileScope(base()) && (!profile || profile.owner === owner())
+    const visit = connected()
+    return !visit || (visit.current() && visit.sameAccount() && visit.owner === owner())
   }
-  const detachedScope = () => admittedHere() && (!connectedProfile() || owner()) ? draftPrefix() : undefined
+  const detachedScope = () => admittedHere() && (!connected() || owner()) ? draftPrefix() : undefined
   const ownedDraft = (value?: DetachedDraft) => value && value.scope === detachedScope() ? value : undefined
   const detachedDraft = () => ownedDraft(detached())
   const draftKey = (sid = selected()) =>
@@ -238,6 +240,10 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     (!isBundledEngine(base()) || !!nativeProfileScope(base()))
   const recovery = composerRecovery({
     enabled: storeAllowed,
+    writeGuard() {
+      const visit = connected()
+      return visit && (() => connected() === visit && admittedHere())
+    },
     profile: () => nativeProfileScope(base()),
     base,
     session: selected,
@@ -276,6 +282,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     return Boolean(draft() || images.loading() || images.items().length || skillIds().length || prompt())
   }
   function remember() {
+    if (!base()) return
     const key = draftKey(),
       old = drafts.get(key)
     drafts.set(key, {
@@ -402,7 +409,10 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       const value = await readConfirmedSession(ref)
       if (!valid(g) || seq !== infoRead) return
       const previous = observedLifetime(ref.session)
-      if (previous && !matchesLifetime(previous, value)) {
+      // Once a lifetime has been observed, gaining or losing a witness is
+      // a change too. Only the first read can bind an unobserved editor.
+      if (previous && (activeLifetime || previous.birth !== undefined || previous.created !== undefined) &&
+        (previous.birth !== value.birth || previous.created !== value.created)) {
         // A recycled ID must not inherit a reply, pending command, stream, attachment or send token.
         // Preserve the old text outside the active composer until explicitly copied or dismissed.
         const original = separateDraft(
@@ -554,9 +564,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       projectId.set(sid ? "" : project)
       workspacePath.set(sid ? "" : path)
       const saved = drafts.get(draftKey(sid))
-      // Lookups use the connection that owns this editor. Admission can be
-      // temporarily absent. Keep its record private until the owner returns.
-      detached.set(saved?.detached)
+      detached.set(ownedDraft(saved?.detached))
       command.set(null)
       workReference.set(saved?.reference)
       sideQuestion.set(saved?.sideQuestion ?? "")
@@ -725,24 +733,32 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     remember()
     enter(sid)
   }
-  function disconnect() {
-    if (busy() || connecting() || peerLocked()) return
+  // A revoked host cannot continue displaying the previous owner's editor.
+  // Keep the verified profile's drafts in memory for an authorized reconnect.
+  function detach(interrupted: boolean) {
+    const visit = connected()
+    if (interrupted && visit?.id && visit.memory === visit.id) remember()
     magpieConnection.set(null)
     magpieReview.set(null)
-    if (!auxiliary) signOut(base())
     serviceGeneration++
     ++defaultsRead
-    drafts.clear()
-    recovery.forget(base())
-    if (localRecovery()) void discardDiscussionDrafts(base())
+    if (!interrupted || visit?.memory !== visit?.id) {
+      const prefix = draftPrefix()
+      for (const key of drafts.keys()) if (key.startsWith(prefix)) drafts.delete(key)
+    }
+    if (!interrupted && storeAllowed()) {
+      recovery.forget(base())
+      void discardDiscussionDrafts(base())
+    } else recovery.leave()
+    if (!auxiliary && (!visit || visit.sameAccount())) signOut(base())
     localRecovery.set(false)
     defaultModel = undefined
     defaultEffort = "auto"
     defaultPermission = "default"
     defaultUltra = false
     batch(() => {
-      connectedProfile.set(undefined)
       base.set("")
+      connected.set(undefined)
       enter("")
       groups.set([])
       list.set([])
@@ -751,9 +767,16 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       features.set([])
       total.set(0)
       supportsStateFirst.set(false)
-      panel.set(auxiliary ? null : "connection")
+      panel.set(auxiliary || interrupted ? null : "connection")
     })
-    if (!auxiliary) void Storage.removeItem(backendKey).catch(() => {})
+    if (!interrupted && !auxiliary) void Storage.removeItem(backendKey).catch(() => {})
+  }
+  effect(() => {
+    if (!admittedHere()) untracked(() => detach(true))
+  })
+  function disconnect() {
+    if (busy() || connecting() || peerLocked()) return
+    detach(!admittedHere())
   }
   async function connect(value: string, firstSession?: string, auth?: SignIn) {
     if (busy() || connecting() || peerLocked()) return
@@ -778,12 +801,18 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       notice.set(messageOf(e))
       return
     }
-    const profile = nativeProfileScope(origin)
+    const visit = profileVisit(origin)
+    if (visit && !visit.current()) return
     connecting.set(true)
     notice.set("")
     let undo: (() => void) | undefined
     try {
-      if (auth && (auth.secret || auth.remote)) undo = await signIn(origin, auth)
+      if (auth && (auth.secret || auth.remote)) {
+        const before = sameAuthorization(origin)
+        undo = await signIn(origin, auth, () => !destroyed && before() && (!visit || visit.current()))
+      }
+      const sameAccount = sameAuthorization(origin)
+      const current = () => !destroyed && sameAccount() && (!visit || visit.current())
       let caps: string[] = [],
         admitted = false
       const restoreLocal =
@@ -807,7 +836,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
           })
           .catch(() => undefined),
       ])
-      if (destroyed || profile !== nativeProfileScope(origin)) {
+      if (!current()) {
         undo?.()
         return
       }
@@ -826,7 +855,10 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       defaultEffort = provider?.routes.chat.effort ?? "auto"
       defaultPermission = defaults?.permission ?? "default"
       batch(() => {
-        connectedProfile.set(profile ? { id: profile, owner: admitted } : undefined)
+        const memory = visit?.id && admitted && restoreLocal ? visit.id : undefined
+        connected.set(visit && {
+          ...visit, owner: admitted, sameAccount, memory: memory ?? visit.ephemeral + "." + serviceGeneration,
+        })
         localRecovery.set(restoreLocal)
         base.set(origin)
         owner.set(admitted)
@@ -987,6 +1019,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
   // Keep the editor and provider settings available while stopping every
   // path that could submit this draft, including speculative completion.
   const executionBlocked = () =>
+    !admittedHere() ||
     routingStale() ||
     (owner() && !selected() && modelPending(base())) ||
     (!!selected() && importedProfile(base()) && !info()) ||
