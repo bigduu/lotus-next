@@ -22,6 +22,7 @@ import { installTheme } from "../lotus-theme"
 
 import { panelPreferences, clampWidth } from "./WorkbenchLayout"
 import { SetupNotices } from "./SetupNotices"
+import { HandoffScreen } from "./HandoffScreen"
 function App() {
   installRenderers()
   const c = createConversation(false, !managed())
@@ -40,7 +41,7 @@ function App() {
       secondary.disconnect()
     }
   })
-  return (
+  const workspace = () => (
     <If
       when={c.panel() === "projects"}
       else={
@@ -61,6 +62,7 @@ function App() {
               }
             >
               <Settings
+                desktop={service}
                 updates={updates}
                 secondary={secondary}
                 chat={c}
@@ -76,6 +78,11 @@ function App() {
       }
     >
       <Projects chat={c} />
+    </If>
+  )
+  return (
+    <If when={!!service.handoff.page()} else={workspace()}>
+      <HandoffScreen flow={service.handoff} />
     </If>
   )
 }

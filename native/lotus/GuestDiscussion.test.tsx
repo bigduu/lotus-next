@@ -153,6 +153,109 @@ test("guest read changes immediately hide messages and recipients, then revoke a
   expect(app.shows("text:粘贴邀请链接")).toBe(true)
   expect(app.count("id:guest-body")).toBe(0)
 })
+for (const addressed of [true, false]) {
+  test("a guest retains both versions when only read access changes, original mention=" + addressed, async () => {
+    let read = true
+    const app = await start({
+      [identity]: () => ({ body: { ...profile, permissions: { read, post: true, invite: false } } }),
+      [post]: { status: 503 },
+    })
+    await join(app)
+    await app.waitFor("text:消息 1")
+    const mention = async () => {
+      await app.press("id:guest-mention")
+      await app.press("role:option[@助手]")
+    }
+    if (addressed) await mention()
+    await app.type("id:guest-body", "原请求")
+    await app.press("id:guest-send")
+    await app.waitFor("id:guest-error")
+    if (addressed) await app.press("id:guest-remove-model")
+    else await mention()
+    await app.type("id:guest-body", "另有补充")
+    read = false
+    await app.press("id:guest-refresh")
+    await app.waitFor("text:查看消息需要群主授权。")
+    expect(app.value("id:guest-body")).toBe("原请求另有补充")
+    expect(app.count("id:guest-remove-model")).toBe(0)
+    expect(app.enabled("id:guest-send")).toBe(false)
+    await app.press("id:guest-review")
+    await app.waitFor("text:原请求")
+    expect(app.texts().join("").includes("@model")).toBe(false)
+    expect(app.texts().join("").includes("@助手")).toBe(false)
+    await app.press("id:cancel")
+    read = true
+    await app.press("id:guest-refresh")
+    await app.waitFor("text:消息 1")
+    expect(app.count("id:guest-remove-model")).toBe(addressed ? 0 : 1)
+    expect(app.enabled("id:guest-send")).toBe(false)
+    expect(app.requests().filter((r) => r.url.endsWith("/messages")).length).toBe(1)
+    expect(JSON.stringify(app.storage()).includes("原请求")).toBe(false)
+  })
+}
+
+for (const denied of ["history", "mention"]) {
+  test("a 403 on " + denied + " hides but does not destroy the same guest's unresolved post", async () => {
+    let permissions = readWrite
+    let forbidRead = false
+    const app = await start({
+      [identity]: () => ({ body: { ...profile, permissions } }),
+      [endpoint + "?after=1"]: () => forbidRead ? { status: 403 } : { body: { ...page, messages: [] } },
+      [post]: { status: denied === "mention" ? 403 : 503 },
+    })
+    await join(app)
+    await app.waitFor("text:消息 1")
+    await app.press("id:guest-mention")
+    await app.press("role:option[@助手]")
+    await app.type("id:guest-body", "请核对")
+    await app.press("id:guest-send")
+    await app.waitFor("id:guest-error")
+    if (denied === "history") {
+      await app.type("id:guest-body", "未发送的补充")
+      forbidRead = true
+      await app.press("id:guest-refresh")
+    }
+    await app.waitUntil(() => !app.count("id:guest-body"))
+    expect(app.count("id:guest-review")).toBe(0)
+    expect(app.count("text:只读")).toBe(0)
+    expect(app.count("text:查看消息需要群主授权。")).toBe(0)
+    expect(app.count("text:消息 1")).toBe(0)
+    expect(app.count("id:guest-share")).toBe(0)
+    permissions = { read: false, post: true, invite: false }
+    await app.press("id:guest-refresh")
+    await app.waitFor("id:guest-body")
+    expect(app.count("id:guest-error")).toBe(0)
+    expect(app.value("id:guest-body")).toBe(denied === "history" ? "请核对未发送的补充" : "请核对")
+    expect(app.enabled("id:guest-send")).toBe(false)
+    await app.press("id:guest-review")
+    await app.waitFor("text:请核对")
+    expect(app.texts().join("").includes("@助手")).toBe(false)
+    await app.press("id:cancel")
+    expect(JSON.stringify(app.storage()).includes("请核对")).toBe(false)
+    const sent = () => app.requests().filter((r) => r.url.endsWith("/messages")).map((r) => JSON.parse(r.body!))
+    expect(sent().length).toBe(1)
+    forbidRead = false
+    permissions = readWrite
+    await app.press("id:guest-refresh")
+    await app.waitFor("id:guest-remove-model")
+    if (denied === "mention") {
+      await app.press("id:guest-send")
+      await app.waitUntil(() => sent().length === 2)
+      expect(sent()[1]).toEqual(sent()[0])
+    } else {
+      expect(app.enabled("id:guest-send")).toBe(false)
+      permissions = { read: true, post: false, invite: false }
+      await app.press("id:guest-refresh")
+      await app.waitUntil(() => !app.count("id:guest-body"))
+      permissions = readWrite
+      await app.press("id:guest-refresh")
+      await app.waitFor("id:guest-body")
+      expect(app.value("id:guest-body")).toBe("")
+      expect(app.count("id:guest-review")).toBe(0)
+    }
+  })
+}
+
 test("guest retries preserve the operation and selected recipient until a matching receipt", async () => {
   let operation = "",
     count = 0
@@ -178,10 +281,40 @@ test("guest retries preserve the operation and selected recipient until a matchi
   await app.waitFor("id:guest-error")
   expect(app.texts().join("").includes(token)).toBe(false)
   expect(app.value("id:guest-body")).toBe("帮忙确认")
+  await app.type("id:guest-body", " ")
   await app.press("id:guest-send")
   await app.waitUntil(() => app.value("id:guest-body") === "")
   expect(count).toBe(2)
 })
+test("a guest's new text survives late confirmation without saving guest messages locally", async () => {
+  let original: unknown
+  let delivered = false
+  const app = await start({
+    [post]: (r) => { original = JSON.parse(r.body!); return { status: 503 } },
+    [endpoint + "?after=1"]: () => ({
+      body: delivered
+        ? { ...page, last_sequence: 2, messages: [{ ...message(2), kind: "human", author: member, post: original }] }
+        : { ...page, messages: [] },
+    }),
+  })
+  await join(app)
+  await app.waitFor("text:消息 1")
+  await app.type("id:guest-body", "上一条")
+  await app.press("id:guest-send")
+  await app.waitFor("id:guest-error")
+  await app.type("id:guest-body", "的补充")
+  expect(app.enabled("id:guest-send")).toBe(false)
+  await app.press("id:guest-review")
+  await app.waitFor("text:上一条")
+  await app.press("id:cancel")
+  delivered = true
+  await app.press("id:guest-refresh")
+  await app.waitUntil(() => app.enabled("id:guest-send"))
+  expect(app.value("id:guest-body")).toBe("上一条的补充")
+  expect(app.requests().filter((r) => r.url.endsWith("/messages")).length).toBe(1)
+  expect(JSON.stringify(app.storage()).includes("上一条")).toBe(false)
+})
+
 test("guest read-only members can load older pages and cannot grant post or invite", async () => {
   const app = await start({
     [identity]: { body: { ...profile, permissions: { read: true, post: false, invite: true } } },

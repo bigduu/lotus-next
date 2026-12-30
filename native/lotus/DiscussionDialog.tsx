@@ -32,6 +32,7 @@ export function DiscussionDialog(props: {
   api: DiscussionClient
   current: string
   close: () => void
+  denied: (error: Error) => void
   finish: (room: Binding | null, note?: string) => void
 }) {
   const { action, room, member, guest } = props.choice,
@@ -78,6 +79,11 @@ export function DiscussionDialog(props: {
   cleanup(() => {
     live = false
   })
+  function fail(e: unknown, write = false) {
+    if (!live) return
+    if (e instanceof Error && ["inviteDenied", "lost", "unverified"].includes(e.message)) props.denied(e)
+    else error.set(roomError(e, write))
+  }
   async function prepare(offset = 0) {
     if (busy()) return
     busy.set(true)
@@ -96,7 +102,7 @@ export function DiscussionDialog(props: {
         if (live) projects.set(options)
       }
     } catch (e) {
-      if (live) error.set(roomError(e))
+      fail(e)
     } finally {
       if (live) busy.set(false)
     }
@@ -195,7 +201,7 @@ export function DiscussionDialog(props: {
         }
       }
     } catch (e) {
-      if (live) error.set(roomError(e, true))
+      fail(e, true)
     } finally {
       if (live) busy.set(false)
     }

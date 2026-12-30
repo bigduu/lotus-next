@@ -3,7 +3,9 @@ import { Text, Scroll, View, signal, computed, cleanup, untracked, windowSize, t
 import { text, localize as l } from "./preferences"
 import { DiscussionInput } from "./DiscussionInput"
 import { LinkedMarkdown } from "./LinkActions"
-import { discussionRecovery, draftKey, type RoomDraft as Draft } from "./DiscussionRecovery"
+import { discussionRecovery, draftKey } from "./DiscussionRecovery"
+import { blankDraft as empty, mentionLabels, received, reviseDraft, type RoomDraft as Draft } from "./DiscussionDraft"
+import { DeliveryNotice, DeliveryReview } from "./DiscussionDelivery"
 import { DiscussionDialog, type DialogChoice } from "./DiscussionDialog"
 import {
   discussionService,
@@ -18,11 +20,14 @@ import {
   type RoomActivity,
 } from "./DiscussionService"
 import { ensure } from "./ProjectService"
+import { nativeProfileScope, profileAvailable } from "./ProfileIdentity"
+import { handoffText } from "./locales/handoff"
 
 interface Host {
   base(): string
   owner(): boolean
   localRecovery?(): boolean
+  reviewRoom?: { (): { profile: string; resource: string; actor: string } | undefined; set(value: undefined): void }
   features(): string[]
   selected(): string
   select(id: string): void
@@ -30,7 +35,6 @@ interface Host {
   connecting(): boolean
   panel: { set(panel: null): void }
 }
-const empty = (): Draft => ({ text: "", ids: [] })
 const muted = "text-sm text-muted-foreground"
 const control = "flex-row items-center gap-2"
 const stamp = (v?: string | null) => (v && Number.isFinite(Date.parse(v)) ? new Date(v).toLocaleString() : "")
@@ -50,7 +54,7 @@ export function Discussions(props: { chat: Host }) {
   const c = props.chat
   return (
     <If
-      when={!!c.base() && c.owner() && c.features().includes(roomFeature)}
+      when={!!c.base() && profileAvailable(c.base()) && c.owner() && c.features().includes(roomFeature)}
       else={
         <View class="flex-1 items-center justify-center gap-4 bg-background">
           <Text class={muted}>请连接到支持讨论组的 Bamboo 所有者账户。</Text>
@@ -61,7 +65,7 @@ export function Discussions(props: { chat: Host }) {
       <Each
         of={[
           JSON.stringify([
-            c.base(),
+            c.base(), nativeProfileScope(c.base()),
             c
               .features()
               .filter((f) => f.startsWith("agent_discussion"))
@@ -85,7 +89,9 @@ function Rooms(props: { chat: Host }) {
     frame: number | undefined,
     follow = true,
     last = 0
-  const valid = () => live && base === c.base() && c.owner() && c.features().includes(roomFeature) && !c.connecting()
+  const profile = nativeProfileScope(base)
+  const valid = () => live && base === c.base() && profileAvailable(base) && profile === nativeProfileScope(base) &&
+    c.owner() && c.features().includes(roomFeature) && !c.connecting()
   const api = discussionService(base, c.features(), valid)
   const recovery = discussionRecovery(base, c.localRecovery?.() === true)
   const rows = signal<Binding[]>([]),
@@ -93,6 +99,11 @@ function Rooms(props: { chat: Host }) {
     members = signal<Member[]>([]),
     messages = signal<RoomMessage[]>([])
   const active = computed(() => rows().find((b) => b.group_id === chosen()))
+  // A controlled value alone leaves the previous room's native Undo stack intact.
+  const editorRoom = computed(() => {
+    const room = active()
+    return room ? [room] : []
+  })
   const archive = signal(false),
     roster = signal(false),
     menu = signal(false),
@@ -102,40 +113,65 @@ function Rooms(props: { chat: Host }) {
     error = signal("")
   const dialog = signal<DialogChoice | null>(null),
     draft = signal<Draft>(empty()),
+    recovered = signal(false),
     confirmed = signal(false)
   const drafts = new Map<string, Draft>(),
     activity = signal<RoomActivity[]>([]),
     seen = signal(new Map<string, number>())
   const leaving = signal<string | null>(null)
+  const reviewing = signal<Draft | null>(null)
+  const editor = () => draft().edit ?? draft()
   const desktop = () => windowSize().width >= 800
   const canManage = () => !!active() && api.has("management") && Number.isSafeInteger(active()?.revision)
-  const blocked = () => busy() || !!dialog() || c.busy() || c.connecting()
+  const unavailable = () => busy() || !!dialog() || c.busy() || c.connecting()
+  const blocked = () => unavailable() || !!reviewing()
   const filtered = computed(() => rows().filter((b) => b.title.toLowerCase().includes(q().trim().toLowerCase())))
   const dirty = () => Array.from(drafts.values()).some((d) => !!d.text || !!d.ids.length || !!d.pending)
-  const updateDraft = (d: Draft) => {
-    const room = active()
-    if (room) {
-      drafts.set(draftKey(room), d)
-      recovery.save(room, d)
-      draft.set(d)
-    }
+  function display(room: Binding, value: Draft) {
+    drafts.set(draftKey(room), value)
+    draft.set(value)
   }
-  const composed = () => draft().text.trim()
-  const toName = (id: string) => members().find((m) => m.id === id)?.name
+  function updateDraft(value: Draft) {
+    const room = active()
+    if (!room || !valid()) return
+    display(room, value)
+    void recovery.save(room, value)
+  }
+  function revise(text: string, ids: string[]) {
+    if (canEdit()) updateDraft(reviseDraft(draft(), text, ids))
+  }
+  // A send must never race an unsaved operation or silently overwrite the
+  // next draft. Recheck the same membership after the ordered storage write.
+  async function record(room: Binding, value: Draft) {
+    const before = draft()
+    const current = () => valid() && active() === room && draft() === before
+    if (!current()) return false
+    if (recovery.enabled && (await recovery.save(room, value, current)) !== "saved") {
+      if (current()) error.set(handoffText("roomStorageError"))
+      return false
+    }
+    if (!current()) return false
+    display(room, value)
+    return true
+  }
+  const canEdit = () => recovered() && !blocked() && leaving() === null && confirmed()
+  const composed = () => editor().text.trim()
+  const labeledMembers = computed(() => mentionLabels(members()))
+  const toName = (id: string) => labeledMembers().find((m) => m.id === id)?.name
   const canSend = () =>
-    confirmed() &&
+    canEdit() &&
+    !draft().edit &&
     !!composed() &&
     fits(composed(), 4096) &&
-    (draft().ids.length <= 1 || api.has("multi_mentions")) &&
-    draft().ids.every((id) => !!toName(id)) &&
-    !blocked()
+    (editor().ids.length <= 1 || api.has("multi_mentions")) &&
+    editor().ids.every((id) => !!toName(id))
   const items = computed(() =>
-    members()
+    labeledMembers()
       .filter((m) => m.id !== active()?.member.id)
       .map((m) => ({
         value: m.id,
         label: "@" + m.name + (m.role ? " · " + m.role : ""),
-        disabled: draft().ids.includes(m.id),
+        disabled: editor().ids.includes(m.id),
       })),
   )
   const first = () => messages()[0]?.sequence ?? 1
@@ -176,6 +212,7 @@ function Rooms(props: { chat: Host }) {
   }
   function reset() {
     revision++
+    reviewing.set(null)
     members.set([])
     messages.set([])
     confirmed.set(false)
@@ -185,24 +222,54 @@ function Rooms(props: { chat: Host }) {
     last = 0
     draft.set(empty())
   }
+  function suspend() {
+    reset()
+    rows.set([])
+    chosen.set("")
+    dialog.set(null)
+    leaving.set(null)
+    activity.set([])
+  }
+  function denied(e: Error) {
+    const choice = dialog()
+    if (!valid() || !choice) return
+    const room = choice.room
+    if (e.message !== "inviteDenied" || choice.action !== "invite" || !room) {
+      fail(e)
+      return
+    }
+    suspend()
+    void run(async () => {
+      await refresh(room.group_id, false, { resource: room.group_id, actor: room.member.id })
+      if (valid() && active())
+        error.set(l(
+          "无法创建来宾邀请。请检查远程访问和密码设置。",
+          "Could not create a guest invitation. Check remote access and password settings.",
+          "無法建立來賓邀請。請檢查遠端存取和密碼設定。",
+          "ゲストを招待できません。リモートアクセスとパスワードの設定を確認してください。",
+          "Impossible d’inviter un participant. Vérifiez les paramètres d’accès à distance et de mot de passe.",
+          "अतिथि का आमंत्रण नहीं बन सका। रिमोट एक्सेस और पासवर्ड की सेटिंग जाँचें।",
+        ))
+    })
+  }
   function fail(e: unknown, write = false) {
     if (!valid()) return
     if (e instanceof Error && e.message === "missing") {
       const room = active()
       if (room) {
-        drafts.delete(draftKey(room))
-        recovery.forget(room)
+        // An archived room also returns 404. Only an acknowledged delete
+        // can remove the saved post and its separate edit.
         reset()
         chosen.set("")
         rows.update((list) => list.filter((r) => r.group_id !== room.group_id))
       }
     }
-    if (e instanceof Error && e.message === "lost") {
-      reset()
-      rows.set([])
-      chosen.set("")
-      drafts.clear()
-      recovery.forget()
+    if (e instanceof Error && (e.message === "lost" || e.message === "unverified")) {
+      suspend()
+      if (e.message === "lost") {
+        drafts.clear()
+        recovery.forget()
+      }
     }
     error.set(roomError(e, write))
   }
@@ -232,47 +299,36 @@ function Rooms(props: { chat: Host }) {
       ensure(older.length === before - after! - 1)
       follow = false
       messages.set([...older, ...messages()])
-      return
+    } else {
+      members.set(result.members)
+      if (mode === "initial") {
+        draft.set(drafts.get(draftKey(room)) ?? empty())
+        messages.set(result.messages)
+      } else if (result.messages.length) messages.set([...messages(), ...result.messages])
+      confirmed.set(true)
     }
-    members.set(result.members)
-    if (mode === "initial") messages.set(result.messages)
-    else if (result.messages.length) messages.set([...messages(), ...result.messages])
-    confirmed.set(true)
-    const pending = draft().pending
-    if (
-      pending &&
-      result.messages.some(
-        (m) =>
-          m.post.operation_id === pending.operation_id &&
-          m.author.id === room.member.id &&
-          m.kind === "human" &&
-          m.post.text === pending.text &&
-          JSON.stringify(targets(m.post)) === JSON.stringify(targets(pending)),
-      )
-    ) {
-      updateDraft(empty())
+    if (recovered() && received(draft(), room.member.id, result.messages)) {
+      updateDraft(draft().edit ?? empty())
       error.set("")
     }
-    mark()
+    if (mode !== "older") mark()
   }
   async function choose(id: string) {
     reset()
     chosen.set(id)
     const room = active()
     if (!room) return
-    draft.set(drafts.get(draftKey(room)) ?? empty())
     await read("initial")
   }
-  async function refresh(id = chosen(), past = archive()) {
-    reset()
-    rows.set([])
-    chosen.set("")
+  async function refresh(id = chosen(), past = archive(), review?: { resource: string; actor: string }) {
+    suspend()
     archive.set(past)
     const list = await api.rooms(past)
     if (!valid()) return
     const updated = new Map(seen())
-    await recovery.hydrate(list, drafts, updated)
+    const restored = await recovery.hydrate(list, drafts, updated)
     if (!valid()) return
+    recovered.set(restored)
     rows.set(list)
     for (const b of list)
       if (!updated.has(draftKey(b))) {
@@ -280,7 +336,11 @@ function Rooms(props: { chat: Host }) {
         recovery.read(b, b.last_sequence ?? 0)
       }
     seen.set(updated)
-    await choose(list.find((b) => b.group_id === id)?.group_id ?? list[0]?.group_id ?? "")
+    if (review && !list.some((b) => b.group_id === review.resource && b.member.id === review.actor)) {
+      notice.set(handoffText("roomUnavailable"))
+      return
+    }
+    await choose(review?.resource ?? list.find((b) => b.group_id === id)?.group_id ?? list[0]?.group_id ?? "")
     if (valid() && !past && api.has("activity")) {
       const guard = revision
       void api
@@ -379,15 +439,26 @@ function Rooms(props: { chat: Host }) {
       }
     })
   }
+  function review() {
+    if (!canEdit() || !draft().pending) return
+    ++revision
+    reviewing.set(draft())
+  }
+  function resolveReviewed() {
+    const room = active(), reviewed = reviewing()
+    if (!room || !reviewed || unavailable() || reviewed !== draft() || !valid()) return
+    reviewing.set(null)
+    void run(async () => { await record(room, reviewed.edit ?? empty()) })
+  }
   async function send() {
     const room = active()
     if (!room || !canSend()) return
     const post = postFor(composed(), draft().ids, draft().pending)
-    updateDraft({ ...draft(), pending: post })
     await run(async () => {
+      if (!(await record(room, { ...draft(), pending: post }))) return
       await api.post(room, post)
-      if (!valid()) return
-      updateDraft(empty())
+      if (!valid() || active() !== room || draft().pending?.operation_id !== post.operation_id) return
+      updateDraft(draft().edit ?? empty())
       follow = true
       try {
         await read("next")
@@ -418,7 +489,7 @@ function Rooms(props: { chat: Host }) {
         if (valid() && guard === revision) activity.set(data)
       }
     } catch (e) {
-      if (guard === revision) fail(e)
+      if (guard === revision && !(e instanceof Error && e.message === "stale")) fail(e)
     } finally {
       polling = false
     }
@@ -431,7 +502,11 @@ function Rooms(props: { chat: Host }) {
     drafts.clear()
     if (frame !== undefined) cancelAnimationFrame(frame)
   })
-  untracked(() => void run(() => refresh()))
+  untracked(() => {
+    const review = c.reviewRoom?.()
+    c.reviewRoom?.set(undefined)
+    void run(() => refresh("", false, review && review.profile === profile ? review : undefined))
+  })
   return (
     <View class="flex-1 bg-background" testID="discussions-page">
       <View class="h-14 flex-row items-center gap-2 border-b border-border px-4">
@@ -770,9 +845,15 @@ function Rooms(props: { chat: Host }) {
               </Scroll>
               <View class="mx-auto w-full max-w-[864px] px-4 pb-4">
                 <View class="gap-2 rounded-2xl border border-input bg-card p-3 shadow-sm">
-                  <If when={!!draft().ids.length}>
+                  <If when={!recovered()}>
+                    <Text testID="room-recovery-error" class="text-sm text-destructive">{handoffText("roomReadError")}</Text>
+                  </If>
+                  <If when={!!draft().pending}>
+                    <DeliveryNotice id="room-review" disabled={!canEdit()} review={review} />
+                  </If>
+                  <If when={!!editor().ids.length}>
                     <View class="flex-row flex-wrap gap-1">
-                      <Each of={draft().ids} key={(id) => id}>
+                      <Each of={editor().ids} key={(id) => id}>
                         {(id) => (
                           <Button
                             id={"room-unmention-" + id()}
@@ -790,34 +871,40 @@ function Rooms(props: { chat: Host }) {
                               " ×"
                             }
                             compact
-                            disabled={blocked()}
-                            onPress={() =>
-                              updateDraft({ text: draft().text, ids: draft().ids.filter((v) => v !== id()) })
-                            }
+                            disabled={!canEdit()}
+                            onPress={() => revise(editor().text, editor().ids.filter((v) => v !== id()))}
                           />
                         )}
                       </Each>
                     </View>
                   </If>
-                  <DiscussionInput
-                    id="room-body"
-                    label={text("discussion_message")}
-                    placeholder={l(
-                      "发送消息，输入 @ 提及成员",
-                      "Write a message, use @ to mention a member",
-                      "傳送訊息，輸入 @ 提及成員",
-                      "メッセージを入力。@ でメンバーを指定",
-                      "Écrire un message, @ pour mentionner un membre",
-                      "संदेश लिखें, सदस्य को टैग करने के लिए @ लिखें",
+                  <Each of={editorRoom()} key={draftKey}>
+                    {(room) => (
+                      <DiscussionInput
+                        id="room-body"
+                        label={text("discussion_message")}
+                        placeholder={l(
+                          "发送消息，输入 @ 提及成员",
+                          "Write a message, use @ to mention a member",
+                          "傳送訊息，輸入 @ 提及成員",
+                          "メッセージを入力。@ でメンバーを指定",
+                          "Écrire un message, @ pour mentionner un membre",
+                          "संदेश लिखें, सदस्य को टैग करने के लिए @ लिखें",
+                        )}
+                        readonly={!canEdit() || room() !== active()}
+                        value={editor().text}
+                        selected={editor().ids}
+                        members={labeledMembers().filter((member) => member.id !== room().member.id)}
+                        multiple={api.has("multi_mentions")}
+                        onChange={(value, ids) => {
+                          if (room() === active()) revise(value, ids)
+                        }}
+                        send={() => {
+                          if (room() === active()) void send()
+                        }}
+                      />
                     )}
-                    readonly={blocked() || !confirmed()}
-                    value={draft().text}
-                    selected={draft().ids}
-                    members={members().filter((member) => member.id !== active()?.member.id)}
-                    multiple={api.has("multi_mentions")}
-                    onChange={(text, ids) => updateDraft({ text, ids })}
-                    send={() => void send()}
-                  />
+                  </Each>
                   <View class={control}>
                     <SelectField
                       id="room-mention"
@@ -828,13 +915,8 @@ function Rooms(props: { chat: Host }) {
                       placeholder={l("@ 成员", "@ Member", "@ 成員", "@ メンバー", "@ Membre", "@ सदस्य")}
                       value=""
                       options={items()}
-                      disabled={blocked() || !confirmed() || draft().ids.length >= 24}
-                      onChange={(id) =>
-                        updateDraft({
-                          text: draft().text,
-                          ids: api.has("multi_mentions") ? [...draft().ids, id] : [id],
-                        })
-                      }
+                      disabled={!canEdit() || editor().ids.length >= 24}
+                      onChange={(id) => revise(editor().text, api.has("multi_mentions") ? [...editor().ids, id] : [id])}
                     />
                     <Text class="min-w-0 flex-1 text-xs text-muted-foreground">
                       {fits(composed(), 4096)
@@ -852,7 +934,7 @@ function Rooms(props: { chat: Host }) {
                       id="room-send"
                       compact
                       variant="primary"
-                      label={draft().pending ? text("retry_b8784c8d") : text("message_action_send")}
+                      label={draft().pending && !draft().edit ? text("retry_b8784c8d") : text("message_action_send")}
                       disabled={!canSend()}
                       onPress={() => void send()}
                     />
@@ -869,7 +951,17 @@ function Rooms(props: { chat: Host }) {
           choice={dialog()!}
           current={c.selected()}
           close={() => dialog.set(null)}
+          denied={denied}
           finish={finish}
+        />
+      </If>
+      <If when={!!reviewing()}>
+        <DeliveryReview
+          draft={reviewing()}
+          name={toName}
+          disabled={unavailable() || reviewing() !== draft()}
+          cancel={() => reviewing.set(null)}
+          confirm={resolveReviewed}
         />
       </If>
       <If when={leaving() !== null}>

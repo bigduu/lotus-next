@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest"
 import { apiClient } from "@services/api"
 import type { ProjectBoardTicket } from "./projectBoard"
-import { runInBamboo, runOptions, updateTicket, validOutputs } from "./projectRun"
+import { codingOperation, runInBamboo, runOptions, updateTicket, validOutputs } from "./projectRun"
 import { ticketSnapshot } from "./testFixtures"
 vi.mock("@services/api", async (original) => ({ ...await original<typeof import("@services/api")>(),
   apiClient: { post: vi.fn(), postOnce: vi.fn() } }))
@@ -29,7 +29,7 @@ it("distinguishes a recorded dispatch with launch errors from an unrelated recei
   await expect(runInBamboo(plan, tree.worktree, "1", "op")).resolves.toEqual({ assignmentId: "attempt", launchFailed: true })
   expect(apiClient.postOnce).toHaveBeenCalledWith("tickets/project-run", { target, start: {
     ...tree, operation_id: "op", section_id: "1", project_revision: 9,
-  } })
+  } }, { redirect: "error" })
   await expect(runInBamboo(plan, tree.worktree, "1", "op")).rejects.toThrow()
 })
 it("updates the entire output policy atomically without dropping the digest or weakening acceptance", async () => {
@@ -73,4 +73,36 @@ it("binds owner clarification to the selected draft revision", async () => {
     operations: [{ op: "resolve_draft_questions", work_id: "A", expected_record_revision: draft.record_revision, resolution: "Linux" }],
   }))
   await expect(updateTicket({ ...draft, generation: 1 }, binding, fixture.snapshot, { kind: "clarify", resolution: "Linux" }, "op")).rejects.toThrow()
+})
+
+it("requires a live coding offer and binds a retry to every selected field", async () => {
+  const permit = "allow_host_commands"
+  sessionStorage.clear()
+  await expect(runInBamboo(plan, tree.worktree, "1", "op", permit)).rejects.toThrow()
+  expect(apiClient.postOnce).not.toHaveBeenCalled()
+  const offered = { ...plan, coding_available: true }
+  const op = codingOperation(offered, tree.worktree, "1")
+  expect(codingOperation(offered, tree.worktree, "1")).toBe(op)
+  for (const changed of [
+    { ...offered, target: { ...target, work_id: "B" } },
+    { ...offered, target: { ...target, record_revision: 3 } },
+    { ...offered, target: { ...target, authority_epoch: 2 } },
+    { ...offered, project_revision: 10 },
+    { ...offered, worktrees: [{ ...tree, head: "def" }] },
+    { ...offered, worktrees: [{ ...tree, branch: "changed" }] },
+  ]) expect(codingOperation(changed, tree.worktree, "1")).not.toBe(op)
+  vi.mocked(apiClient.postOnce).mockResolvedValueOnce({
+    status: "accepted_for_dispatch", operation_id: op, work_id: target.work_id, assignment_id: "only", errors: [],
+  })
+  await expect(runInBamboo(offered, tree.worktree, "1", op, permit)).resolves.toEqual({ assignmentId: "only", launchFailed: false })
+  expect(apiClient.postOnce).toHaveBeenCalledExactlyOnceWith("tickets/project-run", { target, start: {
+    ...tree, operation_id: op, project_revision: 9, section_id: "1", coding: permit,
+  } }, { redirect: "error" })
+})
+
+it("rejects a malformed capability and a path with ambiguous checkout identities", async () => {
+  for (const invalid of [{ ...plan, coding_available: "true" }, { ...plan, worktrees: [tree, { ...tree, head: "def" }] }]) {
+    vi.mocked(apiClient.post).mockResolvedValueOnce(invalid)
+    await expect(runOptions(target, new AbortController().signal)).rejects.toThrow()
+  }
 })

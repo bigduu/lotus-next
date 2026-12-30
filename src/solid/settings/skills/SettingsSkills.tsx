@@ -1,230 +1,148 @@
-import { createMemo, createSignal, For, onSettled, Show } from "solid-js"
-import { RefreshCw, Search } from "@lucide/solid"
-import { apiClient } from "@services/api"
-import { serviceFactory, type BambooConfig } from "@services/common/ServiceFactory"
+import { createSignal, For, onSettled, Show, useContext } from "solid-js"
+import { Plus, RefreshCw, X } from "@lucide/solid"
 import { skillService } from "@services/skill/SkillService"
-import type { ManagedSkill } from "@services/skill/types"
+import type { ManagedSkill, SkillDefinition } from "@services/skill/types"
 import { appStore } from "@shared/store/appStore/state"
-import { bambooConfigStore } from "@shared/store/bambooConfigState"
-import { cn } from "@/lib/utils"
+import { SkillDraftContext } from "../../chat/skillDraft"
 import { createUiText } from "../../shell/uiText"
-import { createStoreSelector } from "../../state/createStoreSelector"
-import { Badge } from "../../ui/badge"
 import { Button } from "../../ui/button"
-import { Input } from "../../ui/input"
-import { Switch } from "../../ui/switch"
+import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogDescription, ResponsiveDialogTitle } from "../../ui/responsive-dialog"
+import { createSkillCatalog } from "./skillCatalog"
+import { SkillDetails } from "./SkillDetails"
+import { SkillImportDialog } from "./SkillImportDialog"
+import { SkillList } from "./SkillList"
+import "./skills.css"
 
-const disabledSkills = (config: BambooConfig | null) => {
-  const entries = config?.skills?.disabled
-  return new Set(Array.isArray(entries) ? entries.flatMap((id) =>
-    typeof id === "string" && id.trim() ? [id.trim()] : []) : [])
-}
-
-let savingSkills = false
-
-async function readBambooConfig(): Promise<BambooConfig> {
-  // The shared convenience reader treats failed GETs as empty configuration.
-  // A write needs the real GET result to carry forward the model-limit file.
-  const config = await apiClient.get<BambooConfig>("bamboo/config")
-  const disabled = config?.skills?.disabled
-  if (!config || typeof config !== "object" || Array.isArray(config)
-    || (config.skills !== undefined && (!config.skills || typeof config.skills !== "object" || Array.isArray(config.skills)))
-    || (disabled !== undefined && (!Array.isArray(disabled) || !disabled.every((id) => typeof id === "string")))) {
-    throw new Error("Invalid Bamboo skill settings")
-  }
-  return config
-}
-
-const rememberConfig = (config: BambooConfig) => bambooConfigStore.setState({
-  config, lastLoadedAt: Date.now(), error: null,
-})
-
-export function SettingsSkills() {
+export function SettingsSkills(props: { headingId: string; onMcp: () => void }) {
   const text = createUiText()
-  const config = createStoreSelector(bambooConfigStore, (state) => state.config)
-  const [skills, setSkills] = createSignal<ManagedSkill[]>([])
-  const [loading, setLoading] = createSignal(true)
-  const [loadError, setLoadError] = createSignal<string | null>(null)
-  const [savingId, setSavingId] = createSignal<string | null>(null)
-  const [saveResult, setSaveResult] = createSignal<{ id: string; outcome: "saved" | "failed" } | null>(null)
-  const [search, setSearch] = createSignal("")
+  const draft = useContext(SkillDraftContext)
+  const catalog = createSkillCatalog(id => draft?.clear(id))
+  const [open, setOpen] = createSignal(false)
+  const [adding, setAdding] = createSignal(false)
+  const [applying, setApplying] = createSignal(false)
+  const [applyError, setApplyError] = createSignal(false)
+  const [replace, setReplace] = createSignal<{ skill: ManagedSkill; previous: SkillDefinition }>()
+  const busy = () => catalog.loading() || catalog.saving() || applying()
+  const dismiss = () => { setApplyError(false); catalog.dismiss() }
+  let root!: HTMLDivElement
   let mounted = true
-  let reading = false
-  const disabledIds = createMemo(() => disabledSkills(config()))
-  const query = createMemo(() => search().trim().toLowerCase())
-  const filtered = createMemo(() => {
-    const q = query()
-    if (!q) return skills()
-    return skills().filter((skill) => [
-      skill.id, skill.name, skill.description, skill.license, skill.compatibility, ...(skill.tool_refs ?? []),
-    ].join(" ").toLowerCase().includes(q))
-  })
+  onSettled(() => () => { mounted = false })
 
-  const load = async () => {
-    if (reading) return
-    reading = true
-    setLoading(true)
-    setLoadError(null)
-    try {
-      const [result, latest] = await Promise.all([skillService.listManagedSkills(), readBambooConfig()])
-      if (!mounted) return
-      rememberConfig(latest)
-      setSkills(result)
-    } catch {
-      if (mounted) setLoadError(text("failed_to_load_skills_25d4f16d"))
-    } finally {
-      reading = false
-      if (mounted) setLoading(false)
-    }
-  }
-
-  onSettled(() => {
-    void load()
-    return () => { mounted = false }
-  })
-
-  const toggle = async (skill: ManagedSkill, enabled: boolean) => {
-    if (savingSkills || reading || skill.availability === "view_only") return
-    savingSkills = true
-    setSavingId(skill.id)
-    setSaveResult(null)
-    try {
-      const latest = await readBambooConfig()
-      if (!mounted) return
-      const disabled = disabledSkills(latest)
-      if (enabled === !disabled.has(skill.id)) {
-        rememberConfig(latest)
-        return
+  const navigate = (detail: boolean) => {
+    const origin = document.activeElement
+    setOpen(detail)
+    requestAnimationFrame(() => {
+      if (!mounted || open() !== detail) return
+      // A keyboard user may have reached a control before the next frame.
+      const focused = document.activeElement
+      if (focused && focused !== document.body && focused !== origin) return
+      const target = detail ? root.querySelector<HTMLElement>(".skill-back")
+        : root.querySelector<HTMLElement>('.skill-row[aria-current="true"]') ?? root.querySelector<HTMLElement>(".skill-search input")
+      if (target?.offsetWidth) {
+        target.focus({ preventScroll: true })
+        target.scrollIntoView({ block: "nearest" })
       }
-      if (enabled) disabled.delete(skill.id)
-      else disabled.add(skill.id)
-
-      // Config is redacted on GET. Only submit the edited section plus the
-      // explicitly retained model limits, which the backend deletes if absent.
-      await serviceFactory.setBambooConfig({
-        skills: { ...latest.skills, disabled: [...disabled].sort() },
-        ...(latest.model_limits === undefined ? {} : { model_limits: latest.model_limits }),
-      })
-      const verified = await readBambooConfig()
-      if (disabledSkills(verified).has(skill.id) === enabled) throw new Error("Unconfirmed skill state")
-      rememberConfig(verified)
-      if (mounted) setSaveResult({ id: skill.id, outcome: "saved" })
-      // The active slash menu uses the enabled-only list.
-      void appStore.getState().loadSkills()
-    } catch {
-      if (mounted) setSaveResult({ id: skill.id, outcome: "failed" })
-    } finally {
-      savingSkills = false
-      if (mounted) setSavingId(null)
+    })
+  }
+  const installed = async (id: string, enabled: boolean) => {
+    setAdding(false)
+    dismiss()
+    void appStore.getState().loadSkills()
+    if (await catalog.load({ id, enabled })) {
+      navigate(true)
+      requestAnimationFrame(() => root.querySelector('.skill-row[aria-current="true"]')?.scrollIntoView({ block: "nearest" }))
     }
   }
 
-  return (
-    <div class="space-y-3">
-      <div class="flex items-start justify-between gap-2">
-        <p class="settings-help">
-          {text("type_in_the_composer_dcfa53f6")} <code>/</code>{text("to_trigger_a_skill_disabled_skills_are_excluded_from_sy_fa49c48f")}
-        </p>
-        <Button size="sm" variant="secondary" class="shrink-0" onClick={() => void load()} disabled={loading() || savingId() !== null}>
-          <RefreshCw class={cn("size-4", loading() && "animate-spin")} />{text("refresh_aee88743")}
+  const apply = async (skill: ManagedSkill, expected: SkillDefinition | null | undefined, confirmed = false) => {
+    if (!draft || expected === undefined || busy() || catalog.state(skill) !== "enabled" || catalog.loadError()) return
+    if (expected && expected.id !== skill.id && !confirmed) {
+      setReplace({ skill, previous: expected })
+      return
+    }
+    setReplace(undefined)
+    setApplying(true)
+    dismiss()
+    try {
+      // Recheck the callable catalog. A file or the active draft can change while the dialog is open.
+      const { skills } = await skillService.listSkills(undefined, true)
+      const live = skills.find(item => item.id === skill.id)
+      if (!mounted) return
+      if (!live || live.name !== skill.name || live.prompt !== skill.prompt ||
+          JSON.stringify(live.tool_refs) !== JSON.stringify(skill.tool_refs) ||
+          draft.current() !== expected || catalog.current()?.id !== skill.id || !draft.apply(live)) {
+        setApplyError(true)
+      }
+    } catch {
+      if (mounted) setApplyError(true)
+    } finally {
+      if (mounted) setApplying(false)
+    }
+  }
+
+  return <div class="skills-page" ref={element => { root = element }}>
+    <div class="skills-header">
+      <h2 class="settings-title" id={props.headingId} tabindex={-1}>{text("skills_99aea2f9")}</h2>
+      <p class="settings-panel-hint">{text("skill_page_hint")}</p>
+      <div>
+        <Button size="icon" variant="outline" aria-label={text("refresh_aee88743")} title={text("refresh_aee88743")}
+          onClick={() => { dismiss(); void catalog.load() }} disabled={busy()}>
+          <RefreshCw class={catalog.loading() ? "animate-spin" : undefined} />
+        </Button>
+        <Button disabled={busy()} aria-label={text("skill_import_title")} onClick={() => setAdding(true)}>
+          <Plus /><span class="skill-add-label">{text("skill_import_title")}</span>
+          <span class="skill-add-short">{text("add_7a8a11ea")}</span>
         </Button>
       </div>
-      <div class="relative">
-        <Search class="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input class="pl-8" aria-label={text("search_skills_name_description_tools_7b0a1647")}
-          placeholder={text("search_skills_name_description_tools_7b0a1647")} value={search()}
-          onInput={(event) => setSearch(event.currentTarget.value)} />
-      </div>
-      <Show when={loadError()}>
-        <p role="alert" class="text-xs text-destructive">{loadError()}</p>
-      </Show>
-      <Show when={!(loading() && skills().length === 0)} fallback={
-        <p role="status" class="text-xs text-muted-foreground">{text("loading_4927a53b")}</p>
-      }>
-        <Show when={filtered().length > 0} fallback={
-          <p class="text-xs text-muted-foreground">{text(query() ? "no_skills_match_the_current_search_578e81dc" : "no_skills_yet_990d5ec7")}</p>
-        }>
-          <p class="text-xs text-muted-foreground">
-            {text("total_76e547a8")} {skills().length} {text("skills_ac2141d1")} {disabledIds().size > 0 ? text("disabled_7f49fd2e", { v0: disabledIds().size }) : ""}
-          </p>
-          <p class="settings-help">{text("skill_quality_help")}</p>
-          <ul class="divide-y">
-            <For each={filtered()} keyed={(skill: ManagedSkill) => skill.id}>
-              {(skill) => {
-                const disabled = () => disabledIds().has(skill().id)
-                const availability = () => skill().availability
-                const outcome = () => {
-                  const result = saveResult()
-                  return result?.id === skill().id ? result.outcome : undefined
-                }
-                return (
-                  <li class="min-w-0 py-3 [overflow-wrap:anywhere]">
-                    <div class="flex items-center gap-2">
-                      <span class="min-w-0 flex-1 truncate font-medium">{skill().name}</span>
-                      <Show when={availability() !== "view_only"}>
-                        <Badge variant="outline" class="text-[10px]">
-                          {text(disabled() ? "skill_state_disabled" : "skill_state_enabled")}
-                        </Badge>
-                        <Switch checked={!disabled()} disabled={loading()} readOnly={savingId() !== null}
-                          class={savingId() !== null ? "opacity-50" : undefined}
-                          aria-label={text("enable_57077dfa", { v0: skill().name })}
-                          onCheckedChange={(enabled) => void toggle(skill(), enabled)} />
-                      </Show>
-                    </div>
-                    <div class="mt-2 flex flex-wrap items-center gap-1">
-                      <Badge variant="secondary">
-                        {text(availability() === "ready" ? "skill_ready" : availability() === "retained" ? "skill_retained" : "skill_view_only")}
-                      </Badge>
-                      <Badge variant="outline">
-                        {skill().score === null ? text("skill_unrated") : text("skill_quality_score", { v0: skill().score })}
-                      </Badge>
-                    </div>
-                    <Show when={skill().description}>
-                      <p class="mt-1 settings-help">{skill().description}</p>
-                    </Show>
-                    <Show when={skill().suggestions.length > 0}>
-                      <details class="settings-disclosure mt-2 text-xs leading-relaxed">
-                        <summary>{text("skill_suggestions")}</summary>
-                        <ul class="mt-1 list-disc space-y-1 ps-5 text-muted-foreground">
-                          <For each={skill().suggestions}>
-                            {(suggestion) => (
-                              <li>
-                                <Show when={suggestion.location}>
-                                  <span class="me-1 font-medium">{suggestion.location}</span>
-                                </Show>
-                                {suggestion.message}
-                              </li>
-                            )}
-                          </For>
-                        </ul>
-                      </details>
-                    </Show>
-                    <Show when={skill().license || skill().compatibility || (skill().tool_refs?.length ?? 0) > 0}>
-                      <div class="mt-2 flex flex-wrap items-center gap-1">
-                        <Show when={skill().license}>
-                          <Badge variant="secondary" class="text-[10px]">License: {skill().license}</Badge>
-                        </Show>
-                        <Show when={skill().compatibility}>
-                          <Badge variant="secondary" class="text-[10px]">{text("compatible_0225420a")} {skill().compatibility}</Badge>
-                        </Show>
-                        <For each={skill().tool_refs ?? []}>
-                          {(ref) => <Badge variant="outline" class="text-[10px] font-normal text-muted-foreground">{ref}</Badge>}
-                        </For>
-                      </div>
-                    </Show>
-                    <p role="status" class={cn("mt-2 text-xs text-muted-foreground", outcome() !== "saved" && "sr-only")}>
-                      {outcome() === "saved" ? text("skill_state_saved") : ""}
-                    </p>
-                    <Show when={outcome() === "failed"}>
-                      <p role="alert" class="mt-2 text-xs text-destructive">{text("failed_to_save_skill_state_369d373b")}</p>
-                    </Show>
-                  </li>
-                )
-              }}
-            </For>
-          </ul>
-        </Show>
+    </div>
+
+    <Show when={catalog.loadError()}>{message => <p class="skill-alert" role="alert">{text(message())}</p>}</Show>
+    <Show when={applyError()}><p class="skill-alert" role="alert">{text("skill_apply_error")}</p></Show>
+    <div class="skill-notice" data-visible={catalog.result() || catalog.installed() ? "true" : "false"}>
+      <span role="status">{catalog.installed() ? text("skill_install_verified", { name: catalog.installed() })
+        : catalog.result()?.success ? text("skill_state_saved") : ""}</span>
+      <Show when={catalog.result()}>{result => <>
+        <Show when={!result().success}><span class="skill-alert" role="alert">{text("failed_to_save_skill_state_369d373b")}</span></Show>
+        <span class="truncate">{result().skill.name}</span>
+        <Button size="sm" variant="link" disabled={busy() || !!catalog.loadError()}
+          onClick={() => void catalog.toggle(result().skill, result().success ? !result().enabled : result().enabled)}>
+          {text(result().success ? "ledger_undo" : "retry_b8784c8d")}
+        </Button>
+      </>}</Show>
+      <Show when={catalog.result() || catalog.installed()}>
+        <Button size="icon" variant="ghost" aria-label={text("close_3fd47edc")} onClick={dismiss}><X /></Button>
       </Show>
     </div>
-  )
+
+    <Show when={catalog.skills().length || !catalog.loading()} fallback={<p class="settings-help">{text("loading_4927a53b")}</p>}>
+      <div class="skill-split" data-detail={open() && catalog.current() ? "true" : "false"}>
+        <SkillList catalog={catalog} onSelect={skill => { catalog.select(skill.id); dismiss(); navigate(true) }} />
+        <Show when={!catalog.current()}><p class="skill-placeholder">{text("skill_empty_detail")}</p></Show>
+        <For each={catalog.current() ? [catalog.current()!] : []} keyed={(skill: ManagedSkill) => skill.id}>
+          {skill => <SkillDetails skill={skill()} outsideFilter={catalog.outsideFilter()} enabled={catalog.state(skill()) === "enabled"}
+            unavailable={!!catalog.loadError()} busy={busy()}
+            canApply={draft?.current() !== undefined} attached={draft?.current()?.id === skill().id}
+            onApply={() => void apply(skill(), draft?.current())} onBack={() => navigate(false)}
+            onToggle={enabled => { setApplyError(false); void catalog.toggle(skill(), enabled) }} />}
+        </For>
+      </div>
+    </Show>
+
+    <Show when={adding()}>
+      <SkillImportDialog onClose={() => setAdding(false)} onInstalled={(id, enabled) => void installed(id, enabled)}
+        onMcp={() => { setAdding(false); props.onMcp() }} />
+    </Show>
+    <Show when={replace()} keyed>{target => <ResponsiveDialog open onOpenChange={value => { if (!value) setReplace(undefined) }}>
+      <ResponsiveDialogContent class="p-5" showCloseButton={false}>
+        <ResponsiveDialogTitle>{text("skill_replace_title")}</ResponsiveDialogTitle>
+        <ResponsiveDialogDescription class="mt-2 [overflow-wrap:anywhere]">
+          {text("skill_replace_body", { previous: target.previous.name, next: target.skill.name })}
+        </ResponsiveDialogDescription>
+        <div class="mt-5 flex flex-wrap justify-end gap-2">
+          <Button variant="outline" onClick={() => setReplace(undefined)}>{text("cancel_2cd0f3be")}</Button>
+          <Button disabled={busy()} onClick={() => void apply(target.skill, target.previous, true)}>{text("skill_replace_confirm")}</Button>
+        </div>
+      </ResponsiveDialogContent>
+    </ResponsiveDialog>}</Show>
+  </div>
 }

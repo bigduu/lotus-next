@@ -6,7 +6,7 @@ import { canAnimateFeedback, motionTiming } from "@shared/theme/motion"
 import type { Attachment, InputState } from "@shared/store/appStore/slices/inputStateSlice"
 import { checkAnalysisWorkspace, type AnalysisWorkspace } from "./files/analysisWorkspace"
 import { containsFilePath, recentReferences, type Reference } from "./files/references"
-import { watchFileDrops } from "@shared/services/FileOperationsService"
+import { readLocalImage, watchFileDrops } from "@shared/services/FileOperationsService"
 import { appStore } from "@shared/store/appStore/state"
 import { newSessionPermissionStore } from "@shared/store/newSessionPermissionState"
 import { createDraftCompletions } from "@services/chat/draftCompletion"
@@ -15,12 +15,13 @@ import { isSessionLoopCommand, supportsAutomaticSessionLoopStatus } from "@servi
 import { getDraftCompletionEnabled, subscribeDraftCompletionEnabled } from "@shared/store/draftCompletionPreferenceState"
 import type { SideChatIntent } from "@/lib/sideChatIntent"
 import { createImageReview } from "./createImageReview"
-import { fileToAttachment, type ChatImageAttachment } from "@/lib/chatImageAttachments"
+import { fileToAttachment, localImageAttachment, splitImageDrop, type ChatImageAttachment } from "@/lib/chatImageAttachments"
 import { peekPendingTemplatePrompt } from "@/lib/pendingTemplatePrompt"
 import { isDefaultSupervisor, sessionDisplayTitle } from "@/lib/supervisor"
 import { getRootModeFenceState } from "@/lib/rootModeTransitionState"
 import { cn } from "@/lib/utils"
 import { Button } from "../ui/button"
+import { DropHint } from "../ui/DropHint"
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover"
 import { DialogLayerMount } from "../ui/layer-scope"
 import { composerControlClassName, composerIconButtonClassName } from "@/lib/composer/composerStyles"
@@ -36,6 +37,7 @@ import { RunInteractions } from "./RunInteractions"
 import { ComposerModelControls } from "./model/ComposerModelControls"
 import { createUiLocale, createUiText } from "../shell/uiText"
 import type { createChat } from "./createChat"
+import type { SkillDraft } from "./skillDraft"
 import { createComposerCommands } from "./commands/createComposerCommands"
 import { ComposerCommandMenus } from "./commands/ComposerCommandMenus"
 import { QuickPath, classification, type QuickEntry } from "./QuickTaskEntry"
@@ -92,6 +94,7 @@ function ImageRouteStatus(props: { status: ImageRequestStatus }) {
 export type ComposerMounts = { activity: HTMLDivElement; progress: HTMLDivElement }
 export type ComposerDraftEditor = {
   readonly hasDraft: boolean
+  skillDraft: SkillDraft
   insertIfEmpty: (sessionId: string, content: string) => boolean
 }
 
@@ -384,6 +387,7 @@ export function ComposerPanel(props: {
   const commands = createComposerCommands({
     chat: props.chat,
     draftKey,
+    draftEpoch: () => props.draftEpoch,
     workspacePath: mentionWorkspace,
     inputId,
     running,
@@ -401,24 +405,53 @@ export function ComposerPanel(props: {
   })
   const recent = recentReferences()
   const referenceScope = () => JSON.stringify([draftOrigin() ?? getBackendStorageScope(), mentionWorkspace()])
-  const [fileHover, setFileHover] = createSignal(false)
+  const [fileHover, setFileHover] = createSignal<"drop_to_reference_files" | "drop_to_add_images_6ccb05f2" | "drop_images_and_files">()
   let input: ComposerInputHandle | null = null
   onSettled(() => watchFileDrops((event) => {
-    const inside = event && input && props.pageVisible !== false
-      && surface.contains(document.elementFromPoint(event.left, event.top))
-    setFileHover(Boolean(inside && !event.dropped))
-    if (inside && event.dropped) {
-      input?.insertFiles(event.paths, event)
-      recent.remember(referenceScope(), event.paths.map(path => ({ path, local: true })))
-      setPicking(false)
+    if (!event || !input || props.pageVisible === false
+      || !surface.contains(document.elementFromPoint(event.left, event.top))) {
+      setFileHover(undefined)
+      return
     }
+    const { images, references } = splitImageDrop(event.paths)
+    if (!event.dropped) {
+      setFileHover(!images.length ? "drop_to_reference_files" : references.length ? "drop_images_and_files" : "drop_to_add_images_6ccb05f2")
+      return
+    }
+    setFileHover(undefined)
+    setPicking(false)
+    if (references.length) {
+      input.insertFiles(references, event)
+      recent.remember(referenceScope(), references.map(path => ({ path, local: true })))
+    } else input.focus()
+    if (images.length) void addFiles(images)
   }))
   const setInputRef = (handle: ComposerInputHandle | null) => {
     input = handle
     commands.setInputRef(handle)
+    const currentSkill = () => {
+      const chat = props.chat
+      if (handle !== input || !chat.booted || appStore.getState().currentSessionId !== chat.currentSessionId
+        || chat.selectionHistoryPending || props.quick || handoff() || props.semantic || textOnly()
+        || (chat.currentSessionId && !commands.ordinarySessionId) || running() || chat.sending
+        || queuedSend() || submissionPending() || blocked()) return undefined
+      return commands.selectedSkill
+    }
     props.onEditorChange?.(handle && {
       get hasDraft() { return Boolean(value() || imageDraft()?.length || commands.selectedSkill) },
       insertIfEmpty,
+      skillDraft: {
+        current: currentSkill,
+        apply(skill) {
+          if (currentSkill() === undefined) return false
+          commands.attachSkill(skill)
+          return true
+        },
+        clear(id) {
+          const selected = commands.selectedSkill
+          if (input === handle && selected?.id === id) commands.clearSkill(selected)
+        },
+      },
     })
   }
   const featureSessionId = () => props.pageVisible !== false ? commands.ordinarySessionId : null
@@ -545,21 +578,40 @@ export function ComposerPanel(props: {
     return predictions.forSession(props.chat.currentSessionId, scope, props.chat.messages, session)
   })
 
-  const [imageRead, setImageRead] = createSignal<{ owner: DraftIdentity; done: Promise<void> }>()
-  const readingImages = () => imageRead()?.owner === draftIdentity()
-  const addFiles = async (files: FileList | File[]) => {
-    const identity = draftIdentity()
-    const epoch = props.draftEpoch
-    const images = Array.from(files).filter((file) => file.type.startsWith("image/"))
+  const imageSessionBirth = createMemo(() => props.chat.currentChat?.createdAtExact ?? props.chat.currentChat?.createdAt)
+  const imageOwner = createMemo(() => ({
+    draft: draftIdentity(), epoch: draftKey() ? undefined : props.draftEpoch, origin: draftOrigin(),
+    birth: imageSessionBirth(),
+  }))
+  const [imageFailure, setImageFailure] = createSignal<{ owner: ReturnType<typeof imageOwner>; names: string }>()
+  const [imageRead, setImageRead] = createSignal<{ owner: ReturnType<typeof imageOwner>; done: Promise<void> }>()
+  const readingImages = () => imageRead()?.owner === imageOwner()
+  const addFiles = async (files: FileList | File[] | string[]) => {
+    const owner = imageOwner()
+    const key = owner.draft.key
+    const images = Array.from<File | string>(files).filter(file => typeof file === "string" || file.type.startsWith("image/"))
     if (!images.length) return
     const previous = readingImages() ? imageRead()?.done : undefined
     let finish!: () => void
-    const read = { owner: identity, done: new Promise<void>(resolve => { finish = resolve }) }
+    const read = { owner, done: new Promise<void>(resolve => { finish = resolve }) }
     setImageRead(read)
     try {
       await previous
-      const converted = await Promise.all(images.map(fileToAttachment))
-      if (draftIdentity() !== identity || (!identity.key && epoch !== props.draftEpoch)) return
+      const converted: ChatImageAttachment[] = []
+      const failed: string[] = []
+      for (const image of images) {
+        if (!surface.isConnected || owner !== imageOwner()) return
+        const name = typeof image === "string" ? image.split(/[\\/]/).pop()! : image.name
+        try {
+          converted.push(typeof image === "string"
+            ? localImageAttachment(name, await readLocalImage(image)) : await fileToAttachment(image))
+        } catch {
+          failed.push(name)
+        }
+      }
+      if (!surface.isConnected || owner !== imageOwner()) return
+      setImageFailure(failed.length ? { owner, names: failed.join(", ") } : undefined)
+      if (!converted.length) return
       const additions = converted.map((preview, index) => {
         const { id, name, base64, size, type } = preview
         const item = { id, name, base64, size, type }
@@ -568,9 +620,7 @@ export function ComposerPanel(props: {
         return item
       })
       const store = appStore.getState()
-      store.setAttachments(identity.key, [...store.getInputState(identity.key).attachments, ...additions])
-    } catch (error) {
-      console.error("[solid-composer] Could not attach image:", error)
+      store.setAttachments(key, [...store.getInputState(key).attachments, ...additions])
     } finally {
       finish()
       if (read === imageRead()) setImageRead(undefined)
@@ -618,6 +668,7 @@ export function ComposerPanel(props: {
     if (quick) props.onQuickBusy?.(true)
     setSubmitting(true)
     setCommandNotice(null)
+    setImageFailure(undefined)
     const reference = props.reference
     const sessionCreated = props.captureSessionCreated()
     const origin = worktree.capture()
@@ -914,6 +965,11 @@ export function ComposerPanel(props: {
       <Show when={commandNotice()?.key === draftKey()}><p role="alert" class="mx-2 mb-2 text-xs text-destructive">
         {commandNotice()?.message}
       </p></Show>
+      <Show when={imageFailure()?.owner === imageOwner() && imageFailure()}>{failure =>
+        <p role="alert" class="mx-2 mb-2 line-clamp-2 break-words text-xs text-destructive">
+          {text("image_attach_failed", { names: failure().names })}
+        </p>
+      }</Show>
       <Show when={allowAnalysis() && hasPath() && !keepAsText()}>
         <div class="mx-2 mb-1 flex flex-wrap items-center gap-x-3 text-xs">
           <span class="text-muted-foreground">{text("analysis_hint")}</span>
@@ -1014,12 +1070,8 @@ export function ComposerPanel(props: {
       </div>
       <div ref={(element) => { surface = element }} data-composer-surface="" data-submitting={submitting() ? "" : undefined}
         class={cn("min-w-0 rounded-2xl border border-input bg-card p-1.5", draftKey() && "session-composer")}
-        style={{ position: fileHover() ? "relative" : undefined }}>
-        <Show when={fileHover()}>
-          <div class="pointer-events-none absolute inset-0 z-[60] flex items-center justify-center rounded-2xl border-2 border-dashed border-primary bg-primary/10 text-sm font-medium text-primary">
-            <span class="rounded-lg bg-background px-3 py-2 shadow-sm">{text("drop_to_reference_files")}</span>
-          </div>
-        </Show>
+        style={fileHover() ? { position: "relative", "box-shadow": "none", "border-color": "transparent" } : undefined}>
+        <Show when={fileHover()}>{hint => <DropHint label={text(hint())} />}</Show>
         <Show when={attachments().length}>
           <div data-composer-attachments=""
             class="max-h-[clamp(5.25rem,calc(35dvh-2rem),16rem)] overflow-y-auto overscroll-contain scroll-py-1 px-2 py-1">
@@ -1056,7 +1108,7 @@ export function ComposerPanel(props: {
                   <button type="button" onClick={() => props.onPreviewImage(attachment.url)}
                     class="block overflow-hidden rounded-lg border">
                     <img ref={element => revealPreview(element, attachment)}
-                      class="size-16 object-cover" style={{ "max-width": thumbnailLimit, "max-height": thumbnailLimit }}
+                      class="size-16 bg-muted object-contain" style={{ "max-width": thumbnailLimit, "max-height": thumbnailLimit }}
                       src={attachment.url} alt={attachment.name} />
                   </button>
                   <button type="button" aria-label={text("remove_image_86d72aab")}

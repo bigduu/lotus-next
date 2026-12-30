@@ -225,6 +225,33 @@ describe("AssistantMarkdown streaming behavior", () => {
     expect(semanticHtml(persisted.container)).toBe(semanticHtml(transitioning.container))
   })
 
+  it("keeps a long reply selected while the live tail advances and finishes like saved Markdown", async () => {
+    const section = "**核对** 摘要\n\n- 已验证\n- 详见 `summary` 清单。\n\n"
+    let source = section.repeat(36)
+    const view = await mountMarkdown(source, true)
+    const first = view.container.querySelector("strong")!
+    const range = document.createRange()
+    range.selectNodeContents(first)
+    const selection = document.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+    try {
+      for (const delta of [section.repeat(30), "整理", "完成。"]) {
+        source += delta
+        await view.render(source, true)
+        expect(view.container.querySelector("strong")).toBe(first)
+        expect(selection.toString()).toBe("核对")
+        expect(view.container.querySelectorAll("[data-assistant-streaming-caret]")).toHaveLength(1)
+      }
+    } finally {
+      selection.removeAllRanges()
+    }
+    expect(view.container.textContent).toContain("整理完成。")
+    await view.render(source, false)
+    const saved = await mountMarkdown(source, false)
+    expect(semanticHtml(view.container)).toBe(semanticHtml(saved.container))
+  })
+
   it("reveals new CJK groups without replaying a growing or completed chunk", async () => {
     const prefix = "中".repeat(32)
     const view = await mountMarkdown(prefix, true)

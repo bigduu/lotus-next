@@ -21,6 +21,7 @@ import {
   ResponsiveDialogTitle,
 } from "../ui/responsive-dialog"
 import { DefaultsEditor } from "./DefaultsEditor"
+import { ChatDefaultConflict, draftFromDefaults, saveDefaults } from "./providerDefaults"
 import { InstanceEditor } from "./InstanceEditor"
 
 // Use the actual provider editors, including the editable combobox. The
@@ -1033,6 +1034,26 @@ describe("Provider defaults authoritative refresh", () => {
     })
   })
 
+  it.each(["ordinary save", "task edit", "subagent edit", "ultra edit"])(
+    "preserves conflict handling for an already-matching Chat default with %s", async scenario => {
+      const canonical = snapshot("new-chat")
+      const baseline = draftFromDefaults(undefined, false)
+      const draft = draftFromDefaults(canonical.defaults, false)
+      if (scenario === "task edit") draft.roles.fast = { ...draft.roles.chat }
+      if (scenario === "subagent edit") draft.subagentModels.worker = { ...draft.roles.chat }
+      if (scenario === "ultra edit") draft.chatUltra = true
+      setStore({ providerSnapshot: canonical })
+      vi.spyOn(apiClient, "get").mockResolvedValue({})
+      vi.mocked(settingsService.getProviderInstances).mockResolvedValue(canonical)
+      const post = vi.spyOn(apiClient, "post")
+      const attempt = { isCurrent: () => true, beforeWrite: vi.fn(() => true) }
+      await expect(saveDefaults(draft, baseline, key => key, false,
+        scenario === "ordinary save" ? undefined : attempt)).rejects.toBeInstanceOf(ChatDefaultConflict)
+      expect(post).not.toHaveBeenCalled()
+      expect(attempt.beforeWrite).not.toHaveBeenCalled()
+    },
+  )
+
   it.each([true, false])("saves only the edited task after a Host chat switch, poll already received=%s", async (polled) => {
     const fast = { provider: instance.id, model: "gpt-5.6-luna" }
     const current = { ...snapshot(), defaults: { ...snapshot().defaults!, fast } }
@@ -1196,6 +1217,110 @@ describe("Provider defaults authoritative refresh", () => {
     }))
     expect(onModelReady).toHaveBeenCalledOnce()
   })
+
+  it.each(["same", "compatibility changed", "cleared before preflight"])(
+    "rechecks a lost first-run write after the watcher refreshes Chat (%s)", async outcome => {
+      const model = "new-chat"
+      const admitted = { ...instance, config: { ...instance.config, runtime_models: [model] } }
+      const initial = { ...snapshot(), instances: [admitted], defaults: undefined }
+      const saved = { ...snapshot(model), instances: [admitted] }
+      const loadProviderInstances = vi.fn().mockResolvedValue(saved)
+      setStore({ providerSnapshot: initial, loadProviderInstances })
+      vi.spyOn(apiClient, "get").mockResolvedValue({})
+      const post = vi.spyOn(apiClient, "post").mockResolvedValueOnce({ status: "ready" })
+        .mockRejectedValueOnce(new Error("response lost")).mockResolvedValue({ status: "ready" })
+      const onModelReady = vi.fn()
+      const container = await mount(() => <DefaultsEditor verifyFirstModel onModelReady={onModelReady} />)
+      const verify = () => click([...container.querySelectorAll("button")].find(button => button.textContent === "验证并使用模型") ?? null)
+      await verify()
+      expect(createModelVerification().pending()).toBe(true)
+      const polled = outcome === "compatibility changed" ? { ...saved, default_provider_instance_id: null } : saved
+      await settle(() => providerStore.setState({ providerSnapshot: polled }))
+      expect(onModelReady).not.toHaveBeenCalled()
+      expect(post).toHaveBeenCalledTimes(2)
+      if (outcome === "cleared before preflight") vi.mocked(settingsService.getProviderInstances).mockResolvedValueOnce(initial)
+      await verify()
+      expect(post.mock.calls.filter(([url]) => url === "/bamboo/config")).toHaveLength(1)
+      expect(createModelVerification().pending()).toBe(outcome !== "same")
+      if (outcome === "same") {
+        expect(post).toHaveBeenCalledTimes(3)
+        expect(loadProviderInstances).toHaveBeenCalledOnce()
+        expect(onModelReady).toHaveBeenCalledOnce()
+      } else {
+        expect(container.textContent).toContain("同一项设置已在别处修改")
+        expect(onModelReady).not.toHaveBeenCalled()
+      }
+    },
+  )
+
+  it.each(["same", "other"])(
+    "does not replay a first-run write after a newer watcher update during preflight (%s)", async outcome => {
+      const model = "new-chat"
+      const a = { ...instance, config: { ...instance.config, runtime_models: [model] } }
+      const b = { ...a, id: "provider-b" }
+      const initial = { ...snapshot(), instances: [a, b], defaults: undefined }
+      setStore({ providerSnapshot: initial })
+      const baseline = draftFromDefaults(undefined, false)
+      const draft = draftFromDefaults(snapshot(model).defaults, false)
+      const post = vi.spyOn(apiClient, "post").mockResolvedValue({})
+      let release!: () => void
+      const delay = new Promise<void>(resolve => { release = resolve })
+      vi.spyOn(apiClient, "get").mockImplementation(async () => { await delay; return {} })
+      const attempt = { isCurrent: () => true, beforeWrite: vi.fn(() => true) }
+      const saving = saveDefaults(draft, baseline, key => key, false, attempt)
+      await settle()
+      const provider = outcome === "same" ? a.id : b.id
+      providerStore.setState({ providerSnapshot: { ...initial, default_provider_instance_id: provider,
+        defaults: { chat: { provider, model } } } })
+      release()
+      await expect(saving).rejects.toBeInstanceOf(ChatDefaultConflict)
+      expect(attempt.beforeWrite).not.toHaveBeenCalled()
+      expect(post).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(["stable", "effort", "compatibility"])(
+    "checks the recovered instance again after catalog refresh (%s)", async outcome => {
+      const model = "new-chat"
+      const a = { ...instance, config: { ...instance.config, runtime_models: [model] } }
+      const initial = { ...snapshot(), instances: [a], defaults: undefined }
+      const chat = { provider: a.id, model }
+      const saved = { ...initial, defaults: { chat } }
+      const loadCatalog = vi.fn(async () => {
+        if (outcome === "effort") providerStore.setState({ providerSnapshot: {
+          ...saved, defaults: { chat: { ...chat, reasoning_effort: "low" } },
+        } })
+        if (outcome === "compatibility") providerStore.setState({ providerSnapshot: {
+          ...saved, default_provider_instance_id: null,
+        } })
+      })
+      setStore({ providerSnapshot: initial, loadProviderInstances: vi.fn().mockResolvedValue(initial) })
+      vi.spyOn(serviceFactory, "getSetupStatus").mockResolvedValue({
+        is_complete: false, model_setup_in_app: true, has_proxy_config: false, has_proxy_env: false, message: "",
+      })
+      vi.spyOn(apiClient, "get").mockResolvedValue({})
+      const post = vi.spyOn(apiClient, "post").mockResolvedValueOnce({ status: "ready" })
+        .mockRejectedValueOnce(new Error("response lost")).mockResolvedValue({ status: "ready" })
+      const onModelReady = vi.fn()
+      const container = await mount(() => <SettingsProviders onModelReady={onModelReady} />)
+      await click(container.querySelector("[data-provider-models]"))
+      await settle()
+      const verify = () => click(container.querySelector('[data-provider-action="models"]'))
+      await verify()
+      expect(createModelVerification().pending()).toBe(true)
+      expect(onModelReady).not.toHaveBeenCalled()
+      providerStore.setState({ loadCatalog, loadProviderInstances: async () => {
+        providerStore.setState({ providerSnapshot: saved })
+        return saved
+      } })
+      vi.mocked(settingsService.getProviderInstances).mockResolvedValueOnce(saved)
+      await verify()
+      expect(post.mock.calls.filter(([url]) => url === "/bamboo/config")).toHaveLength(1)
+      expect(loadCatalog).toHaveBeenCalledOnce()
+      expect(onModelReady).toHaveBeenCalledTimes(outcome === "stable" ? 1 : 0)
+      expect(createModelVerification().pending()).toBe(outcome !== "stable")
+    },
+  )
 
   it.each(["storage blocked", "response lost"])("protects the first-run write when %s", async failure => {
     const admitted = { ...instance, config: { ...instance.config, runtime_models: ["new-chat"] } }

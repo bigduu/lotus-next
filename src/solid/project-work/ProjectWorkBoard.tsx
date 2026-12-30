@@ -294,7 +294,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
     const item = selected()?.ticket
     const snapshot = page()?.snapshot
     return item && snapshot ? JSON.stringify([
-      props.project.id, snapshot.commit, snapshot.seq, snapshot.authority_epoch, item.id, item.generation,
+      props.project.id, props.project.revision, snapshot.commit, snapshot.seq, snapshot.authority_epoch, item.id, item.generation,
       item.active_assignment, item.record_revision,
     ]) : null
   })

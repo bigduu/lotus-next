@@ -249,6 +249,77 @@ test("sidebar feedback waits for pin persistence and targets only the destinatio
   expect(await observed()).toEqual(["shortcut", "original"])
 })
 
+test("two lost pin replies keep the recheck available after rollback", async ({ page }) => {
+  const calls: string[] = []
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route(`**/api/v1/sessions/${sessionId}`, async route => {
+    const method = route.request().method()
+    calls.push(method)
+    if (calls.length === 1) await gate
+    if (method === "PATCH") return route.abort("connectionreset")
+    if (calls.length <= 4) return route.fulfill({ status: 403, json: {} })
+    return route.fallback()
+  })
+  const toggle = async (name: string) => {
+    await openContext(sidebarItems(page).session.origin)
+    await page.getByRole("menuitem", { name, exact: true }).click()
+  }
+  await toggle("置顶")
+  await expect.poll(() => calls).toEqual(["PATCH"])
+  await toggle("取消置顶")
+  release()
+  const check = page.getByRole("button", { name: "再次核对", exact: true })
+  await expect(check).toBeVisible()
+  await check.click()
+  await expect(check).toHaveCount(0)
+  expect(calls).toEqual(["PATCH", "GET", "PATCH", "GET", "GET"])
+  await expect(page.locator(`[data-sidebar-pinned-session="${sessionId}"]`)).toHaveCount(0)
+})
+
+test("lost pin acknowledgements use detail reads and never replay a sidebar action", async ({ page }) => {
+  const shortcut = page.locator(`[data-sidebar-pinned-session="${sessionId}"]`)
+  const observed = await observeSidebarFeedback(page)
+  const calls: string[] = []
+  let saved = sessions[1]
+  let unavailable = false
+  await page.route(`**/api/v1/sessions/${sessionId}`, route => {
+    const request = route.request()
+    calls.push(request.method())
+    if (request.method() === "PATCH") {
+      saved = { ...saved, pinned: request.postDataJSON().pinned, updated_at: new Date().toISOString() }
+      return route.abort("connectionreset")
+    }
+    if (unavailable) return route.fulfill({ status: 403, json: {} })
+    return route.fulfill({ json: { session: saved } })
+  })
+  const toggle = async (name: string) => {
+    await openContext(sidebarItems(page).session.origin)
+    await page.getByRole("menuitem", { name, exact: true }).click()
+  }
+  await toggle("置顶")
+  await expect.poll(observed).toEqual(["shortcut"])
+  await expect(shortcut).toHaveCount(1)
+  await toggle("取消置顶")
+  await expect.poll(observed).toEqual(["shortcut", "original"])
+  await expect(shortcut).toHaveCount(0)
+  await expect(page.getByRole("alert")).toHaveCount(0)
+  expect(calls).toEqual(["PATCH", "GET", "PATCH", "GET"])
+
+  unavailable = true
+  await toggle("置顶")
+  const check = page.getByRole("button", { name: "再次核对", exact: true })
+  await expect(check).toBeVisible()
+  await expect(page.getByRole("status").filter({ hasText: "暂时无法确认会话置顶状态" })).toBeVisible()
+  await expect(shortcut).toHaveCount(0)
+  unavailable = false
+  await check.click()
+  await expect(check).toHaveCount(0)
+  await expect(shortcut).toHaveCount(1)
+  expect(calls.slice(4)).toEqual(["PATCH", "GET", "GET"])
+  await noActivation(page)
+})
+
 for (const wasPinned of [true, false]) {
   test(`failed session ${wasPinned ? "unpin" : "pin"} restores the saved row and allows retry`, async ({ page }, info) => {
     const shortcut = page.locator(`[data-sidebar-pinned-session="${sessionId}"]`)

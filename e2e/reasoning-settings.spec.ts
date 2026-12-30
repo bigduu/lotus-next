@@ -202,3 +202,114 @@ test("a task override can be found by group or search and kept as a draft until 
   expect(observation.pageErrors).toEqual([])
   expect(observation.errorResponses).toEqual([])
 })
+
+test("Subagent effort guidance in Add task keeps a labeled example when config is denied", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("bodhi_onboarded_v1", "1"))
+  await installArtifactRuntime(page, standaloneScenario, [], { providerInstancesResponse: providerSnapshot })
+  await page.goto(standaloneScenario.entryUrl + "#settings/providers")
+  const settings = settingsSurface(page)
+  await settings.locator("details > summary").filter({ hasText: "按任务选择模型" }).click()
+  await settings.getByRole("button", { name: "添加任务", exact: true }).click()
+  const dialog = page.getByRole("dialog")
+  await dialog.getByRole("button", { name: "子代理", exact: true }).click()
+  const field = dialog.getByRole("combobox", { name: "子代理推理强度", exact: true })
+  await expect(field).toHaveAccessibleDescription(/max.*Ultra/i)
+  const requests: string[] = []
+  await page.route("**/api/v1/bamboo/config", route => {
+    requests.push(route.request().method())
+    return route.fulfill({ status: 403, json: { error: "Access denied" } })
+  })
+  const denied = page.waitForResponse(response => response.url().endsWith("/bamboo/config") && response.status() === 403)
+  await dialog.locator("summary").filter({ hasText: "最大、Ultra 与委派" }).click()
+  await denied
+  await expect(dialog.getByText(/默认四层.*3 → 4.*4 → 5/)).toBeVisible()
+  await expect(dialog).not.toContainText("当前上限")
+  await expect(field).toContainText("自动")
+  expect(requests).toEqual(["GET"])
+})
+
+for (const zh of [true, false]) for (const mapped of [true, false]) {
+  test(`Subagent effort guidance with mapping=${mapped}, zh=${zh}`, async ({ page }, info) => {
+    await page.addInitScript(locale => {
+      localStorage.setItem("bodhi_onboarded_v1", "1")
+      localStorage.setItem("lotus_ui_locale_v1", locale)
+    }, zh ? "zh-CN" : "en-US")
+    const observation = await installArtifactRuntime(page, standaloneScenario)
+    const provider = "fixture-provider"
+    const binding = { provider, model: "fixture-model", reasoning_effort: "max" }
+    const defaults = { chat: binding, sub_agent: binding, ...(mapped && { subagent_models: { worker: binding } }) }
+    const ultra = mapped && info.project.name !== "phone-chromium"
+    const features = { provider_model_ref: true, chat_ultra_by_default: ultra }
+    const writes: unknown[] = []
+    await page.route("**/api/v1/bamboo/settings/provider-instances", route =>
+      route.fulfill({ json: { ...providerSnapshot, defaults, features } }))
+    await page.route("**/api/v1/bamboo/config", route => {
+      if (route.request().method() === "POST") {
+        const patch = route.request().postDataJSON()
+        writes.push(patch)
+        Object.assign(defaults, patch.defaults)
+      }
+      return route.fulfill({ json: { features, subagents: mapped ? { max_spawn_depth: writes.length ? 0 : 2 } : {} } })
+    })
+    await page.goto(standaloneScenario.entryUrl)
+    const open = page.getByRole("button", { name: /^(系统设置|System Settings)$/ })
+    const bounds = await open.boundingBox()
+    if (!bounds || bounds.x < 0 || bounds.x + bounds.width > (page.viewportSize()?.width ?? Infinity)) {
+      await page.getByRole("button", { name: /^(菜单|Menu)$/ }).click()
+    }
+    await open.click()
+    const settings = page.getByRole("main", { name: /^(系统设置|System Settings)$/ })
+    await selectSettingsCategory(settings, "providers", zh ? "提供方" : "Provider")
+    const expand = settings.locator("details > summary").filter({ hasText: zh ? "按任务选择模型" : "Models by task" })
+    await expand.click()
+    const effort = (name: string) => settings.getByRole("combobox", { name, exact: true })
+    const general = effort(zh ? "子代理推理强度" : "Sub-agent reasoning level")
+    const worker = effort(zh ? "子代理 worker 推理强度" : "Subagent worker reasoning level")
+    const chat = effort(zh ? "对话(必填)推理强度" : "Chat (required) reasoning level")
+    const max = zh ? "最大" : "Max"
+    await expect(chat).toContainText(ultra ? "Ultra" : max)
+    await expect(worker).toHaveCount(mapped ? 1 : 0)
+    for (const field of mapped ? [general, worker] : [general]) {
+      await expect(field).toContainText(max)
+      await expect(field).toHaveAccessibleDescription(/max.*Ultra/i)
+      const id = await field.getAttribute("aria-describedby")
+      const help = settings.locator(`[id="${id}"]`).locator("xpath=ancestor::details[1]")
+      const summary = help.locator("summary")
+      if (info.project.name === "desktop-chromium") await summary.press("Enter")
+      else await summary.tap()
+      await expect(help).toHaveAttribute("open", "")
+      await expect(help).toContainText(zh ? "明确允许" : "explicitly")
+      await expect(help).toContainText(zh ? "优先" : "precedence")
+      await expect(help).toContainText(mapped ? (zh ? "当前上限为 2" : "configured limit is 2") : "3 → 4")
+      if (!mapped) await expect(help).toContainText("4 → 5")
+      expect(await help.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true)
+      if (field === general && mapped) await info.attach("Subagent delegation help", {
+        body: await help.screenshot({ path: info.outputPath("delegation.png"), animations: "disabled" }), contentType: "image/png",
+      })
+      await summary.click()
+      await field.click()
+      const options = page.getByRole("listbox")
+      await expect(options.getByRole("option")).toHaveText(zh
+        ? ["自动", "关闭", "低", "中", "高", "极高", "最大"]
+        : ["Auto", "None", "Low", "Medium", "High", "Extra high", "Max"])
+      await options.getByRole("option", { name: field === general ? (zh ? "低" : "Low") : (zh ? "高" : "High"), exact: true }).click()
+    }
+    await settings.getByRole("button", { name: zh ? "保存偏好" : "Save preferences", exact: true }).click()
+    await expect.poll(() => writes).toEqual([{ defaults: {
+      sub_agent: { ...binding, reasoning_effort: "low" },
+      ...(mapped && { subagent_models: { worker: { ...binding, reasoning_effort: "high" } } }),
+    } }])
+    await expect(settings.getByText(zh ? "已保存" : "Saved", { exact: true })).toBeVisible()
+    await page.reload()
+    await expand.click()
+    await expect(chat).toContainText(ultra ? "Ultra" : max)
+    await expect(general).toContainText(zh ? "低" : "Low")
+    if (mapped) {
+      await expect(worker).toContainText(zh ? "高" : "High")
+      const help = settings.locator(`[id="${await worker.getAttribute("aria-describedby")}"]`).locator("xpath=ancestor::details[1]")
+      await help.locator("summary").click()
+      await expect(help).toContainText(zh ? "当前上限为 0" : "configured limit is 0")
+    }
+    expect(observation.pageErrors).toEqual([])
+  })
+}

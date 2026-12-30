@@ -1,6 +1,7 @@
 import { createEffect, createRoot, createSignal } from "solid-js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { agentClient, type ChatResponse, type SessionCompactionReceipt } from "@services/chat/AgentService"
+import { skillService } from "@services/skill/SkillService"
 import { ApiError } from "@services/api/errors"
 import type { SessionLoopStatus } from "@services/chat/sessionLoop"
 import { workspaceService } from "@services/workspace/WorkspaceService"
@@ -45,6 +46,7 @@ async function mount(options: {
 } = {}) {
   const initial = options.newChat ? null : options.sessionId ?? mainId
   const [id, setId] = createSignal<string | null>(initial)
+  const [epoch, setEpoch] = createSignal(0)
   const [running, setRunning] = createSignal(options.running ?? false)
   const [workspacePath, setWorkspacePath] = createSignal<string | null>(null)
   appStore.setState({ currentSessionId: initial })
@@ -62,7 +64,7 @@ async function mount(options: {
       executionCompatibility: { blocked: false }, submissionPending: false,
     } as ComposerCommandsOptions["chat"]
     const model = createComposerCommands({
-      chat, draftKey: key, inputId: "command-editor", workspacePath,
+      chat, draftKey: key, draftEpoch: epoch, inputId: "command-editor", workspacePath,
       running, blocked: () => false, hasAttachments: () => options.attachments === true,
       queueBusy: () => false, queuePending: () => false, openGoal, openWorkflowRuns, onLoopStatus,
     })
@@ -72,6 +74,7 @@ async function mount(options: {
   await settleChat()
   return {
     commands, draft, openGoal, openWorkflowRuns, observedMenus, onLoopStatus,
+    newDraft: () => settleChat(() => { setEpoch(value => value + 1) }),
     setRunning: (next: boolean) => settleChat(() => setRunning(next)),
     setWorkspace: (path: string) => settleChat(() => setWorkspacePath(path)),
     write: (content: string, target = key()) => settleChat(() => appStore.getState().setInputContent(target, content)),
@@ -104,6 +107,63 @@ afterEach(async () => {
 })
 
 describe("Solid slash command ownership", () => {
+  it("keeps an older startup load from restoring a disabled slash entry", async () => {
+    const pane = await mount()
+    const startup = deferred<Awaited<ReturnType<typeof skillService.listSkills>>>()
+    const enabled = { ...skill, id: "other" }
+    vi.spyOn(skillService, "listSkills").mockReturnValueOnce(startup.promise).mockResolvedValueOnce({ skills: [enabled], total: 1 })
+    const { loadSkills } = appStore.getState()
+    const initial = loadSkills()
+    await loadSkills()
+    startup.resolve({ skills: [skill, enabled], total: 2 })
+    await initial
+    await settleChat()
+    expect(pane.commands.skills).toEqual([enabled])
+  })
+
+  it("attaches a settings skill without replacing a draft, reopening its menu or leaking into another session", async () => {
+    const pane = await mount()
+    await pane.write("/ex")
+    const image = { id: "one", name: "screenshot.png", type: "image/png", size: 1, base64: "YQ==" }
+    appStore.getState().setAttachments(mainId, [image])
+    const revision = pane.draft().contentRevision
+    await settleChat(() => pane.commands.attachSkill(skill))
+    expect(pane.commands.selectedSkill).toEqual(skill)
+    expect(pane.commands.slashQuery).toBeNull()
+    expect(pane.draft()).toMatchObject({ content: "/ex", contentRevision: revision, attachments: [image] })
+    await pane.rebind(otherId)
+    expect(pane.commands.selectedSkill).toBeNull()
+    await pane.rebind(mainId)
+    expect(pane.commands.selectedSkill).toBeNull()
+    expect(pane.draft()).toMatchObject({ content: "/ex", contentRevision: revision, attachments: [image] })
+    expect(agentClient.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it("keeps a late slash choice from clearing an edited draft", async () => {
+    const pane = await mount()
+    await pane.write("/ex")
+    appStore.getState().setInputContent(mainId, "my newer text")
+    await settleChat(() => pane.commands.pickSkill(skill))
+    expect(pane.draft().content).toBe("my newer text")
+    expect(pane.commands.selectedSkill).toBeNull()
+  })
+
+  it("keeps a skill out of a new draft that reuses the empty session key", async () => {
+    const pane = await mount({ newChat: true })
+    await settleChat(() => pane.commands.attachSkill(skill))
+    expect(pane.commands.selectedSkill).toEqual(skill)
+    await pane.newDraft()
+    expect(pane.commands.selectedSkill).toBeNull()
+  })
+
+  it("removes the command text when selecting a skill from the slash menu", async () => {
+    const pane = await mount()
+    await pane.write("/ex")
+    await settleChat(() => pane.commands.pickSkill(skill))
+    expect(pane.commands.selectedSkill).toEqual(skill)
+    expect(pane.draft().content).toBe("")
+  })
+
   it("keeps a pending goal edit bound to its session without replacing drafts or sending chat", async () => {
     const receipt = deferred<void>()
     const patch = vi.spyOn(agentClient, "patchSession").mockReturnValueOnce(receipt.promise)
@@ -242,7 +302,7 @@ describe("Solid Goal command admission", () => {
 
   it.each(["attachment", "skill", "new chat"] as const)("keeps Goal resume out of ordinary chat with %s", async (block) => {
     const pane = await mount({ attachments: block === "attachment", newChat: block === "new chat" })
-    if (block === "skill") await settleChat(() => pane.commands.pickSkill(skill))
+    if (block === "skill") await settleChat(() => pane.commands.attachSkill(skill))
     await pane.write("/goal resume")
     expect(await pane.submit()).toBe("handled")
     expect(agentClient.resumeGoal).not.toHaveBeenCalled()

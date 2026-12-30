@@ -1,6 +1,7 @@
 import { createMemo, For, Show } from "solid-js"
 import { createUiText } from "../../shell/uiText"
 import { ServerStatus, type McpServer } from "@services/mcp"
+import { connection, statusLabels } from "../mcp/mcpState"
 import { Badge } from "../../ui/badge"
 import { Switch } from "../../ui/switch"
 
@@ -19,14 +20,18 @@ export function PluginRuntime(props: {
       {!props.confirmed ? <p class="text-xs text-muted-foreground">{uiText("plugin_connections_unknown")}</p> : null}
       <For each={props.ids}>{(id) => {
         const server = createMemo(() => props.confirmed ? props.servers.find((item) => item.id === id) : undefined)
-        const status = () => server()?.runtime?.status
-        const label = () => !server() ? uiText("plugin_connection_unknown")
-          : !server()?.enabled ? uiText("disabled_bc5a87a7")
-          : status() === ServerStatus.Ready ? uiText("plugin_connected")
-          : status() === ServerStatus.Connecting ? uiText("connecting_a898478b")
-          : status() === ServerStatus.Error ? uiText("error_0bc1fb72")
-          : status() === ServerStatus.Degraded ? uiText("plugin_degraded")
-          : uiText("stopped_f006455e")
+        const status = createMemo(() => {
+          const current = server()
+          if (!current) return undefined
+          return current.enabled ? connection(current, props.confirmed) : "off"
+        })
+        const label = () => {
+          const state = status()
+          if (!state) return uiText("plugin_connection_unknown")
+          if (state === "off") return uiText("disabled_bc5a87a7")
+          if (state === ServerStatus.Degraded) return uiText("plugin_degraded")
+          return uiText(statusLabels[state])
+        }
         return (
           <div class="flex flex-wrap items-center gap-3 text-xs">
             <span class="min-w-0 flex-1 break-all text-muted-foreground">{server()?.name || id}</span>

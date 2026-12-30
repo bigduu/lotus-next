@@ -1,6 +1,7 @@
 import { Floating, focusRing, hint, Icon, TextField } from "../lotus-kit"
 import {
   cleanup,
+  effect,
   keymap,
   Scroll,
   Text,
@@ -26,7 +27,7 @@ import { EffortSlider } from "./EffortSlider"
 type Page = "effort" | "models" | "levels"
 const description = (level: PickerSelection) => t(`effort_hint_${level}`)
 
-export function ModelEffortPicker(props: ModelPickerProps) {
+export function ModelEffortPicker(props: ModelPickerProps & { repairFor?: string }) {
   const state = modelPickerState(props)
   const open = signal(false)
   const page = signal<Page>("effort")
@@ -39,7 +40,7 @@ export function ModelEffortPicker(props: ModelPickerProps) {
   const currentLabel = () =>
     state.unconfirmed() ? t("unconfirmed_c098e854") : t(effortLabels[state.selected()])
   const displayLabel = () => (state.unconfirmed() ? currentLabel() : t(effortLabels[displayed()]))
-  const model = () => props.model || t("select_a_model_1afed6a8")
+  const model = () => (!props.repairFor && props.model) || t("select_a_model_1afed6a8")
   const shortName = () => model().split("/").pop() || model()
   const selected = () => model() + " · " + currentLabel()
   // Native inputs consume caret keys before onKeyDown. Scope these bindings
@@ -78,13 +79,19 @@ export function ModelEffortPicker(props: ModelPickerProps) {
       preview.set(null)
       page.set(next)
     })
+  let repairTarget: string | undefined
   const changeOpen = (next: boolean) => {
     if (next && state.triggerDisabled()) return
     batch(() => {
+      repairTarget = next ? props.repairFor : undefined
+      if (repairTarget && !state.unavailableModels()) changePage("models")
       open.set(next)
       if (!next) changePage("effort")
     })
   }
+  effect(() => {
+    if (open() && props.repairFor !== repairTarget) changeOpen(false)
+  })
   const commit = (index: number) => {
     preview.set(null)
     state.commitEffort(index)

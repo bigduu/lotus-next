@@ -90,6 +90,12 @@
   box-shadow: var(--focus-shadow);
 }
 
+/* A menu scrolls inside its rounded frame. Keep the entire cue inside the row. */
+[data-slot="dropdown-menu-item"]:focus-visible {
+  --focus-shadow: inset 0 0 0 2px var(--focus-ring);
+  outline-offset: -2px;
+}
+
 /* Let nested pickers escape the scrolling menu via their floating layer. */
 .composer-tools [data-composer-secondary-controls] {
   display: grid;
@@ -223,6 +229,7 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-soft: var(--destructive-soft);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);

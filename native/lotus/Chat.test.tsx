@@ -1,3 +1,4 @@
+import { bootstrap } from "./composerHarness"
 import { expect, test, open, type OpenOptions } from "nsh/test"
 import {
   applyMessageChannelEvent as receive,
@@ -10,7 +11,7 @@ import {
   messageEventFromFrame,
 } from "./messageProjection"
 import { validRevision } from "./BambooSession"
-import { nextPrefix } from "./ChatView"
+import { createReplyReveal, nextPrefix } from "./replyReveal"
 
 const created_at = "2026-12-19T03:00:00Z"
 const delta = (version: number, offset: number, content: string) => ({
@@ -67,12 +68,89 @@ test("keep only message projection from the selected session", () => {
   expect(messageControlFromFrame({ seq: 2, control: { type: "terminal" } })).toBe(null)
 })
 
+test("show a nine-character marker and short follow-up text on receipt", () => {
+  const marker = "LotusNine"
+  expect(nextPrefix(marker, 0)).toBe(marker.length)
+  const prefix = "previous output ".repeat(10)
+  expect(nextPrefix(prefix + marker, prefix.length)).toBe(prefix.length + marker.length)
+  expect(nextPrefix("字".repeat(32), 0)).toBe(32)
+  expect(nextPrefix("字".repeat(33), 0)).toBe(32)
+})
+
 test("split a single long chunk progressively without splitting a joined emoji", () => {
-  const source = "这是一段逐步显示的文字"
+  const source = "这是一段逐步显示的文字".repeat(10)
   const first = nextPrefix(source, 0)
   expect(first > 0 && first < source.length).toBe(true)
   const emoji = "👨‍👩‍👧‍👦"
   expect(nextPrefix(emoji, 0)).toBe(emoji.length)
+  for (const cluster of [emoji, "e\u0301", "🇨🇳"]) {
+    const firstLine = "a".repeat(31) + cluster
+    const end = nextPrefix(firstLine + "b".repeat(60), 0)
+    expect(end >= firstLine.length && end < firstLine.length + 60).toBe(true)
+  }
+})
+
+function revealFixture() {
+  let id = 0
+  const frames = new Map<number, (now: number) => void>()
+  const paints: string[] = []
+  const reveal = createReplyReveal(
+    (text) => paints.push(text),
+    (tick) => {
+      frames.set(++id, tick)
+      return id
+    },
+    (key) => { if (key !== undefined) frames.delete(key) },
+  )
+  function tick(now: number) {
+    const callback = frames.get(id)!
+    frames.delete(id)
+    callback(now)
+  }
+  return { ...reveal, frames, paints, tick }
+}
+
+test("paint short appends immediately and coalesce a long backlog into a single frame chain", () => {
+  const { update, frames, paints, tick } = revealFixture()
+  update("LotusNine", true)
+  update("LotusNine 你好", true)
+  expect(paints).toEqual(["LotusNine", "LotusNine 你好"])
+  expect(frames.size).toBe(0)
+  const long = paints[1] + "字".repeat(100)
+  update(long, true)
+  update(long + "!", true)
+  expect(frames.size).toBe(1)
+  tick(30)
+  expect(paints[2]).toBe(long.slice(0, paints[1].length + 32))
+  tick(40)
+  expect(paints.length).toBe(3)
+  tick(60)
+  tick(90)
+  tick(120)
+  expect(paints[paints.length - 1]).toBe(long + "!")
+  expect(frames.size).toBe(0)
+})
+
+test("cancel queued text on a shared-prefix rewrite, completion, reduced motion or unmount", () => {
+  const long = "a".repeat(150)
+  for (const action of ["rewrite", "complete", "reduce", "unmount"]) {
+    const { update, stop, frames, paints } = revealFixture()
+    update(long, true)
+    expect(paints).toEqual([long.slice(0, 32)])
+    const stale = frames.get(1)!
+    if (action === "unmount") stop()
+    else if (action === "rewrite") update("a".repeat(40) + "b".repeat(90), true)
+    else update(action === "complete" ? long + "." : long, false)
+    expect(frames.size).toBe(0)
+    const before = paints.length
+    stale(100)
+    expect(paints.length).toBe(before)
+    expect(frames.size).toBe(0)
+    if (action === "rewrite") expect(paints[1]).toBe("a".repeat(40) + "b".repeat(90))
+    if (action === "complete") expect(paints[1]).toBe(long + ".")
+    if (action === "reduce") expect(paints[1]).toBe(long)
+    if (action === "unmount") expect(paints.length).toBe(1)
+  }
 })
 
 const base = "http://127.0.0.1:19321"
@@ -318,3 +396,57 @@ test("reloading the selected row keeps the calling menu busy through its list re
   await app.press("id:end-reload")
   await app.waitFor("text:发送工单回复")
 })
+
+test("a ticket reference cannot erase backups from another session lifetime", async () => {
+  const network = routes()
+  const key = "lotus.composer.recovery.v1", actor = "a6".repeat(32)
+  const now = { origin: base, actor, resource: "one", created: created_at, value: "current note", at: Date.now() - 1000 }
+  const earlier = { ...now, created: "2026-12-19T02:59:59Z", value: "earlier note" }
+  const different = { ...now, actor: "b7".repeat(32), value: "another identity" }
+  network[base + "/api/v1/bootstrap"] = bootstrap
+  network[endpoint] = { headers: { etag: '"5"' }, body: { session: {
+    ...session, created_at, root_mode_birth_token: actor, root_mode_transition_epoch: 0,
+  } } }
+  const app = await open("./ChatFixture.tsx", {
+    platform: "macos", network,
+    storage: { "lotus.backend": base, ["lotus.session." + base]: "one", [key]: JSON.stringify([now, earlier, different]) },
+  })
+  await app.waitFor("text:初始标题")
+  await app.press("id:reference-work")
+  await app.waitFor("text:核对工单")
+  await app.waitUntil(() => !(app.storage()[key] || "").includes("current note"))
+  expect(JSON.parse(app.storage()[key] || "[]")).toEqual([earlier, different])
+})
+
+for (const action of ["pin-session", "change-model"])
+  test("receiving a creation time during " + action + " cannot authorize a different lifetime", async () => {
+    let dated = false, written = false
+    const network = routes()
+    const actor = { ...session, root_mode_birth_token: "f7".repeat(32), root_mode_transition_epoch: 0,
+      model_ref: { provider: "local", model: "alpha" }, pinned: false }
+    network[base + "/api/v1/sessions?kind=root&limit=60&offset=0"] = {
+      body: { sessions: [{ ...actor, created_at }], total: 1 },
+    }
+    network[endpoint] = () => ({ headers: { etag: written ? '"6"' : '"5"' }, body: { session: {
+      ...actor, created_at: dated ? created_at : undefined,
+      ...(written && action === "pin-session" ? { pinned: true } : {}),
+      ...(written && action === "change-model" ? { model_ref: { provider: "local", model: "beta" } } : {}),
+    } } })
+    network["PATCH " + endpoint] = () => {
+      written = true
+      return { body: {} }
+    }
+    const app = await open("./ChatFixture.tsx", {
+      platform: "macos", network, storage: { "lotus.backend": base, ["lotus.session." + base]: "one" },
+    })
+    await app.waitFor("text:初始标题")
+    await app.press("id:reference-work")
+    await app.waitFor("text:核对工单")
+    dated = true
+    await app.press("id:" + action)
+    await app.waitUntil(() => !app.shows("text:进行中"))
+    expect(app.requests().some(request => request.method === "PATCH")).toBe(false)
+    await app.waitFor("text:旧稿已隔离")
+    expect(app.shows("text:未引用工单")).toBe(true)
+    expect(app.requests().some(request => request.method === "POST")).toBe(false)
+  })

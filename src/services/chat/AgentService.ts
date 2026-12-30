@@ -1757,9 +1757,9 @@ export class AgentClient {
   /**
    * Patch a session (title/pinned).
    */
-  async patchSession(sessionId: string, req: PatchSessionRequest): Promise<void> {
+  async patchSession(sessionId: string, req: PatchSessionRequest): Promise<GetSessionResponse | void> {
     const encodedSessionId = encodeURIComponent(sessionId);
-    await apiClient.patch(`sessions/${encodedSessionId}`, req);
+    return apiClient.patch<GetSessionResponse | void>(`sessions/${encodedSessionId}`, req);
   }
 
   /** Read the authoritative typed mode and its exact metadata ETag. */

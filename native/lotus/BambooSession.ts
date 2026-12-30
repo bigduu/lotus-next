@@ -256,10 +256,7 @@ export async function readSession(connection: Connection): Promise<SessionSnapsh
 
 export type SessionLifetime = Pick<SessionSnapshot, "birth" | "created">
 export function matchesLifetime(expected: SessionLifetime, next: SessionLifetime) {
-  return (
-    (expected.birth === undefined || expected.birth === next.birth) &&
-    (expected.created === undefined || expected.created === next.created)
-  )
+  return expected.birth === next.birth && expected.created === next.created
 }
 
 export async function saveSession(
@@ -405,11 +402,15 @@ export type SidebarEdit = { title: string } | { pinned: boolean }
 export async function editSidebar(
   connection: Connection,
   edit: SidebarEdit,
-  expected: SessionLifetime,
+  expected: SessionLifetime | undefined,
+  listedCreation: string | undefined,
   current: () => boolean,
 ) {
+  // A list row can omit the birth token. Only the first detail read can
+  // supply it. A previously opened editor always needs an exact match.
   const before = await readSession(connection)
-  if (!current() || !matchesLifetime(expected, before) || !validRevision(before.etag))
+  if (!current() || (expected && !matchesLifetime(expected, before)) ||
+      (listedCreation !== undefined && listedCreation !== before.created) || !validRevision(before.etag))
     throw new Error(
       localize(
         "当前会话身份或版本已变化",

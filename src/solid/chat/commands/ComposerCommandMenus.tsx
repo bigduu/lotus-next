@@ -186,7 +186,7 @@ export function ComposerCommandMenus(props: { commands: Commands }) {
     </Show>
     <Show when={commands().selectedSkill}>
       {(skill) => <div class="mx-auto mb-2 flex w-full max-w-full">
-        <span class="inline-flex items-center gap-1 rounded-full bg-primary/15 px-2.5 py-1 text-xs font-medium text-primary">
+        <span class="inline-flex items-center gap-1 rounded-full bg-accent px-2.5 py-1 text-xs font-medium text-accent-foreground">
           /{skill().name}
           <button type="button" aria-label={text("remove_skill_1324d3de")} class="opacity-70 hover:opacity-100"
             onClick={() => commands().clearSkill(skill())}>

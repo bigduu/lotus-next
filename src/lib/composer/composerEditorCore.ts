@@ -103,7 +103,7 @@ export function createComposerEditorState(
       Mention.configure({
         deleteTriggerWithBackspace: true,
         renderText: ({ node }) => `@${node.attrs.id}`,
-        HTMLAttributes: { class: "rounded bg-primary/15 px-1 text-primary [overflow-wrap:anywhere]" },
+        HTMLAttributes: { class: "rounded bg-accent px-1 text-accent-foreground [overflow-wrap:anywhere]" },
         suggestion: {
           pluginKey: fileSuggestionKey,
           char: "@",

@@ -230,7 +230,7 @@ const applyChange = (change: ChangeEvent, delivery?: "live"): void => {
       scheduleRefresh();
       break;
     case "session_pinned_updated":
-      if (sessionId && typeof event.pinned === "boolean") {
+      if (sessionId && (event.session_id == null || event.session_id === sessionId) && typeof event.pinned === "boolean") {
         store.applyServerPinned(sessionId, event.pinned, event.updated_at ?? change.ts);
       }
       scheduleRefresh();

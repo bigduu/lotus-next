@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+import { selectSettingsCategory } from "./support/settingsNavigation.js"
 import type { JianduSetupReport } from "../src/services/plugin/types.js"
 
 // Built frontend + fixture APIs and clipboard only. This does not certify a
@@ -12,11 +13,14 @@ const setup = (ready = false) => ({
   external_client: ready ? { command: "/fixture/jiandu/bin/linux/jiandu", args: ["--data-dir", "/fixture/custom memory"] } : null,
 })
 const plugin = { id: "jiandu", name: "Jiandu Memory Connector", version: "0.9.0", status: "installed", source: { type: "npm", package: "@bigduu/jiandu-plugin", version: "0.9.0" }, registered: {} }
-async function openPlugins(page: Page) {
+async function openSettings(page: Page) {
   const settings = page.getByRole("button", { name: /^(?:系统设置|System Settings)$/ })
   const bounds = await settings.boundingBox()
   if (!bounds || bounds.x < 0 || bounds.x + bounds.width > (page.viewportSize()?.width ?? Infinity)) await page.getByRole("button", { name: /^(?:菜单|Menu)$/ }).click()
   await settings.click()
+}
+async function openPlugins(page: Page) {
+  await openSettings(page)
   const categories = page.locator("#settings-category")
   await categories.waitFor({ state: "attached" })
   if (await categories.isVisible()) await categories.selectOption("plugins")
@@ -32,6 +36,73 @@ test.beforeEach(async ({ page }) => {
     } } })
   })
 })
+
+for (const locale of ["zh-CN", "en-US"]) {
+  test("Jiandu overview guides passive setup without a session (" + locale + ")", async ({ page }) => {
+    const zh = locale === "zh-CN"
+    await page.addInitScript(value => localStorage.setItem("lotus_ui_locale_v1", value), locale)
+    const observation = await installArtifactRuntime(page, standaloneScenario)
+    await page.route(/\/api\/v1\/sessions(?:\?.*)?$/, route => route.fulfill({
+      json: { sessions: [], total: 0, limit: 200, offset: 0 },
+    }))
+    let pending = false
+    let installed = false
+    const writes: string[] = []
+    await page.route("**/api/v1/plugins**", route => {
+      const path = new URL(route.request().url()).pathname
+      if (route.request().method() !== "GET") {
+        writes.push(path)
+        installed = true
+        return route.fulfill({ status: 201, json: plugin })
+      }
+      if (path.endsWith("/jiandu/setup")) {
+        const report = setup(installed)
+        if (pending) {
+          report.installed.state = "installing"
+          report.install = { available: false, reason: "installing" }
+        }
+        return route.fulfill({ json: report })
+      }
+      if (path.endsWith("/official/jiandu/release")) return route.fulfill({ json: { id: "jiandu", version: plugin.version } })
+      return route.fulfill({ json: { plugins: installed ? [plugin] : [] } })
+    })
+    await page.route("**/api/v1/metrics/memory/summary**", route => route.fulfill(installed ? {
+      json: { total_memories: 0, project_count: 0, by_scope: { global: 0, project: 0 },
+        by_type: {}, by_status: {}, last_reindex_at: null, last_dream_at: null },
+    } : { status: 500, json: { error: "Statistics unavailable" } }))
+    await page.goto(standaloneScenario.entryUrl)
+    await openSettings(page)
+    const settings = page.getByRole("main", { name: /^(系统设置|System Settings)$/ })
+    const openOverview = () => selectSettingsCategory(settings, "jiandu", zh ? "Jiandu 记忆" : "Jiandu memory")
+    await openOverview()
+    const overview = settings.locator("[data-settings-jiandu]")
+    const refresh = overview.getByRole("button", { name: zh ? "刷新总览" : "Refresh overview" })
+    const status = overview.getByRole("status")
+    const missing = zh ? "无需安装 Jiandu.app" : "Jiandu.app is optional"
+    await expect(status).toContainText(missing)
+    pending = true
+    await refresh.click()
+    await expect(status).toContainText(zh ? "Jiandu 接入尚未完成" : "Jiandu setup is incomplete")
+    pending = false
+    await refresh.click()
+    await expect(status).toContainText(missing)
+    await overview.getByRole("button", { name: zh ? "应用管理" : "Apps", exact: true }).click()
+    const card = settings.getByRole("article", { name: "Jiandu", exact: true })
+    await expect(card).toBeFocused()
+    const add = card.getByRole("button", { name: zh ? "接入 Jiandu" : "Add Jiandu", exact: true })
+    await expect(add).toBeEnabled()
+    expect(writes).toEqual([])
+    await add.click()
+    await expect(card.getByRole("button", { name: /管理 Jiandu|Manage Jiandu/ })).toBeVisible()
+    await openOverview()
+    const total = overview.locator("dl > div").filter({ hasText: zh ? "持久记忆总数" : "Durable memories" }).locator("dd")
+    await expect(total).toHaveText("0")
+    await refresh.click()
+    await expect(total).toHaveText("0")
+    expect(writes).toEqual(["/api/v1/plugins/official/jiandu/install"])
+    expect(observation.pageErrors).toEqual([])
+  })
+}
 
 for (const verifyLaunch of [true, false]) for (const locale of ["zh-CN", "en-US"]) {
   for (const action of ["install", "update"] as const) {

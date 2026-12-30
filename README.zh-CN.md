@@ -214,15 +214,23 @@ Bamboo 和菩提默认使用 Lotus Next，并保留旧版 Lotus 前端用于回�
 
 **Bamboo 桌面版**使用 Lotus Kit 和内置的 Bamboo API 引擎。在 Apple Silicon 上执行 `python3 native/package-macos.py --bamboo --version 2026.12.1 --build 1 /tmp/Bamboo.app`，再用[桌面装配工具](https://github.com/bigduu/Bodhi-AI/tree/dev/native-macos)补齐引擎和浏览器后启动。Bamboo 使用自己的应用标识和数据目录。请保留旧版 Bodhi 及其历史记录。
 
+首次使用[支持档案迁移的宿主](https://github.com/bigduu/Bodhi-AI/blob/dev/docs/releasing.md#native-profile-handoff)时，可选「使用独立档案」或「查看可复制的内容」。复制前请退出 Bodhi AI，核对未确认的操作，另存草稿。预览包需要匹配正式版当前使用的 Bamboo 和 Lotus 组件组合。确认会话、项目、会话附件目录中的文件（含旧附件）和略过项后再复制。请在预览版重新登录并配置模型，保留两个版本，期间不要修改原历史。
+
+导入和回切时都请核对侧聊数量。支持侧聊的宿主会随原会话复制已停止且能核对归属的侧聊。请另存需要的略过项，以及早期版本未列出的侧聊。侧聊保留原提供方和模型，主会话换模型不会改变侧聊的绑定。请在同一份预览包中完成回切，再更换版本。
+
+如果会话已被替换，可点「复制原稿」另存未发文字。侧聊投递不明时，请先确认上次提问是否已经送达。自动恢复文字会同时核对会话身份和创建时间。备份与当前会话的创建时间不符时，编辑器不会自动填入旧稿。导入档案可在回切前查看保存的文字，退出前请另存还需要的内容。
+
+若想带着新记录回到正式版，请先结束任务、另存草稿。在「设置 → 通用」选「创建回切副本」。侧聊面板关闭后回复仍可继续生成，请等它完成。侧聊投递结果不明时，先核对记录再发送新内容。预览版会在停止服务前检查活动中的侧聊。检查没通过时，请返回预览，等任务结束再试。停止服务后宿主会复核原档案，确认后另存到 `BodhiReturn`。预计空间包含工作副本、快照和离线启动所需的已验证公开组件，请另为索引预留空间。退出两个客户端，之后每次用预览版显示的命令打开新副本。直接点 Bodhi AI 图标仍会打开原档案。已有原生档案无法合并历史。使用导入档案期间暂停安装更新。
+
 在本地共享标签页打开 HTTPS 站点或回环测试页，从「浏览器工具」选择当前主机的 Cookie JSON 文件或可信的 Manifest V3 扩展目录。请在系统确认框核对操作。共享账户的其他会话也能使用导入的登录状态。扩展变更在浏览器重启后生效。独立会话和远程服务无法管理本机浏览器资料。
 
 构建时同时指定 `--update-url` 和 `--update-public-key` 可配置 NSH 签名更新。「设置」中可查看更新、下载进度并选择安装时机。客户端会等本地引擎退出后再安装。未配置更新源的预览包需手动更新。
 
-Lotus Native 使用 NSH 0.10.1 和 AppKit。客户端不依赖 Node、npm 包、前端服务器或 WebView。保留仓库中的 `native` 和 `src`，安装 [NSH 和配套的 macOS 运行库](https://github.com/longbridge/nsh/releases/tag/v0.10.1)，在 `native/lotus` 目录运行 `nsh run --target macos`。点「设置服务地址」，连接单独运行的 Bamboo。可使用 localhost、127.0.0.1 或受信任的 HTTPS 服务。登录密码和设备令牌只在内存中使用。
+Lotus Native 使用 NSH 0.11.1 和 AppKit。客户端不依赖 Node、npm 包、前端服务器或 WebView。保留仓库中的 `native` 和 `src`，安装 [NSH 和配套的 macOS 运行库](https://github.com/longbridge/nsh/releases/tag/v0.11.1)，在 `native/lotus` 目录运行 `nsh run --target macos`。点「设置服务地址」，连接单独运行的 Bamboo。可使用 localhost、127.0.0.1 或受信任的 HTTPS 服务。登录密码和设备令牌只在内存中使用。
 
 支持流式会话、原生菜单和弹窗、图片附件、已有会话切换 Ultra、工具过程和审批、侧聊、搜索、分屏、项目、工作树、讨论和工作台。项目工单支持看板与列表切换，可查看指定 Sprint 或待规划的工单。支持规划查询的主机可以跨页排序、按优先级和逾期状态筛选。文字搜索和状态下拉框作用于已加载的工单。设置沿用 Lotus 的 7 个分组、18 个入口。修改提供方、权限、MCP、插件或导入配置会影响连接的服务。开启输入预测后，Bamboo 可将草稿与会话上下文发送给 Fast 模型。
 
-在同一目录执行 `nsh check`、`nsh test` 和 `nsh test --target macos` 验证。在仓库根目录执行 `python3 native/package-macos.py "/tmp/Lotus Native.app"`，用新的输出路径生成本地预览包。构建需要 Rust、Cargo、NSH 和 Xcode 命令行工具。包内附带 PDFKit 翻页预览和 Rust Mermaid 渲染器。直接从源码运行时，如未安装这些助手，仍可保存 PDF 和查看图表源代码。加上 `--managed` 可生成 [Bodhi 原生开发包](https://github.com/bigduu/Bodhi-AI/blob/dev/docs/development.zh-CN.md)的装配输入，使用前需装配锁定的引擎。两种方式都不改动已安装的 Bodhi 或其更新渠道。npm 包继续发布网页客户端。
+在同一目录执行 `nsh check`、`nsh test` 和 `nsh test --target macos --headless -j 1` 验证。在仓库根目录执行 `python3 native/package-macos.py "/tmp/Lotus Native.app"`，用新的输出路径生成本地预览包。构建需要 Rust、Cargo、NSH 和 Xcode 命令行工具。包内附带 PDFKit 翻页预览和 Rust Mermaid 渲染器。直接从源码运行时，如未安装这些助手，仍可保存 PDF 和查看图表源代码。加上 `--managed` 可生成 [Bodhi 原生开发包](https://github.com/bigduu/Bodhi-AI/blob/dev/docs/development.zh-CN.md)的装配输入，使用前需装配锁定的引擎。两种方式都不改动已安装的 Bodhi 或其更新渠道。npm 包继续发布网页客户端。
 
 可用功能取决于 Bamboo 和当前权限。讨论组支持房主管理和独立访客加入。从 Supervisor 和项目经理会话进入对应范围的工单、审批、交付和预算。工作台可看任务图、子代理实时消息和文件变更、工作流运行记录，并按会话恢复工具标签。在同一窗口切换会话时可恢复阅读位置。重启后可恢复符合条件的本地文字草稿与讨论组已读进度，附件、敏感消息和远程会话不保证恢复。主动断开连接会清理该服务的本地草稿。远程连接要求身份验证，再次连接仍需登录。插件版本支持预发布与构建后缀，压缩包来源要求 HTTPS 和摘要校验。配置导出默认不包含凭据。包含凭据时，需逐项勾选、设置口令并在核对导出后单独确认复制。删除会话前会重新核实身份和状态，但主机接口无法阻止并发更改。
 

@@ -83,13 +83,14 @@ export interface ChatSlice {
   /**
    * Apply an authoritative server pinned flag (from a `session_pinned_updated`
    * SSE event). Suppresses replays whose `updatedAt` is older than the local
-   * `updatedAt`, and skips writes when the flag already matches. Does NOT call
+   * `updatedAt`. Tracks newer timestamps even for an unchanged flag. Does NOT call
    * `patchSession` — the SSE event implies persistence.
    */
   applyServerPinned: (sessionId: string, pinned: boolean, updatedAt: string) => void;
-  /** Resolve true only for the latest saved toggle. Superseded clicks stay silent. */
-  pinSession: (sessionId: string) => Promise<boolean>;
-  unpinSession: (sessionId: string) => Promise<boolean>;
+  /** Only the latest confirmed toggle resolves true. Superseded clicks stay silent. */
+  pinSession: (sessionId: string) => Promise<boolean | "unconfirmed">;
+  unpinSession: (sessionId: string) => Promise<boolean | "unconfirmed">;
+  refreshSessionPin: (entry: Pick<ChatItem, "id" | "createdAt" | "createdAtExact">) => Promise<boolean>;
 
   addMessage: (sessionId: string, message: Message) => Promise<void>;
   setMessages: (sessionId: string, messages: Message[]) => void;

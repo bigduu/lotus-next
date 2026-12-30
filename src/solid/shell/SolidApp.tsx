@@ -1,6 +1,6 @@
 import { LEDGER_FEATURE } from "@services/ledger"
 import { ChartColumn, BookText, Bot, ChevronLeft, Container, Download, FileDown, FolderClosed, ListChecks, Loader2, Maximize, MessageSquarePlus, Minimize, Monitor, MoreHorizontal, PanelLeftOpen, PanelRightClose, PanelRightOpen, RotateCcw, Server, Sparkles, WifiOff, Workflow } from "@lucide/solid"
-import { createEffect, createMemo, createSignal, Errored, lazy, Loading, onSettled, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, Errored, lazy, Loading, onSettled, Show, untrack } from "solid-js"
 import { Dynamic } from "@solidjs/web"
 import { agentClient } from "@services/chat/AgentService"
 import { feedConnectionIdentity } from "@services/chat/v2Stream"
@@ -36,9 +36,11 @@ import type { ChatImageAttachment } from "@/lib/chatImageAttachments"
 import type { OpenWorkSession } from "../project-work/WorkDetails"
 import { Badge } from "../ui/badge"
 import { Button } from "../ui/button"
+import { DropHint } from "../ui/DropHint"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu"
 import type { HistoryReadingAnchor } from "../history/VirtualHistory"
 import { ScheduleHistory } from "./ScheduleHistory"
+import { SkillDraftContext, type SkillDraft } from "../chat/skillDraft"
 import { createChat } from "../chat/createChat"
 import { createExternalSnapshot } from "../chat/snapshots"
 import { useBambooCapabilities } from "../bootstrap/Root"
@@ -266,14 +268,16 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     setSidebarOpen(false)
     setLedgerOpen(true)
   }
-  const chatPageVisible = () => !ledgerOpen() && !settingsOpen() && !projectWorkFull() && !activeDiscussion()
+  const chatPage = () => !ledgerOpen() && !projectWorkFull() && !activeDiscussion()
+  const chatPageVisible = () => !settingsOpen() && chatPage()
   const tabDrag = { current: null as WorkbenchTabDrag | null }
   let paletteReturnFocus = () => null as HTMLElement | null
   let paletteNavigationVersion = 0
   let settingsReturnFocus: () => HTMLElement | null = () => null
   let shell!: HTMLDivElement
   const measureContainerWidth = () => setContainerWidth(shell.getBoundingClientRect().width || window.innerWidth)
-  const [notice, setNotice] = createSignal<(ToastNotice & { scope?: object }) | null>(null)
+  type PinEntry = Pick<ChatItem, "id" | "createdAtExact" | "createdAt" | "pinned">
+  const [notice, setNotice] = createSignal<(ToastNotice & { scope?: object; pin?: PinEntry }) | null>(null)
   let noticeId = 0
   const reportNotice = (value: { text: string; error: boolean }) => {
     const id = ++noticeId
@@ -434,7 +438,33 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   const recoveryNotice = () => {
     const value = currentNotice()
-    return value?.action ? value : null
+    return value?.action && !value.pin ? value : null
+  }
+  // A later account event or index refresh can settle an ambiguous pin after the GET failed.
+  createEffect(() => {
+    const pin = notice()?.pin
+    if (!pin) return false
+    const current = chat.chats.find(item => item.id === pin.id)
+    return !current || (current.createdAtExact ?? current.createdAt) !== (pin.createdAtExact ?? pin.createdAt)
+      || Boolean(current.pinned) !== Boolean(pin.pinned)
+  }, settled => { if (settled) setNotice(current => current?.pin ? null : current) })
+  const showPinCheck = ({ id: sessionId, createdAt, createdAtExact, pinned }: PinEntry) => {
+    const entry = { id: sessionId, createdAt, createdAtExact, pinned }
+    const id = ++noticeId
+    const [checking, setChecking] = createSignal(false)
+    setNotice({
+      id, kind: "info", pin: entry, message: text("sidebar_session_pin_unknown"),
+      action: {
+        label: () => text("check_again_a925d402"), disabled: checking,
+        onClick: async () => {
+          if (checking() || notice()?.id !== id) return
+          setChecking(true)
+          const refreshed = await appStore.getState().refreshSessionPin(entry)
+          setChecking(false)
+          if (refreshed && notice()?.id === id) setNotice(null)
+        },
+      },
+    })
   }
   const dismissNotice = () => setNotice(null)
   const restoreNoticeFocus = () => { if (!settingsOpen()) focusComposer() }
@@ -553,7 +583,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const projectId = projectWork()?.id ?? managerWorkProjectId()
     if (projectId) return projectId
     if (supervisorWorkEnabled() && currentSession() === DEFAULT_SUPERVISOR_SESSION_ID) return null
-  }, sessionView, projects)
+  }, sessionView, projects, (id, initialTicketId, opener) => {
+    if (id === managerWorkProjectId()) openManagerProjectWork(opener, initialTicketId)
+    else openProjectWork(id, { initialTicketId, opener })
+  })
   const personalBot = createMemo<PersonalBotActions | undefined>(() => {
     const visit = sessionView()
     if (!chatPageVisible() || !supervisorWorkEnabled() || visit.id !== DEFAULT_SUPERVISOR_SESSION_ID) return
@@ -1171,6 +1204,24 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   const closeSettings = () => {
     if (!settingsLeave.defer(leaveSettings)) leaveSettings()
+  }
+  // Keep a pending skill lookup bound to the chat that opened settings.
+  const skillOrigin = createMemo(() => settingsOpen() && chat.booted
+    ? untrack(() => ({ visit: sessionView(), epoch: draftEpoch() })) : null)
+  const skillTarget = () => {
+    const origin = skillOrigin()
+    if (!origin || origin.visit !== sessionView() || origin.epoch !== draftEpoch() || !chatPage()) return
+    return composerEditor()?.skillDraft
+  }
+  const skillDraft: SkillDraft = {
+    current: () => skillTarget()?.current(),
+    apply(skill) {
+      if (settingsTab() !== "skills" || !skillTarget()?.apply(skill)) return false
+      settingsReturnFocus = () => document.getElementById("lotus-message-input")
+      closeSettings()
+      return true
+    },
+    clear: id => composerEditor()?.skillDraft.clear(id),
   }
   const leaveSettings = () => {
     settingsHistory?.close()
@@ -2033,9 +2084,18 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           titleGenerating={(id) => generatingTitles().has(id)}
           onTogglePin={(entry, onPersisted) => {
             const state = appStore.getState()
+            if (notice()?.pin?.id === entry.id) dismissNotice()
             const save = entry.pinned ? state.unpinSession : state.pinSession
             void save(entry.id).then(
-              saved => { if (saved) onPersisted() },
+              saved => {
+                if (saved === true) onPersisted()
+                else if (saved === "unconfirmed") {
+                  const current = appStore.getState().chats.find(item => item.id === entry.id)
+                  if (current && (current.createdAtExact ?? current.createdAt) === (entry.createdAtExact ?? entry.createdAt)) {
+                    showPinCheck(current)
+                  }
+                }
+              },
               () => reportNotice({ text: text("sidebar_session_pin_failed"), error: true }),
             )
           }}
@@ -2253,11 +2313,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             if (transfer.files.length) addDroppedImages?.(transfer.files)
           }}>
           <Show when={sessionDrop.active() || imageDropActive()}>
-            <div class="pointer-events-none absolute inset-0 z-[60] m-3 flex items-center justify-center rounded-2xl border-2 border-dashed border-primary bg-primary/10 text-sm font-medium text-primary">
-              <span class="chat-arrival rounded-lg bg-background px-3 py-2 shadow-sm">
-                {text(sessionDrop.active() ? "drop_to_open_session" : "drop_to_add_images_6ccb05f2")}
-              </span>
-            </div>
+            <DropHint inset label={text(sessionDrop.active() ? "drop_to_open_session" : "drop_to_add_images_6ccb05f2")} />
           </Show>
           <Show when={focused()}>
             <Button data-exit-focus="" variant="ghost" size="sm" class="mx-3 mt-2 self-end text-xs text-muted-foreground"
@@ -2740,8 +2796,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               <SettingsLeaveContext value={settingsLeave}>
                 <MagpieStatus value={magpieStatus}>
                   <ModelVerificationContext value={verification}>
-                    <SettingsPage ownerAccess={props.ownerAccess} tab={settingsTab()} onTabChange={selectSettingsTab}
-                      onModelReady={() => { if (openedForModelSetup) closeSettings() }} />
+                    <SkillDraftContext value={skillDraft}>
+                      <SettingsPage ownerAccess={props.ownerAccess} tab={settingsTab()} onTabChange={selectSettingsTab}
+                        onModelReady={() => { if (openedForModelSetup) closeSettings() }} />
+                    </SkillDraftContext>
                   </ModelVerificationContext>
                 </MagpieStatus>
               </SettingsLeaveContext>

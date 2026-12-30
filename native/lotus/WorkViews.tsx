@@ -1,4 +1,6 @@
-import { PDFViewer, ImageViewer } from "../lotus-kit"
+import { sideChatQuestionFits, type SideChatSnapshot, type SideChatSource } from "../../src/services/chat/sideChatProtocol"
+import { matchesReceipt, sideRequest, verifySource, type SideIntent } from "./SideExchange"
+import { Modal, PDFViewer, ImageViewer } from "../lotus-kit"
 import { actorLabel, sideChatStatus, taskStatus, tokenUnit } from "./WorkbenchLabels"
 import { ChildTranscript } from "./ChildTranscript"
 import { localize as l, text as tr } from "./preferences"
@@ -27,15 +29,6 @@ interface Orchestration {
   process_v1?: { steps: { id: string; status: string; phase: string; criteria: number; evidence: number }[] }
 }
 import type { WorkspaceFileEntry } from "../../src/services/workspace/types"
-interface SideChatSnapshot {
-  id: string
-  model: { model: string }
-  turns: { id: string; message: string; quote?: { text: string } | null; status: string; answer: string }[]
-}
-interface SideChatSource {
-  source_generation: string
-  side_chat: SideChatSnapshot | null
-}
 import { saveFile } from "./nativeExport"
 import { request } from "./BambooSession"
 import { PanelError, withPanel, jsonBody, safeId, requireRecord } from "./WorkbenchParts"
@@ -439,7 +432,13 @@ export function Files(p: { chat: Conversation }) {
             onPress={() =>
               void io.run(async () => {
                 const data = preview()
-                if (data?.pdf) await saveFile(data.name, "pdf", data.pdf)
+                const source = p.chat.info()
+                const valid = () =>
+                  io.alive() && p.chat.owner() && !p.chat.loading() && !!source &&
+                  preview() === data && source.workspace === workspace() &&
+                  source.created === p.chat.info()?.created && source.birth === p.chat.info()?.birth &&
+                  source.projectId === p.chat.info()?.projectId
+                if (data?.pdf && valid()) await saveFile(data.name, "pdf", data.pdf, valid)
               })
             }
           />
@@ -454,20 +453,6 @@ export function Files(p: { chat: Conversation }) {
   )
 }
 
-function verifySource(s: SideChatSource) {
-  const chat = s?.side_chat
-  requireRecord(
-    typeof s?.source_generation === "string" &&
-      !!s.source_generation &&
-      (chat === null ||
-        (!!chat?.id &&
-          Array.isArray(chat.turns) &&
-          chat.turns.every(
-            (t) => t && typeof t.id === "string" && typeof t.message === "string" && typeof t.answer === "string",
-          ))),
-  )
-  return s
-}
 export function SideChat(p: { chat: Conversation }) {
   const io = withPanel(p.chat),
     endpoint = io.url + "/side-chat"
@@ -475,6 +460,9 @@ export function SideChat(p: { chat: Conversation }) {
     question = p.chat.sideQuestion,
     quote = p.chat.sideQuote,
     previous = p.chat.sideIntent
+  const acknowledging = signal<SideIntent | undefined>(undefined)
+  const acknowledgeLabel = () => l("已核对，清除待确认标记", "Reviewed. Clear the pending receipt", "已核對，清除待確認標記",
+    "確認済みとして保留を解除", "Vérifié, retirer le suivi", "जाँच लिया, लंबित स्थिति हटाएँ")
   const turns = () => source()?.side_chat?.turns ?? []
   const last = () => turns().at(-1)
   const writing = () => last()?.status === "running"
@@ -482,8 +470,8 @@ export function SideChat(p: { chat: Conversation }) {
   const reconcile = (value: SideChatSource) => {
     const sent = previous()
     if (!sent || !io.alive()) return
-    if (sent.generation !== value.source_generation || (sent.chatId && sent.chatId !== value.side_chat?.id)) {
-      previous.set(undefined)
+    if (sent.request.source_generation !== value.source_generation ||
+        (sent.request.expected_chat_id && sent.request.expected_chat_id !== value.side_chat?.id)) {
       io.error.set(() =>
         l(
           "侧聊已切换，请核对草稿后再发送。",
@@ -496,9 +484,14 @@ export function SideChat(p: { chat: Conversation }) {
       )
       return
     }
-    if (value.side_chat?.turns.some((t) => t.id === sent.id)) {
+    const turn = value.side_chat?.turns.find(t => t.id === sent.request.id)
+    if (turn) {
+      if (!matchesReceipt(turn, sent)) {
+        io.error.set(() => tr("side_chat_send_failed"))
+        return
+      }
       previous.set(undefined)
-      if (sent.question === question().trim() && sent.quote === quote()) {
+      if (sent.request.message === question().trim() && (sent.quote?.message_id ?? "") === quote()) {
         question.set("")
         quote.set("")
       }
@@ -519,9 +512,8 @@ export function SideChat(p: { chat: Conversation }) {
       const s = source(),
         text = question().trim(),
         row = selected()
-      if (!s || writing() || !text || p.chat.routingStale()) return
-      const encoder = new TextEncoder()
-      if (encoder.encode(text).length > 4096 || (row && encoder.encode(row.content).length > 4096))
+      if (!s || writing() || !text || p.chat.executionBlocked()) return
+      if (!sideChatQuestionFits(text) || (row && !sideChatQuestionFits(row.content)))
         throw new PanelError(() =>
           l(
             "提问和引用各不能超过 4096 字节",
@@ -532,53 +524,39 @@ export function SideChat(p: { chat: Conversation }) {
             "प्रश्न और उद्धरण में से हर एक की सीमा 4096 बाइट है।",
           ),
         )
-      const payload = {
-        source_generation: s.source_generation,
-        expected_chat_id: s.side_chat?.id ?? null,
-        previous_turn_id: last()?.id ?? null,
-        message: text,
-        quote: row ? { message_id: row.id, text: row.content } : undefined,
-      }
+      if (quote() && !row) throw new PanelError(() => tr("side_chat_send_failed"))
+      const reference = row ? { message_id: row.id, text: row.content } : undefined
+      const payload = sideRequest(s, text, reference)
       const signature = JSON.stringify(payload)
-      const retry = previous()
-      if (retry && retry.signature !== signature && retry.question === text && retry.quote === quote()) {
+      const pending = previous()
+      // Reopen the source before reusing a lost receipt. Editing the draft
+      // never turns that operation into a second send.
+      if (pending) {
         await read()
-        if (previous())
-          throw new PanelError(() =>
-            l(
-              "上次发送结果尚未确认，请先核对侧聊记录或修改草稿。",
-              "The last send is unconfirmed. Check the side chat or edit your draft.",
-              "上次傳送結果尚未確認，請先核對側聊記錄或修改草稿。",
-              "前回の送信結果は未確認です。サイドチャットの履歴を確認するか、下書きを編集してください。",
-              "Dernier envoi non confirmé. Vérifiez la discussion parallèle ou modifiez votre brouillon.",
-              "पिछली बार भेजे गए संदेश की पुष्टि बाकी है। साइड चैट जाँचें या ड्राफ़्ट बदलें।",
-            ),
-          )
-        return
+        if (!io.alive() || !previous()) return
+        const fresh = source()
+        if (previous() !== pending || pending.signature !== signature || !fresh ||
+            JSON.stringify(sideRequest(fresh, text, reference)) !== signature)
+          throw new PanelError(() => tr("side_chat_send_failed"))
+        if (question().trim() !== text || (reference?.message_id ?? "") !== quote() ||
+            selected()?.content !== reference?.text || writing() || p.chat.executionBlocked()) return
       }
-      const intent =
-        retry?.signature === signature
-          ? retry
-          : {
-              signature,
-              id: crypto.randomUUID(),
-              generation: s.source_generation,
-              chatId: payload.expected_chat_id,
-              question: text,
-              quote: quote(),
-            }
+      const intent = pending ?? { signature, request: { ...payload, id: crypto.randomUUID() }, quote: reference }
       previous.set(intent)
-      const response = await io.read<{ side_chat: SideChatSnapshot }>(
+      const response = await io.read<{ side_chat: SideChatSnapshot; source_generation?: string }>(
         endpoint + "/turns",
-        jsonBody({ ...payload, id: intent.id }),
+        jsonBody(intent.request),
       )
+      const next = verifySource({ ...s, side_chat: response.side_chat })
       requireRecord(
-        !!response?.side_chat?.id &&
+        (response.source_generation === undefined || response.source_generation === s.source_generation) &&
           (!s.side_chat || response.side_chat.id === s.side_chat.id) &&
-          response.side_chat.turns.some((t) => t.id === intent.id),
+          response.side_chat.turns.some(t => matchesReceipt(t, intent)),
       )
-      source.set(verifySource({ ...s, side_chat: response.side_chat }))
-      reconcile(source()!)
+      if (response.source_generation !== undefined) {
+        source.set(next)
+        reconcile(next)
+      }
       await read()
     })
   const stop = () =>
@@ -617,6 +595,24 @@ export function SideChat(p: { chat: Conversation }) {
           </View>
         )}
       </Each>
+      <If when={!!previous() && !io.pending()}>
+        <Text class={typography.muted}>{tr("side_chat_send_failed")}</Text>
+        <Button id="side-acknowledge" compact label={acknowledgeLabel()} onPress={() => acknowledging.set(previous())} />
+      </If>
+      <If when={!!acknowledging() && acknowledging() === previous()}>
+        <Modal title={acknowledgeLabel()} action={acknowledgeLabel()} danger disabled={io.pending()}
+          description={l("请先核对侧聊记录。清除标记会保留草稿，再次发送可能重复提问。",
+            "Check the side chat first. The draft will stay. Sending again could duplicate your question.",
+            "請先核對側聊紀錄。清除標記會保留草稿，再次傳送可能重複提問。",
+            "先に履歴を確認してください。下書きは残ります。再送で質問が重複する場合があります。",
+            "Vérifiez d’abord la discussion. Le brouillon reste. Un renvoi peut créer un doublon.",
+            "पहले साइड चैट जाँचें। ड्राफ़्ट बना रहेगा। दोबारा भेजने पर सवाल दोहराया जा सकता है।")}
+          cancel={() => acknowledging.set(undefined)}
+          confirm={() => {
+            if (io.alive() && !io.pending() && acknowledging() === previous()) previous.set(undefined)
+            acknowledging.set(undefined)
+          }} />
+      </If>
       <SelectField
         compact
         id="quote-message"
@@ -648,7 +644,7 @@ export function SideChat(p: { chat: Conversation }) {
           id="side-send"
           label={writing() ? tr("session_loop_stop_action") : l("发送", "Send", "傳送", "送信", "Envoyer", "भेजें")}
           variant="primary"
-          disabled={!source() || io.pending() || (!writing() && (!question().trim() || p.chat.routingStale()))}
+          disabled={!source() || io.pending() || (!writing() && (!question().trim() || p.chat.executionBlocked()))}
           onPress={() => void (writing() ? stop() : send())}
         />
       </View>

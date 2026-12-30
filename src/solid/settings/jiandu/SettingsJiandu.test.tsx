@@ -7,6 +7,9 @@ import { changeLocale } from "@shared/i18n/runtime"
 import { appStore } from "@shared/store/appStore/state"
 import { SettingsJiandu } from "./SettingsJiandu"
 
+const getSetup = vi.hoisted(() => vi.fn())
+vi.mock("@services/plugin", () => ({ pluginService: { getJianduSetup: getSetup } }))
+
 const projectMount = vi.fn()
 vi.mock("./JianduProjectMemories", () => ({ JianduProjectMemories: () => {
   projectMount()
@@ -53,6 +56,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) cleanup()
   appStore.setState(initialStore, true)
   projectMount.mockClear()
+  getSetup.mockReset()
   await changeLocale("zh-CN", { persist: false })
 })
 
@@ -110,14 +114,53 @@ describe("Jiandu System Settings overview", () => {
   it.each(["request_failed", "context_unavailable", "access_denied", "malformed_response"] as const)(
     "shows %s as an error without substituting zero inventory", async (code) => {
       const api = client()
+      getSetup.mockRejectedValueOnce(new Error("Setup unavailable"))
       api.getOverview.mockRejectedValueOnce(new JianduMemoryApiError(code))
       await mount(api)
+      expect(getSetup).toHaveBeenCalledTimes(code === "request_failed" ? 1 : 0)
       expect(document.querySelector('[role="alert"]')).not.toBeNull()
       expect(count("持久记忆总数")).toBeUndefined()
       await click("刷新总览")
       expect(count("持久记忆总数")).toBe("7")
     },
   )
+
+  it.each(["missing", "installing"] as const)("explains confirmed %s setup until refresh succeeds", async (state) => {
+    const api = client()
+    api.getOverview.mockRejectedValueOnce(new JianduMemoryApiError("request_failed"))
+    getSetup.mockResolvedValueOnce({ installed: { state }, install: { available: false } })
+    await mount(api)
+    expect(document.querySelector('[role="status"]')?.textContent).toContain(
+      state === "missing" ? "无需安装 Jiandu.app" : "Jiandu 接入尚未完成",
+    )
+    expect(document.querySelector('[role="alert"]')).toBeNull()
+    expect(count("持久记忆总数")).toBeUndefined()
+    await click("刷新总览")
+    expect(count("持久记忆总数")).toBe("7")
+    expect(getSetup).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(["ready", "unverified", "offline"])("keeps statistics errors neutral for %s setup", async (state) => {
+    const api = client()
+    api.getOverview.mockRejectedValueOnce(new JianduMemoryApiError("request_failed"))
+    if (state === "offline") getSetup.mockRejectedValueOnce(new Error("internal error"))
+    else getSetup.mockResolvedValueOnce({ installed: { state } })
+    await mount(api)
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe("暂时无法加载记忆总览，请稍后重试。")
+  })
+
+  it("ignores late setup after returning from project management", async () => {
+    const api = client()
+    api.getOverview.mockRejectedValueOnce(new JianduMemoryApiError("request_failed"))
+    const setup = deferred<unknown>()
+    getSetup.mockReturnValueOnce(setup.promise)
+    await mount(api)
+    await click("管理当前项目记忆")
+    await click("返回记忆总览")
+    await settle(() => setup.resolve({ installed: { state: "missing" } }))
+    expect(count("持久记忆总数")).toBe("7")
+    expect(getSetup).toHaveBeenCalledTimes(1)
+  })
 
   it("discards a late overview after leaving it and keeps a failed refresh visibly unavailable", async () => {
     const pending = deferred<JianduMemoryOverview>()

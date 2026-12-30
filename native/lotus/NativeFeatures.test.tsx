@@ -398,6 +398,73 @@ test("web prompts retain the full default until edited and distinguish an explic
   await app.waitUntil(() => replies.length === 2)
   expect(replies[1].text).toBe("")
 })
+test("a pending side question must be reconciled before an edit becomes a new send", async () => {
+  const endpoint = session + "/side-chat"
+  const app = await opened({
+    [endpoint]: { body: { source_generation: "gen", side_chat: null } },
+    ["POST " + endpoint + "/turns"]: { error: "offline" },
+  })
+  const question = "id:side-question"
+  const action = "id:side-send"
+  const review = "id:side-acknowledge"
+  const count = () => app.requests().filter(r => r.method === "POST" && r.url === endpoint + "/turns").length
+  await app.press("id:side-chat")
+  await app.waitUntil(() => app.enabled(question))
+  await app.type(question, "original")
+  await app.waitUntil(() => app.enabled(action))
+  await app.press(action)
+  await app.waitUntil(() => count() === 1 && app.enabled(question))
+  await app.clear(question)
+  await app.press("id:close-panel")
+  await app.press("id:side-chat")
+  await app.waitUntil(() => app.enabled(question))
+  await app.type(question, "draft after lost receipt")
+  await app.waitUntil(() => app.enabled(action))
+  await app.press(action)
+  await app.waitUntil(() => app.enabled(question))
+  expect(count()).toBe(1)
+  await app.press(review)
+  await app.press("id:cancel")
+  expect(app.shows(review)).toBe(true)
+  await app.press(review)
+  await app.press("id:confirm")
+  await app.waitFor(review, { state: "gone" })
+  expect(app.value(question)).toBe("draft after lost receipt")
+  expect(count()).toBe(1)
+})
+
+test("a pending side question survives a different message that has the same turn id", async () => {
+  const endpoint = session + "/side-chat"
+  let id = ""
+  const app = await opened({
+    [endpoint]: () => ({
+      body: {
+        source_generation: "gen",
+        side_chat: id
+          ? { id: "side", turns: [{ id, message: "not the question", answer: "unrelated answer", status: "completed" }] }
+          : null,
+      },
+    }),
+    ["POST " + endpoint + "/turns"]: req => {
+      id = JSON.parse(req.body!).id
+      return { error: "offline" }
+    },
+  })
+  await app.press("id:side-chat")
+  await app.waitUntil(() => app.enabled("id:side-question"))
+  await app.type("id:side-question", "original")
+  await app.waitUntil(() => app.enabled("id:side-send"))
+  await app.press("id:side-send")
+  await app.waitUntil(() => !!id && app.enabled("id:side-question"))
+  await app.press("id:close-panel")
+  await app.press("id:side-chat")
+  await app.waitFor("text:unrelated answer")
+  await app.waitUntil(() => app.enabled("id:side-question"))
+  expect(app.value("id:side-question")).toBe("original")
+  expect(app.shows("id:side-acknowledge")).toBe(true)
+  expect(app.requests().filter(r => r.method === "POST").length).toBe(1)
+})
+
 test("a lost side-chat reply is reconciled on reopen and never sent twice", async () => {
   const endpoint = session + "/side-chat"
   let id = ""
@@ -995,10 +1062,14 @@ for (const [change, apply] of Object.entries(duringConfirmation))
     const checks = app.requests().slice(cursor)
     expect(checks.some((r) => r.url === orchestration)).toBe(true)
     expect(goalWrites(app)).toEqual([])
-    if (change === "new birth") {
+    // The editor unlocks before the session refresh completes. Both a new
+    // creation time and a new birth token identify a replacement session.
+    if (change === "new birth" || change === "recreated") {
       await app.waitFor("id:copy-detached")
       expect(app.value("id:message-input")).toBe("")
       expect(app.enabled("id:send")).toBe(false)
+      await app.press("id:copy-detached")
+      await app.waitUntil(() => app.clipboard() === "/goal resume")
       await app.press("id:drop-detached")
       await app.waitUntil(() => !app.shows("id:copy-detached"))
       expect(goalWrites(app)).toEqual([])

@@ -31,6 +31,7 @@ export type LoopControlAction = "resume" | "stop"
 export interface ComposerCommandsOptions {
   chat: ReturnType<typeof createChat>
   draftKey: Accessor<string>
+  draftEpoch?: Accessor<number>
   workspacePath: Accessor<string | null | undefined>
   inputId: string
   running: Accessor<boolean>
@@ -85,8 +86,11 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
   const { chat, draftKey, workspacePath } = options
   const inputs = createStoreSelector(appStore, (state) => state.inputStates)
   const skills = createStoreSelector(appStore, (state) => state.skills)
-  const scope = createMemo(() => ({ key: draftKey(), sessionId: chat.currentSessionId }), {
-    equals: (previous, next) => previous?.key === next.key && previous?.sessionId === next.sessionId,
+  const scope = createMemo(() => ({
+    key: draftKey(), sessionId: chat.currentSessionId,
+    lifetime: chat.currentSessionId ? chat.currentChat?.createdAtExact ?? chat.currentChat?.createdAt : options.draftEpoch?.(),
+  }), {
+    equals: (previous, next) => previous?.key === next.key && previous.sessionId === next.sessionId && previous.lifetime === next.lifetime,
   })
   const draftText = createMemo(() => inputs()[scope().key]?.content ?? "")
   const menuDraft = createMemo(() => ({ scope: scope(), content: draftText() }))
@@ -105,6 +109,9 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
   const chosenSkill = () => {
     const choice = skill()
     return choice?.scope === scope() ? choice.value : null
+  }
+  const selectSkill = (next: SkillDefinition) => {
+    setSkill({ scope: scope(), value: { ...next, tool_refs: [...next.tool_refs] } })
   }
   const isDismissed = (draft: ReturnType<typeof menuDraft>) => {
     const closed = dismissed()
@@ -500,10 +507,16 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
     clearSkill(expected?: SkillDefinition) {
       if (!expected || chosenSkill() === expected) setSkill(null)
     },
+    attachSkill(next: SkillDefinition) {
+      selectSkill(next)
+      dismiss()
+    },
     pickSkill(next: SkillDefinition) {
       const origin = scope()
+      const query = slashQuery()
       const draft = appStore.getState().getInputState(origin.key)
-      if (appStore.getState().setInputContentIfRevision(origin.key, draft.contentRevision, "")) setSkill({ scope: origin, value: { ...next, tool_refs: [...next.tool_refs] } })
+      if (query === null || draft.content !== "/" + query) return
+      if (clear(origin.key, draft.contentRevision) && scope() === origin) selectSkill(next)
       focus()
     },
     pickCompact() { setNotice(null); void compaction.request(appStore.getState().getInputState(draftKey()), "menu") },

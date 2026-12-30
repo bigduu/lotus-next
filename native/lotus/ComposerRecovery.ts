@@ -1,10 +1,12 @@
 import { batch, cleanup, effect, signal, untracked } from "nsh"
-import { drafts, type RecoveryScope } from "./LocalRecovery"
+import { drafts, forProfile, sameRecoveryScope, type RecoveryScope } from "./LocalRecovery"
 import type { SessionSnapshot } from "./BambooSession"
 
 type TextSignal = { (): string; set: (s: string) => void }
 interface RecoveryInput {
   enabled: () => boolean
+  profile: () => string | undefined
+  writeGuard?: () => (() => boolean) | undefined
   base: () => string
   session: () => string
   info: () => SessionSnapshot | null
@@ -16,6 +18,7 @@ export type Recalled = { original: string; recalled: string }
 
 export function composerRecovery(input: RecoveryInput) {
   const recall = signal<Recalled | undefined>(undefined)
+  const saveFailed = signal(false)
   const blocked = new Set<string>()
   let scope: RecoveryScope | undefined
   let visit = 0,
@@ -24,9 +27,21 @@ export function composerRecovery(input: RecoveryInput) {
     dirty = false,
     loaded = false
   let timer: ReturnType<typeof setTimeout> | undefined
-  const key = () => JSON.stringify([input.base(), input.session()])
+  let pending: Promise<void> | undefined
+  // Managed profiles can reuse both the loopback address and the Actor ID.
+  // Suppress persistence of a detached ticket only under its own profile.
+  const prefix = (origin: string) => JSON.stringify([input.profile(), origin]) + "\0"
+  const sessionKey = (origin: string, sid: string) => prefix(origin) + JSON.stringify(sid) + "\0"
+  const key = () => sessionKey(input.base(), input.session()) + JSON.stringify([scope?.actor, scope?.created])
   const canRestore = () => !!recall() && recall()?.recalled === input.draft()
   const original = () => (canRestore() ? recall()!.original : input.draft())
+  // An identity replacement is not a normal session switch. Leave existing
+  // recovery records alone and keep the last edit in memory only.
+  function detach() {
+    clearTimeout(timer)
+    dirty = false
+    return original()
+  }
   function choose(value?: string) {
     const previous = original()
     batch(() => {
@@ -36,12 +51,20 @@ export function composerRecovery(input: RecoveryInput) {
   }
   function flush() {
     clearTimeout(timer)
-    if (!scope || !dirty || suppressed || !loaded) return
+    if (!scope || !dirty || suppressed || !loaded) return pending
     dirty = false
-    void drafts.put(scope, input.transient() || blocked.has(key()) ? undefined : original())
+    const epoch = visit, seq = revision
+    const current = input.writeGuard?.()
+    if (current && !current()) return pending
+    const value = input.transient() || blocked.has(key()) ? undefined : original() || undefined
+    pending = drafts.retain([{ scope, value }], current).then((result) => {
+      if (visit === epoch && revision === seq) saveFailed.set(result !== "saved")
+    })
+    return pending
   }
   function leave() {
     flush()
+    saveFailed.set(false)
     visit++
     revision = 0
     dirty = loaded = suppressed = false
@@ -53,14 +76,14 @@ export function composerRecovery(input: RecoveryInput) {
       dirty = false
       leave()
     }
-    if (sid) blocked.delete(JSON.stringify([origin, sid]))
-    else blocked.clear()
-    if (input.enabled()) void drafts.remove(origin, sid)
+    const current = sid ? sessionKey(origin, sid) : prefix(origin)
+    for (const entry of blocked) if (entry.startsWith(current)) blocked.delete(entry)
+    if (input.enabled()) void drafts.remove(origin, sid, forProfile(input.profile()))
   }
   function submit() {
     suppressed = true
     clearTimeout(timer)
-    if (scope) void drafts.put(scope, undefined)
+    if (scope) pending = drafts.retain([{ scope }], input.writeGuard?.()).then(() => {})
   }
   function finish(success: boolean) {
     suppressed = false
@@ -82,7 +105,9 @@ export function composerRecovery(input: RecoveryInput) {
       revision++
       if (!input.enabled() || !input.session()) return
       if (hasWork) {
-        if (!blocked.has(key())) void drafts.remove(input.base(), input.session())
+        // An older lifetime can share both this session ID and the profile.
+        // A ticket hides only its own text backup. flush() clears that exact
+        // scope once the confirmed session has attached.
         blocked.add(key())
       } else if (!text) blocked.delete(key())
       dirty = true
@@ -98,8 +123,12 @@ export function composerRecovery(input: RecoveryInput) {
     const info = input.info()
     if (!input.enabled() || !input.session() || !info?.birth || info.localText || !/^[a-f0-9]{64}$/i.test(info.birth))
       return
-    const next = { origin: input.base(), resource: input.session(), actor: info.birth }
-    if (scope?.origin === next.origin && scope.resource === next.resource && scope.actor === next.actor) return
+    const profile = input.profile()
+    const next = {
+      origin: input.base(), resource: input.session(),
+      actor: profile ? profile + ":" + info.birth : info.birth, created: info.created,
+    }
+    if (scope && sameRecoveryScope(scope, next)) return
     const epoch = ++visit,
       before = revision
     scope = next
@@ -120,10 +149,10 @@ export function composerRecovery(input: RecoveryInput) {
       dirty = false
       input.draft.set(saved)
       dirty = false
-    } else if (input.draft() || input.transient() || revision !== before) {
+    } else if (input.draft() || input.hasWork() || input.transient() || revision !== before) {
       dirty = true
       flush()
     } else dirty = false
   }
-  return { recall, canRestore, choose, attach, leave, forget, submit, finish, flush, original }
+  return { recall, canRestore, choose, attach, leave, forget, submit, finish, flush, detach, saveFailed }
 }

@@ -2,6 +2,7 @@ import { expect, open, test, type OpenOptions } from "nsh/test"
 import { linkAddress } from "./LinkActions"
 import { sentMessages } from "./ComposerHistory"
 import { parseConversationHistory } from "./ConversationHistory"
+import { bootstrap } from "./composerHarness"
 
 const base = "http://127.0.0.1:19369",
   api = base + "/api/v1/",
@@ -266,19 +267,84 @@ test("sent history omits inherited, delivered, failed and scheduled rows unless 
   expect(sentMessages(rows, created_at, true).map((m) => m.id)).toEqual(["verified"])
 })
 
+test("same session and birth cannot recover or overwrite text from another creation time", async () => {
+  const key = "lotus.composer.recovery.v1"
+  const grant = { [api + "bootstrap"]: bootstrap }
+  const first = await start(grant)
+  await first.waitUntil(() => first.enabled("id:permission"))
+  await first.type("id:message-input", "earlier private text")
+  await first.waitUntil(() => !!first.storage()[key])
+  const nextTime = "2026-04-19T12:00:00.000000001Z"
+  const alternate = { ...grant, [endpoint]: detail({ created_at: nextTime }) }
+  const next = await start(alternate, first.storage())
+  await next.waitUntil(() => next.enabled("id:permission"))
+  expect(next.value("id:message-input")).toBe("")
+  await next.type("id:message-input", "independent note")
+  await next.waitUntil(() => (next.storage()[key] ?? "").includes("independent note"))
+  expect(next.storage()[key].includes("earlier private text")).toBe(true)
+  const original = await start(grant, next.storage())
+  await original.waitUntil(() => original.value("id:message-input") === "earlier private text")
+  const replacement = await start(alternate, next.storage())
+  await replacement.waitUntil(() => replacement.value("id:message-input") === "independent note")
+  for (const app of [first, next, original, replacement])
+    expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+})
+
+test("a missing creation time is not a wildcard for local text recovery", async () => {
+  const key = "lotus.composer.recovery.v1"
+  const grant = { [api + "bootstrap"]: bootstrap }
+  const legacy = { ...grant, [endpoint]: detail({ created_at: undefined }) }
+  const earlier = await start(legacy)
+  await earlier.waitUntil(() => earlier.enabled("id:permission"))
+  await earlier.type("id:message-input", "older undated draft")
+  await earlier.waitUntil(() => !!earlier.storage()[key])
+  const dated = await start(grant, earlier.storage())
+  await dated.waitUntil(() => dated.enabled("id:permission"))
+  expect(dated.value("id:message-input")).toBe("")
+  await dated.type("id:message-input", "dated draft only")
+  await dated.waitUntil(() => (dated.storage()[key] ?? "").includes("dated draft only"))
+  const old = await start(legacy, dated.storage())
+  await old.waitUntil(() => old.value("id:message-input") === "older undated draft")
+  const onlyDated = JSON.parse(dated.storage()[key]).filter((row: { created?: string }) => row.created === created_at)
+  expect(onlyDated.length).toBe(1)
+  const unbound = await start(legacy, { [key]: JSON.stringify(onlyDated) })
+  await unbound.waitUntil(() => unbound.enabled("id:permission"))
+  expect(unbound.value("id:message-input")).toBe("")
+  expect(unbound.storage()[key]).toBe(JSON.stringify(onlyDated))
+})
+
+test("an unverified owner cannot read or overwrite a saved draft for the same local actor", async () => {
+  const key = "lotus.composer.recovery.v1"
+  const owner = await start({ [api + "bootstrap"]: bootstrap })
+  await owner.waitFor("text:结果已生成")
+  await owner.type("id:message-input", "仅供本人继续编辑")
+  await owner.waitUntil(() => !!owner.storage()[key])
+  const saved = owner.storage()[key]
+  const denied = await start({ [api + "bootstrap"]: { status: 403 } }, owner.storage())
+  await denied.waitFor("text:结果已生成")
+  expect(denied.value("id:message-input")).toBe("")
+  await denied.type("id:message-input", "未验证时输入")
+  await denied.press("id:session-" + other.id)
+  await denied.waitFor("text:第二个会话")
+  expect(denied.storage()[key]).toBe(saved)
+  const next = await start({ [api + "bootstrap"]: bootstrap }, denied.storage())
+  await next.waitUntil(() => next.value("id:message-input") === "仅供本人继续编辑")
+  expect(denied.requests().some((request) => request.method === "POST")).toBe(false)
+})
 test("draft recovery is scoped to local Actor births and persists original text during a recall", async () => {
   const key = "lotus.composer.recovery.v1"
-  const app = await start()
+  const grant = { [api + "bootstrap"]: bootstrap }
+  const app = await start(grant)
   await app.waitFor("text:结果已生成")
   await app.type("id:message-input", "未发出的内容")
   await app.press("id:sent")
   await app.press("id:history-entry-0")
   await app.waitUntil(() => !!app.storage()[key])
   expect(JSON.parse(app.storage()[key])[0].value).toBe("未发出的内容")
-  const next = await start({}, app.storage())
+  const next = await start(grant, app.storage())
   await next.waitFor("text:结果已生成")
   await next.waitUntil(() => next.value("id:message-input") === "未发出的内容")
-  const recycled = await start({ [endpoint]: detail({ root_mode_birth_token: "1".repeat(64) }) }, app.storage())
+  const recycled = await start({ ...grant, [endpoint]: detail({ root_mode_birth_token: "1".repeat(64) }) }, app.storage())
   await recycled.waitUntil(() => recycled.enabled("id:permission"))
   expect(recycled.value("id:message-input")).toBe("")
   expect(next.requests().some((r) => r.method === "POST")).toBe(false)
@@ -289,7 +355,7 @@ test("disconnect removes local chat and discussion drafts only for the detached 
   const at = Date.now()
   const room = { origin: base, actor: "owner", resource: "group", value: { text: "草稿", ids: [] }, at }
   const elsewhere = { ...room, origin: "http://127.0.0.1:19370" }
-  const app = await start({}, { [rooms]: JSON.stringify([room, elsewhere]) })
+  const app = await start({ [api + "bootstrap"]: bootstrap }, { [rooms]: JSON.stringify([room, elsewhere]) })
   await app.waitFor("text:结果已生成")
   await app.type("id:message-input", "未发出的私密内容")
   await app.waitUntil(() => !!app.storage()[chat])
