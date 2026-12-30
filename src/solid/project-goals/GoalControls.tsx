@@ -1,6 +1,6 @@
 import { Check, Circle, CircleAlert, CircleCheck, CircleDot, CirclePause, Clock3, Play } from "@lucide/solid"
 import { createSignal, For, Show } from "solid-js"
-import { validTickets, type GoalAction, type GoalEvidence, type GoalMode, type ProjectGoal, type ProjectGoals } from "@services/projectGoals"
+import { canDecidePlan, validTickets, type GoalAction, type GoalEvidence, type GoalMode, type ProjectGoal, type ProjectGoals } from "@services/projectGoals"
 import { createUiLocale, createUiText } from "../shell/uiText"
 import type { GoalController } from "./controller"
 import type { GoalDraft } from "./launcher"
@@ -162,11 +162,13 @@ function CurrentWork(props: { goal: ProjectGoal; paused: boolean; date: GoalProp
   const g = props.goal
   const next = !props.paused && (g.status === "active" || g.status === "blocked") && g.next_check_at
   const waiting = !props.paused && g.status === "active" && g.next_check_at === null
-  const reason = g.reason === "changes" && !waiting ? null : g.reason
-  return <Show when={g.blocker || next || reason || g.progress || g.steps?.length}>
+  const reviewing = g.status === "active" && !!g.proposed_plan?.length
+  const reason = (g.reason === "changes" && !waiting) || (reviewing && g.reason === "owner") ? null : g.reason
+  const blocker = reviewing ? null : g.blocker
+  return <Show when={blocker || next || reason || g.progress || g.steps?.length}>
     <div class="goal-now">
-      <Show when={g.blocker}><div class="goal-blocker">
-        <CircleAlert aria-hidden="true" /><div><strong>{text("goals_blocked")}</strong><p class="fu-report" dir="auto">{g.blocker}</p></div>
+      <Show when={blocker}><div class="goal-blocker">
+        <CircleAlert aria-hidden="true" /><div><strong>{text("goals_blocked")}</strong><p class="fu-report" dir="auto">{blocker}</p></div>
       </div></Show>
       <Show when={next}>{at =>
         <div class="goal-next"><Clock3 aria-hidden="true" /><div>
@@ -193,6 +195,58 @@ function CurrentWork(props: { goal: ProjectGoal; paused: boolean; date: GoalProp
       </Show>
     </div>
   </Show>
+}
+
+function TicketPlan(props: GoalProps & { goal: ProjectGoal }) {
+  const text = createUiText()
+  const g = props.goal
+  return <>
+    <Show when={g.proposed_plan && g.status !== "stopped" && g.status !== "completed"}>
+      <section class="goal-ticket-plan" aria-label={text("goals_ticket_plan")}>
+        <h4>{text("goals_ticket_plan")}</h4>
+        <ol>
+          <For each={g.proposed_plan}>{(item, index) =>
+            <li>
+              <span class="goal-order">{index() + 1}</span>
+              <div>
+                <div class="fu-line">
+                  <strong dir="auto">{item.title}</strong>
+                  <Show when={item.depends_on.length}><small>
+                    {text("goals_requires", { items: item.depends_on.map(n => "#" + n).join(", ") })}
+                  </small></Show>
+                </div>
+                <p dir="auto">{item.objective}</p>
+                <p class="goal-criterion"><span>{text("goals_acceptance")}</span> <bdi>{item.acceptance}</bdi></p>
+              </div>
+            </li>
+          }</For>
+        </ol>
+        <Show when={canDecidePlan(props.data)}>
+          <p class="fu-consent">{text("goals_ticket_hint_approval")}</p>
+          <div class="fu-line">
+            <button type="button" class="fu-primary" onClick={() => props.apply({ action: "approve_plan", id: g.id })}>
+              <Check aria-hidden="true" />{text("goals_create_tickets", { total: g.proposed_plan!.length })}
+            </button>
+            <button type="button" onClick={() => props.apply({ action: "reject_plan", id: g.id })}>
+              {text("goals_reject_plan")}
+            </button>
+          </div>
+        </Show>
+      </section>
+    </Show>
+    <Show when={g.planned_tickets}>
+      <section class="goal-created">
+        <strong>{text("goals_created_tickets")}</strong>
+        <div class="fu-line">
+          <For each={g.planned_tickets}>{(id, index) =>
+            <button type="button" title={id} onClick={() => props.c.openTicket(props.data, id)}>
+              {text("goals_open_ticket", { index: index() + 1 })}<bdi>{id.slice(0, 8)}</bdi>
+            </button>
+          }</For>
+        </div>
+      </section>
+    </Show>
+  </>
 }
 
 export function GoalControls(props: GoalProps) {
@@ -233,6 +287,7 @@ export function GoalControls(props: GoalProps) {
           </div>
           <Show when={!paused && activeDispatchRevoked}><p class="fu-warning">{text("goals_dispatch_off")}</p></Show>
         </div>
+        <TicketPlan {...props} goal={g} />
         <div class="goal-columns">
           <Show when={!proposal}><CurrentWork goal={g} paused={paused} date={props.date} /></Show>
           <div class="goal-facts">

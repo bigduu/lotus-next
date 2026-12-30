@@ -222,3 +222,55 @@ it("validates ticket identifiers by bytes, count and exact identity", () => {
   for (const ids of [["工".repeat(86)], ["x", "x"], [""], ["abc\nxyz"], ["x "],
     Array.from({ length: 13 }, (_, n) => String(n))]) expect(validTickets(ids)).toBe(false)
 })
+
+const proposal: ProjectGoal = {
+  id: "plan-1", objective: "Ship", acceptance: "Verified", ticket_ids: [], mode: "manage", language: "en",
+  status: "active", created_at: "2026-01-01T00:00:00Z", expires_at: "2100-01-01T00:00:00Z",
+  last_check_at: null, next_check_at: null, progress: null, blocker: null, next_reason: null, reason: "owner",
+  proposed_plan: [
+    { title: "Package", objective: "Build", acceptance: "Exists", depends_on: [] },
+    { title: "Install", objective: "Test", acceptance: "Opens", depends_on: [1] },
+  ],
+}
+
+it("checks scope, order and identity before exposing a plan", async () => {
+  const signal = new AbortController().signal
+  const [a, b] = proposal.proposed_plan!
+  for (const change of [
+    { proposed_plan: [a, { ...b, depends_on: [0] }] }, { proposed_plan: [a, { ...b, depends_on: [2] }] },
+    { proposed_plan: [a, b, { ...a, title: "other", depends_on: [1, 1] }] }, { proposed_plan: [a, a] },
+    { proposed_plan: [a, { ...b, acceptance: " " }] }, { mode: "observe" }, { ticket_ids: ["foreign"] },
+    { planned_tickets: ["a"] }, { proposed_plan: undefined, planned_tickets: ["a", "a"] },
+  ]) {
+    get.mockResolvedValueOnce({ ...state, goal: { ...proposal, ...change } })
+    await expect(projectGoalsApi.load("alpha", signal)).rejects.toThrow("Invalid project goal")
+  }
+})
+
+it("uses the displayed proposal once and opens only the resulting work", async () => {
+  const source = { ...state, goal: proposal, dispatch_enabled: true }
+  const done = { ...source, revision: "2", goal: { ...proposal, proposed_plan: undefined, planned_tickets: ["task-1", "task-2"] } }
+  const owner = { ...panel(), openTicket: vi.fn() }
+  get.mockResolvedValue(source)
+  post.mockResolvedValue(done)
+  const c = await mount(owner)
+  const approve = { action: "approve_plan", id: proposal.id } as const
+  await Promise.all([c.apply(source, approve), c.apply(source, approve)])
+  expect(post).toHaveBeenCalledExactlyOnceWith("projects/alpha/goals/actions", { ...approve, expected_revision: "1" }, options)
+  c.openTicket(source, "task-1")
+  c.openTicket(done, "unknown")
+  expect(owner.openTicket).not.toHaveBeenCalled()
+  c.openTicket(done, "task-2")
+  expect(owner.openTicket).toHaveBeenCalledWith("alpha", "task-2", owner.opener)
+})
+
+it.each(["paused", "expired", "revoked", "legacy", "changed"])("refuses %s plan decisions", async why => {
+  const source = { ...state, dispatch_enabled: why !== "revoked",
+    goal: { ...proposal, expires_at: why === "expired" ? "2000-01-01T00:00:00Z" : proposal.expires_at,
+      proposed_plan: why === "legacy" ? undefined : proposal.proposed_plan },
+    activity: { ...state.activity, paused: why === "paused" } }
+  get.mockResolvedValue(source)
+  const c = await mount()
+  await c.apply(source, { action: "approve_plan", id: why === "changed" ? "new" : proposal.id })
+  expect(post).not.toHaveBeenCalled()
+})

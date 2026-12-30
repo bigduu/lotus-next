@@ -10,7 +10,7 @@ import {
   messageEventFromFrame,
 } from "./messageProjection"
 import { validRevision } from "./BambooSession"
-import { nextPrefix } from "./ChatView"
+import { createReplyReveal, nextPrefix } from "./replyReveal"
 
 const created_at = "2026-12-19T03:00:00Z"
 const delta = (version: number, offset: number, content: string) => ({
@@ -67,12 +67,89 @@ test("keep only message projection from the selected session", () => {
   expect(messageControlFromFrame({ seq: 2, control: { type: "terminal" } })).toBe(null)
 })
 
+test("show a nine-character marker and short follow-up text on receipt", () => {
+  const marker = "LotusNine"
+  expect(nextPrefix(marker, 0)).toBe(marker.length)
+  const prefix = "previous output ".repeat(10)
+  expect(nextPrefix(prefix + marker, prefix.length)).toBe(prefix.length + marker.length)
+  expect(nextPrefix("字".repeat(32), 0)).toBe(32)
+  expect(nextPrefix("字".repeat(33), 0)).toBe(32)
+})
+
 test("split a single long chunk progressively without splitting a joined emoji", () => {
-  const source = "这是一段逐步显示的文字"
+  const source = "这是一段逐步显示的文字".repeat(10)
   const first = nextPrefix(source, 0)
   expect(first > 0 && first < source.length).toBe(true)
   const emoji = "👨‍👩‍👧‍👦"
   expect(nextPrefix(emoji, 0)).toBe(emoji.length)
+  for (const cluster of [emoji, "e\u0301", "🇨🇳"]) {
+    const firstLine = "a".repeat(31) + cluster
+    const end = nextPrefix(firstLine + "b".repeat(60), 0)
+    expect(end >= firstLine.length && end < firstLine.length + 60).toBe(true)
+  }
+})
+
+function revealFixture() {
+  let id = 0
+  const frames = new Map<number, (now: number) => void>()
+  const paints: string[] = []
+  const reveal = createReplyReveal(
+    (text) => paints.push(text),
+    (tick) => {
+      frames.set(++id, tick)
+      return id
+    },
+    (key) => { if (key !== undefined) frames.delete(key) },
+  )
+  function tick(now: number) {
+    const callback = frames.get(id)!
+    frames.delete(id)
+    callback(now)
+  }
+  return { ...reveal, frames, paints, tick }
+}
+
+test("paint short appends immediately and coalesce a long backlog into a single frame chain", () => {
+  const { update, frames, paints, tick } = revealFixture()
+  update("LotusNine", true)
+  update("LotusNine 你好", true)
+  expect(paints).toEqual(["LotusNine", "LotusNine 你好"])
+  expect(frames.size).toBe(0)
+  const long = paints[1] + "字".repeat(100)
+  update(long, true)
+  update(long + "!", true)
+  expect(frames.size).toBe(1)
+  tick(30)
+  expect(paints[2]).toBe(long.slice(0, paints[1].length + 32))
+  tick(40)
+  expect(paints.length).toBe(3)
+  tick(60)
+  tick(90)
+  tick(120)
+  expect(paints[paints.length - 1]).toBe(long + "!")
+  expect(frames.size).toBe(0)
+})
+
+test("cancel queued text on a shared-prefix rewrite, completion, reduced motion or unmount", () => {
+  const long = "a".repeat(150)
+  for (const action of ["rewrite", "complete", "reduce", "unmount"]) {
+    const { update, stop, frames, paints } = revealFixture()
+    update(long, true)
+    expect(paints).toEqual([long.slice(0, 32)])
+    const stale = frames.get(1)!
+    if (action === "unmount") stop()
+    else if (action === "rewrite") update("a".repeat(40) + "b".repeat(90), true)
+    else update(action === "complete" ? long + "." : long, false)
+    expect(frames.size).toBe(0)
+    const before = paints.length
+    stale(100)
+    expect(paints.length).toBe(before)
+    expect(frames.size).toBe(0)
+    if (action === "rewrite") expect(paints[1]).toBe("a".repeat(40) + "b".repeat(90))
+    if (action === "complete") expect(paints[1]).toBe(long + ".")
+    if (action === "reduce") expect(paints[1]).toBe(long)
+    if (action === "unmount") expect(paints.length).toBe(1)
+  }
 })
 
 const base = "http://127.0.0.1:19321"

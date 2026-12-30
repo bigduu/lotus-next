@@ -582,7 +582,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const projectId = projectWork()?.id ?? managerWorkProjectId()
     if (projectId) return projectId
     if (supervisorWorkEnabled() && currentSession() === DEFAULT_SUPERVISOR_SESSION_ID) return null
-  }, sessionView, projects)
+  }, sessionView, projects, (id, initialTicketId, opener) => {
+    if (id === managerWorkProjectId()) openManagerProjectWork(opener, initialTicketId)
+    else openProjectWork(id, { initialTicketId, opener })
+  })
   const personalBot = createMemo<PersonalBotActions | undefined>(() => {
     const visit = sessionView()
     if (!chatPageVisible() || !supervisorWorkEnabled() || visit.id !== DEFAULT_SUPERVISOR_SESSION_ID) return

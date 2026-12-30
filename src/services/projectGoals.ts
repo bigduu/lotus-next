@@ -13,7 +13,15 @@ export type GoalEvidence = {
   needs_attention: boolean
   observed_at: string
 }
+export type ProposedTicket = {
+  title: string
+  objective: string
+  acceptance: string
+  depends_on: number[]
+}
 export type ProjectGoal = {
+  proposed_plan?: ProposedTicket[]
+  planned_tickets?: string[]
   id: string
   objective: string
   acceptance: string
@@ -53,7 +61,7 @@ export type ProjectGoals = ProjectReports & {
 export type GoalAction =
   | ({ action: "start" } & Pick<ProjectGoal, "objective" | "acceptance" | "ticket_ids" | "mode" | "language">)
   | { action: "approve"; id: string; mode: GoalMode; language: string }
-  | { action: "pause" | "resume" | "complete" | "stop"; id: string }
+  | { action: "pause" | "resume" | "complete" | "stop" | "approve_plan" | "reject_plan"; id: string }
   | { action: "pause_activity" | "resume_activity" }
   | { action: "ack"; ids: string[] }
 
@@ -71,6 +79,28 @@ const bytes = new TextEncoder()
 export const validTickets = (tickets: string[]) => Array.isArray(tickets) && tickets.length <= 12
   && distinct(tickets) && tickets.every(value => string(value) && value.length && value.trim() === value
     && bytes.encode(value).length <= 256 && !/\p{Cc}/u.test(value))
+
+function validPlan(goal: ProjectGoal) {
+  const { proposed_plan: items, planned_tickets: tickets } = goal
+  if (items === undefined && tickets === undefined) return true
+  if (goal.mode !== "manage" || goal.ticket_ids.length) return false
+  if (tickets !== undefined) return items === undefined && validTickets(tickets)
+    && tickets.length > 0 && tickets.length <= 6
+  const fits = (value: string, max: number) => id(value) && [...value].length <= max
+  return Array.isArray(items) && items.length > 0 && items.length <= 6
+    && items.every((item, i) => fits(item?.title, 100) && fits(item.objective, 400) && fits(item.acceptance, 400)
+      && Array.isArray(item.depends_on) && item.depends_on.length <= i
+      && new Set(item.depends_on).size === item.depends_on.length
+      && item.depends_on.every(n => Number.isSafeInteger(n) && n > 0 && n <= i))
+    && distinct(items.map(item => item.title.trim().toLowerCase()))
+}
+
+export function canDecidePlan(view: ProjectGoals, now = Date.now()) {
+  const g = view.goal
+  return view.dispatch_enabled === true && !view.activity.paused && !view.activity.needs_resume
+    && g?.mode === "manage" && g.status === "active" && !!g.proposed_plan?.length
+    && !!g.expires_at && Date.parse(g.expires_at) > now
+}
 
 function checked(data: ProjectReports, projectId: string | null): ProjectGoals | ProjectReports {
   if (!id(data?.revision) || !Array.isArray(data.reports) || !data.reports.every(report =>
@@ -90,7 +120,7 @@ function checked(data: ProjectReports, projectId: string | null): ProjectGoals |
       || !["observe", "manage"].includes(goal.mode) || !string(goal.language) || !statuses.includes(goal.status)
       || !date(goal.created_at) || ![goal.expires_at, goal.last_check_at, goal.next_check_at].every(v => v === null || date(v))
       || ![goal.progress, goal.blocker, goal.next_reason].every(v => v === null || string(v))
-      || !validEvidence(goal.evidence)
+      || !validEvidence(goal.evidence) || !validPlan(goal)
       || (goal.steps !== undefined && (!Array.isArray(goal.steps) || goal.steps.length > 6
         || !goal.steps.every(step => id(step?.text) && ["todo", "doing", "done"].includes(step.status))))
       || (goal.reason !== null && !reasons.includes(goal.reason))))) throw new Error("Invalid project goal")
