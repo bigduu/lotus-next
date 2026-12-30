@@ -1,6 +1,7 @@
 import { cleanup, effect, signal, untracked, type ScrollEvent, type ScrollRef, type ViewRef } from "nsh"
 import type { Conversation } from "./conversation"
 import type { TranscriptRow } from "./messageProjection"
+import { transcriptWindow } from "./transcriptWindow"
 import { text as localized, localize as l } from "./preferences"
 
 export function rowKey(row: TranscriptRow) {
@@ -9,8 +10,8 @@ export function rowKey(row: TranscriptRow) {
 
 type Geometry = { y: number; content: number; viewport: number }
 type RowBounds = { top: number; height: number }
-type ReadingPosition = { row: string; offset: number; lifetime?: string; index: number; liveId?: string }
-type Destination = { session: string; message: string }
+type ReadingPosition = { row: string; offset: number; height?: number; lifetime?: string; index: number; context?: number; liveId?: string }
+type Destination = NonNullable<ReturnType<Conversation["searchJump"]>>
 const positions = new WeakMap<Conversation, Map<string, ReadingPosition>>()
 
 // Only a live row can acquire an absolute index. A known occurrence must
@@ -46,19 +47,63 @@ export function scrollIntent(previous: Geometry | undefined, next: Geometry, inp
 }
 
 function firstVisible(rows: TranscriptRow[], bounds: Map<string, RowBounds>, y: number) {
-  // During a scroll, only read the measured bounds. Never measure every row
-  // across the native bridge or stringify every message in a long history.
+  // A native layout batch can omit an offscreen row. Search the measured
+  // rows only, without a bridge call during scrolling.
+  if (!bounds.size || !rows.length) return
+  if (y <= 0 && bounds.has(rowKey(rows[0]))) return 0
   let low = 0,
     high = rows.length
+  let next: number | undefined, last: number | undefined
   while (low < high) {
     const mid = (low + high) >>> 1
-    const rect = bounds.get(rowKey(rows[mid]))
-    if (!rect) return
-    if (rect.top + rect.height <= y) low = mid + 1
-    else high = mid
+    let i = mid, rect = bounds.get(rowKey(rows[i]))
+    while (!rect && i > low) rect = bounds.get(rowKey(rows[--i]))
+    // Every skipped entry up to mid is unmeasured. Neither half of the
+    // search visits this gap again.
+    if (!rect || rect.top + rect.height <= y) {
+      if (rect) last = i
+      low = mid + 1
+    } else {
+      next = i
+      high = i
+    }
   }
   // Below the final row (e.g. the supervisor inbox) keep its relative offset.
-  return rows[Math.min(low, rows.length - 1)]
+  return next ?? last
+}
+
+// A lazy Each can leave a run of placeholders between two measured rows.
+// Only estimate where to expose the target. Never save this as a position.
+function placeholderCenter(rows: TranscriptRow[], bounds: Map<string, RowBounds>, index: number, content?: number) {
+  if (index < 0 || !bounds.size) return
+  let left = index - 1, right = index + 1
+  const at = (i: number) => bounds.get(rowKey(rows[i]))
+  while (left >= 0 && !at(left)) left--
+  while (right < rows.length && !at(right)) right++
+  const before = left >= 0 ? at(left) : undefined
+  const after = right < rows.length ? at(right) : undefined
+  if (!before && !after) return
+  const start = before ? before.top + before.height : 0
+  const count = right - left - 1
+  const end = after?.top ?? content
+  const step = end !== undefined ? (end - start) / count : start / (left + 1)
+  if (step > 0 && Number.isFinite(step)) return start + (index - left - 0.5) * step
+}
+
+// Revalidate against the current projection after each asynchronous read.
+// A reading mark names an occurrence. A search by id also needs uniqueness.
+function targetIndex(c: Conversation, key: string, search?: Destination, original?: TranscriptRow) {
+  const rows = c.rows()
+  const i = rows.findIndex(row => search ? row.id === search.message : rowKey(row) === key)
+  if (i < 0) return -1
+  const row = rows[i], history = c.lines().window
+  if (row.historyIndex !== undefined && history?.ids && history.ids[row.historyIndex - history.start] !== row.id) return -1
+  if (!search) return i
+  if (!original || rowKey(row) !== key || row.role !== original.role || row.created_at !== original.created_at ||
+      rows.some((item, j) => i !== j && item.id === row.id)) return -1
+  const ids = history?.ids
+  if (ids && ids.indexOf(row.id) !== ids.lastIndexOf(row.id)) return -1
+  return i
 }
 
 export function createTranscriptScroll(c: Conversation) {
@@ -66,6 +111,7 @@ export function createTranscriptScroll(c: Conversation) {
   const paging = signal(false)
   const anchors = new Map<string, ViewRef>()
   const bounds = new Map<string, RowBounds>()
+  const windowing = transcriptWindow(c.rows, rowKey, bounds, (rows, y) => firstVisible(rows, bounds, y))
   const saved = positions.get(c) ?? new Map<string, ReadingPosition>()
   positions.set(c, saved)
   const session = () => JSON.stringify([c.base(), c.selected()])
@@ -78,6 +124,7 @@ export function createTranscriptScroll(c: Conversation) {
     settling: number | undefined,
     inputFrame: number | undefined
   let interacting = false
+  let approach: { key: string; y: number; acknowledged: boolean; ready: () => void } | undefined
   let visit = 0,
     revision = 0,
     current = ""
@@ -85,29 +132,40 @@ export function createTranscriptScroll(c: Conversation) {
   // Keys and discrete wheel steps do not always start a drag. A key that
   // cannot move any further must not turn a later reflow into user input.
   function noteInput() {
+    if (approach) interrupt()
     if (inputFrame !== undefined) cancelAnimationFrame(inputFrame)
     inputFrame = requestAnimationFrame(() => {
       inputFrame = undefined
     })
   }
   function cancelFrames() {
+    approach?.ready()
+    approach = undefined
     if (frame !== undefined) cancelAnimationFrame(frame)
     if (settling !== undefined) cancelAnimationFrame(settling)
     if (inputFrame !== undefined) cancelAnimationFrame(inputFrame)
     frame = settling = inputFrame = undefined
   }
   function align() {
-    if (frame !== undefined || interacting || (!following() && !reading)) return
+    if (frame !== undefined || interacting || approach || (!following() && !reading)) return
     frame = requestAnimationFrame(() => {
       frame = undefined
-      if (interacting || !scroll) return
+      if (interacting || approach || !scroll) return
       if (following()) scroll.scrollToEnd({ animated: false })
       else {
         if (!reading) return
         const rect = bounds.get(reading.row)
         if (!rect) return
-        const y = Math.max(0, rect.top + reading.offset)
+        // A narrower window can leave a valid offset beyond the same reply
+        // after it reflows. Keep the original offset if it still fits. A mark
+        // below the final message belongs to the footer, not to its text.
+        const { offset, height } = reading
+        const inside = height && offset < height && offset >= rect.height
+          ? Math.floor(rect.height * (offset / height))
+          : offset
+        const y = Math.max(0, rect.top + inside)
         if (previous && Math.abs(previous.y - y) < 0.5) return
+        if (previous) windowing.viewport(y, previous.viewport)
         scroll.scrollTo({ y, animated: false })
       }
       if (settling !== undefined) cancelAnimationFrame(settling)
@@ -116,11 +174,16 @@ export function createTranscriptScroll(c: Conversation) {
       })
     })
   }
-  function position(row: TranscriptRow, offset: number): ReadingPosition {
+  function position(row: TranscriptRow, offset: number, top?: number): ReadingPosition {
     const window = c.lines().window
+    // A centered result can sit just inside a page. Recover the actual
+    // preceding row that was visible above it, so scrollTo is not clamped.
+    const context = offset < 0 && top !== undefined ? firstVisible(c.rows(), bounds, top + offset) : undefined
     return {
+      context: context === undefined ? undefined : c.rows()[context]?.historyIndex,
       row: rowKey(row),
       offset,
+      height: offset > 0 && row.historyIndex !== undefined ? bounds.get(rowKey(row))?.height : undefined,
       lifetime: lifetime(),
       index: row.historyIndex ?? (window ? window.start + window.ids.length : 0),
       liveId: row.historyIndex === undefined ? row.id : undefined,
@@ -130,11 +193,12 @@ export function createTranscriptScroll(c: Conversation) {
   function measure(key: string, rect: RowBounds, row: TranscriptRow) {
     const old = bounds.get(key)
     bounds.set(key, rect)
+    windowing.schedule()
     if (reading?.liveId === row.id && row.historyIndex !== undefined) {
       const resolved = committed(reading)
       if (resolved !== reading) pin(resolved)
     }
-    if (reading?.row === key && old?.top !== rect.top) align()
+    if (reading?.row === key && (old?.top !== rect.top || (reading.height && old?.height !== rect.height))) align()
   }
   function pin(mark: ReadingPosition) {
     following.set(false)
@@ -145,7 +209,8 @@ export function createTranscriptScroll(c: Conversation) {
   }
   function remember() {
     const y = previous?.y ?? 0
-    const row = firstVisible(c.rows(), bounds, y)
+    const index = firstVisible(c.rows(), bounds, y)
+    const row = index === undefined ? undefined : c.rows()[index]
     if (!row) {
       // Do not pull a reader back while a new batch of rows is still measuring.
       following.set(false)
@@ -172,6 +237,20 @@ export function createTranscriptScroll(c: Conversation) {
     const manual = interacting || inputFrame !== undefined
     const intent = scrollIntent(previous, next, manual, frame !== undefined || settling !== undefined)
     previous = next
+    windowing.viewport(next.y, next.viewport)
+    // AppKit may deliver offsets from layout of the previous viewport
+    // before it acknowledges scrollTo. After that, even unreported motion
+    // can be intentional: PageUp can scroll the pane under the mouse while
+    // the focused view outside it receives the key.
+    if (!manual && approach) {
+      const end = Math.max(0, next.content - next.viewport)
+      const expected = Math.min(approach.y, end)
+      if (Math.abs(next.y - expected) <= 1) {
+        approach.acknowledged = true
+        return
+      }
+      if (!approach.acknowledged && next.y > 1 && next.y < end - 1) return
+    }
     // Rows can be interactive before metadata arrives. AppKit also delivers
     // the last offset after drag-end, without an active gesture flag.
     if (intent === "layout" || !c.rows().length) return
@@ -195,13 +274,40 @@ export function createTranscriptScroll(c: Conversation) {
     const epoch = visit,
       token = revision,
       wasFollowing = following()
+    const active = () => visit === epoch && revision === token
+    async function refreshAnchor(key: string) {
+      const ref = anchors.get(key)
+      if (!ref) return
+      try {
+        const rect = (await ref.measure())?.bounds
+        if (!rect || !active() || anchors.get(key) !== ref) return
+        bounds.set(key, { top: rect.origin.y, height: rect.size.height })
+        return rect.origin.y
+      } catch {
+        // A detached view can reject measurement. The page request is
+        // independent and a later layout can still realign its anchor.
+        return
+      }
+    }
     remember()
     paging.set(true)
     try {
+      // The button can be pressed before even the first row's layout was
+      // delivered. Read only the mounted anchor, never the entire transcript.
+      const first = c.rows()[0]
+      if (!reading && first) {
+        const top = await refreshAnchor(rowKey(first))
+        if (visit !== epoch) return
+        if (active() && top !== undefined) pin(position(first, (previous?.y ?? 0) - top))
+      }
+      const before = reading && bounds.get(reading.row)
       await c.loadOlder()
-      if (visit === epoch && revision === token) align()
+      if (active() && reading) {
+        if (bounds.get(reading.row) === before) await refreshAnchor(reading.row)
+        if (active()) align()
+      }
     } catch {
-      if (visit === epoch && revision === token) {
+      if (active()) {
         c.notice.set(localized("load_earlier_messages_failed"))
         if (wasFollowing) latest()
       }
@@ -209,54 +315,84 @@ export function createTranscriptScroll(c: Conversation) {
       if (visit === epoch) paging.set(false)
     }
   }
+  function expose(view: ScrollRef, key: string, y: number) {
+    return new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, 160)
+      approach = { key, y, acknowledged: false, ready() { clearTimeout(timer); resolve() } }
+      view.scrollTo({ y, animated: false })
+    })
+  }
   async function locate(target: ReadingPosition | Destination) {
     const epoch = visit,
       token = revision
     const mark = "row" in target ? target : undefined
     const search = "message" in target ? target : undefined
-    const active = () =>
+    const initial = mark ? mark.lifetime : lifetime()
+    const currentRequest = () =>
       visit === epoch &&
       token === revision &&
-      (mark ? !c.searchJump?.() && lifetime() === mark.lifetime : c.searchJump?.() === search)
+      (mark ? !c.searchJump?.() : c.searchJump?.() === search)
+    const sameSession = () => session() === current && lifetime() === initial
+    const active = () => currentRequest() && sameSession()
     const match = () => c.rows().find((row) => row.id === search?.message)
-    // An absolute occurrence identifies the one page to recover. A reader
-    // near the end needn't fetch all the pages visited earlier in the session.
-    const needsEarlier = () => (mark ? (c.lines().window?.start ?? 0) > mark.index : !match())
-    const seen = new Set<string>()
+    // A hidden record is already loaded. A known absolute occurrence
+    // cannot be recovered by scanning pages before its original index.
+    const needsEarlier = (history = c.lines().window) => {
+      if (!history?.before) return false
+      if (mark) return history.start > Math.min(mark.index, mark.context ?? mark.index)
+      return !!search && !match() && !history.ids?.includes(search.message)
+    }
     const wasFollowing = following()
     paging.set(true)
     following.set(false)
     let found = false
     try {
-      while (active() && needsEarlier()) {
-        const before = c.lines().window?.before
-        if (!before || seen.has(before) || !c.loadOlder) break
-        seen.add(before)
-        await c.loadOlder()
-      }
+      if (active() && needsEarlier()) await c.loadOlder?.(edge => active() && needsEarlier(edge))
       if (!active()) return
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
       if (!active()) return
-      const row = search && match()
       const resolved = mark && committed(mark)
+      const row = search && match()
       const key = resolved?.row ?? (row && rowKey(row))
-      if (!key) {
+      let index = key ? targetIndex(c, key, search, row) : -1
+      if (!key || index < 0) {
         c.notice.set(missingMessage())
         return
       }
-      const rect = (await anchors.get(key)?.measure())?.bounds
+      // In a packaged app the ref is registered only when the row reaches
+      // the viewport. Re-estimate after layout changes, never request pages
+      // to materialize rows whose data we already have.
+      for (let attempt = 0; !anchors.has(key) && attempt < 3; attempt++) {
+        const center = placeholderCenter(c.rows(), bounds, index, previous?.content)
+        if (center === undefined || !scroll) break
+        const y = Math.max(0, center - (previous?.viewport ?? 0) / 2)
+        await expose(scroll, key, y)
+        if (!active()) return
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+        if (!active()) return
+        index = targetIndex(c, key, search, row)
+        if (index < 0) break
+      }
+      const ref = index >= 0 ? anchors.get(key) : undefined
+      const rect = (await ref?.measure())?.bounds
       if (!active()) return
-      if (!rect) throw Error("Missing message bounds")
-      pin(resolved ?? position(row!, Math.min(0, (rect.size.height - (previous?.viewport ?? 0)) / 2)))
+      if (index < 0 || targetIndex(c, key, search, row) < 0) {
+        c.notice.set(missingMessage())
+        return
+      }
+      if (!rect || anchors.get(key) !== ref) throw Error("Missing message bounds")
+      approach = undefined
       bounds.set(key, { top: rect.origin.y, height: rect.size.height })
+      pin(resolved ?? position(row!, Math.min(0, (rect.size.height - (previous?.viewport ?? 0)) / 2), rect.origin.y))
       found = true
       align()
     } catch {
       if (active()) c.notice.set(search ? searchFailed() : restoreFailed())
     } finally {
-      if (active() && search) c.searchJump.set(null)
+      if (visit === epoch && revision === token) approach = undefined
+      if (currentRequest() && search) c.searchJump.set(null)
       if (visit === epoch && revision === token && !found && !c.searchJump?.()) {
-        if (wasFollowing || !reading) latest()
+        if (wasFollowing || !reading || !sameSession()) latest()
         else align()
       }
       if (visit === epoch) paging.set(false)
@@ -301,17 +437,21 @@ export function createTranscriptScroll(c: Conversation) {
     endGesture,
     noteInput,
     measure,
+    cell: windowing.register,
     bind(ref: ScrollRef) {
       scroll = ref
     },
     register(key: string, ref: ViewRef) {
       anchors.set(key, ref)
+      if (approach?.key === key) approach.ready()
     },
-    forget(key: string) {
+    forget(key: string, ref: ViewRef) {
+      if (anchors.get(key) !== ref) return
       anchors.delete(key)
       bounds.delete(key)
     },
     beginGesture() {
+      if (approach) interrupt()
       interacting = true
     },
   }

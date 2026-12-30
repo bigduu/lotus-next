@@ -525,14 +525,14 @@ test("mixed history keeps the same message in place through all five pages and r
 }, 60000)
 
 const priorPage = history + "?limit=100&before_message_id=u100"
-function holdPage(routes: Network, failFirst = false) {
-  const response = routes[priorPage]
+function holdPage(routes: Network, failFirst = false, url = priorPage) {
+  const response = routes[url]
   let attempts = 0
   let release!: () => void
   const gate = new Promise<void>((resolve) => {
     release = resolve
   })
-  routes[priorPage] = async (request) => {
+  routes[url] = async (request) => {
     attempts++
     if (failFirst && attempts === 1) return { status: 503 }
     await gate
@@ -554,7 +554,7 @@ function searchableHistory(): Network {
     },
     ["POST " + api + "sessions/content/search"]: {
       body: {
-        matches: ["a17", "missing"].map((message_id) => ({
+        matches: ["a17", "a101", "missing"].map((message_id) => ({
           session_id: "one",
           message_id,
           session_title: root.title,
@@ -570,6 +570,89 @@ async function jumpTo(app: App, id: string) {
   await app.waitFor("id:found-" + id)
   await app.press("id:found-" + id)
 }
+test("distant replies keep their readable text and menu until a search reveals the original code", async () => {
+  const app = await start(searchableHistory(), {}, 1440)
+  await app.waitUntil(() => visible(app, "id:assistant-a199"))
+  await toEdge(app, "home")
+  await app.press(earlier)
+  await app.waitUntil(() => !!app.layout("id:assistant-a1"), { timeout: 10000 })
+  await app.wait(320)
+  const accessible = app.accessibility("id:transcript-text-a17")
+  expect(accessible?.role).toBe("text")
+  for (const section of ["第 17 组数据", "const value = 17", "核对完成"])
+    expect(accessible?.label?.includes(section)).toBe(true)
+  expect(app.layout("id:assistant-a17")).toBe(null)
+  expect(app.accessibility("id:message-actions-a17")?.role).toBe("button")
+  expect(app.count("id:user-u16")).toBe(1)
+  await jumpTo(app, "a17")
+  await app.waitUntil(() => visible(app, "id:assistant-a17"))
+  expect(app.count("id:transcript-text-a17")).toBe(0)
+  await app.press("id:message-actions-a17")
+  await app.press("id:message-menu-a17-copy")
+  const raw = "第 17 组数据\n\n~~~ts\nconst value = 17\n~~~\n\n**核对完成**"
+  await app.waitUntil(() => app.clipboard() === raw)
+  expect(app.requests().filter((r) => r.url === priorPage).length).toBe(1)
+  expect(app.requests().some((r) => r.method !== "GET" && r.url !== api + "sessions/content/search")).toBe(false)
+}, 30000)
+
+test("an interior reading offset that no longer fits stays in the same reply on a wider display", async () => {
+  const content = Array.from({ length: 26 }, (_, n) =>
+    "第 " + n + " 段。" + "The next few words wrap at narrower widths. ".repeat(8) + "\n\n~~~ts\nconst chapter = " + n + "\n~~~",
+  ).join("\n\n")
+  const tail = Array.from({ length: 32 }, (_, i) => ({ ...answer, id: "tail" + i }))
+  const app = await start({
+    ...searchableHistory(),
+    [history]: page([{ ...answer, id: "a17", content }, ...tail]),
+  }, {}, 952)
+  const id = "id:assistant-a17"
+  await app.waitUntil(() => visible(app, "id:assistant-tail31"))
+  await jumpTo(app, "a17")
+  await app.waitUntil(() => Math.abs((app.layout(id)?.y ?? -500) - app.layout(transcript)!.y) < 2)
+  await app.wait(180)
+  const offset = app.layout(id)!.height - 300
+  await app.scroll(transcript, offset)
+  await app.wait(240)
+  expect(Math.abs(app.layout(transcript)!.y - app.layout(id)!.y - offset) < 3).toBe(true)
+  await app.press("id:session-" + other.id)
+  await app.waitFor("text:第二个会话")
+  await app.setViewport(1500, 890)
+  await app.press("id:session-one")
+  await app.waitUntil(() => !!app.layout(id))
+  await app.wait(440)
+  const restored = app.layout(id)!, viewport = app.layout(transcript)!
+  expect(restored.height < offset).toBe(true)
+  expect(restored.y < viewport.y && restored.y + restored.height > viewport.y + 20).toBe(true)
+}, 35000)
+
+test("a distant tool disclosure and failed image keep their state without a second read", async () => {
+  const image = endpoint + "/attachments/history.gif"
+  const rows = Array.from({ length: 100 }, (_, i) =>
+    i === 17 ? {
+      ...answer,
+      id: "a17",
+      tool_calls: [{ id: "calc", function: { name: "calc", arguments: '{"number":37}' } }],
+      content_parts: [{ type: "image_url", image_url: { url: "bamboo-attachment://one/history.gif" } }],
+    } : { ...answer, id: "a" + i },
+  )
+  const older = page(rows)
+  older.body.total_message_count = 200
+  const app = await start({ ...searchableHistory(), [priorPage]: older, [image]: { status: 503 } })
+  await app.waitUntil(() => visible(app, "id:assistant-a199"))
+  await jumpTo(app, "a17")
+  await app.waitUntil(() => visible(app, "id:tool-calc"))
+  await app.press("id:tool-calc")
+  await app.waitFor('text:{"number":37}')
+  await app.press(latest)
+  await app.waitUntil(() => visible(app, "id:assistant-a199"))
+  await app.wait(240)
+  expect(app.count('text:{"number":37}')).toBe(1)
+  await jumpTo(app, "a17")
+  await app.waitUntil(() => visible(app, "id:tool-calc"))
+  expect(app.count('text:{"number":37}')).toBe(1)
+  expect(app.requests().filter((r) => r.url === image).length).toBe(1)
+  expect(app.requests().filter((r) => r.url === priorPage).length).toBe(1)
+}, 30000)
+
 test("history search survives late measurements and a missing result restores auto-follow", async () => {
   const app = await start(searchableHistory())
   const last = "id:assistant-a199",
@@ -588,6 +671,104 @@ test("history search survives late measurements and a missing result restores au
   await app.waitUntil(() => visible(app, last) && !app.count(latest))
   expect(app.requests().filter((r) => r.url === priorPage).length).toBe(1)
 }, 30000)
+
+test("returning to a centered match restores the visible rows from the preceding page", async () => {
+  const routes = { ...searchableHistory(), ...mixedHistory(300) }
+  const app = await start(routes)
+  await app.waitUntil(() => visible(app, "id:assistant-a299"))
+  await jumpTo(app, "a17")
+  await app.waitUntil(() => visible(app, "id:assistant-a17"), { timeout: 10000 })
+  const match = "id:assistant-a101"
+  await jumpTo(app, "a101")
+  await app.waitUntil(() => visible(app, match))
+  await app.wait(300)
+  expect(visible(app, "id:user-u100")).toBe(true)
+  const y = app.layout(match)!.y
+  await app.press("id:session-" + other.id)
+  await app.waitFor("text:第二个会话")
+  await app.press("id:session-one")
+  await app.waitUntil(() => visible(app, match), { timeout: 10000 })
+  await app.wait(300)
+  expect(Math.abs(app.layout(match)!.y - y) < 2).toBe(true)
+  expect(app.requests().filter(r => r.url === priorPage).length).toBe(2)
+}, 30000)
+
+for (const change of ["revoke", "cancel", "refresh"]) {
+  test("multi-page lookup cuts off the old cursor on " + change, async () => {
+    const routes = { ...searchableHistory(), ...mixedHistory(400) }
+    const pending = holdPage(routes, false, history + "?limit=100&before_message_id=u300")
+    const newest = routes[history]
+    let refreshed = false
+    routes[history] = request => {
+      const response = refreshed ? mixedHistory(300)[history] : newest
+      return typeof response === "function" ? response(request) : response
+    }
+    const app = await open("./ChatFixture.tsx", {
+      platform: "macos", width: 1200, height: 920,
+      storage: { "lotus.backend": base, ["lotus.session." + base]: "one" },
+      network: {
+        [list]: { body: { sessions: [root], total: 1 } },
+        [api + "execute/defaults"]: { body: { provider: "local", model: "alpha" } },
+        [base + "/v1/bamboo/provider-catalog"]: { body: { providers: [], models: [] } },
+        [endpoint]: detail(),
+        [api + "respond/one/pending"]: { body: { has_pending_question: false } },
+        ...routes,
+      },
+    })
+    await app.waitUntil(() => visible(app, "id:assistant-a399"))
+    await app.press("id:look-up-history")
+    try {
+      await app.waitUntil(() => pending.attempts() === 1)
+      if (change === "cancel") await app.press(latest)
+      if (change === "revoke") {
+        await app.press("id:owner")
+        await app.waitFor("text:无管理权限")
+      }
+      if (change === "refresh") {
+        refreshed = true
+        await app.press("id:reload-session")
+        await app.waitFor("id:user-u200")
+      }
+    } finally {
+      pending.release()
+    }
+    await app.waitUntil(() => app.enabled(earlier))
+    await app.wait(180)
+    expect(app.requests().filter(r => r.url.includes("before_message_id=")).length).toBe(1)
+    expect(app.count("id:user-u100")).toBe(0)
+    expect(app.count("id:user-u200")).toBe(change === "revoke" ? 0 : 1)
+    expect(app.count("id:user-u300")).toBe(change === "refresh" ? 0 : 1)
+  }, 30000)
+}
+
+for (const cancel of [false, true]) {
+  test("multi-page lookup publishes the contiguous prefix once · " + (cancel ? "cancel" : "complete"), async () => {
+    const routes = { ...searchableHistory(), ...mixedHistory(400) }
+    const request = holdPage(routes)
+    const app = await start(routes)
+    const last = "id:assistant-a399"
+    await app.waitUntil(() => visible(app, last))
+    await jumpTo(app, "a17")
+    let intermediate = false
+    try {
+      await app.waitUntil(() => request.attempts() === 1)
+      await app.wait(180)
+      // Earlier pages cause offsets to change as NSH replaces placeholders.
+      // The first two reads must not move the viewport during the last read.
+      intermediate = !!app.count("id:user-u100") || !!app.count("id:user-u200") || !visible(app, last)
+      if (cancel) await app.press(latest)
+    } finally {
+      request.release()
+    }
+    expect(intermediate).toBe(false)
+    await app.waitUntil(() => !!app.count("id:user-u0"), { timeout: 10000 })
+    await app.waitUntil(() => visible(app, cancel ? last : "id:assistant-a17"), { timeout: 10000 })
+    await app.wait(180)
+    expect(visible(app, last)).toBe(cancel)
+    expect(visible(app, "id:assistant-a17")).toBe(!cancel)
+    expect(app.requests().filter((r) => r.url.includes("before_message_id=")).length).toBe(3)
+  }, 30000)
+}
 
 test("a late history search cannot override return to latest", async () => {
   const routes = searchableHistory()

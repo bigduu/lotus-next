@@ -13,6 +13,23 @@ import {
 import { validRevision } from "./BambooSession"
 import { createReplyReveal, nextPrefix } from "./replyReveal"
 import { committedPosition, scrollIntent } from "./transcriptScroll"
+import { isPlainReply } from "./transcriptWindow"
+
+test("only saved assistant prose and ordinary code can be parked", () => {
+  const row = { id: "a", role: "assistant" as const, created_at: "", historyIndex: 0, content: "已完成" }
+  expect(isPlainReply(row)).toBe(true)
+  expect(isPlainReply({ ...row, content: "~~~ts\nconst ids = [0, 1]\n~~~" })).toBe(true)
+  expect(isPlainReply({ ...row, role: "user" })).toBe(false)
+  expect(isPlainReply({ ...row, historyIndex: undefined })).toBe(false)
+  expect(isPlainReply({ ...row, tools: [{ id: "q", name: "calc" }] })).toBe(false)
+  expect(isPlainReply({ ...row, images: ["history.gif"] })).toBe(false)
+  expect(isPlainReply({ ...row, reasoningRef: "one" })).toBe(false)
+  expect(isPlainReply({ ...row, reasoning: "note" })).toBe(false)
+  for (const content of [
+    "~~~lotus-ui\n{}\n~~~", "~~~lotus-jsx\n{}\n~~~", "~~~mermaid\nflowchart LR\n~~~",
+    "![image](local)", "[review](file)", "[ref]: target", "https://example.org",
+  ]) expect(isPlainReply({ ...row, content })).toBe(false)
+})
 
 test("only a unique new assistant occurrence in the same lifetime can take a live reading position", () => {
   const mark = { row: '["live","response"]', liveId: "response", offset: 340, lifetime: "one", index: 92 }

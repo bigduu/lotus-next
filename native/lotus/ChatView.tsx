@@ -1,5 +1,6 @@
-import { Button, IconButton } from "../lotus-kit"
+import { Button, IconButton, markdownText } from "../lotus-kit"
 import { createTranscriptScroll, rowKey } from "./transcriptScroll"
+import { isPlainReply } from "./transcriptWindow"
 import { SessionMigration } from "./SessionMigration"
 import { BackgroundCommand } from "./BackgroundCommand"
 import { commandNotice } from "./CommandObservation"
@@ -11,6 +12,7 @@ import {
   Scroll,
   Text,
   View,
+  type ViewRef,
   cleanup,
   effect,
   reduceMotion,
@@ -134,18 +136,34 @@ function MeasuredRow(props: {
 }) {
   const key = rowKey(props.row),
     c = props.chat
-  cleanup(() => props.pane.forget(key))
+  const live = () => c.lines().terminal === null && c.lines().live.some((m) => m.id === props.row.id)
+  const eligible = () => isPlainReply(props.row) && !live() && !commandNotice(props.row)
+  const cell = eligible() ? props.pane.cell(key) : undefined
+  const state = () => cell?.state() && eligible() ? cell.state() : null
+  let anchor: ViewRef | undefined
+  cleanup(() => { if (anchor) props.pane.forget(key, anchor) })
   return (
     <View
-      ref={(ref) => props.pane.register(key, ref)}
+      style={{ minHeight: state()?.height }}
+      onFocusIn={cell?.pin}
+      onTouchStartCapture={cell?.pin}
+      ref={ref => {
+        anchor = ref
+        props.pane.register(key, ref)
+      }}
       onLayout={({ bounds }) => props.pane.measure(key, { top: bounds.origin.y, height: bounds.size.height }, props.row)}
     >
-      <Row
-        chat={c}
-        row={props.row}
-        target={{ base: c.base(), session: c.selected() }}
-        live={c.lines().terminal === null && c.lines().live.some((m) => m.id === props.row.id)}
-      />
+      <If when={!state()?.hidden} else={
+        <View class="absolute inset-0" role="text" accessible testID={"transcript-text-" + props.row.id}
+          accessibilityLabel={markdownText(props.row.content, true)} />
+      }>
+        <Row
+          chat={c}
+          row={props.row}
+          target={{ base: c.base(), session: c.selected() }}
+          live={live()}
+        />
+      </If>
       <If when={props.row.role === "assistant" && !!props.row.content}>
         <MessageActions chat={c} row={props.row} />
       </If>

@@ -4,6 +4,7 @@ import {
   emptyMessageTranscript,
   applyMessageHistory,
   prependHistory,
+  readHistoryPrefix,
   applyMessageChannelEvent,
   messageTranscriptToUi,
 } from "./messageProjection"
@@ -155,6 +156,45 @@ test("preserve expanded windows, merged live evidence and reject stale cursors",
   fails(() => prependHistory(combined, older, "a"))
   fails(() => prependHistory(state, older, "no"))
 })
+function previousPage(index: number, before: string | null = index ? "p" + index : null) {
+  return parseConversationHistory(target, {
+    ...page([{ ...user, id: "u" + index }]), history_start_index: index,
+    total_message_count: 6, next_before_message_id: before,
+  })
+}
+
+test("a search prefix stops reading immediately and preserves live content at publication", async () => {
+  const newest = previousPage(5)
+  const requested: string[] = []
+  const prefix = await readHistoryPrefix(newest.window!, async cursor => {
+    requested.push(cursor)
+    return previousPage(5 - requested.length)
+  }, edge => !edge.ids.includes("u3"))
+  expect(requested).toEqual(["p5", "p4"])
+  expect(prefix.window).toEqual({ start: 3, before: "p3", ids: ["u3", "u4"] })
+  const current = applyMessageChannelEvent(applyMessageHistory(emptyMessageTranscript(), newest, 0), {
+    type: "snapshot", version: 1, history_committed: false, messages: [assistant],
+  })
+  const full = prependHistory(current, prefix, "p5")
+  expect(messageTranscriptToUi(full).map(m => m.id)).toEqual(["u3", "u4", "u5", "a"])
+  fails(() => prependHistory(full, prefix, "p5"))
+})
+
+for (const defect of ["gap", "cycle", "missing"]) {
+  test("a search prefix rejects invalid history before reading another page · " + defect, async () => {
+    const requested: string[] = []
+    const prefix = await readHistoryPrefix(previousPage(5).window!, async cursor => {
+      requested.push(cursor)
+      if (cursor === "p5") return previousPage(4)
+      if (defect === "cycle") return previousPage(3, "p5")
+      if (defect === "gap") return previousPage(2)
+      return { messages: [], truncated: false }
+    }, () => true).catch(() => null)
+    expect(prefix).toBe(null)
+    expect(requested).toEqual(["p5", "p4"])
+  })
+}
+
 test("stream tools require a linked start, deny private payloads and drop stale runs", () => {
   let state = blankActivity()
   function receive(event: Record<string, unknown>) {

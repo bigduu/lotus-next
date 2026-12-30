@@ -23,6 +23,8 @@ import {
   applyMessageChannelEvent,
   applyMessageHistory,
   prependHistory,
+  readHistoryPrefix,
+  type HistoryWindow,
   emptyMessageTranscript,
   messageTranscriptToUi,
   type MessageTranscriptState,
@@ -517,13 +519,19 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     panel.set(panel() === value ? null : value)
     if (panel() === "session") inspect(dock.current())
   }
-  async function loadOlder() {
-    const cursor = lines().window?.before,
-      g = generation
-    if (!cursor) return
-    const page = await api.history(target(), cursor)
-    if (!valid(g)) return
-    lines.set(prependHistory(lines(), page, cursor))
+  async function loadOlder(more?: (window: HistoryWindow) => boolean) {
+    const start = lines().window
+    if (!start?.before) return
+    const ref = target(), g = generation, wasOwner = owner()
+    const authorized = () => valid(g) && !connecting() && base() === ref.base && owner() === wasOwner
+    if (!authorized()) return
+    const page = await readHistoryPrefix(start, cursor => api.history(ref, cursor), edge => {
+      const current = lines().window
+      return authorized() && current?.before === start.before && current?.start === start.start && !!more?.(edge)
+    })
+    if (!authorized()) return
+    // The latest page, live overlays or follow state can change during the read.
+    lines.set(prependHistory(lines(), page, start.before))
     truncated.set(!!lines().window?.before)
   }
   async function exportRows() {
