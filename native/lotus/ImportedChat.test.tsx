@@ -31,6 +31,7 @@ function launch(mode: "empty" | "same-name" | "conflict" | "side", birth = () =>
   const catalog = mode !== "empty"
   return open("./ImportedChatFixture.tsx", {
     width: 900, height: 720, platform: "macos",
+    clipboard: "untouched",
     storage: { "lotus.preferences.v1": JSON.stringify({ completion: true }) },
     network: {
       [base + "chat/draft-completion"]: { body: { suffix: " not expected" } },
@@ -150,6 +151,183 @@ for (const away of [false, true]) {
     await app.press("text:不引用消息")
     await app.waitFor("text:Return ready")
     expect(app.requests().some(r => r.method === "POST")).toBe(false)
+  })
+}
+
+async function replaceable() {
+  let birth = session.root_mode_birth_token
+  const app = await launch("side", () => birth)
+  await app.waitUntil(() => app.enabled("id:side-question"))
+  await app.waitFor("text:Return ready")
+  const replace = async (byte = "ac") => {
+    birth = byte.repeat(32)
+    await app.press("id:refresh-imported")
+    await app.waitFor("text:birth-" + byte.repeat(2))
+    await app.waitUntil(() => app.enabled("id:side-question"))
+  }
+  return { app, replace }
+}
+
+for (const mode of ["unsent", "unchanged", "cleared", "edited"] as const) {
+  test("a replacement isolates a side question and its unresolved delivery, " + mode, async () => {
+    const { app, replace } = await replaceable()
+    await app.press("id:quote-message")
+    await app.press("text:History")
+    await app.type("id:side-question", "private question")
+    if (mode !== "unsent") {
+      await app.waitUntil(() => app.enabled("id:side-send"))
+      await app.press("id:side-send")
+      await app.waitFor("id:side-acknowledge")
+      if (mode !== "unchanged") await app.clear("id:side-question")
+      if (mode === "edited") await app.type("id:side-question", "private follow-up")
+    }
+    await replace()
+    expect(app.shows("text:Return blocked")).toBe(true)
+    expect(app.shows("id:detached-delivery-unknown")).toBe(mode !== "unsent")
+    expect(app.shows("id:side-acknowledge")).toBe(false)
+    expect(app.enabled("id:side-send")).toBe(false)
+    expect(app.value("id:side-question")).toBe("")
+    expect(app.value("id:message-input")).toBe("")
+    expect(app.shows("text:History")).toBe(false)
+    await app.press("id:switch-imported")
+    await app.waitFor("text:Reopen chat")
+    expect(app.shows("text:Return blocked")).toBe(true)
+    expect(app.shows("id:copy-detached")).toBe(false)
+    await app.press("id:switch-imported")
+    await app.waitFor("text:birth-acac")
+    expect(app.clipboard()).toBe("untouched")
+    expect(app.texts().join("").includes("private")).toBe(false)
+    expect(JSON.stringify(app.storage()).includes("private")).toBe(false)
+    await app.press("id:copy-detached")
+    await app.waitUntil(() => app.clipboard() !== "untouched")
+    const copy = app.clipboard() ?? ""
+    expect(copy.split("private question").length).toBe(2)
+    expect(copy.includes("private follow-up")).toBe(mode === "edited")
+    expect(copy.includes("History")).toBe(false)
+    expect(copy.includes("source_generation")).toBe(false)
+    await app.press("id:drop-detached")
+    expect(app.shows("id:cancel")).toBe(true)
+    await app.press("id:cancel")
+    expect(app.shows("text:Return blocked")).toBe(true)
+    await app.press("id:drop-detached")
+    await app.press("id:confirm")
+    await app.waitFor("text:Return ready")
+    expect(app.requests().filter(r => r.method === "POST").length).toBe(mode === "unsent" ? 0 : 1)
+  })
+}
+
+test("consecutive replacements keep both main drafts and separate side edits", async () => {
+  const { app, replace } = await replaceable()
+  await app.type("id:message-input", "first original")
+  await replace()
+  await app.type("id:message-input", "next original")
+  await app.type("id:side-question", "next side draft")
+  await replace("cd")
+  await app.press("id:copy-detached")
+  await app.waitUntil(() => app.clipboard() !== "untouched")
+  const copy = app.clipboard() ?? ""
+  for (const text of ["first original", "next original", "next side draft"]) expect(copy.includes(text)).toBe(true)
+  expect(app.shows("id:detached-delivery-unknown")).toBe(false)
+  expect(app.requests().some(r => r.method === "POST")).toBe(false)
+})
+
+test("replacement cannot flush the isolated text to local recovery", async () => {
+  const { app, replace } = await replaceable()
+  const key = "lotus.composer.recovery.v1"
+  await app.type("id:message-input", "old editor")
+  const stored = app.storage()[key]
+  await replace()
+  await app.waitFor("id:copy-detached")
+  await app.wait(350)
+  expect(app.storage()[key]).toBe(stored)
+  expect(app.clipboard()).toBe("untouched")
+})
+
+test("a replaced retry with no new text can be reviewed and dismissed without copying history", async () => {
+  const { app, replace } = await replaceable()
+  await app.press("id:pending-retry")
+  await replace()
+  expect(app.shows("text:Return blocked")).toBe(true)
+  expect(app.shows("id:detached-delivery-unknown")).toBe(true)
+  expect(app.shows("id:copy-detached")).toBe(false)
+  await app.press("id:switch-imported")
+  await app.press("id:switch-imported")
+  await app.waitFor("text:birth-acac")
+  await app.press("id:drop-detached")
+  await app.press("id:confirm")
+  await app.waitFor("text:Return ready")
+  expect(app.clipboard()).toBe("untouched")
+  expect(app.requests().some(r => r.method === "POST")).toBe(false)
+})
+
+test("a quote alone cannot carry a server excerpt to the replacement", async () => {
+  const { app, replace } = await replaceable()
+  await app.press("id:quote-message")
+  await app.press("text:History")
+  await replace()
+  expect(app.shows("text:Return ready")).toBe(true)
+  expect(app.shows("id:copy-detached")).toBe(false)
+  expect(app.shows("text:History")).toBe(false)
+  expect(app.clipboard()).toBe("untouched")
+})
+
+test("a new profile on the same origin cannot adopt an earlier delivery when reconnecting", async () => {
+  let birth = session.root_mode_birth_token
+  const app = await launch("side", () => birth)
+  await app.waitUntil(() => app.enabled("id:side-question"))
+  await app.type("id:side-question", "first profile only")
+  await app.waitUntil(() => app.enabled("id:side-send"))
+  await app.press("id:side-send")
+  await app.waitFor("id:side-acknowledge")
+  await app.clear("id:side-question")
+  birth = "cc".repeat(32)
+  await app.press("id:other-profile")
+  await app.press("id:reconnect")
+  await app.waitFor("text:birth-cccc")
+  expect(app.shows("id:copy-detached")).toBe(false)
+  expect(app.shows("id:detached-delivery-unknown")).toBe(false)
+  expect(app.shows("id:side-acknowledge")).toBe(false)
+  expect(app.clipboard()).toBe("untouched")
+  await app.waitFor("text:Return ready")
+  // Only the original profile may review its own receipt.
+  birth = session.root_mode_birth_token
+  await app.press("id:other-profile")
+  await app.press("id:reconnect")
+  await app.waitFor("text:birth-1b1b")
+  await app.waitFor("id:side-acknowledge")
+  expect(app.shows("text:Return blocked")).toBe(true)
+  expect(app.requests().filter(r => r.method === "POST").length).toBe(1)
+})
+
+for (const change of ["lose-owner", "other-profile"]) {
+  test("a lost receipt cannot be reassigned to a replacement after " + change, async () => {
+    const { app, replace } = await replaceable()
+    await app.type("id:side-question", "a private question")
+    await app.waitUntil(() => app.enabled("id:side-send"))
+    await app.press("id:side-send")
+    await app.waitFor("id:side-acknowledge")
+    await app.press("id:" + change)
+    // A host that disconnects on revocation can already have closed the pane.
+    if (app.shows("text:Leave chat")) await replace()
+    else expect(app.shows("text:Reopen chat")).toBe(true)
+    expect(app.shows("id:copy-detached")).toBe(false)
+    expect(app.shows("id:detached-delivery-unknown")).toBe(false)
+    if (app.shows("id:side-question")) expect(app.value("id:side-question")).toBe("")
+    expect(app.clipboard()).toBe("untouched")
+    expect(app.requests().filter(r => r.method === "POST").length).toBe(1)
+  })
+
+  test("a detached draft cannot be copied after " + change, async () => {
+    const { app, replace } = await replaceable()
+    await app.type("id:message-input", "original text")
+    await replace()
+    await app.waitFor("id:copy-detached")
+    await app.press("id:" + change)
+    expect(app.shows("id:copy-detached")).toBe(false)
+    await app.press("id:switch-imported")
+    await app.press("id:switch-imported")
+    expect(app.shows("id:copy-detached")).toBe(false)
+    expect(app.clipboard()).toBe("untouched")
   })
 }
 

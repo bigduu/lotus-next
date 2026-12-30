@@ -1,5 +1,6 @@
 import { Button, hint, Icon, IconButton, Menu, Modal, TextField } from "../lotus-kit"
 import { ComposerHistory } from "./ComposerHistory"
+import { DetachedNotice } from "./DetachedDraft"
 import { loopback } from "./LocalChat"
 import { ContextChips, DraftOptions } from "./DraftContext"
 import { createComposerSuggestions, ComposerSuggestions } from "./ComposerSuggestions"
@@ -8,7 +9,7 @@ import { AttachmentStrip } from "./AttachmentStrip"
 import { fileLimit } from "./attachments"
 import { createDraftCompletion } from "./draftCompletion"
 import { text as tr, localize as l } from "./preferences"
-import { Clipboard, Text, View, effect, signal, windowSize } from "nsh"
+import { Text, View, effect, signal, windowSize } from "nsh"
 import { permissionModes } from "../../src/shared/i18n/permissionModes"
 import type { Conversation } from "./conversation"
 import { ModelEffortPicker } from "./ModelEffortPicker"
@@ -212,29 +213,7 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
           </Text>
         </If>
         <If when={!!c.detachedDraft?.()}>
-          <View class="flex-row items-center gap-2 px-2">
-            <Text class="min-w-0 flex-1 text-sm text-muted-foreground">
-              {l("会话身份已更换，原草稿已移出输入框。", "This session was replaced. Your old draft is separate.")}
-            </Text>
-            <Button
-              compact
-              id="copy-detached"
-              label={l("复制原稿", "Copy old draft")}
-              onPress={() => {
-                void Clipboard.writeText(c.detachedDraft())
-                  .then((result) => {
-                    if (result === "failed") c.notice.set(l("无法复制原稿", "Could not copy draft"))
-                  })
-                  .catch(() => c.notice.set(l("无法复制原稿", "Could not copy draft")))
-              }}
-            />
-            <IconButton
-              id="drop-detached"
-              icon="close"
-              label={l("丢弃原稿", "Discard old draft")}
-              onPress={() => c.detachedDraft.set("")}
-            />
-          </View>
+          <DetachedNotice chat={c} />
         </If>
         <If when={!!c.workReference?.()}>
           <View class="flex-row items-center gap-2 px-2 py-1">

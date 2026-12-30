@@ -29,6 +29,13 @@ export function composerRecovery(input: RecoveryInput) {
   const key = () => JSON.stringify([input.base(), input.session()])
   const canRestore = () => !!recall() && recall()?.recalled === input.draft()
   const original = () => (canRestore() ? recall()!.original : input.draft())
+  // An identity replacement is not a normal session switch. Leave existing
+  // recovery records alone and keep the last edit in memory only.
+  function detach() {
+    clearTimeout(timer)
+    dirty = false
+    return original()
+  }
   function choose(value?: string) {
     const previous = original()
     batch(() => {
@@ -133,5 +140,5 @@ export function composerRecovery(input: RecoveryInput) {
       flush()
     } else dirty = false
   }
-  return { recall, canRestore, choose, attach, leave, forget, submit, finish, flush, original, saveFailed }
+  return { recall, canRestore, choose, attach, leave, forget, submit, finish, flush, detach, saveFailed }
 }

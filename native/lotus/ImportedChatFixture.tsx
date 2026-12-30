@@ -6,7 +6,7 @@ import { ResumeTurn } from "./MessageActions"
 import { Composer } from "./Composer"
 import { SideChat } from "./WorkViews"
 import { admitEngine, managedOrigin } from "./Transport"
-import { bindProfile } from "./ProfileIdentity"
+import { bindProfile, nativeProfileScope } from "./ProfileIdentity"
 
 function Fixture() {
   admitEngine()
@@ -22,6 +22,19 @@ function Fixture() {
     <View class="flex-1 justify-end">
       <Text>{chat.panel() || chat.notice() || chat.info()?.title}</Text>
       <Text>{chat.online() ? "Online" : "Connect"}</Text>
+      <Text>{"birth-" + chat.info()?.birth?.slice(0, 4)}</Text>
+      <View class="flex-row gap-4">
+        <View testID="lose-owner" onPress={() => chat.owner.set(false)}><Text>Revoke</Text></View>
+        <View testID="other-profile" onPress={() =>
+          bindProfile((nativeProfileScope(managedOrigin) === "a".repeat(32) ? "b" : "a").repeat(32), true)
+        }><Text>Other profile</Text></View>
+        <View testID="reconnect" onPress={() => void chat.connect(managedOrigin, "one")}><Text>Reconnect</Text></View>
+        <View testID="pending-retry" onPress={() => chat.sideIntent.set({
+          signature: "retry", request: {
+            id: "retry", source_generation: "one", expected_chat_id: "chat", previous_turn_id: "earlier",
+          },
+        })}><Text>Pending retry</Text></View>
+      </View>
       <Text>{chat.unsavedForHandoff() ? "Return blocked" : "Return ready"}</Text>
       <View testID="refresh-imported" onPress={chat.refreshCurrent}><Text>Refresh</Text></View>
       <View testID="switch-imported" onPress={() => chat.select(chat.selected() ? "" : "one")}>
