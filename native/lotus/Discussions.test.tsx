@@ -585,13 +585,20 @@ test("room access revoked during the invitation preflight hides the dialog witho
   expect(app.requests().some((r) => r.method === "POST")).toBe(false)
 })
 test("room access does not show a saved post while the history request can still deny access", async () => {
-  const app = await start({ [group]: { status: 403, delay: 850 } }, 1180, {
-    [accessKey]: JSON.stringify([unresolved()]),
-  })
-  await app.waitUntil(() => app.requests().some((r) => r.url === group))
-  expect(app.shows("id:discussion-error")).toBe(false)
-  expect(app.shows("id:room-review")).toBe(false)
-  expect(app.value("id:room-body")).toBe("")
+  let deny!: () => void
+  const pending = new Promise<void>((resolve) => { deny = resolve })
+  const app = await start({ [group]: async () => {
+    await pending
+    return { status: 403 }
+  } }, 1180, { [accessKey]: JSON.stringify([unresolved()]) })
+  try {
+    await app.waitUntil(() => app.requests().some((r) => r.url === group))
+    expect(app.shows("id:discussion-error")).toBe(false)
+    expect(app.shows("id:room-review")).toBe(false)
+    expect(app.value("id:room-body")).toBe("")
+  } finally {
+    deny()
+  }
   await app.waitFor("id:discussion-error")
   expect(app.shows("id:room-room")).toBe(false)
   expect(app.shows("id:room-body")).toBe(false)
