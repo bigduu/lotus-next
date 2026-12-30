@@ -79,6 +79,31 @@ test("manager receipt opens its project conversation", async () => {
   await app.press("id:project-manager")
   await app.waitFor("text:chat manager")
 })
+test("guarded dismissal returns from the host directory browser without binding the selected path", async () => {
+  const app = await start({
+    ["POST " + base + "workspace/browse-folder"]: { body: { current_path: "/other", folders: [] } },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-folders")
+  await app.press("id:project-bind")
+  await app.waitFor("id:project-path")
+  await app.type("id:project-path", "/draft")
+  for (const way of ["escape", "backdrop"]) {
+    await app.press("id:browse-folder")
+    await app.waitFor("text:使用此目录")
+    if (way === "escape") await app.keyboard.press("escape")
+    else await app.press("id:dismiss", { position: { x: 5, y: 6 } })
+    await app.waitFor("id:project-path")
+    expect(app.value("id:project-path")).toBe("/draft")
+  }
+  await app.keyboard.press("escape")
+  await app.waitUntil(() => !app.count("id:modal"))
+  await app.press("id:project-bind")
+  await app.waitFor("id:project-path")
+  expect(app.value("id:project-path")).toBe("")
+  expect(app.requests().some((r) => r.url === item + "/workspaces")).toBe(false)
+})
+
 test("bind validates the selected host folder and uses a single CAS", async () => {
   const app = await start({
     ["POST " + base + "workspace/browse-folder"]: { body: { current_path: "/repo2", folders: [] } },
