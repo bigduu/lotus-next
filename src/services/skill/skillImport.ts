@@ -2,6 +2,7 @@ import { apiClient } from "../api"
 import { isApiError } from "../api/errors"
 import { mcpService, ServerStatus } from "../mcp"
 import { isSkillAppId, type SkillDefinition } from "./types"
+import { appToolChoices } from "./skillCatalog"
 
 export type SkillDraft = { id: string; markdown: string }
 export const MAX_SKILL_BYTES = 512 * 1024
@@ -23,15 +24,7 @@ export async function connectedApps() {
 
 export async function appTools(serverId: string) {
   const tools = await mcpService.getTools(serverId)
-  const aliases = new Set<string>()
-  return tools.flatMap(({ alias, server_id, original_name }) => {
-    if (server_id !== serverId || aliases.has(alias) || alias.length > 64) return []
-    const canonical = /^mcp__v1_[a-z2-7]{26}_[a-z2-7]{26}$/.test(alias)
-    const legacy = alias.startsWith(`mcp__${serverId}__`) && /^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$/.test(alias)
-    if (!canonical && !legacy) return []
-    aliases.add(alias)
-    return [{ alias, label: original_name || alias }]
-  })
+  return appToolChoices(serverId, tools)
 }
 
 export function appMarkdown(serverId: string, selected: Awaited<ReturnType<typeof appTools>>, description: string, body: string) {

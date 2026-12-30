@@ -547,18 +547,34 @@ test("full text search uses the bootstrap feature and dismisses on selection", a
   await app.waitUntil(() => !app.shows("id:command-query"))
   expect(app.requests().filter((r) => r.url.endsWith("/content/search")).length).toBe(1)
 })
+test("draft options recheck instructions on confirmation even when the skill ID remains callable", async () => {
+  let prompt = "first"
+  const app = await opened({
+    [api + "skills?refresh=true"]: () => ({ body: { skills: [{ id: "local", name: "Local", prompt }] } }),
+  }, [], "")
+  await app.press("id:more-chat")
+  await app.press("id:chat-menu-context")
+  await app.waitFor("id:pick-skills-local")
+  await app.press("id:pick-skills-local")
+  prompt = "changed"
+  await app.press("id:confirm")
+  await app.waitFor("text:读取失败，重新选择上方标签以重试。")
+  expect(app.shows("id:remove-skill-local")).toBe(false)
+  expect(app.enabled("id:confirm")).toBe(false)
+  expect(app.requests().some((request) => request.method === "POST")).toBe(false)
+})
 test("enabled skill and prompt choices stay on one draft across session changes", async () => {
   const app = await opened(
     {
-      [api + "skills?include_disabled=true&include_management=true&refresh=true"]: {
+      [api + "skills?refresh=true"]: {
         body: {
           skills: [
-            { id: "local", name: "Local" },
-            { id: "off", name: "Off" },
+            { id: "local", name: "Local", description: "Same summary", prompt: "checked" },
+            { id: "another", name: "Local", description: "Same summary", prompt: "different" },
+            { id: "off", name: "Off", disabled: true },
           ],
         },
       },
-      [api + "bamboo/config"]: { body: { skills: { disabled: ["off"] } } },
       [api + "prompt-presets"]: {
         body: { prompts: [{ id: "p", name: "Preset", content: "short answer", is_default: false }] },
       },
@@ -571,6 +587,8 @@ test("enabled skill and prompt choices stay on one draft across session changes"
   await app.press("id:chat-menu-context")
   await app.waitFor("id:pick-skills-local")
   expect(app.shows("id:pick-skills-off")).toBe(false)
+  expect(app.shows("text:another")).toBe(true)
+  expect(app.shows("text:local")).toBe(true)
   await app.press("id:pick-skills-local")
   await app.press("id:context-prompts")
   await app.waitFor("id:pick-prompts-p")

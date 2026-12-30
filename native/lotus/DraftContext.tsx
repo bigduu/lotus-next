@@ -1,32 +1,37 @@
 import { Floating, hint, Icon, IconButton, Modal, TextField } from "../lotus-kit"
 import { Text, Scroll, View, cleanup, signal } from "nsh"
 import type { Conversation } from "./conversation"
-import { loadCatalog, original, type Entry } from "./CatalogService"
+import { catalogText, loadCatalog, original, type Entry } from "./CatalogService"
 import { checkOwner } from "./settingsCatalog"
+import { callableSkills, verifyCallable, type SkillDefinition } from "./SkillCatalog"
+import { draftTarget } from "./SkillManager"
 
-const scope = (c: Conversation) => JSON.stringify([c.base(), c.selected(), c.projectId(), c.workspacePath()])
 type Source = "skills" | "prompts"
 
 export function DraftOptions(p: { chat: Conversation; close: () => void }) {
   const c = p.chat,
     origin = c.base(),
-    context = scope(c),
+    target = draftTarget(c),
     tab = signal<Source>("skills"),
     query = signal(""),
     loading = signal(false),
+    applying = signal(false),
     failed = signal(false)
   const result = signal<Entry[]>([]),
     selected = signal([...c.skillIds()]),
     prompt = signal(c.prompt())
+  const chosen = new Map<string, SkillDefinition>()
+  let available: SkillDefinition[] = []
   let seq = 0,
     alive = true
   cleanup(() => {
     alive = false
     seq++
   })
-  const current = () => alive && scope(c) === context && c.owner() && !c.connecting()
-  const locked = () => !current() || c.busy() || c.running() || c.retention?.editingBlocked()
+  const current = () => alive && target.same()
+  const locked = () => !current() || applying()
   async function read(next: Source) {
+    if (applying()) return
     const request = ++seq
     tab.set(next)
     query.set("")
@@ -35,9 +40,18 @@ export function DraftOptions(p: { chat: Conversation; close: () => void }) {
     failed.set(false)
     try {
       if (!current() || !(await checkOwner(origin)) || !current()) throw Error()
-      const data = await loadCatalog(origin, next)
+      const live = next === "skills" ? await callableSkills(origin) : undefined
+      const rows: Entry[] = live
+        ? live.map((skill) => ({
+            id: skill.id, title: catalogText(skill.name), summary: "", category: "", details: [catalogText(skill.description)],
+          }))
+        : (await loadCatalog(origin, "prompts")).rows.filter((r) => !!original(r).content)
       if (request !== seq || !current()) return
-      result.set(data.rows.filter((r) => (next === "skills" ? r.toggle?.enabled : !!original(r).content)))
+      if (live) {
+        available = live
+        for (const item of live) if (selected().includes(item.id) && !chosen.has(item.id)) chosen.set(item.id, item)
+      }
+      result.set(rows)
     } catch {
       if (alive && seq === request) failed.set(true)
     } finally {
@@ -49,7 +63,35 @@ export function DraftOptions(p: { chat: Conversation; close: () => void }) {
   const toggle = (row: Entry) => {
     if (locked() || loading() || !result().includes(row)) return
     if (tab() === "prompts") prompt.set(picked(row) ? "" : String(original(row).content))
-    else selected.set(picked(row) ? selected().filter((id) => id !== row.id) : [...selected(), row.id])
+    else if (picked(row)) {
+      chosen.delete(row.id)
+      selected.set(selected().filter((id) => id !== row.id))
+    } else {
+      const item = available.find((entry) => entry.id === row.id)
+      if (item) {
+        chosen.set(item.id, item)
+        selected.set([...selected(), item.id])
+      }
+    }
+  }
+  async function confirm() {
+    if (locked() || loading() || failed()) return
+    applying.set(true)
+    try {
+      if (chosen.size !== selected().length) throw Error()
+      await verifyCallable(origin, [...chosen.values()], current)
+      if (!current()) return
+      c.skillIds.set(selected())
+      c.prompt.set(prompt())
+      p.close()
+    } catch {
+      if (alive) {
+        failed.set(true)
+        result.set([])
+      }
+    } finally {
+      if (alive) applying.set(false)
+    }
   }
   void read("skills")
   return (
@@ -57,13 +99,8 @@ export function DraftOptions(p: { chat: Conversation; close: () => void }) {
       title="本次消息的上下文"
       action="应用到草稿"
       cancel={p.close}
-      disabled={locked() || loading()}
-      confirm={() => {
-        if (locked() || loading()) return
-        c.skillIds.set(selected())
-        c.prompt.set(prompt())
-        p.close()
-      }}
+      disabled={locked() || loading() || failed()}
+      confirm={() => void confirm()}
     >
       <View class="flex-row gap-1 rounded-xl bg-muted p-1">
         <Each of={["skills", "prompts"] as const} key={(v) => v}>
@@ -107,7 +144,7 @@ export function DraftOptions(p: { chat: Conversation; close: () => void }) {
               role="button"
               accessible
               focusable
-              accessibilityLabel={r().title}
+              accessibilityLabel={r().title + " · " + catalogText(r().id)}
               accessibilityState={{ selected: picked(r()) }}
               testID={"pick-" + tab() + "-" + r().id}
               onPress={() => toggle(r())}
@@ -116,8 +153,9 @@ export function DraftOptions(p: { chat: Conversation; close: () => void }) {
               <Icon name={picked(r()) ? "check" : tab() === "skills" ? "book" : "page"} />
               <View class="min-w-0 flex-1 gap-1">
                 <Text class="truncate text-sm font-medium text-foreground">{r().title}</Text>
+                <Text class="text-xs text-muted-foreground">{catalogText(r().id)}</Text>
                 <Text class="truncate text-xs text-muted-foreground">
-                  {(tab() === "skills" ? r().details[0] : r().summary) || r().id}
+                  {tab() === "skills" ? r().details[0] : r().summary}
                 </Text>
               </View>
             </View>

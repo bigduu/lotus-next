@@ -2237,6 +2237,16 @@ export function createConversation(primary: Primary | false = false, restoreBack
     pathReview,
     dropFiles,
     skillIds,
+    skillDraftIdentity: () => JSON.stringify([serviceGeneration, generation, fileTarget()]),
+    clearDisabledSkills(disabled: Set<string>) {
+      if (!disabled.size) return
+      const keep = (id: string) => !disabled.has(id)
+      if (skillIds().some((id) => disabled.has(id))) skillIds.set(skillIds().filter(keep))
+      for (const [key, item] of drafts) {
+        if (key.startsWith(draftPrefix()) && item.skillIds?.some((id) => disabled.has(id)))
+          drafts.set(key, { ...item, skillIds: item.skillIds.filter(keep) })
+      }
+    },
     prompt,
     reloadSession,
     afterCleanup,

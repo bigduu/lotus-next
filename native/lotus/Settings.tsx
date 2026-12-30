@@ -581,6 +581,8 @@ export function Settings(props: {
                     }
                   >
                     <CatalogSettings
+                      chat={c}
+                      secondary={props.secondary}
                       sessionId={c.selected()}
                       tab={current()}
                       base={c.base()}

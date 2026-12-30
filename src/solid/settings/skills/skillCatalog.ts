@@ -6,16 +6,8 @@ import type { ManagedSkill } from "@services/skill/types"
 import { appStore } from "@shared/store/appStore/state"
 import { bambooConfigStore } from "@shared/store/bambooConfigState"
 
-export const statusKeys = {
-  all: "skill_any_state", enabled: "skill_state_enabled", disabled: "skill_state_disabled", view_only: "skill_view_only",
-} as const
-export const sourceKeys = {
-  all: "skill_any_source", builtin: "workflow_picker_source_builtin", user: "workflow_picker_source_user",
-  project: "workflow_picker_source_project", workspace: "workflow_picker_source_workspace",
-  plugin: "workflow_picker_source_plugin", unknown: "skill_other_source",
-} as const
-
-export type SourceFilter = keyof typeof sourceKeys | `app:${string}`
+import type { SourceFilter, statusKeys } from "@services/skill/skillCatalog"
+export { sourceKeys, statusKeys, type SourceFilter } from "@services/skill/skillCatalog"
 type Installation = { id: string; enabled: boolean }
 type ToggleResult = { skill: ManagedSkill; enabled: boolean; success: boolean }
 
