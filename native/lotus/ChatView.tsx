@@ -193,7 +193,7 @@ export function Transcript(props: { chat: InteractiveConversation }) {
           if (["Home", "End", "PageUp", "PageDown", "ArrowUp", "ArrowDown"].includes(key)) pane.noteInput()
         }}
       >
-        <View class="mx-auto w-full max-w-[864px] gap-4 px-4 pt-4 pb-5" onLayout={pane.align}>
+        <View class="mx-auto w-full max-w-[864px] gap-4 px-4 pt-4 pb-5" onLayout={({ bounds }) => pane.contentLayout(bounds.size.height)}>
           <If
             when={!!c.lines().window?.before}
             else={

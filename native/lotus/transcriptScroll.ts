@@ -131,6 +131,7 @@ export function createTranscriptScroll(c: Conversation) {
     settling: number | undefined,
     inputFrame: number | undefined
   let interacting = false
+  let prependAtEnd: (() => boolean) | undefined
   let approach: { key: string; y: number; acknowledged: boolean; ready: () => void } | undefined
   let visit = 0,
     revision = 0,
@@ -146,6 +147,7 @@ export function createTranscriptScroll(c: Conversation) {
     })
   }
   function cancelFrames() {
+    prependAtEnd = undefined
     approach?.ready()
     approach = undefined
     if (frame !== undefined) cancelAnimationFrame(frame)
@@ -153,10 +155,20 @@ export function createTranscriptScroll(c: Conversation) {
     if (inputFrame !== undefined) cancelAnimationFrame(inputFrame)
     frame = settling = inputFrame = undefined
   }
+  function contentLayout(height: number) {
+    // The host reports the new offset later. Park distant Markdown against
+    // the new viewport now so the visible tail isn't torn down and rebuilt.
+    if (prependAtEnd?.() && following() && !interacting && inputFrame === undefined && !approach) {
+      if (previous) windowing.viewport(Math.max(0, height - previous.viewport), previous.viewport)
+      scroll?.scrollToEnd({ animated: false })
+    }
+    align()
+  }
   function align() {
     if (frame !== undefined || interacting || approach || (!following() && !reading)) return
     frame = requestAnimationFrame(() => {
       frame = undefined
+      prependAtEnd = undefined
       if (interacting || approach || !scroll) return
       if (following()) scroll.scrollToEnd({ animated: false })
       else {
@@ -274,14 +286,27 @@ export function createTranscriptScroll(c: Conversation) {
     if (following()) align()
   }
 
+  function pageRequest(initial: SessionLifetime | undefined) {
+    const epoch = visit, token = revision
+    const sameSession = () => session() === current && matchesLifetime(initial ?? {}, c.info() ?? {})
+    function published(start: number) {
+      // Returning to latest cancels the reading position or search, but the
+      // in-flight page is still prepended. Pin its new end in this commit,
+      // before a frame can show the old scroll offset against the new rows.
+      if (visit === epoch && revision !== token && following() && (c.lines().window?.start ?? start) < start)
+        prependAtEnd = () => !c.loading() && !c.searchJump?.() && sameSession()
+    }
+    return { epoch, token, sameSession, published }
+  }
+
   // Paging is single-flight. A switch invalidates the lock as well as the
   // result. Choosing a different reading position invalidates only the result.
   async function older() {
-    if (paging() || !c.loadOlder || !c.lines().window?.before) return
-    const epoch = visit,
-      token = revision,
-      wasFollowing = following()
+    const page = c.lines().window
+    if (paging() || !c.loadOlder || !page?.before) return
+    const wasFollowing = following()
     const initial = lifetime()
+    const { epoch, token, published } = pageRequest(initial)
     const currentPage = () => visit === epoch && (!initial || matchesLifetime(initial, c.info() ?? {}))
     const active = () => currentPage() && revision === token
     async function refreshAnchor(key: string) {
@@ -311,6 +336,7 @@ export function createTranscriptScroll(c: Conversation) {
       }
       const before = reading && bounds.get(reading.row)
       await c.loadOlder()
+      published(page.start)
       if (active() && reading) {
         if (bounds.get(reading.row) === before) await refreshAnchor(reading.row)
         if (active()) align()
@@ -332,16 +358,13 @@ export function createTranscriptScroll(c: Conversation) {
     })
   }
   async function locate(target: ReadingPosition | Destination) {
-    const epoch = visit,
-      token = revision
     const mark = "row" in target ? target : undefined
     const search = "message" in target ? target : undefined
-    const initial = mark ? mark.lifetime : lifetime()
+    const { epoch, token, sameSession, published } = pageRequest(mark ? mark.lifetime : lifetime())
     const currentRequest = () =>
       visit === epoch &&
       token === revision &&
       (mark ? !c.searchJump?.() : c.searchJump?.() === search)
-    const sameSession = () => session() === current && matchesLifetime(initial ?? {}, c.info() ?? {})
     const active = () => currentRequest() && sameSession()
     const match = () => c.rows().find((row) => row.id === search?.message)
     // A hidden record is already loaded. A known absolute occurrence
@@ -377,7 +400,11 @@ export function createTranscriptScroll(c: Conversation) {
     following.set(false)
     let found = false
     try {
-      if (active() && needsEarlier()) await c.loadOlder?.(edge => active() && needsEarlier(edge))
+      if (active() && needsEarlier()) {
+        const start = c.lines().window!.start
+        await c.loadOlder?.(edge => active() && needsEarlier(edge))
+        published(start)
+      }
       if (!active()) return
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
       if (!active()) return
@@ -466,6 +493,7 @@ export function createTranscriptScroll(c: Conversation) {
   })
   return {
     align,
+    contentLayout,
     following,
     latest,
     paging,
