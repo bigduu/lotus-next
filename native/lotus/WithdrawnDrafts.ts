@@ -1,3 +1,4 @@
+import { sameGuidance } from "./QueueWithdrawal"
 import { signal } from "nsh"
 import { readSession, request, type Connection, type SessionLifetime } from "./BambooSession"
 import { type Attachment, fileLimit } from "./attachments"
@@ -79,7 +80,7 @@ export function withdrawnDrafts(input: {
   return {
     items, reading, restore, drop,
     hold(item: Guidance) {
-      items.update((previous) => [item, ...previous.filter((row) => row.id !== item.id)])
+      items.update((previous) => [item, ...previous.filter((row) => !sameGuidance(row, item))])
     },
     replace(next: Guidance[]) {
       epoch++

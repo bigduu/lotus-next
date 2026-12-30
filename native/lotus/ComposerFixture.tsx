@@ -123,6 +123,7 @@ function Fixture() {
   return (
     <View class="flex-1">
       <View class="flex-row gap-2 p-2">
+        <Button id="refresh-current" label="Refresh" onPress={c.refreshCurrent} />
         <Button id="session-one" label="One" onPress={() => c.select("one")} />
         <Button id="session-two" label="Two" onPress={() => c.select("two")} />
         <Button id="new-chat" label="New" onPress={() => c.select("")} />

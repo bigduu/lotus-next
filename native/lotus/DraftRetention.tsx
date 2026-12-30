@@ -97,6 +97,10 @@ function location(c: Conversation, resource: string) {
 
 export function DraftRetention(props: { chat: Conversation; save?: typeof saveFile }) {
   const c = props.chat, r = c.retention, w = c.withdrawals
+  const index = signal(0)
+  const position = () => index() % Math.max(1, w.items().length)
+  const selected = () => w.items()[position()]
+  const locked = () => c.busy() || c.connecting() || w.reading()
   const decision = signal<Decision | null>(null), managing = signal(false), exporting = signal(false)
   const attachments = () => !!c.images.items().length || !!c.files.items().length
   const recoverable = () => attachments() || c.protectedDraft() || c.textSaveFailed() || (!c.selected() && !!c.draft())
@@ -211,17 +215,24 @@ export function DraftRetention(props: { chat: Conversation; save?: typeof saveFi
       <If when={!!c.info()?.birth && c.info()?.executionAllowed === true && !!w.items().length}>
         <View class="flex-row flex-wrap items-center gap-2 px-2 py-1">
           <Text class="min-w-0 flex-1 text-xs text-muted-foreground">
-            {l("已撤回", "Withdrawn") + " · " + w.items().length + " · " + (w.items()[0]?.text.slice(0, 60) || tr("add_images_9f0d4e46"))}
+            {l("已撤回", "Withdrawn", "已撤回", "取り消し済み", "Retiré", "वापस लिया") +
+              " · " + (position() + 1) + "/" + w.items().length + " · " +
+              (selected()?.text.slice(0, 60) || tr("add_images_9f0d4e46"))}
           </Text>
-          <Button id="restore-withdrawn" compact label={tr("composer_restore_previous_draft")}
-            disabled={r.busy() || r.occupied() || !!r.current() || w.reading()}
-            onPress={() => void w.restore(w.items()[0])} />
-          <If when={!!w.items()[0]?.text && (!!w.items()[0]?.images.length || !!w.items()[0]?.incomplete)}>
-            <Button id="restore-withdrawn-text" compact label={tr("analysis_keep")}
-              disabled={r.busy() || r.occupied() || !!r.current() || w.reading()}
-              onPress={() => void w.restore(w.items()[0], true)} />
+          <If when={w.items().length > 1}>
+            <Button id="next-withdrawn" compact disabled={locked()}
+              label={l("下一条", "Next", "下一則", "次の項目", "Suivant", "अगला")}
+              onPress={() => index.set(position() + 1)} />
           </If>
-          <Button id="drop-withdrawn" compact label={tr("remove_6135d415")} disabled={w.reading()} onPress={() => w.drop(w.items()[0])} />
+          <Button id="restore-withdrawn" compact label={tr("composer_restore_previous_draft")}
+            disabled={r.busy() || r.occupied() || !!r.current() || locked()}
+            onPress={() => void w.restore(selected())} />
+          <If when={!!selected()?.text && (!!selected()?.images.length || !!selected()?.incomplete)}>
+            <Button id="restore-withdrawn-text" compact label={tr("analysis_keep")}
+              disabled={r.busy() || r.occupied() || !!r.current() || locked()}
+              onPress={() => void w.restore(selected(), true)} />
+          </If>
+          <Button id="drop-withdrawn" compact label={tr("remove_6135d415")} disabled={locked()} onPress={() => w.drop(selected())} />
         </View>
       </If>
       <If when={!!c.info()?.birth && c.info()?.executionAllowed === false && !!w.items().length}>

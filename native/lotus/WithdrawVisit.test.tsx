@@ -62,6 +62,7 @@ for (const revoke of [false, true]) {
     }
     await app.waitFor("text:settled")
     expect(app.shows("text:0 copies")).toBe(true)
+    expect(app.shows("text:撤回结果待核对，未自动重试。")).toBe(!revoke)
     expect(deletions(app).length).toBe(1)
   })
 }
