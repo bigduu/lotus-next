@@ -1,3 +1,5 @@
+import { exceedsChatLimit } from "../../src/lib/chatImagePolicy"
+import { localize as l, text as tr } from "./preferences"
 import { Button, Modal, SelectField, TextField } from "../lotus-kit"
 import { cleanup, computed, effect, signal, untracked, Text, View } from "nsh"
 import { Attachments, Reasoning, ToolCard } from "./HistoryCards"
@@ -14,7 +16,6 @@ import {
 } from "./SessionActions"
 import { matchesLifetime, type SessionSnapshot } from "./BambooSession"
 import { SessionAutomation } from "./SessionAutomation"
-import { localize as l, text as tr } from "./preferences"
 
 type Details = SessionSnapshot & { birth?: string; planStatus?: string; executionAllowed?: boolean }
 function context(c: InteractiveConversation) {
@@ -406,6 +407,7 @@ function GuidancePanel(props: { ctx: ActionContext }) {
     !disabled() &&
     !failed() &&
     !c.retention?.blocksSend(mode()) &&
+    !c.imageStatus?.()?.blocked &&
     !extras() &&
     !c.images?.loading() &&
     !!(c.draft().trim() || c.images?.items().length)
@@ -423,6 +425,10 @@ function GuidancePanel(props: { ctx: ActionContext }) {
       mode: mode(),
       id: c.retention?.current()?.value.delivery?.id ?? (previous?.signature === sig ? previous.id : crypto.randomUUID()),
       images,
+    }
+    if (exceedsChatLimit(item)) {
+      c.notice.set(tr("image_request_rejected"))
+      return
     }
     const seen = info()
     if (!seen) return
@@ -443,10 +449,12 @@ function GuidancePanel(props: { ctx: ActionContext }) {
     void write(async () => {
       if (!current()) throw Error()
       const dispatch = await client.prepareGuidance(item, seen.birth, retained, seen.created)
+      const photos = images.length ? await c.checkImages("guidance") : undefined
+      if (images.length && !photos) return
       if (!current() || deferDraft() || c.retention?.current() !== saved) throw Error()
       cache.set(key, { id: item.id, signature: sig })
       const held = await c.retention?.begin(item.id, undefined, item.mode)
-      if (!current() || (saved && !held)) throw Error()
+      if (!current() || (saved && !held) || (photos && !photos.current())) throw Error()
       try {
         await dispatch()
       } catch (error) {

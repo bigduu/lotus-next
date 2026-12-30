@@ -1,6 +1,36 @@
 import type { LabelKey } from "../preferences"
 
 export const shellShared = {
+  image_route_unknown: [
+    "尚未確認目前模型是否支援圖片。",
+    "このモデルの画像対応は未確認です。",
+    "La prise en charge des images par ce modèle reste à vérifier.",
+    "इस मॉडल में चित्रों का समर्थन अभी सत्यापित नहीं हुआ है।",
+  ],
+  image_route_unsupported: [
+    "目前的模型無法辨識圖片。請選擇支援圖片的模型，或在設定中指定備用視覺模型。",
+    "このモデルでは画像を読み取れません。画像対応モデルを選ぶか、設定で代替の視覚モデルを指定してください。",
+    "Ce modèle ne peut pas lire les images. Sélectionnez un modèle compatible ou configurez un modèle de vision de secours dans les paramètres.",
+    "यह मॉडल चित्र नहीं पढ़ सकता। चित्रों को समझने वाला मॉडल चुनें या सेटिंग में वैकल्पिक विज़न मॉडल तय करें।",
+  ],
+  image_route_fallback: [
+    "圖片可能會傳送給 {{model}} 分析。",
+    "画像は解析のため {{model}} に送信される場合があります。",
+    "Les images peuvent être envoyées à {{model}} pour analyse.",
+    "विश्लेषण के लिए चित्र {{model}} को भेजे जा सकते हैं।",
+  ],
+  image_request_limit: [
+    "圖片編碼後已超過整個請求的 25 MiB 上限。請移除部分圖片或壓縮副本。",
+    "エンコード後の画像だけでリクエストの上限 25 MiB を超えます。画像を減らすか、コピーを圧縮してください。",
+    "Les images encodées dépassent à elles seules la limite de 25 Mio. Retirez des images ou compressez des copies.",
+    "एन्कोड किए गए चित्र ही 25 MiB की सीमा से बड़े हैं। कुछ चित्र हटाएँ या उनकी प्रतियाँ संपीड़ित करें।",
+  ],
+  image_request_rejected: [
+    "整個請求過大。請縮短文字、移除圖片或壓縮副本。",
+    "リクエストが大きすぎます。本文を短くするか、画像を減らすか、コピーを圧縮してください。",
+    "La requête est trop volumineuse. Raccourcissez le texte, retirez des images ou compressez des copies.",
+    "पूरा अनुरोध बहुत बड़ा है। पाठ छोटा करें, कुछ चित्र हटाएँ या उनकी प्रतियाँ संपीड़ित करें।",
+  ],
   // Session navigation, commands and confirmations
   pin_173f88d2: ["釘選", "固定", "Épingler", "पिन करें"],
   unpin_c92179b7: ["取消釘選", "固定を解除", "Désépingler", "पिन हटाएँ"],

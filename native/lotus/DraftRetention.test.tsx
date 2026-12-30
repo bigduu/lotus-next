@@ -1,5 +1,5 @@
 import { test, expect, type App } from "nsh/test"
-import { api, bootstrap, chooseContext, composerApp, contextRoutes, origin, root, supervisor, supervisorRoutes } from "./composerHarness"
+import { api, bootstrap, chooseContext, composerApp, contextRoutes, knownImageRoute, origin, root, supervisor, supervisorRoutes } from "./composerHarness"
 import { lifetime, retentionKey } from "./DraftStorage"
 
 const profile = "a7".repeat(16)
@@ -439,6 +439,7 @@ test("an activation failure keeps the original upload and retry ID even when the
   let pending: { id: string; text: string; mode: string; images: string[] }[] = []
   const running = { ...root, is_running: true, activity: "running" }
   const routes = {
+    ...knownImageRoute,
     [api + "runs/active"]: { body: { sessions: [{ session_id: "one", run_id: "r" }] } },
     [session]: { headers: { etag: '"1"' }, body: { session: running } },
     [path]: () => ({ body: { messages: pending } }),

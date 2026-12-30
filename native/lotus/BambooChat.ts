@@ -1,4 +1,5 @@
 import { localize as l, text as tr } from "./preferences"
+import { exceedsChatLimit } from "../../src/lib/chatImagePolicy"
 import { localRequest, localReceipt, isLocalTextChatId } from "./LocalChat"
 import { streamSocket, type StreamSocket } from "./Transport"
 import type { Attachment } from "./attachments"
@@ -168,7 +169,7 @@ export async function tasks(target: Connection): Promise<TaskItem[]> {
     }
   })
 }
-function chatPayload(
+export function chatRequest(
   session: string | undefined,
   message: string,
   id: string,
@@ -187,7 +188,7 @@ function chatPayload(
         root_orchestration_only: options.ultra,
         thinking_mode: options.ultra ? "ultra" : "standard",
       }
-  return JSON.stringify({
+  return {
     session_id: session,
     expected_root_mode: session ? options.expectedRootMode : undefined,
     message,
@@ -201,7 +202,12 @@ function chatPayload(
     images: options.images?.length
       ? options.images.map(({ base64, name, type, size }) => ({ base64, name, type, size }))
       : undefined,
-  })
+  }
+}
+function chatPayload(session: string | undefined, message: string, id: string, options: SendOptions) {
+  const body = chatRequest(session, message, id, options)
+  if (exceedsChatLimit(body)) throw Error(tr("image_request_rejected"))
+  return JSON.stringify(body)
 }
 export async function recoverFirst(base: string, message: string, id: string, options: SendOptions) {
   const response = await request(base + "/api/v1/chat/recover", {

@@ -15,6 +15,8 @@ import { createDock } from "./WorkbenchLayout"
 import { pendingImports } from "./PendingImports"
 import { isLocalTextChatId, loopback, observeLocalTurn } from "./LocalChat"
 import { isBundledEngine, managedOrigin, sameAuthorization, signIn, signOut, type SignIn } from "./Transport"
+import { exceedsChatLimit } from "../../src/lib/chatImagePolicy"
+import { imageAdmission, reviewImages } from "./ImageAdmission"
 import { imageDraft, type Attachment } from "./attachments"
 import { recheckPermission } from "./ComposerPermission"
 import { fileDraft, fileMessage, unverifiedFiles, type ReviewedFile } from "./fileDraft"
@@ -26,7 +28,7 @@ import { modelPending, readVerification } from "./ModelVerification"
 import { importedProfile } from "./ProfileIdentity"
 import { watchMagpie, type MagpieConnection } from "./Magpie"
 import { localMagpieOrigin, type MagpieHandoff } from "../../src/services/config/magpieProtocol"
-import { createPreferences, localize as l } from "./preferences"
+import { createPreferences, localize as l, text as tr } from "./preferences"
 import { batch, cleanup, computed, effect, lifecycle, setColorScheme, signal, Storage, untracked, wakeCount } from "nsh"
 import {
   applyMessageChannelControl,
@@ -46,6 +48,7 @@ import {
   type SidebarEdit,
   type PermissionMode,
   readGroups,
+  readSession,
   saveSession,
   type Connection,
   matchesLifetime,
@@ -317,6 +320,11 @@ export function createConversation(primary: Primary | false = false, restoreBack
   }
   const attachmentsLocked = () => !base() || busy() || connecting() || destroyed || localText()
   const images = imageDraft(draftKey, attachmentsLocked, notice.set)
+  const vision = imageAdmission(images.items, owner, () => {
+    if (!selected()) return draftModel()
+    const current = info()
+    return current?.provider && current.model ? { provider: current.provider, model: current.model } : null
+  })
   const fileTarget = (seen = info()) =>
     JSON.stringify([
       draftKey(), seen?.birth, seen?.created, seen?.projectId, seen?.workspace,
@@ -324,6 +332,24 @@ export function createConversation(primary: Primary | false = false, restoreBack
       seen?.expectedRootMode, selected() ? seen?.mode : draftUltra(),
       selected() ? seen?.permission : draftPermission(), selected() ? seen?.dispatchInherits : undefined,
     ])
+  async function checkImages(mode: "chat" | "guidance" | "protected") {
+    const g = generation, destination = fileTarget()
+    const review = vision.review(base(), () => valid(g) && !executionBlocked() && destination === fileTarget())
+    if (!review) return
+    try {
+      // Protected sends check both ticket scope and the Root after the image route.
+      const snapshot = mode !== "protected" && selected() ? readSession(target()) : undefined
+      const [fresh] = await Promise.all([snapshot, review.verify()])
+      if (!review.current() || (fresh && (destination !== fileTarget(fresh) ||
+          (mode === "guidance" ? !fresh.running || fresh.waiting || !fresh.executionAllowed : !fresh.canSend)))) {
+        if (valid(g) && selected()) void refreshInfo(g)
+        throw Error()
+      }
+      return { current: review.current }
+    } catch {
+      if (valid(g)) notice.set(reviewImages())
+    }
+  }
   const files = fileDraft(
     fileTarget,
     () => attachmentsLocked() || images.loading() || Boolean(selected() && !info()),
@@ -388,7 +414,11 @@ export function createConversation(primary: Primary | false = false, restoreBack
     workspace: workspacePath,
     target: (snapshot) => JSON.stringify([generation, fileTarget(snapshot)]),
     // This identity must survive a restart, unlike an in-flight picker visit.
-    guidanceTarget: () => fileTarget(),
+    guidanceTarget(withImages) {
+      if (!withImages) return fileTarget()
+      const route = vision.routeKey()
+      return route && JSON.stringify([fileTarget(), route])
+    },
     allowed: storeAllowed,
     manualReceipt: () => !!firstDelivery(),
     quick: localText,
@@ -1001,6 +1031,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       groups.set([])
       list.set([])
       owner.set(false)
+      vision.update()
       capabilities.set([])
       features.set([])
       total.set(0)
@@ -1171,6 +1202,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
         localRecovery.set(restoreLocal)
         base.set(origin)
         owner.set(admitted)
+        vision.update(provider)
         capabilities.set(caps)
         address.set(origin)
         list.set(page.items)
@@ -1218,6 +1250,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
   async function refreshDefaults(snapshot?: ProviderSnapshot) {
     if (!snapshot) return
     void peer()?.refreshDefaults(snapshot)
+    vision.update(snapshot)
     const origin = base(),
       service = serviceGeneration,
       seq = ++defaultsRead
@@ -1256,6 +1289,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
   function invalidateRouting() {
     ++defaultsRead
     routingInvalid.set(true)
+    vision.update()
     groups.set([])
     peer()?.invalidateRouting()
   }
@@ -1275,6 +1309,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     if (!verified) {
       if (sameService(revision)) {
         owner.set(false)
+        vision.update()
         if (localRecovery()) void discardDiscussionDrafts(origin)
         magpieConnection.set(null)
         magpieReview.set(null)
@@ -1369,6 +1404,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       base() &&
       !firstBlocked() &&
       !retention.blocksSend() &&
+      !vision.status()?.blocked &&
       !executionBlocked() &&
       (!workReference() || (!!selected() && !localText() && owner())) &&
       (!localText() ||
@@ -1507,8 +1543,12 @@ export function createConversation(primary: Primary | false = false, restoreBack
       !pickedPermission && draftPermission() === defaultPermission && defaultPermission !== "default"
     const guarded = !!(reviewed.length || protectedDraft() || (retention.current() && !retention.memoryOnly()))
     const destination = fileTarget()
+    // Bamboo treats a bound Ultra Supervisor as ticket ingress, even without
+    // a thread ID. That endpoint rejects the ordinary Root precondition.
+    const ordinaryPhoto = images.items().length && !workReference() &&
+      !(oldSid === "bamboo-default-supervisor" && info()?.mode === "ultra")
     const options = {
-      expectedRootMode: oldSid && guarded ? info()?.expectedRootMode : undefined,
+      expectedRootMode: oldSid && (guarded || ordinaryPhoto) ? info()?.expectedRootMode : undefined,
       model,
       reference: workReference(),
       projectId: projectId(),
@@ -1539,6 +1579,10 @@ export function createConversation(primary: Primary | false = false, restoreBack
     const { original, reviewed, text, oldSid, key, guarded, destination, options, sig, inheritedUpload, policyChanged } = preparedSend()
     const old = drafts.get(key)
     const id = old?.signature === sig && old.id ? old.id : crypto.randomUUID()
+    if (options.images.length && exceedsChatLimit(api.chatRequest(oldSid || undefined, text, id, options))) {
+      notice.set(tr("image_request_rejected"))
+      return
+    }
     const sending: Draft = {
       text: original,
       files: reviewed,
@@ -1552,7 +1596,6 @@ export function createConversation(primary: Primary | false = false, restoreBack
     const sendingGeneration = generation
     const previous = firstDelivery()
     let attempted: FirstDelivery | undefined
-    recovery.submit()
     sessionBusy.set(true)
     notice.set("")
     try {
@@ -1562,9 +1605,11 @@ export function createConversation(primary: Primary | false = false, restoreBack
         if (!valid(sendingGeneration)) return
         if (!authorized || version !== serviceVersion || firstDelivery() !== previous || firstBlocked()) {
           firstDelivery.set({ id: previous.id, current: () => false })
-          return recovery.finish(false)
+          return
         }
       }
+      const photos = options.images.length ? await checkImages(guarded ? "protected" : "chat") : undefined
+      if (options.images.length && !photos) return
       if (inheritedUpload) {
         // An inherited permission is omitted on the wire. Do not upload to
         // a different default or convert a previous elevation to an override.
@@ -1584,13 +1629,16 @@ export function createConversation(primary: Primary | false = false, restoreBack
         if (!fresh.canSend || !options.expectedRootMode || executionBlocked() || workReference() ||
           destination !== fileTarget(fresh) || reviewed.some((file) => file.destination !== destination)) {
           void refreshInfo(sendingGeneration)
-          throw Error(unverifiedFiles())
+          throw Error(photos && !reviewed.length ? reviewImages() : unverifiedFiles())
         }
+        if (photos && !photos.current()) throw Error(reviewImages())
       }
+      recovery.submit()
       const held = await retention.begin(id, options)
       if (!valid(sendingGeneration)) return
       if (inheritedUpload && policyChanged()) throw Error(recheckPermission())
       if (executionBlocked() || (guarded && destination !== fileTarget())) throw Error(unverifiedFiles())
+      if (photos && !photos.current()) throw Error(reviewImages())
       if (previous && (firstDelivery() !== previous || firstBlocked())) return recovery.finish(false)
       if (!oldSid && !options.localText && !held) {
         attempted = previous ?? firstAttempt(id)
@@ -1934,6 +1982,8 @@ export function createConversation(primary: Primary | false = false, restoreBack
     automation,
     palette,
     images,
+    imageStatus: vision.status,
+    checkImages,
     files,
     pickFile,
     skillIds,

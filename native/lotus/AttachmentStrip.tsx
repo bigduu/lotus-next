@@ -59,6 +59,11 @@ export function AttachmentStrip(props: { chat: Conversation }) {
             </Each>
           </View>
         </Scroll>
+        <If when={!!c.imageStatus?.()?.message}>
+          <Text testID="image-route" class={c.imageStatus()?.blocked ? "px-2 text-xs text-destructive" : "px-2 text-xs text-muted-foreground"}>
+            {c.imageStatus()?.message}
+          </Text>
+        </If>
       </If>
       <If when={!!active()}>
         <ImageDialog

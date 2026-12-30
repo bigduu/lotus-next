@@ -22,7 +22,7 @@ interface Input {
   project(): string
   workspace(): string
   target(snapshot?: SessionSnapshot): string
-  guidanceTarget(): string
+  guidanceTarget(withImages: boolean): string | undefined
   allowed(): boolean
   manualReceipt(): boolean
   quick(): boolean
@@ -74,10 +74,14 @@ export function createRetention(input: Input) {
   const uncertain = () => !!current()?.value.delivery
   // Keep workspace paths and provider details out of the delivery record.
   // Older receipts can still be checked, but cannot prove a retry destination.
-  const guidanceTarget = computed(() => crypto.createHash("sha256").update(input.guidanceTarget()).digest("hex"))
+  const guidanceTarget = computed(() => {
+    const content = current()?.value.content ?? input.content()
+    const target = input.guidanceTarget(!!content.images.length)
+    return target && crypto.createHash("sha256").update(target).digest("hex")
+  })
   const guidanceChanged = () => {
     const pending = current()?.value.delivery
-    return !!pending?.guidance && pending.guidanceTarget !== guidanceTarget()
+    return !!pending?.guidance && (!pending.guidanceTarget || pending.guidanceTarget !== guidanceTarget())
   }
   const working = () => loading() || saving() || checking()
   const busy = () => working() || input.locked()

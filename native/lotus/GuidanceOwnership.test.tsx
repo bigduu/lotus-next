@@ -1,5 +1,5 @@
 import { expect, test, type App } from "nsh/test"
-import { api, bootstrap, composerApp, root, supervisor, supervisorRoutes, type Routes } from "./composerHarness"
+import { api, bootstrap, composerApp, knownImageRoute, root, supervisor, supervisorRoutes, type Routes } from "./composerHarness"
 import { retentionKey } from "./DraftStorage"
 
 const input = "id:message-input"
@@ -16,6 +16,7 @@ async function runningChat(id = "one", setup: {
     thinking_mode: ultra ? "ultra" : "standard", root_orchestration_only: ultra, ...setup.initial }
   let change: object = {}, owner = true
   const routes: Routes = {
+    ...knownImageRoute,
     ...(ultra ? supervisorRoutes(true, { available: true, readable: true, mutation_enabled: true,
       binding: { supervisor_session_id: supervisor } }) : {}),
     [api + "bootstrap"]: () => owner ? bootstrap : { status: 403 },
