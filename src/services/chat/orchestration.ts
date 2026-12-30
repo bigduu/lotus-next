@@ -8,12 +8,13 @@ interface Requirement {
   revision: number
   background?: boolean
   source: { provider: "host" } | { provider: "github" } | { provider: "gitlab", instance: string, project_id: number, environment_id?: number, artifact_sha256?: string, fork?: { project_id: number, repository: string } } |
-    { provider: "ticket", submission: string, sha256?: string }
+    { provider: "ticket", submission: string, sha256?: string, report?: { head: string } }
 }
 export interface Until { delivery_v3?: Requirement, checkout?: string, conditions: Observation[], head?: string, repository?: string, base?: string, delivery?: boolean, delivery_task?: string }
 export interface Receipt {
   observed_at?: string
   evidence?: Record<string, {
+    url?: string
     detail?: string
     mergedAt?: string
     closedAt?: string
@@ -39,6 +40,7 @@ export interface Orchestration {
   wait_routes?: { project_id: string, items: WaitRoute[] }
   session_id: string
   created_at: string
+  observed_at?: string
   delivery_status: "untracked" | "verified" | "awaiting_evidence" | "completed_with_open_loops"
   delivery?: Receipt | null
   last_wait?: Receipt | null
