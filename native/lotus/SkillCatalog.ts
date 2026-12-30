@@ -146,22 +146,27 @@ export async function callableSkills(base: string): Promise<SkillDefinition[]> {
   const data = await skillRequest(base, "skills?refresh=true")
   entries(data.skills)
   return (data.skills as SkillDefinition[]).filter((row) =>
-    !!row.name?.trim() && !("disabled" in row && row.disabled === true) && !("enabled" in row && row.enabled === false))
+    !!row.name?.trim() && !!row.prompt && !("disabled" in row && row.disabled === true) && !("enabled" in row && row.enabled === false))
+}
+
+function server(skill: SkillDefinition) {
+  const id = isRecord(skill.metadata) ? skill.metadata.lotus_mcp_server : undefined
+  return isSkillAppId(id) ? id : undefined
+}
+
+export function sameCallable(live: SkillDefinition, skill: ManagedSkill | SkillDefinition) {
+  return live.id === skill.id && live.name === skill.name && !!live.prompt && live.prompt === skill.prompt &&
+    JSON.stringify(live.tool_refs) === JSON.stringify(skill.tool_refs) &&
+    server(live) === ("availability" in skill ? skill.appId : server(skill))
 }
 
 export async function verifyCallable(base: string, skills: (ManagedSkill | SkillDefinition)[], active: Active) {
   await authorizeSkills(base, active)
-  const server = (skill: SkillDefinition) => {
-    const id = isRecord(skill.metadata) ? skill.metadata.lotus_mcp_server : undefined
-    return isSkillAppId(id) ? id : undefined
-  }
   if (!skills.length) return
   const current = new Map((await callableSkills(base)).map((item) => [item.id, item]))
   for (const skill of skills) {
     const live = current.get(skill.id)
-    check(active() && live && live.name === skill.name && live.prompt && live.prompt === skill.prompt &&
-      JSON.stringify(live.tool_refs) === JSON.stringify(skill.tool_refs) &&
-      server(live) === ("availability" in skill ? skill.appId : server(skill)))
+    check(active() && live && sameCallable(live, skill))
   }
 }
 

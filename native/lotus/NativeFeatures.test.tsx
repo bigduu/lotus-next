@@ -558,10 +558,40 @@ test("draft options recheck instructions on confirmation even when the skill ID 
   await app.press("id:pick-skills-local")
   prompt = "changed"
   await app.press("id:confirm")
-  await app.waitFor("text:读取失败，重新选择上方标签以重试。")
+  await app.waitFor("text:应用前核对失败，请点“技能”重新读取。")
   expect(app.shows("id:remove-skill-local")).toBe(false)
   expect(app.enabled("id:confirm")).toBe(false)
+  await app.press("id:context-skills")
+  await app.waitFor("id:pick-skills-local")
+  expect(app.shows("text:技能  0")).toBe(true)
+  expect(app.shows("text:部分技能已变更或不可用，已取消勾选。请核对后再应用。")).toBe(true)
+  await app.press("id:pick-skills-local")
+  await app.press("id:confirm")
+  await app.waitFor("id:remove-skill-local")
   expect(app.requests().some((request) => request.method === "POST")).toBe(false)
+})
+test("draft options retain only unchanged picks when tools change and another skill disappears", async () => {
+  let changed = false
+  const app = await opened({
+    [api + "skills?refresh=true"]: () => ({ body: { skills: [
+      { id: "keep", name: "Keep", prompt: "first" },
+      { id: "edit", name: "Edit", prompt: "second", tool_refs: changed ? ["write"] : ["read"] },
+      ...(changed ? [] : [{ id: "lost", name: "Gone", prompt: "third" }]),
+    ] } }),
+  }, [], "")
+  await app.press("id:more-chat")
+  await app.press("id:chat-menu-context")
+  await app.waitFor("id:pick-skills-lost")
+  for (const id of ["keep", "edit", "lost"]) await app.press("id:pick-skills-" + id)
+  expect(app.shows("text:技能  3")).toBe(true)
+  changed = true
+  await app.press("id:context-skills")
+  await app.waitUntil(() => !app.shows("id:pick-skills-lost") && app.shows("id:pick-skills-keep"))
+  expect(app.shows("text:技能  1")).toBe(true)
+  await app.press("id:confirm")
+  await app.waitFor("id:remove-skill-keep")
+  expect(app.shows("id:remove-skill-edit")).toBe(false)
+  expect(app.shows("id:remove-skill-lost")).toBe(false)
 })
 test("enabled skill and prompt choices stay on one draft across session changes", async () => {
   const app = await opened(

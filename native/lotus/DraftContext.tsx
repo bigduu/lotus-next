@@ -3,7 +3,7 @@ import { Text, Scroll, View, cleanup, signal } from "nsh"
 import type { Conversation } from "./conversation"
 import { catalogText, loadCatalog, original, type Entry } from "./CatalogService"
 import { checkOwner } from "./settingsCatalog"
-import { callableSkills, verifyCallable, type SkillDefinition } from "./SkillCatalog"
+import { callableSkills, sameCallable, verifyCallable, type SkillDefinition } from "./SkillCatalog"
 import { draftTarget } from "./SkillManager"
 
 type Source = "skills" | "prompts"
@@ -16,12 +16,12 @@ export function DraftOptions(p: { chat: Conversation; close: () => void }) {
     query = signal(""),
     loading = signal(false),
     applying = signal(false),
-    failed = signal(false)
+    failed = signal(""),
+    removed = signal(false)
   const result = signal<Entry[]>([]),
     selected = signal([...c.skillIds()]),
     prompt = signal(c.prompt())
-  const chosen = new Map<string, SkillDefinition>()
-  let available: SkillDefinition[] = []
+  let available = new Map<string, SkillDefinition>()
   let seq = 0,
     alive = true
   cleanup(() => {
@@ -37,7 +37,7 @@ export function DraftOptions(p: { chat: Conversation; close: () => void }) {
     query.set("")
     result.set([])
     loading.set(true)
-    failed.set(false)
+    failed.set("")
     try {
       if (!current() || !(await checkOwner(origin)) || !current()) throw Error()
       const live = next === "skills" ? await callableSkills(origin) : undefined
@@ -48,12 +48,21 @@ export function DraftOptions(p: { chat: Conversation; close: () => void }) {
         : (await loadCatalog(origin, "prompts")).rows.filter((r) => !!original(r).content)
       if (request !== seq || !current()) return
       if (live) {
-        available = live
-        for (const item of live) if (selected().includes(item.id) && !chosen.has(item.id)) chosen.set(item.id, item)
+        // Only the first read can hydrate an ID without a previous definition.
+        const fresh = new Map(live.map((item) => [item.id, item]))
+        const kept = selected().filter((id) => {
+          const item = fresh.get(id), previous = available.get(id)
+          return item && (!previous || sameCallable(item, previous))
+        })
+        available = fresh
+        if (kept.length !== selected().length) {
+          removed.set(true)
+          selected.set(kept)
+        }
       }
       result.set(rows)
     } catch {
-      if (alive && seq === request) failed.set(true)
+      if (alive && seq === request) failed.set("读取失败，重新选择上方标签以重试。")
     } finally {
       if (alive && seq === request) loading.set(false)
     }
@@ -63,30 +72,26 @@ export function DraftOptions(p: { chat: Conversation; close: () => void }) {
   const toggle = (row: Entry) => {
     if (locked() || loading() || !result().includes(row)) return
     if (tab() === "prompts") prompt.set(picked(row) ? "" : String(original(row).content))
-    else if (picked(row)) {
-      chosen.delete(row.id)
-      selected.set(selected().filter((id) => id !== row.id))
-    } else {
-      const item = available.find((entry) => entry.id === row.id)
-      if (item) {
-        chosen.set(item.id, item)
-        selected.set([...selected(), item.id])
-      }
-    }
+    else if (picked(row)) selected.set(selected().filter((id) => id !== row.id))
+    else if (available.has(row.id)) selected.set([...selected(), row.id])
   }
   async function confirm() {
     if (locked() || loading() || failed()) return
     applying.set(true)
     try {
-      if (chosen.size !== selected().length) throw Error()
-      await verifyCallable(origin, [...chosen.values()], current)
+      const chosen = selected().map((id) => {
+        const item = available.get(id)
+        if (!item) throw Error()
+        return item
+      })
+      await verifyCallable(origin, chosen, current)
       if (!current()) return
       c.skillIds.set(selected())
       c.prompt.set(prompt())
       p.close()
     } catch {
       if (alive) {
-        failed.set(true)
+        failed.set("应用前核对失败，请点“技能”重新读取。")
         result.set([])
       }
     } finally {
@@ -99,7 +104,7 @@ export function DraftOptions(p: { chat: Conversation; close: () => void }) {
       title="本次消息的上下文"
       action="应用到草稿"
       cancel={p.close}
-      disabled={locked() || loading() || failed()}
+      disabled={locked() || loading() || !!failed()}
       confirm={() => void confirm()}
     >
       <View class="flex-row gap-1 rounded-xl bg-muted p-1">
@@ -135,7 +140,7 @@ export function DraftOptions(p: { chat: Conversation; close: () => void }) {
       <Scroll class="h-[242px] shrink">
         <If when={!list().length}>
           <Text class="p-3 text-sm text-muted-foreground">
-            {loading() ? "正在读取…" : failed() ? "读取失败，重新选择上方标签以重试。" : "没有匹配的条目"}
+            {loading() ? "正在读取…" : failed() || "没有匹配的条目"}
           </Text>
         </If>
         <Each of={list()} key={(r) => tab() + "/" + r.id}>
@@ -162,6 +167,9 @@ export function DraftOptions(p: { chat: Conversation; close: () => void }) {
           )}
         </Each>
       </Scroll>
+      <If when={removed()}>
+        <Text class="text-xs text-foreground">部分技能已变更或不可用，已取消勾选。请核对后再应用。</Text>
+      </If>
       <Text class="text-xs text-muted-foreground">技能可多选，提示词会作为系统提示词随本次消息发送。</Text>
     </Modal>
   )
