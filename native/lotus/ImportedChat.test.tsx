@@ -115,7 +115,7 @@ for (const away of [false, true]) {
 
   test("return protects a lost side receipt even with an empty question, switched away=" + away, async () => {
     const app = await launch("side")
-    await app.waitUntil(() => app.enabled("id:side-question"))
+    await app.waitUntil(() => app.shows("id:side-question") && app.enabled("id:side-question"))
     await app.waitFor("text:Return ready")
     await app.type("id:side-question", "receipt outstanding")
     await app.waitUntil(() => app.enabled("id:side-send"))
@@ -138,7 +138,7 @@ for (const away of [false, true]) {
 
   test("return protects an unsent side quote until it is removed, switched away=" + away, async () => {
     const app = await launch("side")
-    await app.waitUntil(() => app.enabled("id:side-question"))
+    await app.waitUntil(() => app.shows("id:side-question") && app.enabled("id:side-question"))
     await app.waitFor("text:Return ready")
     await app.press("id:quote-message")
     await app.waitFor("text:History")
@@ -149,7 +149,7 @@ for (const away of [false, true]) {
     }
     expect(app.shows("text:Return blocked")).toBe(true)
     if (away) await app.press("id:switch-imported")
-    await app.waitUntil(() => app.enabled("id:side-question"))
+    await app.waitUntil(() => app.shows("id:side-question") && app.enabled("id:side-question"))
     await app.press("id:quote-message")
     await app.press("text:不引用消息")
     await app.waitFor("text:Return ready")
@@ -160,13 +160,13 @@ for (const away of [false, true]) {
 async function replaceable() {
   let birth = session.root_mode_birth_token
   const app = await launch("side", () => birth)
-  await app.waitUntil(() => app.enabled("id:side-question"))
+  await app.waitUntil(() => app.shows("id:side-question") && app.enabled("id:side-question"))
   await app.waitFor("text:Return ready")
   const replace = async (byte = "ac") => {
     birth = byte.repeat(32)
     await app.press("id:refresh-imported")
     await app.waitFor("text:birth-" + byte.repeat(2))
-    await app.waitUntil(() => app.enabled("id:side-question"))
+    await app.waitUntil(() => app.shows("id:side-question") && app.enabled("id:side-question"))
   }
   return { app, replace }
 }
@@ -277,7 +277,7 @@ test("a quote alone cannot carry a server excerpt to the replacement", async () 
 test("a new profile on the same origin cannot adopt an earlier delivery when reconnecting", async () => {
   let birth = session.root_mode_birth_token
   const app = await launch("side", () => birth)
-  await app.waitUntil(() => app.enabled("id:side-question"))
+  await app.waitUntil(() => app.shows("id:side-question") && app.enabled("id:side-question"))
   await app.type("id:side-question", "first profile only")
   await app.waitUntil(() => app.enabled("id:side-send"))
   await app.press("id:side-send")
@@ -358,6 +358,10 @@ test("a revoked visit cannot reopen or submit stored editors from the previous p
   const { app } = await replaceable()
   await app.type("id:message-input", "first owner's main draft")
   await app.type("id:side-question", "first owner's side draft")
+  // Compare the actual editor strings, including AppKit smart quotes.
+  const main = app.value("id:message-input"), side = app.value("id:side-question")
+  expect(main?.includes("main draft")).toBe(true)
+  expect(side?.includes("side draft")).toBe(true)
   await app.press("id:switch-imported")
   await app.press("id:other-profile")
   await app.press("id:switch-imported")
@@ -372,8 +376,8 @@ test("a revoked visit cannot reopen or submit stored editors from the previous p
   await app.press("id:other-profile")
   await app.press("id:reconnect")
   await app.waitFor("text:birth-1b1b")
-  await app.waitUntil(() => app.value("id:message-input") === "first owner's main draft")
-  expect(app.value("id:side-question")).toBe("first owner's side draft")
+  expect(app.value("id:message-input")).toBe(main)
+  expect(app.value("id:side-question")).toBe(side)
 })
 
 test("a revoked visit cannot erase an unresolved original with another identity change", async () => {
@@ -440,7 +444,7 @@ test("visiting another chat during profile loss cannot erase a detached receipt"
 
 test("a slash command must not replace a side draft edited after a lost receipt", async () => {
   const app = await launch("side")
-  await app.waitUntil(() => app.enabled("id:side-question"))
+  await app.waitUntil(() => app.shows("id:side-question") && app.enabled("id:side-question"))
   await app.type("id:side-question", "first question")
   await app.waitUntil(() => app.enabled("id:side-send"))
   await app.press("id:side-send")

@@ -35,6 +35,7 @@ import {
   readGroups,
   saveSession,
   type Connection,
+  matchesLifetime,
   type SessionEdit,
   type SessionSnapshot,
 } from "./BambooSession"
@@ -233,8 +234,13 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     if (saved?.detached === expected) saved.detached = undefined
     detached.set(undefined)
   }
-  const observedLifetime = (sid: string) =>
-    (sid === selected() ? activeLifetime : undefined) ?? drafts.get(draftKey(sid))
+  // Only the first detail read can bind an unobserved editor. A known
+  // lifetime must also match missing fields if a later read supplies them.
+  function observedLifetime(sid: string) {
+    if (sid === selected() && activeLifetime) return activeLifetime
+    const saved = drafts.get(draftKey(sid))
+    if (saved?.birth !== undefined || saved?.created !== undefined) return saved
+  }
   const images = imageDraft(draftKey, () => !base() || busy() || connecting() || destroyed, notice.set)
   const storeAllowed = () => localRecovery() && owner() && !destroyed && admittedHere() &&
     (!isBundledEngine(base()) || !!nativeProfileScope(base()))
@@ -409,10 +415,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       const value = await readConfirmedSession(ref)
       if (!valid(g) || seq !== infoRead) return
       const previous = observedLifetime(ref.session)
-      // Once a lifetime has been observed, gaining or losing a witness is
-      // a change too. Only the first read can bind an unobserved editor.
-      if (previous && (activeLifetime || previous.birth !== undefined || previous.created !== undefined) &&
-        (previous.birth !== value.birth || previous.created !== value.created)) {
+      if (previous && !matchesLifetime(previous, value)) {
         // A recycled ID must not inherit a reply, pending command, stream, attachment or send token.
         // Preserve the old text outside the active composer until explicitly copied or dismissed.
         const original = separateDraft(
@@ -1351,7 +1354,8 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       const fresh = await editSidebar(
         { base: base(), session: sid },
         edit,
-        { birth: seen?.birth, created: seen?.created ?? listed?.created_at },
+        seen,
+        listed?.created_at,
         () => valid(g),
       )
       if (!valid(g)) return false
