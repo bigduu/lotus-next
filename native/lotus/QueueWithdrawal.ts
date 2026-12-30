@@ -8,8 +8,8 @@ export function sameGuidance(a: Guidance, b: Guidance) {
     !a.incomplete && !b.incomplete && JSON.stringify(a.images) === JSON.stringify(b.images)
 }
 
-// An optimistic send has no server timestamp. Keep its original single-item
-// affordance, but never infer identity for a bulk withdrawal.
+// Older queues may omit timestamps. Only a single, separately rechecked
+// server row can be withdrawn without one.
 export function canClear(item: Guidance) {
   return item.mode === "after_run" && !!item.created && !item.incomplete &&
     !!(item.text.trim() || item.images.length) && item.images.length <= 8 &&

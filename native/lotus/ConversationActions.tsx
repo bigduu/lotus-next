@@ -340,7 +340,7 @@ function GuidancePanel(props: { ctx: ActionContext }) {
   retries.set(c, cache)
   const key = JSON.stringify([target, info()?.birth, info()?.created])
   const mode = signal<Timing>("after_round"),
-    queued = signal<Guidance[]>([]),
+    queued = signal<(Guidance & { awaitingRead?: true })[]>([]),
     failed = signal(false),
     accepted = signal<Guidance[]>([])
   const saved = computed(() => c.lines().history)
@@ -389,7 +389,12 @@ function GuidancePanel(props: { ctx: ActionContext }) {
     return saved.delivery.guidance === item.mode && saved.content.text === item.text &&
       !saved.content.images.length && !item.images.length
   }
-  const candidates = computed(() => queued().filter(item => canClear(item) && consistentWithDraft(item)))
+  // POST confirms acceptance, not the queue timestamp or attachment references.
+  // A legacy GET without a timestamp is still a server row for single withdrawal.
+  const serverRows = computed(() => queued().filter(item => !item.awaitingRead))
+  const canWithdraw = (item: Guidance) => serverRows().includes(item) && !item.incomplete &&
+    !item.images.some(src => src.startsWith("data:"))
+  const candidates = computed(() => serverRows().filter(item => canClear(item) && consistentWithDraft(item)))
   let epoch = 0, clearing = false
   // On remount wait for a previous panel's write before reading the queue.
   let pendingOnMount = untracked(() => c.busy())
@@ -501,7 +506,8 @@ function GuidancePanel(props: { ctx: ActionContext }) {
       if (active()) {
         const visible = { ...item, images: images.map((file) => "data:" + file.type + ";base64," + file.base64) }
         if (item.mode === "after_round") accepted.update((items) => [...items.slice(-7), visible])
-        queued.update((items) => [...items.filter((m) => m.id !== item.id), visible])
+        ++epoch
+        queued.update((items) => [...items.filter((m) => m.id !== item.id), { ...visible, awaitingRead: true }])
       }
     })
   }
@@ -535,6 +541,7 @@ function GuidancePanel(props: { ctx: ActionContext }) {
     return { seen, witness, receiving, client: sessionActions(target, () => active() && !!info() && receiving(), receiving) }
   }
   function withdraw(item: Guidance) {
+    if (!canWithdraw(item) || failed()) return
     void write(async () => {
       const { seen, receiving, client } = withdrawal()
       const held = c.retention?.current()
@@ -602,8 +609,7 @@ function GuidancePanel(props: { ctx: ActionContext }) {
                     ? "本轮结束后补充"
                     : "已发送"}
               </Text>
-              <If when={queued().some((m) => m.id === item().id) && !item().incomplete &&
-                !item().images.some((src) => src.startsWith("data:"))}>
+              <If when={canWithdraw(item())}>
                 <Button
                   id={"withdraw-" + item().id}
                   label="撤回"
@@ -616,14 +622,14 @@ function GuidancePanel(props: { ctx: ActionContext }) {
           </View>
         )}
       </Each>
-      <If when={queued().some(item => item.mode === "after_run") && !!c.withdrawals}>
+      <If when={serverRows().some(item => item.mode === "after_run") && !!c.withdrawals}>
         <View class="flex-row items-center gap-2">
           <Text class="flex-1 text-xs text-muted-foreground">{tr("message_queue_after_run")}</Text>
           <Button id="clear-queue" compact label={tr("clear_pending_queue") + " · " + candidates().length}
             disabled={!canClearQueue()} onPress={clearQueue} />
         </View>
       </If>
-      <If when={queued().some(item => item.mode === "after_run" && !consistentWithDraft(item))}>
+      <If when={serverRows().some(item => item.mode === "after_run" && !consistentWithDraft(item))}>
         <Text testID="queue-draft-conflict" class="text-xs text-muted-foreground">
           {l("部分消息无法与本机草稿核对，请单独检查。", "Some messages could not be matched to a local draft. Review them separately.",
             "部分訊息無法與本機草稿核對，請個別檢查。", "端末の下書きと照合できないメッセージは個別に確認してください。",

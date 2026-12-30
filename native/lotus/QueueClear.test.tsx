@@ -30,6 +30,87 @@ async function start(routes: Routes, storage: Record<string, string> = {}) {
   return a
 }
 
+// A 202 has an ID and activation status only. Even the very first enabled
+// withdrawal must use the row returned by the queue, not a local echo.
+for (const scenario of ["round", "run", "retry", "legacy", "leave"]) {
+  test("withdraw the first available server row after posting · " + scenario, async () => {
+    let submitted: Row | undefined, reading = false, offline = scenario === "retry"
+    let withdrawing = false, removed = false
+    const a = await composerApp("one", {
+      [api + "runs/active"]: { body: { sessions: [{ session_id: "one", run_id: "r" }] } },
+      [session]: { headers: { etag: '"one"' }, body: { session: { ...root, is_running: true, activity: "running" } } },
+      ["POST " + queue]: req => {
+        const item = JSON.parse(req.body!)
+        submitted = { ...item, created_at: scenario === "legacy" ? undefined : created }
+        return { status: 202, body: { id: item.id, activation_pending: false } }
+      },
+      [queue]: () => {
+        if (!submitted || removed) return { body: { messages: [] } }
+        reading = true
+        if (offline) return { status: 503 }
+        return { delay: withdrawing ? 0 : 1200, body: { messages: [submitted] } }
+      },
+      [del("*")]: req => {
+        if (req.url !== queue + "/" + submitted?.id) return { status: 409 }
+        removed = true
+        return { status: 204 }
+      },
+      [api + "sessions/two/guidance"]: { delay: 1500, body: { messages: [message("other")] } },
+    })
+    await a.waitFor("id:guide-send")
+    if (scenario === "run") {
+      await a.press("id:guide-mode")
+      await a.waitFor("text:运行结束后发送")
+      await a.press("text:运行结束后发送")
+    }
+    await a.type("id:message-input", "just queued")
+    await a.waitUntil(() => a.enabled("id:guide-send"))
+    await a.press("id:guide-send")
+    await a.waitUntil(() => reading && a.shows("text:just queued") && !a.value("id:message-input"))
+    expect(submitted?.mode).toBe(scenario === "run" ? "after_run" : "after_round")
+    const withdraw = "id:withdraw-" + submitted!.id
+    if (scenario === "leave") {
+      await a.press("id:session-two")
+      await a.waitFor("id:withdraw-other")
+      expect(a.shows(withdraw)).toBe(false)
+      expect(a.shows("text:just queued")).toBe(false)
+      expect(deleted(a)).toEqual([])
+      return
+    }
+    if (offline) {
+      await a.waitFor("id:queue-refresh")
+      expect(a.shows(withdraw)).toBe(false)
+      expect(deleted(a)).toEqual([])
+      offline = false
+      await a.press("id:queue-refresh")
+    }
+    await a.waitUntil(() => a.shows(withdraw) && a.enabled(withdraw))
+    withdrawing = true
+    await a.press(withdraw)
+    await a.waitUntil(() => removed || a.shows("text:操作未确认，请核对最新状态后再试。"))
+    expect(deleted(a)).toEqual([submitted!.id])
+    await a.waitUntil(() => a.shows(restore) && a.enabled(restore))
+    await a.press(restore)
+    await a.waitUntil(() => a.value("id:message-input") === "just queued")
+    expect(a.requests().filter(r => r.method === "POST").length).toBe(1)
+  })
+}
+
+for (const change of ["timestamp", "text", "legacy timestamp"]) {
+  test("single withdrawal keeps the original server witness · " + change, async () => {
+    const item = message("a")
+    if (change === "legacy timestamp") item.created_at = ""
+    const server = service([item])
+    const a = await start(server.routes)
+    await a.waitUntil(() => a.enabled("id:withdraw-a"))
+    server.replace([{ ...item, ...(change === "text" ? { text: "replacement" } : { created_at: "2026-12-02T04:01:00.001000001Z" }) }])
+    await a.press("id:withdraw-a")
+    await a.waitUntil(() => !!deleted(a).length || a.shows("text:操作未确认，请核对最新状态后再试。"))
+    expect(deleted(a)).toEqual([])
+    expect(a.shows(restore)).toBe(false)
+  })
+}
+
 test("clear takes only verified after-run rows from the clicked snapshot and preserves every recovered draft", async () => {
   const rows = ["a", "b", "c", "d", "e", "f"].map(id => message(id))
   const stable = [message("round", "after_round"), { ...message("unverified"), created_at: "" }]

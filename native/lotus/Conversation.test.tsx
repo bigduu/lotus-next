@@ -315,6 +315,10 @@ test("running guidance posts one UUID and withdraws only that queued message", a
         entries = [item]
         return { body: { id: item.id, activation_pending: false } }
       },
+      ["DELETE " + path + "/guidance/*"]: () => {
+        entries = []
+        return { status: 204 }
+      },
     },
     { is_running: true },
   )
@@ -325,14 +329,17 @@ test("running guidance posts one UUID and withdraws only that queued message", a
   expect(entries.length).toBe(1)
   expect(entries[0].mode).toBe("after_round")
   expect(app.count("text:说明")).toBe(1)
-  await app.press("id:withdraw-" + entries[0].id)
+  const id = entries[0].id, action = "id:withdraw-" + id
+  await app.waitUntil(() => app.shows(action) && app.enabled(action))
+  await app.press(action)
   await app.waitFor("text:refresh 2")
+  expect(app.shows(action)).toBe(false)
   expect(
     app
       .requests()
       .filter((r) => r.method === "DELETE")
       .map((r) => r.url),
-  ).toEqual([path + "/guidance/" + entries[0].id])
+  ).toEqual([path + "/guidance/" + id])
 })
 test("loop start requires explicit confirmation and fresh status", async () => {
   const app = await run({
