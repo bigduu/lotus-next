@@ -3,6 +3,8 @@ import { parseAssistantMarkdown } from "./markdownTree"
 import { createStreamingProse } from "./streamingProse"
 
 const report = "**阶段报告** 已整理，下一步核查输入与输出。\n\n- 记录已复核，状态正常。\n- 详见 `summary` 清单。\n\n"
+const table = "**阶段报告** 已整理。\n\n|项目|状态|说明|\n|---|---|---|\n" +
+  "|任务|完成|测试数据，正在核对所有样本。|\n".repeat(8) + "\n"
 const parse = (text: string) => parseAssistantMarkdown(text, true).children
 const semantic = (value: unknown) => JSON.stringify(value, (key, node) => key === "position" ? undefined : node)
 
@@ -37,7 +39,33 @@ describe("streaming prose", () => {
     expect(final).toEqual(parseAssistantMarkdown(replacement, false).children)
   })
 
-  it("leaves references, fences and list continuations with the full parser", () => {
+  it("reuses linked tables and completed fences and keeps subsequent source coordinates absolute", () => {
+    const stream = createStreamingProse()
+    let text = "[进度](https://example.test)\n\n```ts\nconst xs = [1]\n```\n\n" + table.repeat(26)
+    const first = stream(text, true, parse)
+    const work: number[] = []
+    for (const fragment of [table, table, table, "\n```lotus-jsx\nreturn 1", "\n```\n\n", "下一步。"]) {
+      text += fragment
+      const rendered = stream(text, true, tail => {
+        work.push(tail.length)
+        return parse(tail)
+      })
+      expect(rendered[0]).toBe(first[0])
+      expect(rendered).toEqual(parse(text))
+    }
+    expect(Math.max(...work)).toBeLessThan(1_000)
+  })
+
+  it("resolves a late reference or footnote against the entire answer", () => {
+    const initial = "See [report] and [^note].\n\n" + report.repeat(20)
+    const stream = createStreamingProse()
+    stream(initial, true, parse)
+    for (const suffix of ["[report]: https://example.test", "[^note]: details"]) {
+      expect(stream(initial + suffix, true, parse)).toEqual(parse(initial + suffix))
+    }
+  })
+
+  it("leaves references, open fences and list continuations with the full parser", () => {
     const text = report.repeat(24)
     const stream = createStreamingProse()
     stream(text, true, parse)

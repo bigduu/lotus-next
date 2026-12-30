@@ -16,7 +16,7 @@ import { CodeBlock } from "./CodeBlock"
 import { InlineImage } from "./InlineImage"
 import { MermaidBlock } from "./MermaidBlock"
 import type { MermaidTheme } from "../../lib/mermaid/strictConfig"
-import { attribute, contentText, parseAssistantMarkdown } from "./markdownTree"
+import { attribute, contentText, parsePreparedMarkdown, prepareMarkdown } from "./markdownTree"
 import { englishMarkdownText, type MarkdownText } from "./text"
 import { ProviderMarkdown } from "./ProviderMarkdown"
 import { createStreamingProse } from "./streamingProse"
@@ -448,13 +448,16 @@ export function MarkdownProse(props: AssistantMarkdownProps) {
   const files = previewFile ? new WeakMap<Element, string>() : undefined
   const linkHosts = new WeakMap<Element, string>()
   const stream = createStreamingProse()
-  const nodes = createMemo(() => stream(props.children, !!props.isStreaming && !props.decorateProse, source => {
-    const tree = parseAssistantMarkdown(source, !!props.isStreaming, files)
-    props.decorateProse?.(tree)
-    if (props.isStreaming) reveal.plugin()(tree)
-    else if (props.linkCards && props.onOpenLink) collectLinkHosts(tree, linkHosts)
-    return tree.children
-  }))
+  const nodes = createMemo(() => {
+    const streaming = !!props.isStreaming
+    return stream(prepareMarkdown(props.children, streaming), streaming && !props.decorateProse, source => {
+      const tree = parsePreparedMarkdown(source, streaming, files)
+      props.decorateProse?.(tree)
+      if (streaming) reveal.plugin()(tree)
+      else if (props.linkCards && props.onOpenLink) collectLinkHosts(tree, linkHosts)
+      return tree.children
+    })
+  })
   createEffect(nodes, () => {
     reveal.commit()
     if (untrack(() => props.isStreaming)) revealEnteringProse(revealHost, seen)
