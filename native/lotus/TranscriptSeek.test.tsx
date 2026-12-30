@@ -5,6 +5,39 @@ const visible = (a: App, id: number) => {
   const v = a.layout(view), row = a.layout("id:row-" + id)
   return !!v && !!row && row.y >= v.y && row.y + row.height <= v.y + v.height + 1
 }
+
+for (const scenario of ["late", "reject", "duplicate", "conflict", "replacement", "cancel"]) {
+  test("a live row commits during its original measurement · " + scenario, async () => {
+    const a = await open("./TranscriptCommitFixture.tsx", {
+      host: { params: { scenario } }, platform: "macos", width: 980, height: 580,
+    })
+    const offset = (id: string) => a.layout(view)!.y - a.layout("id:row-" + id)!.y
+    await a.waitUntil(() => offset("live") === 600)
+    await a.scroll(view, -280)
+    await a.waitFor("text:Reading")
+    const y = offset("live")
+    expect(y).toBe(320)
+    await a.press("id:toggle")
+    await a.press("id:toggle")
+    await a.waitFor("text:Measuring")
+    await a.press("id:publish")
+    await a.waitUntil(() => !!a.layout("id:row-2"))
+    if (scenario === "cancel") await a.press("id:latest")
+    await a.press("id:release")
+    await a.waitUntil(() => !a.count("text:Seeking"))
+    await a.wait(160)
+    if (scenario === "late" || scenario === "reject") {
+      expect(a.shows("text:Reads 1")).toBe(true)
+      expect(a.shows("text:OK")).toBe(true)
+      expect(offset("2")).toBe(y)
+      expect(a.shows("text:Reading")).toBe(true)
+    } else {
+      expect(a.shows(scenario === "conflict" ? "text:Reads 1" : "text:Reads 0")).toBe(true)
+      expect(a.shows("text:Latest")).toBe(true)
+      expect(offset("3")).toBe(600)
+    }
+  })
+}
 async function start(scenario: string) {
   const a = await open("./TranscriptSeekFixture.tsx", {
     host: { params: { scenario } }, platform: "macos", width: 960, height: 560,

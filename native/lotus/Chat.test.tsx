@@ -32,17 +32,18 @@ test("only saved assistant prose and ordinary code can be parked", () => {
 })
 
 test("only a unique new assistant occurrence in the same lifetime can take a live reading position", () => {
-  const mark = { row: '["live","response"]', liveId: "response", offset: 340, height: 520, lifetime: "one", index: 92 }
+  const lifetime = { birth: "one", created: "original" }
+  const mark = { row: '["live","response"]', liveId: "response", offset: 340, height: 520, lifetime, index: 92 }
   const saved = { id: "response", role: "assistant" as const, content: "ok", created_at: "", historyIndex: 93 }
-  expect(committedPosition(mark, "one", [saved])).toEqual({
-    row: '[93,"response"]', offset: 340, height: 520, lifetime: "one", index: 93,
+  expect(committedPosition(mark, { ...lifetime }, [saved])).toEqual({
+    row: '[93,"response"]', offset: 340, height: 520, lifetime, index: 93,
   })
-  expect(committedPosition(mark, "one", [saved, { ...saved, historyIndex: 94 }])).toBe(mark)
-  expect(committedPosition(mark, "one", [saved], [saved.id, saved.id])).toBe(mark)
-  expect(committedPosition(mark, "one", [{ ...saved, historyIndex: 20 }])).toBe(mark)
-  expect(committedPosition(mark, "one", [{ ...saved, role: "user" }])).toBe(mark)
-  expect(committedPosition(mark, "two", [saved])).toBe(mark)
-  expect(committedPosition(mark, undefined, [saved])).toBe(mark)
+  expect(committedPosition(mark, lifetime, [saved, { ...saved, historyIndex: 94 }])).toBe(mark)
+  expect(committedPosition(mark, lifetime, [saved], [saved.id, saved.id])).toBe(mark)
+  expect(committedPosition(mark, lifetime, [{ ...saved, historyIndex: 20 }])).toBe(mark)
+  expect(committedPosition(mark, lifetime, [{ ...saved, role: "user" }])).toBe(mark)
+  for (const other of [{ ...lifetime, birth: "two" }, { ...lifetime, created: "later" }, { birth: "one" },
+    { created: "original" }, undefined]) expect(committedPosition(mark, other, [saved])).toBe(mark)
 })
 
 test("successive AppKit offsets from one reflow keep following unless the user scrolls", () => {

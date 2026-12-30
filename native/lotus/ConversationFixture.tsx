@@ -127,6 +127,9 @@ function Fixture() {
       </View>
       <View class="flex-row">
         <Button id="leave" label="离开" onPress={() => selected.set("")} />
+        <Button id="replace-actor" label="换代" onPress={() => info.set({
+          ...(info() as object), created: "2026-12-19T21:00:00Z",
+        })} />
         <Button id="long-delta" label="长回复" onPress={() => {
           for (let i = 0; i < 12; i++) append()
         }} />

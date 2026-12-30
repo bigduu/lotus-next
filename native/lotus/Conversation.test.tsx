@@ -542,12 +542,12 @@ test("a streaming Markdown reply follows the end, holds the reading position, th
   await app.waitUntil(atEnd)
   expect(app.count(latest)).toBe(0)
 }, 20000)
+const longReply = Array.from({ length: 12 }, (_, i) =>
+  "第 " + (i + 1) + " 段\n\n~~~ts\nconst n = " + (i + 1) + "\n~~~\n\n已完成 " + (i + 1) + "\n\n",
+).join("")
 test("a reader inside a streaming reply returns to the same offset after history commits", async () => {
   let committed = false
-  const content = Array.from({ length: 12 }, (_, i) =>
-    "第 " + (i + 1) + " 段\n\n~~~ts\nconst n = " + (i + 1) + "\n~~~\n\n已完成 " + (i + 1) + "\n\n",
-  ).join("")
-  const saved = { ...assistant, id: "live", content }
+  const saved = { ...assistant, id: "live", content: longReply }
   const app = await run({ [history]: () => ({ body: page(committed ? [...historyRows, saved] : historyRows) }) })
   const reply = "id:assistant-live"
   await app.waitFor("id:assistant-h23")
@@ -600,6 +600,56 @@ test("a live reading position stays inside the committed reply after widening th
   // The measured row also includes its action menu, just below the text.
   expect(Math.abs((top - restored.y) / restored.height - offset / before.height) < 0.05).toBe(true)
 }, 20000)
+for (const [source, change] of [
+  ["live", "changed"], ["live", "removed"], ["live", "added"],
+  ["saved", "changed"], ["saved", "older"], ["saved", "same"],
+]) {
+  test("a transcript reading mark checks both lifetime fields · " + source + " " + change, async () => {
+    let returned = false
+    const before = change === "added" ? undefined : created_at
+    const after = change === "removed" ? undefined : change === "same" ? before : "2026-12-19T21:00:00Z"
+    const reply = { ...assistant, id: "live", content: longReply }
+    const messages = source === "live" ? [...historyRows, reply] : historyRows
+    const refreshed = page([...messages, { ...user, id: "newest" }])
+    const otherPage = { ...refreshed, history_start_index: 50, next_before_message_id: "earlier",
+      total_message_count: 50 + refreshed.messages.length, truncated: true }
+    const app = await run({
+      [path]: () => ({ body: { session: { ...root, created_at: returned ? after : before } } }),
+      [history]: () => ({ body: !returned ? page(historyRows) : change === "older" ? otherPage : refreshed }),
+      [history + "?limit=100&before_message_id=earlier"]: { status: 409 },
+    })
+    await app.waitUntil(() => endVisible(app, "id:assistant-h23"))
+    if (source === "live") {
+      await app.press("id:long-delta")
+      await app.waitFor("text:已完成 12")
+      await app.waitUntil(() => endVisible(app, "id:assistant-live"))
+      await app.scroll(area, -330)
+      await app.waitFor(latest)
+      expect(app.layout("id:assistant-live")!.y < app.layout(area)!.y).toBe(true)
+    }
+    const held = source === "saved" ? await readEarlier(app) : undefined
+    await app.press("id:leave")
+    returned = true
+    await app.press("id:committed")
+    await app.waitUntil(() => !!app.layout("id:user-newest"))
+    await app.wait(240)
+    expect(app.requests().filter(r => r.url === path).length).toBe(2)
+    expect(app.requests().filter(r => r.url.includes("before_message_id=")).length).toBe(0)
+    expect(app.shows(latest)).toBe(change === "same")
+    expect(endVisible(app, "id:user-newest")).toBe(change !== "same")
+    if (change === "same") expect(held?.()).toBe(true)
+  }, 20000)
+}
+test("a mounted transcript drops a reading mark when only the creation time changes", async () => {
+  const app = await run({ [history]: { body: page(historyRows) } }, { created_at })
+  const last = "id:assistant-h23"
+  await app.waitUntil(() => endVisible(app, last))
+  await readEarlier(app)
+  await app.press("id:replace-actor")
+  await app.wait(180)
+  expect(app.count(latest)).toBe(0)
+  expect(endVisible(app, last)).toBe(true)
+})
 test("a switched conversation cannot confirm an old checkpoint", async () => {
   const app = await run({ ["POST " + path + "/checkpoint/preview"]: { body: preview } })
   await app.waitFor("id:message-actions-u")

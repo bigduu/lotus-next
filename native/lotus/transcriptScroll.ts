@@ -1,4 +1,5 @@
 import { cleanup, effect, signal, untracked, type ScrollEvent, type ScrollRef, type ViewRef } from "nsh"
+import { matchesLifetime, type SessionLifetime } from "./BambooSession"
 import type { Conversation } from "./conversation"
 import type { TranscriptRow } from "./messageProjection"
 import { transcriptWindow } from "./transcriptWindow"
@@ -10,15 +11,15 @@ export function rowKey(row: TranscriptRow) {
 
 type Geometry = { y: number; content: number; viewport: number }
 type RowBounds = { top: number; height: number }
-type ReadingPosition = { row: string; offset: number; height?: number; lifetime?: string; index: number; context?: number; liveId?: string }
+type ReadingPosition = { row: string; offset: number; height?: number; lifetime?: SessionLifetime; index: number; context?: number; liveId?: string }
 type Destination = NonNullable<ReturnType<Conversation["searchJump"]>>
 const positions = new WeakMap<Conversation, Map<string, ReadingPosition>>()
 
 // Only a live row can acquire an absolute index. A known occurrence must
 // never move to a different message just because the server reused an ID.
-export function committedPosition(mark: ReadingPosition, lifetime: string | undefined, rows: TranscriptRow[], ids?: string[]) {
+export function committedPosition(mark: ReadingPosition, lifetime: SessionLifetime | undefined, rows: TranscriptRow[], ids?: string[]) {
   const id = mark.liveId
-  if (!id || !mark.lifetime || mark.lifetime !== lifetime) return mark
+  if (!id || !mark.lifetime || !lifetime || !matchesLifetime(mark.lifetime, lifetime)) return mark
   if (ids && ids.indexOf(id) !== ids.lastIndexOf(id)) return mark
   let candidate: TranscriptRow | undefined
   for (const row of rows) {
@@ -117,7 +118,11 @@ export function createTranscriptScroll(c: Conversation) {
   const saved = positions.get(c) ?? new Map<string, ReadingPosition>()
   positions.set(c, saved)
   const session = () => JSON.stringify([c.base(), c.selected()])
-  const lifetime = () => c.info()?.birth ?? c.info()?.created
+  function lifetime(): SessionLifetime | undefined {
+    const info = c.info()
+    if (info && (info.birth !== undefined || info.created !== undefined))
+      return { birth: info.birth, created: info.created }
+  }
   let scroll: ScrollRef | undefined
   let previous: Geometry | undefined
   let reading: ReadingPosition | undefined
@@ -276,7 +281,9 @@ export function createTranscriptScroll(c: Conversation) {
     const epoch = visit,
       token = revision,
       wasFollowing = following()
-    const active = () => visit === epoch && revision === token
+    const initial = lifetime()
+    const currentPage = () => visit === epoch && (!initial || matchesLifetime(initial, c.info() ?? {}))
+    const active = () => currentPage() && revision === token
     async function refreshAnchor(key: string) {
       const ref = anchors.get(key)
       if (!ref) return
@@ -299,7 +306,7 @@ export function createTranscriptScroll(c: Conversation) {
       const first = c.rows()[0]
       if (!reading && first) {
         const top = await refreshAnchor(rowKey(first))
-        if (visit !== epoch) return
+        if (!currentPage()) return
         if (active() && top !== undefined) pin(position(first, (previous?.y ?? 0) - top))
       }
       const before = reading && bounds.get(reading.row)
@@ -334,7 +341,7 @@ export function createTranscriptScroll(c: Conversation) {
       visit === epoch &&
       token === revision &&
       (mark ? !c.searchJump?.() : c.searchJump?.() === search)
-    const sameSession = () => session() === current && lifetime() === initial
+    const sameSession = () => session() === current && matchesLifetime(initial ?? {}, c.info() ?? {})
     const active = () => currentRequest() && sameSession()
     const match = () => c.rows().find((row) => row.id === search?.message)
     // A hidden record is already loaded. A known absolute occurrence
@@ -344,23 +351,9 @@ export function createTranscriptScroll(c: Conversation) {
       if (mark) return history.start > Math.min(mark.index, mark.context ?? mark.index)
       return !!search && !match() && !history.ids?.includes(search.message)
     }
-    const wasFollowing = following()
-    paging.set(true)
-    following.set(false)
-    let found = false
-    try {
-      if (active() && needsEarlier()) await c.loadOlder?.(edge => active() && needsEarlier(edge))
-      if (!active()) return
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
-      if (!active()) return
-      const resolved = mark && committed(mark)
-      const row = search && match()
-      const key = resolved?.row ?? (row && rowKey(row))
-      let index = key ? targetIndex(c, key, search, row) : -1
-      if (!key || index < 0) {
-        c.notice.set(missingMessage())
-        return
-      }
+    async function measureTarget(key: string, row?: TranscriptRow) {
+      let index = targetIndex(c, key, search, row)
+      if (index < 0) return
       // In a packaged app the ref is registered only when the row reaches
       // the viewport. Re-estimate after layout changes, never request pages
       // to materialize rows whose data we already have.
@@ -376,13 +369,47 @@ export function createTranscriptScroll(c: Conversation) {
         if (index < 0) break
       }
       const ref = index >= 0 ? anchors.get(key) : undefined
-      const rect = (await ref?.measure())?.bounds
+      const rect = (await ref?.measure().catch(() => undefined))?.bounds
+      return { ref, rect }
+    }
+    const wasFollowing = following()
+    paging.set(true)
+    following.set(false)
+    let found = false
+    try {
+      if (active() && needsEarlier()) await c.loadOlder?.(edge => active() && needsEarlier(edge))
       if (!active()) return
-      if (index < 0 || targetIndex(c, key, search, row) < 0) {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+      if (!active()) return
+      let resolved = mark && committed(mark)
+      const row = search && match()
+      let key = resolved?.row ?? (row && rowKey(row))
+      if (!key) {
         c.notice.set(missingMessage())
         return
       }
-      if (!rect || anchors.get(key) !== ref) throw Error("Missing message bounds")
+      let measured = await measureTarget(key, row)
+      if (!active()) return
+      // A live view can disappear while exposed or measured. Only this
+      // one transition can change keys. Never reuse its detached geometry.
+      if (resolved?.liveId) {
+        const savedRow = committed(resolved)
+        if (savedRow !== resolved) {
+          approach = undefined
+          resolved = savedRow
+          key = resolved.row
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+          if (!active()) return
+          measured = await measureTarget(key)
+          if (!active()) return
+        }
+      }
+      if (targetIndex(c, key, search, row) < 0 || (mark?.liveId && !resolved?.liveId && committed(mark).row !== key)) {
+        c.notice.set(missingMessage())
+        return
+      }
+      if (!measured?.rect || anchors.get(key) !== measured.ref) throw Error("Missing message bounds")
+      const { rect } = measured
       approach = undefined
       bounds.set(key, { top: rect.origin.y, height: rect.size.height })
       pin(resolved ?? position(row!, Math.min(0, (rect.size.height - (previous?.viewport ?? 0)) / 2), rect.origin.y))
@@ -401,11 +428,19 @@ export function createTranscriptScroll(c: Conversation) {
     }
   }
   effect(() => {
-    const id = session()
-    if (!c.loading() && id === current) {
+    const id = session(), loading = c.loading()
+    const info = !loading && c.info()
+    if (!loading && id === current) {
       // The rows may have become readable before the parallel actor lookup
       // finished. Bind that gesture to this visit once its identity is known.
-      if (reading && !reading.lifetime) reading.lifetime = lifetime()
+      if (info && reading) {
+        if (!reading.lifetime) reading.lifetime = lifetime()
+        else if (!matchesLifetime(reading.lifetime, info)) untracked(() => {
+          reading = undefined
+          saved.delete(current)
+          if (!c.searchJump?.()) latest()
+        })
+      }
       return
     }
     current = id
