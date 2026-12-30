@@ -183,5 +183,5 @@ export function messageOperations(target: Source, current: () => boolean) {
           (kind !== "interrupted" && reply.status === "completed")),
     )
   }
-  return { fork, resume, preview, restore }
+  return { fork, resume, preview, restore, verify }
 }

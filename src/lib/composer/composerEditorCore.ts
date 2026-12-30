@@ -66,6 +66,7 @@ export type ComposerEditorProps = {
   mentionScope?: string | null
   protectedDraft?: boolean
   onChange: (text: string, protectedDraft?: boolean) => void
+  onPendingInput?: (pending: boolean) => void
   onSubmit: () => void
   onAddFiles: (files: File[]) => void
   onSuggestionChange: (suggestion: FileSuggestion | null) => void
@@ -84,6 +85,20 @@ export function createComposerEditorState(
 ) {
   const initial = getProps()
   let publishedDraft = { text: normalizeDraft(initial.value), references: "[]" }
+  // Android may deliver a backward deletion to the DOM before ProseMirror
+  // publishes its document. Keep the editor as the sole source of draft text.
+  // Comparing this local snapshot also handles a second input reverting the
+  // first before a transaction occurs. It is never parsed or persisted.
+  let beforeDelete: string | undefined
+  let pending: ComposerEditorProps["onPendingInput"]
+  const settled = () => {
+    beforeDelete = undefined
+    if (pending) {
+      const notify = pending
+      pending = undefined
+      notify(false)
+    }
+  }
   // Keep a single, non-rendered flag in the same undo event as the text.
   // Clearing the editor can start an ordinary draft. Undoing that deletion
   // restores the original flag before the text reaches store subscribers.
@@ -203,6 +218,34 @@ export function createComposerEditorState(
           }
           return false
         },
+        beforeinput: (view, event) => {
+          if (!pending) {
+            beforeDelete = event.inputType === "deleteContentBackward" && isAndroid() &&
+              !event.isComposing && !view.composing && !view.dom.dataset.composing && getProps().onPendingInput
+              ? view.dom.innerHTML : undefined
+          }
+          return false
+        },
+        input: (view, event) => {
+          if (beforeDelete === undefined) return false
+          if (beforeDelete === view.dom.innerHTML) settled()
+          else {
+            if (!pending) {
+              pending = getProps().onPendingInput
+              pending?.(true)
+            }
+            if (event.inputType === "deleteContentBackward" && !event.isComposing &&
+              !view.composing && !view.dom.dataset.composing) {
+              // Switching sessions can destroy the view before Android's
+              // deferred read. Let ProseMirror consume the actual mutation,
+              // just as on the next physical key. Keep the pending guard
+              // until onUpdate, even on versions without this internal hook.
+              const observing = view as typeof view & { domObserver?: { forceFlush?(): void } }
+              observing.domObserver?.forceFlush?.()
+            }
+          }
+          return false
+        },
         compositionstart: (view) => { view.dom.dataset.composing = "true"; return false },
         compositionend: (view) => {
           requestAnimationFrame(() => { delete view.dom.dataset.composing })
@@ -225,17 +268,19 @@ export function createComposerEditorState(
         },
       },
     },
+    onDestroy: settled,
     onUpdate: ({ editor, transaction }) => {
       const text = composerText(editor.state.doc)
       const references = referenceSignature(editor)
       // Link/format transactions are document updates, but not new plaintext
       // drafts. Explicit atom selection still counts as an edit when its text
       // is unchanged, so an in-flight send cannot clear that newer selection.
-      if (text === publishedDraft.text && references === publishedDraft.references) return
+      if (text === publishedDraft.text && references === publishedDraft.references) return settled()
       publishedDraft = { text, references }
       if (editor.state.doc.attrs.protectedDraft) getProps().onChange(text, true)
       else if (isHistoryTransaction(transaction) && getProps().protectedDraft) getProps().onChange(text, false)
       else getProps().onChange(text)
+      settled()
     },
   }
 
@@ -248,6 +293,7 @@ export function createComposerEditorState(
         const isolate = editor.state.doc.attrs.protectedDraft || getProps().protectedDraft
         if (isolate) editor.view.dispatch(closeHistory(editor.state.tr))
         editor.commands.setContent(composerDocument(value), { emitUpdate: false })
+        settled()
         if (isolate) editor.view.dispatch(closeHistory(editor.state.tr))
       }
       publishedDraft = { text: value, references: referenceSignature(editor) }

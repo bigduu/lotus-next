@@ -23,7 +23,7 @@ function Fixture() {
   const local = composerRecovery({
     enabled: () => true, profile: () => nativeProfileScope(managedOrigin), base: () => managedOrigin,
     session: () => "previous", info: () => ({ birth: "c".repeat(64) }) as SessionSnapshot,
-    draft: composer, hasWork: () => false, transient: () => false,
+    draft: composer, hasWork: () => false, transient: () => false, copiesReady: async () => true,
   })
   const sideRunning = signal(false)
   const host = profileProtocol(async (args) => ({

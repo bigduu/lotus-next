@@ -320,7 +320,7 @@ export function ComposerPanel(props: {
   })
   const desktopBlocked = () => {
     const entry = desktopEntry()
-    return desktop?.needsReview(desktopScope() ?? "") ||
+    return pendingEdit(draftKey()) || desktop?.needsReview(desktopScope() ?? "") ||
       entry && (entry.row.attempt || (!entry.input && !props.chat.currentSessionId && attachments().length))
   }
   createEffect(() => props.reference || props.draftRecoveryMode === "work" ? draftKey() : null,
@@ -343,10 +343,18 @@ export function ComposerPanel(props: {
     }
     desktop?.track(scope, key, input)
   })
+  const draftIdentity = createMemo<DraftIdentity>(() => ({
+    key: draftKey(), lifetime: props.chat.currentSessionId ? draftRecovery.lifetime() : props.draftEpoch,
+  }), {
+    equals: (previous, next) => previous?.key === next.key && previous.lifetime === next.lifetime,
+  })
+  const [pendingInput, setPendingInput] = createSignal<DraftIdentity>()
+  const pendingEdit = (key: string) => pendingInput()?.key === key && pendingInput() === draftIdentity()
   const unsaved = (key: string) => {
+    if (pendingEdit(key)) return true
     const draft = inputs()[key]
     return Boolean(draft && !desktop?.saved(key, draft) && (draft.content.trim() || draft.attachments.length
-      || ownedRecall(key, draft.contentRevision)?.text.trim()))
+      || ownedRecall(key, draft.contentRevision)?.text.trim() || (desktopEntry()?.input && desktopEntry()?.row.key === key)))
   }
   const transientDraft = createMemo(() => temporary() && unsaved(draftKey()) ? draftKey() : null)
   protectTransientDrafts(transientDraft, unsaved)
@@ -496,11 +504,6 @@ export function ComposerPanel(props: {
     || models.busy || (props.semantic && props.ingress.busy)
   let filePicker!: HTMLInputElement
   const focusSnapshots = new Map<string, { current: ComposerFocusSnapshot; lifetime: number }>()
-  const draftIdentity = createMemo<DraftIdentity>(() => ({
-    key: draftKey(), lifetime: props.chat.currentSessionId ? draftRecovery.lifetime() : props.draftEpoch,
-  }), {
-    equals: (previous, next) => previous?.key === next.key && previous.lifetime === next.lifetime,
-  })
   const [picking, setPicking] = createSignal(false)
   const pickerScope = createMemo(() => ({
     draft: draftIdentity(), scope: referenceScope(), epoch: props.draftEpoch,
@@ -1155,10 +1158,11 @@ export function ComposerPanel(props: {
         <p role="status" class="mx-2 mb-1 text-xs text-muted-foreground">{text("draft_lost_on_reload")}</p>
       </Show>
       <Show when={desktopScope()}>{scope => <DesktopDraftNotice drafts={desktop!} scope={scope()} draftKey={draftKey()}
+        unsaved={unsaved(draftKey())}
         unconfirmed={uncertain()}
         onStartFresh={() => { void startFresh(scope()) }}
         onForget={() => forgetDesktop(scope())}
-        busy={submissionPending()} canSave={canSave() && !desktop?.unavailable()} occupied={hasDraft()} onRestore={restoreDesktop}
+        busy={submissionPending() || pendingEdit(draftKey())} canSave={canSave() && !desktop?.unavailable()} occupied={hasDraft()} onRestore={restoreDesktop}
         onCheck={() => { void checkDesktop() }} />}</Show>
       <Show when={firstDecision()} keyed>{failure =>
         <div class="mx-2 mb-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
@@ -1287,6 +1291,10 @@ export function ComposerPanel(props: {
               mentionsEnabled={Boolean(mentionWorkspace())}
               mentionScope={mentionWorkspace()}
               protectedDraft={inputs()[entry.key]?.protectedDraft}
+              onPendingInput={desktopEntry()?.input ? pending => {
+                if (pending && draftIdentity() === entry) setPendingInput(entry)
+                else if (!pending) setPendingInput(current => current === entry ? undefined : current)
+              } : undefined}
               onChange={(content, protect) => editDraft(entry.key, content, undefined, protect)}
               onSubmit={() => { void send() }}
               onAddFiles={(files) => { void addFiles(files) }}

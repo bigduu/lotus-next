@@ -1,3 +1,7 @@
+import { exceedsChatLimit } from "../../src/lib/chatImagePolicy"
+import { canClear, withdrawalScope, withdrawalSubject } from "./QueueWithdrawal"
+import { localize as l, text as tr } from "./preferences"
+import { nativeProfileScope } from "./ProfileIdentity"
 import { Button, Modal, SelectField, TextField } from "../lotus-kit"
 import { cleanup, computed, effect, signal, untracked, Text, View } from "nsh"
 import { Attachments, Reasoning, ToolCard } from "./HistoryCards"
@@ -14,7 +18,6 @@ import {
 } from "./SessionActions"
 import { matchesLifetime, type SessionSnapshot } from "./BambooSession"
 import { SessionAutomation } from "./SessionAutomation"
-import { localize as l, text as tr } from "./preferences"
 
 type Details = SessionSnapshot & { birth?: string; planStatus?: string; executionAllowed?: boolean }
 function context(c: InteractiveConversation) {
@@ -326,6 +329,7 @@ function GuidancePanel(props: { ctx: ActionContext }) {
   const extras = () =>
     Boolean(
       c.workReference?.() ||
+      c.photoOffer?.() ||
       c.files?.items().length ||
       c.files?.pending() ||
       c.prompt?.() ||
@@ -336,7 +340,7 @@ function GuidancePanel(props: { ctx: ActionContext }) {
   retries.set(c, cache)
   const key = JSON.stringify([target, info()?.birth, info()?.created])
   const mode = signal<Timing>("after_round"),
-    queued = signal<Guidance[]>([]),
+    queued = signal<(Guidance & { awaitingRead?: true })[]>([]),
     failed = signal(false),
     accepted = signal<Guidance[]>([])
   const saved = computed(() => c.lines().history)
@@ -364,20 +368,49 @@ function GuidancePanel(props: { ctx: ActionContext }) {
     ]
   })
   const canGuide = () => c.running() && !info()?.waiting
-  let epoch = 0
+  const scope = () => c.owner?.() && !c.routingStale?.() ? withdrawalScope(info()) : undefined
+  const binding = () => ({
+    scope: scope(), subject: withdrawalSubject(info()), profile: nativeProfileScope(target.base), service: c.capabilities?.(),
+  })
+  const observed = signal<ReturnType<typeof binding> | undefined>(undefined)
+  function sameVisit(seen: ReturnType<typeof binding>) {
+    return !c.connecting() && seen.profile === nativeProfileScope(target.base) &&
+      seen.service === c.capabilities?.()
+  }
+  function matches(seen = observed()) {
+    return !!seen?.scope && active() && sameVisit(seen) && seen.scope === scope()
+  }
+  const result = signal<{ remaining: number; uncertain: number } | undefined>(undefined)
+  function consistentWithDraft(item: Guidance) {
+    const saved = c.retention?.current()?.value
+    if (saved?.delivery?.id !== item.id) return true
+    // A retained upload contains bytes. The queue contains server references.
+    // Equal list lengths do not establish that they identify the same upload.
+    return saved.delivery.guidance === item.mode && saved.content.text === item.text &&
+      !saved.content.images.length && !item.images.length
+  }
+  // POST confirms acceptance, not the queue timestamp or attachment references.
+  // A legacy GET without a timestamp is still a server row for single withdrawal.
+  const serverRows = computed(() => queued().filter(item => !item.awaitingRead))
+  const canWithdraw = (item: Guidance) => serverRows().includes(item) && !item.incomplete &&
+    !item.images.some(src => src.startsWith("data:"))
+  const candidates = computed(() => serverRows().filter(item => canClear(item) && consistentWithDraft(item)))
+  let epoch = 0, clearing = false
   // On remount wait for a previous panel's write before reading the queue.
   let pendingOnMount = untracked(() => c.busy())
   effect(() => {
     changed()
     if (pendingOnMount && c.busy()) return
     pendingOnMount = false
+    const identity = binding()
     const version = ++epoch
     untracked(() => {
-      if (!active()) return
+      if (!active() || clearing) return
       void api
         .queue()
         .then((items) => {
           if (active() && version === epoch) {
+            observed.set(identity)
             queued.set(items)
             failed.set(false)
             // Queue visibility alone cannot prove activation. Keep an ambiguous retry ID.
@@ -406,6 +439,7 @@ function GuidancePanel(props: { ctx: ActionContext }) {
     !disabled() &&
     !failed() &&
     !c.retention?.blocksSend(mode()) &&
+    !c.imageStatus?.()?.blocked &&
     !extras() &&
     !c.images?.loading() &&
     !!(c.draft().trim() || c.images?.items().length)
@@ -423,6 +457,10 @@ function GuidancePanel(props: { ctx: ActionContext }) {
       mode: mode(),
       id: c.retention?.current()?.value.delivery?.id ?? (previous?.signature === sig ? previous.id : crypto.randomUUID()),
       images,
+    }
+    if (exceedsChatLimit(item)) {
+      c.notice.set(tr("image_request_rejected"))
+      return
     }
     const seen = info()
     if (!seen) return
@@ -443,10 +481,12 @@ function GuidancePanel(props: { ctx: ActionContext }) {
     void write(async () => {
       if (!current()) throw Error()
       const dispatch = await client.prepareGuidance(item, seen.birth, retained, seen.created)
+      const photos = images.length ? await c.checkImages("guidance") : undefined
+      if (images.length && !photos) return
       if (!current() || deferDraft() || c.retention?.current() !== saved) throw Error()
       cache.set(key, { id: item.id, signature: sig })
       const held = await c.retention?.begin(item.id, undefined, item.mode)
-      if (!current() || (saved && !held)) throw Error()
+      if (!current() || (saved && !held) || (photos && !photos.current())) throw Error()
       try {
         await dispatch()
       } catch (error) {
@@ -466,17 +506,10 @@ function GuidancePanel(props: { ctx: ActionContext }) {
       if (active()) {
         const visible = { ...item, images: images.map((file) => "data:" + file.type + ";base64," + file.base64) }
         if (item.mode === "after_round") accepted.update((items) => [...items.slice(-7), visible])
-        queued.update((items) => [...items.filter((m) => m.id !== item.id), visible])
+        ++epoch
+        queued.update((items) => [...items.filter((m) => m.id !== item.id), { ...visible, awaitingRead: true }])
       }
     })
-  }
-  function consistentWithDraft(item: Guidance) {
-    const saved = c.retention?.current()?.value
-    if (saved?.delivery?.id !== item.id) return true
-    // A retained upload contains bytes. The queue contains server references.
-    // Equal list lengths do not establish that they identify the same upload.
-    return saved.delivery.guidance === item.mode && saved.content.text === item.text &&
-      !saved.content.images.length && !item.images.length
   }
   function rememberRemoval(item: Guidance) {
     c.withdrawals?.hold(item)
@@ -491,6 +524,9 @@ function GuidancePanel(props: { ctx: ActionContext }) {
     if (held && attempt?.guidance && removed.some(item => item.id === attempt.id && consistentWithDraft(item)))
       await c.retention.accepted(held)
   }
+  const checkWithdrawal = () => l("撤回结果待核对，未自动重试。", "Check the withdrawal status. No automatic retries.",
+    "撤回結果待核對，未自動重試。", "取り消し結果を確認してください。自動再試行は行いません。",
+    "Vérifiez le retrait. Aucun nouvel essai automatique.", "वापसी की स्थिति जाँचें। अपने आप दोबारा प्रयास नहीं होगा।")
   // A DELETE sent from a split pane can finish after its transcript unmounts.
   // New requests require the visible panel. Only the terminal acknowledgement
   // belongs to the surviving conversation and its original login.
@@ -502,16 +538,56 @@ function GuidancePanel(props: { ctx: ActionContext }) {
       const latest = witness()
       return visit() && !!seen?.birth && latest?.executionAllowed === true && matchesLifetime(seen, latest)
     }
-    return { seen, receiving, client: sessionActions(target, () => active() && !!info() && receiving(), receiving) }
+    return { seen, witness, receiving, client: sessionActions(target, () => active() && !!info() && receiving(), receiving) }
   }
   function withdraw(item: Guidance) {
+    if (!canWithdraw(item) || failed()) return
     void write(async () => {
       const { seen, receiving, client } = withdrawal()
       const held = c.retention?.current()
-      const removed = await client.withdraw(item, seen?.birth, seen?.created)
+      const removed = await client.withdraw(item, seen?.birth, seen?.created).catch(error => {
+        if (!active() && receiving()) c.notice.set(checkWithdrawal())
+        throw error
+      })
       if (!receiving()) return
       rememberRemoval(removed)
       if (held && c.retention.current() === held) await retire([removed])
+    })
+  }
+  const canClearQueue = () => !disabled() && !failed() && !clearing && !!c.withdrawals &&
+    !c.withdrawals.reading() && !c.retention?.busy() && matches() && !!candidates().length
+  function clearQueue() {
+    const seen = observed(), identity = seen?.scope
+    if (!seen?.subject || !identity || !canClearQueue()) return
+    const rows = candidates(), revision = c.retention?.current()?.value.revision
+    const sameDraft = () => c.retention?.current()?.value.revision === revision
+    const current = () => matches(seen) && sameDraft()
+    const wave = withdrawal()
+    const receiving = () => wave.receiving() && sameVisit(seen) && !!c.owner?.() &&
+      seen.subject === withdrawalSubject(wave.witness())
+    void write(async () => {
+      clearing = true
+      ++epoch
+      result.set(undefined)
+      const confirmed: Guidance[] = []
+      try {
+        const report = await wave.client.clearQueue(rows, identity, current, receiving, item => {
+          confirmed.push(item)
+          rememberRemoval(item)
+        })
+        if (active()) {
+          result.set(report)
+          // Replacing a recycled session remounts this panel. Carry over only
+          // the neutral warning, never the withdrawn text or recovery state.
+          if (report.changed) c.notice.set(tr("session_delete_selection_changed"))
+        } else if (receiving() && report.remaining) {
+          c.notice.set(report.uncertain ? checkWithdrawal() :
+            tr("queue_clear_incomplete").replace("{{count}}", String(report.remaining)))
+        }
+        if (receiving() && sameDraft()) await retire(confirmed)
+      } finally {
+        clearing = false
+      }
     })
   }
   return (
@@ -533,8 +609,7 @@ function GuidancePanel(props: { ctx: ActionContext }) {
                     ? "本轮结束后补充"
                     : "已发送"}
               </Text>
-              <If when={queued().some((m) => m.id === item().id) && !item().incomplete &&
-                !item().images.some((src) => src.startsWith("data:"))}>
+              <If when={canWithdraw(item())}>
                 <Button
                   id={"withdraw-" + item().id}
                   label="撤回"
@@ -547,6 +622,31 @@ function GuidancePanel(props: { ctx: ActionContext }) {
           </View>
         )}
       </Each>
+      <If when={serverRows().some(item => item.mode === "after_run") && !!c.withdrawals}>
+        <View class="flex-row items-center gap-2">
+          <Text class="flex-1 text-xs text-muted-foreground">{tr("message_queue_after_run")}</Text>
+          <Button id="clear-queue" compact label={tr("clear_pending_queue") + " · " + candidates().length}
+            disabled={!canClearQueue()} onPress={clearQueue} />
+        </View>
+      </If>
+      <If when={serverRows().some(item => item.mode === "after_run" && !consistentWithDraft(item))}>
+        <Text testID="queue-draft-conflict" class="text-xs text-muted-foreground">
+          {l("部分消息无法与本机草稿核对，请单独检查。", "Some messages could not be matched to a local draft. Review them separately.",
+            "部分訊息無法與本機草稿核對，請個別檢查。", "端末の下書きと照合できないメッセージは個別に確認してください。",
+            "Certains messages ne correspondent pas au brouillon local. Vérifiez-les séparément.",
+            "कुछ संदेश स्थानीय ड्राफ़्ट से मेल नहीं खा सके। उनकी अलग से जाँच करें।")}
+        </Text>
+      </If>
+      <If when={!!result()?.remaining}>
+        <Text testID="queue-incomplete" class="text-xs text-destructive">
+          {tr("queue_clear_incomplete").replace("{{count}}", String(result()?.remaining))}
+        </Text>
+        <If when={!!result()?.uncertain}>
+          <Text testID="queue-unconfirmed" class="text-xs text-destructive">
+            {checkWithdrawal()}
+          </Text>
+        </If>
+      </If>
       <If when={canGuide()}>
         <View class="gap-2 rounded-xl border border-border p-3">
           <If when={c.retention?.guidanceChanged()}>

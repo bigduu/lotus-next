@@ -34,6 +34,78 @@ async function keepPhoto(app: App, label: string) {
   await enabled(app, "id:forget-draft")
 }
 
+const automaticKey = "lotus.composer.recovery.v1"
+const earlierText = "separate unsent text"
+function competing() {
+  const automatic = { origin, resource: root.id, actor: root.root_mode_birth_token, created: root.created_at,
+    at: Date.now() - 500, value: earlierText }
+  return { ...stored(root.created_at), [automaticKey]: JSON.stringify([automatic]) }
+}
+
+test("a manual copy and an automatic draft stay separate across review, cancel and navigation", async () => {
+  const storage = competing()
+  const app = await composerApp("one", {}, storage)
+  await enabled(app, "id:review-recovery")
+  expect(app.value("id:message-input")).toBe("")
+  expect(app.enabled("id:message-input")).toBe(false)
+  expect(app.enabled("id:restore-draft")).toBe(false)
+  expect(app.shows("text:" + earlierText)).toBe(false)
+  await app.press("id:review-recovery")
+  await app.waitFor("text:" + earlierText)
+  await app.press("id:close-dialog")
+  await app.press("id:session-two")
+  await app.waitFor("text:Second session")
+  await enabled(app, "id:draft-exchange")
+  expect(app.shows("id:review-recovery")).toBe(false)
+  expect([app.storage()[automaticKey], app.storage()[retentionKey]]).toEqual([storage[automaticKey], storage[retentionKey]])
+  await app.press("id:session-one")
+  await enabled(app, "id:review-recovery")
+  await app.press("id:review-recovery")
+  await app.waitFor("text:" + earlierText)
+  await app.press("id:confirm")
+  await enabled(app, "id:restore-draft")
+  expect(app.storage()[automaticKey]).toBe(undefined)
+  expect(app.storage()[retentionKey]).toBe(storage[retentionKey])
+  expect(app.value("id:message-input")).toBe("")
+  await app.press("id:restore-draft")
+  await app.waitUntil(() => app.value("id:message-input") === text)
+  expect(app.shows("id:file-0")).toBe(true)
+  expect(writes(app)).toEqual([])
+})
+
+test("the first automated text read cannot preempt a delayed retained copy", async () => {
+  const storage = competing()
+  const app = await composerApp("one", {}, storage, "./DeferredCopiesFixture.tsx")
+  await app.waitFor("text:Waiting for copies")
+  expect(app.value("id:message-input")).toBe("")
+  expect(app.enabled("id:message-input")).toBe(false)
+  await app.press("id:release-copies")
+  await enabled(app, "id:review-recovery")
+  expect(app.shows("text:" + earlierText)).toBe(false)
+  expect(app.value("id:message-input")).toBe("")
+  expect([app.storage()[automaticKey], app.storage()[retentionKey]]).toEqual([storage[automaticKey], storage[retentionKey]])
+  expect(writes(app)).toEqual([])
+})
+
+test("reviewing an older backup never authorizes removal of newer text", async () => {
+  const app = await composerApp("one", {}, competing(), "./DeferredCopiesFixture.tsx")
+  await app.waitFor("text:Waiting for copies")
+  await app.press("id:release-copies")
+  await enabled(app, "id:review-recovery")
+  await app.press("id:replace-backup")
+  await app.waitFor("text:Updated backup")
+  await app.press("id:review-recovery")
+  await app.waitFor("text:" + earlierText)
+  await app.press("id:confirm")
+  await app.waitFor("id:reload-drafts")
+  expect(JSON.parse(app.storage()[automaticKey])[0].value).toBe("newer backup")
+  await app.press("id:reload-drafts")
+  await enabled(app, "id:review-recovery")
+  await app.press("id:review-recovery")
+  await app.waitFor("text:newer backup")
+  expect(writes(app)).toEqual([])
+})
+
 test("an explicit copy survives a reused session ID and birth without replacing either lifetime", async () => {
   const first = await composerApp("one")
   await first.waitFor("text:First session")

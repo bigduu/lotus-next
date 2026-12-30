@@ -1,5 +1,5 @@
 import { computed, Scroll, signal, Text, View, windowSize } from "nsh"
-import { Button, DialogFrame, Icon, IconButton } from "../lotus-kit"
+import { Button, DialogFrame, Icon, IconButton, Modal } from "../lotus-kit"
 import { permissionSummary } from "./ComposerPermission"
 import type { Conversation } from "./conversation"
 import { fileLabel, type ReviewedFile } from "./fileDraft"
@@ -123,6 +123,38 @@ function Review(props: { chat: Conversation }) {
   )
 }
 
+function InaccessibleFiles(props: { chat: Conversation }) {
+  const c = props.chat
+  const decision = signal<{ current(): boolean } | null>(null)
+  const label = () => l("移除待发文件", "Remove unsent files", "移除待傳檔案", "未送信のファイルを外す",
+    "Retirer les fichiers non envoyés", "न भेजी गई फ़ाइलें हटाएँ")
+  function ask() {
+    if (!c.canDiscardFiles()) return
+    const current = c.captureVisit(), items = c.files.items()
+    decision.set({ current: () => current() && c.canDiscardFiles() && c.files.items() === items })
+  }
+  function confirm() {
+    if (!decision()?.current()) return
+    decision.set(null)
+    c.files.replace([])
+  }
+  return (
+    <View class="flex-row flex-wrap px-2 py-1">
+      <Button id="forget-disabled-files" compact label={label()} onPress={ask} />
+      <If when={!!decision()}>
+        <Modal title={label()} action={label()} danger disabled={!decision()?.current()}
+          description={l("无法访问此会话。将从当前输入移除所有待发文件，保留文字、图片和已保存的草稿。此操作无法撤销。",
+            "This chat is unavailable. Remove all unsent files from this input? Text, images and saved drafts will remain. This cannot be undone.",
+            "無法存取此對話。將從目前輸入移除所有待傳檔案，保留文字、圖片和已儲存的草稿。此操作無法復原。",
+            "この会話にアクセスできません。入力中の未送信ファイルをすべて外します。テキスト、画像、保存済みの下書きは残ります。この操作は元に戻せません。",
+            "Cette discussion est inaccessible. Retirer tous les fichiers non envoyés de la saisie actuelle ? Le texte, les images et les brouillons enregistrés seront conservés. Cette action est irréversible.",
+            "यह चैट उपलब्ध नहीं है। मौजूदा इनपुट से सभी न भेजी गई फ़ाइलें हटाएँ? पाठ, चित्र और सहेजे गए ड्राफ़्ट बने रहेंगे। यह कार्रवाई पूर्ववत नहीं की जा सकती।")}
+          cancel={() => decision.set(null)} confirm={confirm} />
+      </If>
+    </View>
+  )
+}
+
 export function FileStrip(props: { chat: Conversation }) {
   const files = props.chat.files
   return (
@@ -162,6 +194,7 @@ export function FileStrip(props: { chat: Conversation }) {
           </View>
         </Scroll>
       </If>
+      <If when={props.chat.canDiscardFiles()}><InaccessibleFiles chat={props.chat} /></If>
       <If when={!!files.review()}><Review chat={props.chat} /></If>
     </View>
   )

@@ -264,8 +264,16 @@ test("one chat admission starts a turn and reconciles its history without a seco
   expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
 })
 
-test("work replies require owner and retry the original delivery after a missing receipt", async () => {
+// Establish the owner during admission, before the visit starts reading
+// any saved draft. The reference button cannot grant access to itself.
+function workRoutes() {
   const network = routes()
+  network[base + "/api/v1/bootstrap"] = bootstrap
+  return network
+}
+
+test("work replies require owner and retry the original delivery after a missing receipt", async () => {
+  const network = workRoutes()
   const ids: string[] = []
   network["POST " + base + "/api/v1/chat"] = (request) => {
     const body = JSON.parse(request.body!)
@@ -291,6 +299,7 @@ test("work replies require owner and retry the original delivery after a missing
     storage: { "lotus.backend": base, ["lotus.session." + base]: "one" },
   })
   await app.waitFor("text:auto")
+  await app.waitUntil(() => app.enabled("id:reference-work"))
   await app.press("id:reference-work")
   await app.waitFor("text:核对工单")
   await app.press("id:owner")
@@ -366,7 +375,7 @@ test("failed starts keep the admitted input and never resume another turn", asyn
 for (const action of ["reload-session", "restore", "pin-session", "change-model"])
   test("a recycled Actor cannot inherit an unsent work reply or block input after " + action, async () => {
     let replaced = false
-    const network = routes()
+    const network = workRoutes()
     network[endpoint] = () => ({
       headers: { etag: '"5"' },
       body: {
@@ -387,6 +396,7 @@ for (const action of ["reload-session", "restore", "pin-session", "change-model"
       },
     })
     await app.waitFor("text:Old actor")
+    await app.waitUntil(() => app.enabled("id:reference-work"))
     await app.press("id:reference-work")
     await app.waitFor("text:核对工单")
     replaced = true
@@ -403,7 +413,7 @@ for (const action of ["reload-session", "restore", "pin-session", "change-model"
 test("pin cannot promote a replacement over a restored work draft after the first read fails", async () => {
   let replaced = false
   let failNext = false
-  const network = routes()
+  const network = workRoutes()
   const actor = () => ({
     ...session,
     title: replaced ? "New actor" : "Old actor",
@@ -426,6 +436,7 @@ test("pin cannot promote a replacement over a restored work draft after the firs
     storage: { "lotus.backend": base, ["lotus.session." + base]: "one" },
   })
   await app.waitFor("text:Old actor")
+  await app.waitUntil(() => app.enabled("id:reference-work"))
   await app.press("id:reference-work")
   await app.waitFor("text:核对工单")
   replaced = true
@@ -460,12 +471,11 @@ test("reloading the selected row keeps the calling menu busy through its list re
 })
 
 test("a ticket reference cannot erase backups from another session lifetime", async () => {
-  const network = routes()
+  const network = workRoutes()
   const key = "lotus.composer.recovery.v1", actor = "a6".repeat(32)
   const now = { origin: base, actor, resource: "one", created: created_at, value: "current note", at: Date.now() - 1000 }
   const earlier = { ...now, created: "2026-12-19T02:59:59Z", value: "earlier note" }
   const different = { ...now, actor: "b7".repeat(32), value: "another identity" }
-  network[base + "/api/v1/bootstrap"] = bootstrap
   network[endpoint] = { headers: { etag: '"5"' }, body: { session: {
     ...session, created_at, root_mode_birth_token: actor, root_mode_transition_epoch: 0,
   } } }
@@ -474,6 +484,7 @@ test("a ticket reference cannot erase backups from another session lifetime", as
     storage: { "lotus.backend": base, ["lotus.session." + base]: "one", [key]: JSON.stringify([now, earlier, different]) },
   })
   await app.waitFor("text:初始标题")
+  await app.waitUntil(() => app.enabled("id:reference-work"))
   await app.press("id:reference-work")
   await app.waitFor("text:核对工单")
   await app.waitUntil(() => !(app.storage()[key] || "").includes("current note"))
@@ -483,7 +494,7 @@ test("a ticket reference cannot erase backups from another session lifetime", as
 for (const action of ["pin-session", "change-model"])
   test("receiving a creation time during " + action + " cannot authorize a different lifetime", async () => {
     let dated = false, written = false
-    const network = routes()
+    const network = workRoutes()
     const actor = { ...session, root_mode_birth_token: "f7".repeat(32), root_mode_transition_epoch: 0,
       model_ref: { provider: "local", model: "alpha" }, pinned: false }
     network[base + "/api/v1/sessions?kind=root&limit=60&offset=0"] = {
@@ -502,6 +513,7 @@ for (const action of ["pin-session", "change-model"])
       platform: "macos", network, storage: { "lotus.backend": base, ["lotus.session." + base]: "one" },
     })
     await app.waitFor("text:初始标题")
+    await app.waitUntil(() => app.enabled("id:reference-work"))
     await app.press("id:reference-work")
     await app.waitFor("text:核对工单")
     dated = true

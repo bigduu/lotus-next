@@ -30,6 +30,7 @@ function Fixture() {
     command,
     showAutomation: signal(true),
     images: { items: images, replace: images.set, loading: () => false },
+    checkImages: async () => ({ current: () => selected() === target.session }),
     notice,
     running,
     info,
