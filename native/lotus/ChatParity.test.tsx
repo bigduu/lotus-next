@@ -770,7 +770,10 @@ for (const cancel of [false, true]) {
   }, 30000)
 }
 
-test("a late history search cannot override return to latest", async () => {
+test("a late history search cannot override return to latest", () => checkLatePage("search"), 20000)
+test("a late manual page cannot override return to latest", () => checkLatePage("manual"), 20000)
+
+async function checkLatePage(source: "search" | "manual") {
   const routes = searchableHistory()
   const request = holdPage(routes)
   const app = await start(routes)
@@ -782,7 +785,11 @@ test("a late history search cannot override return to latest", async () => {
   await app.waitUntil(() => visible(app, last))
   let gap: number
   try {
-    await jumpTo(app, "a17")
+    if (source === "search") await jumpTo(app, "a17")
+    else {
+      await toEdge(app, "home")
+      await app.press(earlier)
+    }
     await app.waitUntil(() => request.attempts() === 1)
     expect(app.enabled(earlier)).toBe(false)
     await app.press(latest)
@@ -792,9 +799,15 @@ test("a late history search cannot override return to latest", async () => {
   } finally {
     request.release()
   }
-  // The offscreen Markdown body can be parked before the test sees it.
-  // Its action menu stays mounted once the requested page has been prepended.
-  await app.waitUntil(() => app.count(match) === 1 && !app.count(earlier))
+  // The new menu mounts before the previous page's Markdown is parked.
+  // Check the tail throughout insertion and measure its final gap after
+  // the first offscreen reply from the original page has a placeholder.
+  let lostLatest = false
+  await app.waitUntil(() => {
+    if (!visible(app, last)) lostLatest = true
+    return app.count(match) === 1 && !app.count(earlier) && !!app.layout("id:transcript-text-a101")?.height
+  })
+  expect(lostLatest).toBe(false)
   const anchored = () => visible(app, last) && Math.abs(bottomGap() - gap) < 2
   await app.waitUntil(anchored)
   await app.wait(180)
@@ -802,7 +815,43 @@ test("a late history search cannot override return to latest", async () => {
   expect(visible(app, match)).toBe(false)
   expect(app.count(latest)).toBe(0)
   expect(request.attempts()).toBe(1)
-}, 20000)
+}
+
+for (const action of ["scrolling up", "searching again"]) {
+  test("return to latest yields to " + action + " before the late page arrives", async () => {
+    const routes = searchableHistory(), request = holdPage(routes)
+    const app = await start(routes)
+    const first = "id:user-u100", last = "id:assistant-a199", next = "id:assistant-a101"
+    await app.waitUntil(() => visible(app, last))
+    let y = 0
+    try {
+      await jumpTo(app, "a17")
+      await app.waitUntil(() => request.attempts() === 1)
+      expect(app.enabled(earlier)).toBe(false)
+      await app.press(latest)
+      await app.waitUntil(() => !app.count(latest) && visible(app, last))
+      if (action === "scrolling up") {
+        await toEdge(app, "home")
+        await app.waitFor(latest)
+        y = app.layout(first)!.y
+        expect(visible(app, first)).toBe(true)
+      } else await jumpTo(app, "a101")
+    } finally {
+      request.release()
+    }
+    await app.waitUntil(() => app.count("id:message-actions-a17") === 1 && !app.count(earlier))
+    const ready = () => action === "scrolling up"
+      ? visible(app, first) && Math.abs(app.layout(first)!.y - y) < 2
+      : visible(app, next)
+    await app.waitUntil(ready)
+    await app.wait(180)
+    expect(ready()).toBe(true)
+    expect(visible(app, "id:message-actions-a17")).toBe(false)
+    expect(visible(app, last)).toBe(false)
+    expect(app.count(latest)).toBe(1)
+    expect(request.attempts()).toBe(1)
+  }, 20000)
+}
 
 test("failed history pagination can retry and cannot move another session on a late result", async () => {
   const routes = mixedHistory(200)
