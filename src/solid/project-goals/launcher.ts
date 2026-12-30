@@ -11,11 +11,12 @@ export type GoalPanel = {
   opener: HTMLElement
   current: () => boolean
   close: () => void
+  openTicket?: (projectId: string, ticketId: string, opener: HTMLElement) => void
 }
 
 // undefined has no entry. null is reserved for the default Personal Bot.
 export function createGoalLauncher(scope: Accessor<string | null | undefined>, session: Accessor<unknown>,
-  projects: Accessor<Record<string, ProjectManifest>>) {
+  projects: Accessor<Record<string, ProjectManifest>>, openTicket?: GoalPanel["openTicket"]) {
   const drafts = new Map<string, GoalDraft>()
   const project = (id: string) => {
     const value = projects()[id]
@@ -45,7 +46,7 @@ export function createGoalLauncher(scope: Accessor<string | null | undefined>, s
       open(opener: HTMLElement) {
         if (!current() || panel()) return
         const value: GoalPanel = {
-          projectId: key.id, opener, drafts, project,
+          projectId: key.id, opener, drafts, project, openTicket,
           current: () => current() && opened() === value,
           close: () => { if (opened() === value) setOpened(undefined) },
         }
