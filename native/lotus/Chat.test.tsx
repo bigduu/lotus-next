@@ -12,6 +12,50 @@ import {
 } from "./messageProjection"
 import { validRevision } from "./BambooSession"
 import { createReplyReveal, nextPrefix } from "./replyReveal"
+import { committedPosition, scrollIntent } from "./transcriptScroll"
+
+test("only a unique new assistant occurrence in the same lifetime can take a live reading position", () => {
+  const mark = { row: '["live","response"]', liveId: "response", offset: 340, lifetime: "one", index: 92 }
+  const saved = { id: "response", role: "assistant" as const, content: "ok", created_at: "", historyIndex: 93 }
+  expect(committedPosition(mark, "one", [saved])).toEqual({
+    row: '[93,"response"]', offset: 340, lifetime: "one", index: 93,
+  })
+  expect(committedPosition(mark, "one", [saved, { ...saved, historyIndex: 94 }])).toBe(mark)
+  expect(committedPosition(mark, "one", [saved], [saved.id, saved.id])).toBe(mark)
+  expect(committedPosition(mark, "one", [{ ...saved, historyIndex: 20 }])).toBe(mark)
+  expect(committedPosition(mark, "one", [{ ...saved, role: "user" }])).toBe(mark)
+  expect(committedPosition(mark, "two", [saved])).toBe(mark)
+  expect(committedPosition(mark, undefined, [saved])).toBe(mark)
+})
+
+test("successive AppKit offsets from one reflow keep following unless the user scrolls", () => {
+  const bottom = { y: 14678, content: 15872, viewport: 1194 }
+  const measured = { y: 13428, content: 16090, viewport: 1194 }
+  expect(scrollIntent(bottom, measured, false, false)).toBe("layout")
+  expect(scrollIntent(bottom, measured, true, false)).toBe("reading")
+  const first = { y: 14896, content: 16445, viewport: 1194 }
+  const second = { ...first, y: 14207 }
+  expect(scrollIntent(first, second, false, true)).toBe("layout")
+  expect(scrollIntent(first, second, true, true)).toBe("reading")
+  expect(scrollIntent(first, second, false, false)).toBe("reading")
+})
+test("the last reflow of a reopened transcript can rebound from beyond the scroll range", () => {
+  // AppKit may keep an older offset for a frame after the visible rows shrink.
+  const stale = { content: 17004, viewport: 1194, y: 15947 }
+  const rebound = { ...stale, y: 15319 }
+  expect(scrollIntent(stale, rebound, false, true)).toBe("layout")
+  expect(scrollIntent(stale, rebound, true, true)).toBe("reading")
+  const end = { ...stale, y: 15810 }
+  expect(scrollIntent(end, stale, false, true)).toBe("layout")
+  expect(scrollIntent(end, { ...end, y: end.y - 30 }, false, true)).toBe("reading")
+})
+test("a small upward step leaves the end and a viewport resize cannot resume following", () => {
+  const bottom = { y: 14678, content: 15872, viewport: 1194 }
+  const reading = { ...bottom, y: 14648 }
+  expect(scrollIntent(bottom, reading, false, true)).toBe("reading")
+  expect(scrollIntent(reading, { ...reading, viewport: 1224 }, false, false)).toBe("layout")
+  expect(scrollIntent(reading, bottom, false, false)).toBe("latest")
+})
 
 const created_at = "2026-12-19T03:00:00Z"
 const delta = (version: number, offset: number, content: string) => ({

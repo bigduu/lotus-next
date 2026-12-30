@@ -1,4 +1,4 @@
-import { expect, open, test, type OpenOptions } from "nsh/test"
+import { expect, open, test, type App, type OpenOptions } from "nsh/test"
 import { linkAddress } from "./LinkActions"
 import { sentMessages } from "./ComposerHistory"
 import { parseConversationHistory } from "./ConversationHistory"
@@ -387,6 +387,26 @@ test("session activity and both search surfaces match IDs without changing the a
   await app.keyboard.press("enter")
   await app.waitFor("text:第二个会话")
 })
+test("scrolling through visible history takes priority while session metadata is loading", async () => {
+  const many = Array.from({ length: 32 }, (_, n) => ({ ...answer, id: "m" + n, content: "第 " + n + " 条记录" }))
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const app = await start({ [history]: page(many), [endpoint]: async () => { await gate; return detail() } })
+  const last = "id:assistant-m31"
+  await app.waitUntil(() => visible(app, last))
+  await app.scroll(transcript, -580)
+  const y = app.layout(last)!.y
+  expect(visible(app, last)).toBe(false)
+  await app.waitFor(latest)
+  release()
+  await app.waitFor("text:alpha")
+  await app.wait(160)
+  expect(Math.abs(app.layout(last)!.y - y) < 2).toBe(true)
+  await app.press("id:session-" + other.id)
+  await app.waitFor("text:第二个会话")
+  await app.press("id:session-one")
+  await app.waitUntil(() => Math.abs((app.layout(last)?.y ?? -100) - y) < 2)
+}, 20000)
 test("switching sessions restores the same historical row and its offset", async () => {
   const many = Array.from({ length: 32 }, (_, n) => ({ ...answer, id: "m" + n, content: "第 " + n + " 条记录" }))
   const app = await start({ [history]: page(many) })
@@ -404,6 +424,226 @@ test("switching sessions restores the same historical row and its offset", async
   await app.press("id:session-one")
   await app.waitUntil(() => Math.abs((app.layout(selector)?.y ?? -100) - y) < 2)
 })
+
+const transcript = "id:transcript",
+  earlier = "id:load-earlier",
+  latest = "id:transcript-latest"
+function visible(app: App, id: string) {
+  const viewport = app.layout(transcript)
+  const row = app.layout(id)
+  return !!(viewport && row && row.y >= viewport.y - 1 && row.y + row.height <= viewport.y + viewport.height + 1)
+}
+function mixedHistory(total: number) {
+  const network: Network = {}
+  const messages = Array.from({ length: total }, (_, i) =>
+    i % 2
+      ? { ...answer, id: "a" + i, content: "第 " + i + " 组数据\n\n~~~ts\nconst value = " + i + "\n~~~\n\n**核对完成**" }
+      : { ...user, id: "u" + i, content: "请检查第 " + i + " 组数据" },
+  )
+  for (let end = total; end > 0; end -= 100) {
+    const start = Math.max(0, end - 100)
+    const chunk = page(messages.slice(start, end), start, start ? "u" + start : null)
+    chunk.body.total_message_count = total
+    network[end === total ? history : history + "?limit=100&before_message_id=u" + end] = chunk
+  }
+  return network
+}
+async function toEdge(app: App, key: "home" | "end") {
+  try {
+    await app.wheel(transcript, { y: key === "home" ? -100000 : 100000 })
+  } catch (error) {
+    if ((error as { code?: string }).code !== "ERR_NSH_TEST_UNSUPPORTED") throw error
+    // On AppKit, use the host's normal keyboard navigation over the transcript.
+    await app.hover(transcript)
+    await app.keyboard.press(key)
+  }
+  if (key === "home") await app.waitUntil(() => visible(app, earlier))
+}
+test("history navigation leaves the focused editor and the unsent draft alone", async () => {
+  const app = await start(mixedHistory(200))
+  const input = "id:message-input",
+    last = "id:assistant-a199"
+  await app.waitUntil(() => visible(app, last))
+  await app.type(input, "未发草稿")
+  await app.hover(transcript)
+  await app.keyboard.press("home")
+  await app.keyboard.press("pageup")
+  await app.wait(180)
+  expect(visible(app, last)).toBe(true)
+  expect(app.count(latest)).toBe(0)
+  await app.keyboard.press("tab")
+  await toEdge(app, "home")
+  await app.waitFor(latest)
+  await toEdge(app, "end")
+  await app.waitUntil(() => visible(app, last) && !app.count(latest))
+  expect(app.value(input)).toBe("未发草稿")
+  expect(app.requests().some((r) => r.url === api + "chat")).toBe(false)
+}, 20000)
+test("mixed history keeps the same message in place through all five pages and returns to latest", async () => {
+  const app = await start(mixedHistory(500), {}, 1550)
+  const last = "id:assistant-a499"
+  await app.waitUntil(() => visible(app, last), { timeout: 10000 })
+  for (let cursor = 400; cursor > 0; cursor -= 100) {
+    await toEdge(app, "home")
+    const first = "id:assistant-a" + (cursor + 1)
+    const y = app.layout(first)!.y
+    await app.press(earlier)
+    await app.waitUntil(() => !!app.layout("id:assistant-a" + (cursor - 99)), { timeout: 10000 })
+    // Markdown and code can finish measuring several frames after the page is inserted.
+    await app.wait(180)
+    await app.waitUntil(() => Math.abs((app.layout(first)?.y ?? -100) - y) < 2)
+    expect(visible(app, last)).toBe(false)
+  }
+  expect(app.count(earlier)).toBe(0)
+  expect(app.accessibility(latest)?.role).toBe("button")
+  expect(app.accessibility(latest)?.label).toBe("滚动到底部")
+  await app.press(latest)
+  await app.waitUntil(() => visible(app, last))
+  expect(app.count(latest)).toBe(0)
+
+  // A return while following should survive the reflow of the newly mounted Markdown.
+  await app.press("id:session-" + other.id)
+  await app.waitFor("text:第二个会话")
+  await app.waitUntil(() => !app.count(last))
+  await app.press("id:session-one")
+  await app.waitUntil(() => visible(app, last), { timeout: 10000 })
+  await app.wait(350)
+  expect(visible(app, last)).toBe(true)
+  expect(app.count(latest)).toBe(0)
+  expect(app.requests().filter((r) => r.url.includes("before_message_id=")).length).toBe(4)
+
+  // Returning to a row on the newest page should not download the other four again.
+  await app.scroll(transcript, -520)
+  await app.waitFor(latest)
+  const recent = Array.from({ length: 12 }, (_, i) => "id:assistant-a" + (499 - i * 2)).find((id) => visible(app, id))!
+  const y = app.layout(recent)!.y
+  await app.press("id:session-" + other.id)
+  await app.waitFor("text:第二个会话")
+  await app.press("id:session-one")
+  await app.waitUntil(() => Math.abs((app.layout(recent)?.y ?? -100) - y) < 2, { timeout: 10000 })
+  expect(app.requests().filter((r) => r.url.includes("before_message_id=")).length).toBe(4)
+}, 60000)
+
+const priorPage = history + "?limit=100&before_message_id=u100"
+function holdPage(routes: Network, failFirst = false) {
+  const response = routes[priorPage]
+  let attempts = 0
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  routes[priorPage] = async (request) => {
+    attempts++
+    if (failFirst && attempts === 1) return { status: 503 }
+    await gate
+    return typeof response === "function" ? response(request) : response
+  }
+  return { release, attempts: () => attempts }
+}
+function searchableHistory(): Network {
+  return {
+    ...mixedHistory(200),
+    [api + "bootstrap"]: {
+      body: {
+        schema_version: 1,
+        api: { canonical_base_path: "/api/v1" },
+        server: { product: "bamboo" },
+        auth: { policy: "open", password_enabled: false, device_auth_enabled: false, request_state: "local_bypass" },
+        capabilities: ["sessions.content_search.v1"],
+      },
+    },
+    ["POST " + api + "sessions/content/search"]: {
+      body: {
+        matches: ["a17", "missing"].map((message_id) => ({
+          session_id: "one",
+          message_id,
+          session_title: root.title,
+          content_preview: "历史内容 " + message_id,
+        })),
+      },
+    },
+  }
+}
+async function jumpTo(app: App, id: string) {
+  await app.press("id:open-palette")
+  await app.type("id:command-query", "历史")
+  await app.waitFor("id:found-" + id)
+  await app.press("id:found-" + id)
+}
+test("history search survives late measurements and a missing result restores auto-follow", async () => {
+  const app = await start(searchableHistory())
+  const last = "id:assistant-a199",
+    match = "id:assistant-a17"
+  await app.waitUntil(() => visible(app, last))
+  await jumpTo(app, "a17")
+  await app.waitUntil(() => visible(app, match))
+  await app.setViewport(1380, 890)
+  await app.wait(180)
+  expect(visible(app, match)).toBe(true)
+  expect(visible(app, last)).toBe(false)
+  await app.press(latest)
+  await app.waitUntil(() => visible(app, last))
+  await jumpTo(app, "missing")
+  await app.waitFor("text:未找到对应的历史消息，请刷新搜索结果")
+  await app.waitUntil(() => visible(app, last) && !app.count(latest))
+  expect(app.requests().filter((r) => r.url === priorPage).length).toBe(1)
+}, 30000)
+
+test("a late history search cannot override return to latest", async () => {
+  const routes = searchableHistory()
+  const request = holdPage(routes)
+  const app = await start(routes)
+  const last = "id:assistant-a199", match = "id:message-actions-a17"
+  const bottomGap = () => {
+    const viewport = app.layout(transcript)!, row = app.layout(last)!
+    return viewport.y + viewport.height - row.y - row.height
+  }
+  await app.waitUntil(() => visible(app, last))
+  let gap: number
+  try {
+    await jumpTo(app, "a17")
+    await app.waitUntil(() => request.attempts() === 1)
+    expect(app.enabled(earlier)).toBe(false)
+    await app.press(latest)
+    await app.waitUntil(() => !app.count(latest) && visible(app, last))
+    expect(app.count(match)).toBe(0)
+    gap = bottomGap()
+  } finally {
+    request.release()
+  }
+  // The offscreen Markdown body can be parked before the test sees it.
+  // Its action menu stays mounted once the requested page has been prepended.
+  await app.waitUntil(() => app.count(match) === 1 && !app.count(earlier))
+  const anchored = () => visible(app, last) && Math.abs(bottomGap() - gap) < 2
+  await app.waitUntil(anchored)
+  await app.wait(180)
+  expect(anchored()).toBe(true)
+  expect(visible(app, match)).toBe(false)
+  expect(app.count(latest)).toBe(0)
+  expect(request.attempts()).toBe(1)
+}, 20000)
+
+test("failed history pagination can retry and cannot move another session on a late result", async () => {
+  const routes = mixedHistory(200)
+  const request = holdPage(routes, true)
+  const app = await start(routes)
+  await app.waitUntil(() => visible(app, "id:assistant-a199"))
+  await toEdge(app, "home")
+  await app.press(earlier)
+  await app.waitFor("text:未能加载更早消息，请重试。")
+  await app.waitUntil(() => app.enabled(earlier))
+  expect(visible(app, earlier)).toBe(true)
+  await app.press(earlier)
+  await app.waitUntil(() => request.attempts() === 2)
+  await app.press("id:session-" + other.id)
+  await app.waitFor("text:第二个会话")
+  request.release()
+  await app.wait(180)
+  expect(app.count("id:assistant-a17")).toBe(0)
+  expect(app.count(latest)).toBe(0)
+  expect(visible(app, "id:assistant-reply")).toBe(true)
+}, 20000)
+
 test("link choices normalize web addresses and block credentials, deceptive controls and unsafe schemes", () => {
   expect(linkAddress("https://example.org/docs")?.web).toBe(true)
   expect(linkAddress("mailto:contact@example.org")?.web).toBe(false)

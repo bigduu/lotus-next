@@ -1,4 +1,4 @@
-import { expect, test, open, type OpenOptions } from "nsh/test"
+import { expect, test, open, type App, type OpenOptions } from "nsh/test"
 import { parseConversationHistory } from "./ConversationHistory"
 import {
   emptyMessageTranscript,
@@ -450,6 +450,82 @@ test("scoped pagination issues one cursor query and prepends earlier messages", 
   expect(app.count("id:load-earlier")).toBe(0)
   expect(app.requests().filter((r) => r.url === older).length).toBe(1)
 })
+const area = "id:transcript",
+  latest = "id:transcript-latest"
+const historyRows = Array.from({ length: 24 }, (_, i) => ({ ...assistant, id: "h" + i }))
+function endVisible(app: App, selector: string) {
+  const viewport = app.layout(area),
+    row = app.layout(selector)
+  return !!(viewport && row && row.y + row.height >= viewport.y && row.y + row.height <= viewport.y + viewport.height + 1)
+}
+async function readEarlier(app: App) {
+  await app.scroll(area, -620)
+  await app.waitFor(latest)
+  const row = historyRows.map((r) => "id:assistant-" + r.id).find((id) => endVisible(app, id))!
+  const y = app.layout(row)!.y
+  return () => Math.abs(app.layout(row)!.y - y) < 2
+}
+test("tool expansion and viewport resize preserve the bottom or the reader's chosen row", async () => {
+  const app = await run({
+    [history]: { body: page([...historyRows, { ...assistant, tool_calls: [call] }, result, { ...user, id: "last" }]) },
+  })
+  const atEnd = () => endVisible(app, "id:user-last")
+  await app.waitUntil(atEnd)
+  await app.press("id:tool-c")
+  await app.waitFor("text:tool output")
+  await app.waitUntil(atEnd)
+  const samePosition = await readEarlier(app)
+  await app.setViewport(856, 850)
+  await app.wait(180)
+  expect(samePosition()).toBe(true)
+  expect(atEnd()).toBe(false)
+  await app.press(latest)
+  await app.waitUntil(atEnd)
+}, 20000)
+test("a streaming Markdown reply follows the end, holds the reading position, then follows again", async () => {
+  const app = await run({ [history]: { body: page(historyRows) } })
+  const atEnd = () => endVisible(app, "id:assistant-live")
+  await app.waitFor("id:assistant-h23")
+  await app.press("id:next-delta")
+  await app.waitFor("text:已完成 1")
+  await app.waitUntil(atEnd)
+  const samePosition = await readEarlier(app)
+  await app.press("id:next-delta")
+  await app.waitFor("text:已完成 2")
+  expect(samePosition()).toBe(true)
+  expect(atEnd()).toBe(false)
+  await app.press(latest)
+  await app.waitUntil(atEnd)
+  await app.press("id:next-delta")
+  await app.waitFor("text:已完成 3")
+  await app.waitUntil(atEnd)
+  expect(app.count(latest)).toBe(0)
+}, 20000)
+test("a reader inside a streaming reply returns to the same offset after history commits", async () => {
+  let committed = false
+  const content = Array.from({ length: 12 }, (_, i) =>
+    "第 " + (i + 1) + " 段\n\n~~~ts\nconst n = " + (i + 1) + "\n~~~\n\n已完成 " + (i + 1) + "\n\n",
+  ).join("")
+  const saved = { ...assistant, id: "live", content }
+  const app = await run({ [history]: () => ({ body: page(committed ? [...historyRows, saved] : historyRows) }) })
+  const reply = "id:assistant-live"
+  await app.waitFor("id:assistant-h23")
+  await app.press("id:long-delta")
+  await app.waitFor("text:已完成 12")
+  await app.waitUntil(() => endVisible(app, reply))
+  await app.scroll(area, -330)
+  await app.waitFor(latest)
+  const y = app.layout(reply)!.y
+  expect(y < app.layout(area)!.y).toBe(true)
+  await app.press("id:leave")
+  committed = true
+  await app.press("id:committed")
+  await app.waitFor("text:已完成 12")
+  await app.waitUntil(() => Math.abs(app.layout(reply)!.y - y) < 2)
+  await app.wait(160)
+  expect(app.shows(latest)).toBe(true)
+  expect(Math.abs(app.layout(reply)!.y - y) < 2).toBe(true)
+}, 20000)
 test("a switched conversation cannot confirm an old checkpoint", async () => {
   const app = await run({ ["POST " + path + "/checkpoint/preview"]: { body: preview } })
   await app.waitFor("id:message-actions-u")
