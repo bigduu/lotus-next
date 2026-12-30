@@ -1,5 +1,5 @@
 import { batch, cleanup, effect, signal, untracked } from "nsh"
-import { drafts, forProfile, sameRecoveryScope, type RecoveryScope } from "./LocalRecovery"
+import { automaticTextLimit, drafts, forProfile, sameRecoveryScope, type RecoveryScope, type Saved } from "./LocalRecovery"
 import type { SessionSnapshot } from "./BambooSession"
 
 type TextSignal = { (): string; set: (s: string) => void }
@@ -12,15 +12,25 @@ interface RecoveryInput {
   info: () => SessionSnapshot | null
   draft: TextSignal
   hasWork: () => boolean
+  copiesReady: () => Promise<boolean>
   transient: () => boolean
 }
+// An in-memory draft may be newer than its last successful automatic save.
+// Keep its exact predecessor through a managed host interruption only.
+export type TextCheckpoint = { saved?: Saved<string> }
+const sameText = (a: Saved<string>, b?: Saved<string>) =>
+  !!b && sameRecoveryScope(a, b) && a.at === b.at && a.value === b.value
+
 export type Recalled = { original: string; recalled: string }
 
 export function composerRecovery(input: RecoveryInput) {
   const recall = signal<Recalled | undefined>(undefined)
   const saveFailed = signal(false)
-  const status = signal<"pending" | "ready" | "failed">("pending")
+  const status = signal<"pending" | "ready" | "failed" | "review">("pending")
+  const earlier = signal<Saved<string> | undefined>(undefined)
+  const removing = signal(false)
   const blocked = new Set<string>()
+  let checkpoint: TextCheckpoint = {}
   let scope: RecoveryScope | undefined
   let visit = 0,
     revision = 0,
@@ -49,6 +59,7 @@ export function composerRecovery(input: RecoveryInput) {
       input.draft.set(value ?? previous)
     })
   }
+  const eligibleText = () => input.transient() || blocked.has(key()) ? undefined : original() || undefined
   function flush() {
     clearTimeout(timer)
     if (!scope || !dirty || suppressed || status() !== "ready") return pending
@@ -56,8 +67,15 @@ export function composerRecovery(input: RecoveryInput) {
     const epoch = visit, seq = revision
     const current = input.writeGuard?.()
     if (current && !current()) return pending
-    const value = input.transient() || blocked.has(key()) ? undefined : original() || undefined
-    pending = drafts.retain([{ scope, value }], current).then((result) => {
+    const value = eligibleText()
+    const point = checkpoint, target = scope
+    let saved: Saved<string> | undefined
+    pending = drafts.retain([{ scope, value }], (_, at) => {
+      if (current && !current()) return false
+      if (value) saved = { ...target, value, at }
+      return true
+    }).then((result) => {
+      if (result === "saved") point.saved = saved
       if (visit === epoch && revision === seq) saveFailed.set(result !== "saved")
     })
     return pending
@@ -65,10 +83,13 @@ export function composerRecovery(input: RecoveryInput) {
   function leave() {
     flush()
     saveFailed.set(false)
+    earlier.set(undefined)
+    removing.set(false)
     visit++
     revision = 0
     dirty = suppressed = false
     scope = undefined
+    checkpoint = {}
     status.set("pending")
   }
   cleanup(leave)
@@ -136,10 +157,47 @@ export function composerRecovery(input: RecoveryInput) {
     }
   }
   function readStatus() {
+    // A missing detail is not a pending storage operation. In particular
+    // an inaccessible Quick chat must still let its author clear local text.
+    // Edits made before the first detail are reconciled separately in attach.
     const expected = automaticScope()
     if (!expected) return "ready"
     const state = status()
     return scope && sameRecoveryScope(scope, expected) ? state : "pending"
+  }
+  // A manual copy and an automatic text backup can both survive a crash.
+  // Keep the earlier text out of the live editor until it has been reviewed.
+  function review() {
+    const row = earlier(), active = automaticScope()
+    return row && active && sameRecoveryScope(row, active) ? row : undefined
+  }
+  async function removeReviewed(row: Saved<string>) {
+    if (removing() || review() !== row) return
+    const epoch = visit, allowed = input.writeGuard?.()
+    removing.set(true)
+    // A user can type before the first session detail arrives. Keep that
+    // edit in the same transaction as the confirmed removal, even on quit.
+    const live = eligibleText()
+    const value = live && live.length <= automaticTextLimit ? live : undefined
+    let saved: Saved<string> | undefined
+    const write = drafts.retain([{ scope: row, value }], (rows, at) => {
+      if (review() !== row || (allowed && !allowed()) || live !== eligibleText() ||
+        !rows.some(item => sameText(item, row))) return false
+      if (value) saved = { ...row, at, value }
+      return true
+    })
+    // Normal quit waits for reviewed replacements just like any text write.
+    pending = write.then(() => {})
+    const result = await write
+    if (visit !== epoch || earlier() !== row) return
+    // A newer backup must be read before this visit can write again.
+    batch(() => {
+      removing.set(false)
+      checkpoint = result === "saved" ? { saved } : {}
+      if (result === "saved") saveFailed.set(live !== value)
+      earlier.set(undefined)
+      status.set(result === "saved" ? "ready" : "failed")
+    })
   }
   async function attach() {
     const next = automaticScope()
@@ -148,15 +206,28 @@ export function composerRecovery(input: RecoveryInput) {
     const epoch = ++visit,
       before = revision
     scope = next
+    earlier.set(undefined)
+    removing.set(false)
     status.set("pending")
     if (input.hasWork()) blocked.add(key())
     // A missing row proves the editor is empty only after a successful read.
     const rows = await drafts.inspect(next.origin, actor => actor === next.actor)
-    if (visit !== epoch || !input.enabled()) return
-    if (!rows) return status.set("failed")
-    const saved = rows.find(row => sameRecoveryScope(row, next))?.value
+    const row = rows?.find(entry => sameRecoveryScope(entry, next))
+    // An empty automatic slot permits temporary edits and manual export
+    // even if the explicit copy index is unavailable.
+    const ready = !row || await input.copiesReady()
+    if (visit !== epoch) return
+    const active = automaticScope()
+    if (!active || !sameRecoveryScope(active, next)) {
+      scope = undefined
+      status.set("pending")
+      return
+    }
+    if (!rows || !ready) return status.set("failed")
+    const saved = row?.value
+    const continued = !!row && sameText(row, checkpoint.saved) && !input.transient() && !blocked.has(key())
     if (
-      saved &&
+      saved && !continued &&
       !suppressed &&
       revision === before &&
       !input.draft() &&
@@ -167,9 +238,20 @@ export function composerRecovery(input: RecoveryInput) {
       dirty = false
       input.draft.set(saved)
       dirty = false
-    } else dirty = !!input.draft() || input.hasWork() || input.transient() || revision !== before
+    } else if (row && !continued && row.value !== original()) {
+      dirty = false
+      earlier.set(row)
+      status.set("review")
+      return
+    } else dirty = continued || !!input.draft() || input.hasWork() || input.transient() || revision !== before
+    checkpoint.saved = row
     status.set("ready")
     if (dirty) flush()
   }
-  return { recall, canRestore, choose, attach, leave, forget, submit, finish, flush, detach, saveFailed, readStatus }
+  return {
+    recall, canRestore, choose, attach, leave, forget, submit, finish, flush, detach, saveFailed, readStatus,
+    checkpoint: () => checkpoint,
+    resume(point?: TextCheckpoint) { checkpoint = point ?? {} },
+    priorText: { review, removing, removeReviewed },
+  }
 }

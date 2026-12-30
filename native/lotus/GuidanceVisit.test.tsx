@@ -11,14 +11,18 @@ type DetailState = "same" | "unreadable" | "replaced" | "denied"
 
 async function split(outcome: Outcome = "accepted", photo = false, draft = text) {
   let running = true, preflight = false, reads = 0, submitted = false
+  // Keep the request pending until the test has actually hidden or changed the split.
+  let release!: () => void
+  const response = new Promise<void>(resolve => { release = resolve })
   let state: DetailState = "same"
   const app = await composerApp("two", {
     [api + "runs/active"]: { body: { sessions: [{ session_id: "one", run_id: "r" }] } },
-    [detail]: () => {
+    [detail]: async () => {
       reads++
+      if (preflight) await response
       if (state === "unreadable") return { status: 503 }
       return {
-        headers: { etag: '"1"' }, delay: preflight ? 1000 : 0,
+        headers: { etag: '"1"' },
         body: { session: {
           ...root, is_running: running, activity: running ? "running" : "idle",
           created_at: state === "replaced" ? "2026-12-01T12:00:00.000000001Z" : root.created_at,
@@ -27,10 +31,11 @@ async function split(outcome: Outcome = "accepted", photo = false, draft = text)
       }
     },
     [queue]: { body: { messages: [] } },
-    ["POST " + queue]: request => {
+    ["POST " + queue]: async request => {
       submitted = true
+      await response
       return {
-        delay: 1000, status: outcome === "503" ? 503 : 200, body: {
+        status: outcome === "503" ? 503 : 200, body: {
           id: outcome === "wrong" ? "different" : JSON.parse(request.body!).id,
           activation_pending: outcome === "malformed" ? "false" : false,
         },
@@ -62,20 +67,24 @@ async function split(outcome: Outcome = "accepted", photo = false, draft = text)
     await app.press("id:refresh-peer")
     await app.waitUntil(() => reads > start + (next === "replaced" ? 1 : 0))
   }
-  return { app, refresh, stop() { running = false } }
+  async function finish() {
+    release()
+    await app.waitFor("text:settled")
+  }
+  return { app, finish, refresh, stop() { running = false } }
 }
 
 test("split guidance checks the creation witness before posting at the original ID and birth", async () => {
-  const { app } = await split("replacement")
-  await app.waitFor("text:settled")
+  const { app, finish } = await split("replacement")
+  await finish()
   expect(writes(app).length).toBe(0)
 })
 
 for (const reopen of [false, true]) {
   test("split guidance receipt clears the submitted draft exactly once, reopen early " + reopen, async () => {
-    const { app, stop, refresh } = await split("accepted", reopen)
+    const { app, stop, refresh, finish } = await split("accepted", reopen)
     if (reopen) await app.press(toggle)
-    await app.waitFor("text:settled")
+    await finish()
     stop()
     await refresh("same")
     if (!reopen) await app.press(toggle)
@@ -90,8 +99,8 @@ for (const reopen of [false, true]) {
 
 for (const outcome of ["preflight", "503", "wrong", "malformed"] as const) {
   test("split guidance keeps the draft without verified acceptance · " + outcome, async () => {
-    const { app } = await split(outcome)
-    await app.waitFor("text:settled")
+    const { app, finish } = await split(outcome)
+    await finish()
     await app.press(toggle)
     await app.waitFor(input)
     expect(app.value(input)).toBe(text)
@@ -100,9 +109,9 @@ for (const outcome of ["preflight", "503", "wrong", "malformed"] as const) {
 }
 
 test("a hidden split guidance receipt cannot clear newer edits", async () => {
-  const { app } = await split()
+  const { app, finish } = await split()
   await app.press("id:edit-peer")
-  await app.waitFor("text:settled")
+  await finish()
   await app.press(toggle)
   await app.waitFor(input)
   expect(app.value(input)).toBe("later edit")
@@ -112,12 +121,12 @@ test("a hidden split guidance receipt cannot clear newer edits", async () => {
 for (const state of ["unreadable", "denied", "replaced"] as const) {
   test("a hidden split guidance receipt requires the original readable session · " + state, async () => {
     const original = state === "replaced" ? "later edit" : text
-    const { app, refresh } = await split("accepted", false, original)
+    const { app, refresh, finish } = await split("accepted", false, original)
     await refresh(state)
     if (state === "unreadable") await app.waitFor("text:not read")
     if (state === "replaced") await app.press("id:edit-peer")
     expect(app.shows("text:saving")).toBe(true)
-    await app.waitFor("text:settled")
+    await finish()
     await app.press(toggle)
     await app.waitFor(input)
     expect(app.value(input)).toBe(original)

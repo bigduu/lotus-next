@@ -100,7 +100,7 @@ export function ComposerHistory(p: { chat: Conversation; focus: () => void }) {
       trigger={
         <View
           testID="sent"
-          disabled={c.busy() || c.connecting()}
+          disabled={c.busy() || c.connecting() || c.retention?.editingBlocked()}
           role="button"
           focusable
           accessible
@@ -113,7 +113,7 @@ export function ComposerHistory(p: { chat: Conversation; focus: () => void }) {
       }
       options={options()}
       choose={(id) => {
-        if (c.busy() || c.connecting()) return
+        if (c.busy() || c.connecting() || c.retention?.editingBlocked()) return
         if (id === "restore" && c.canRestore()) c.recall()
         else if (id.startsWith("entry-")) {
           const value = items()[Number(id.slice(6))]?.content

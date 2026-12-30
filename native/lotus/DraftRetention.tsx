@@ -4,6 +4,7 @@ import type { Conversation } from "./conversation"
 import { type Retained } from "./DraftStorage"
 import { localize as l, text as tr } from "./preferences"
 import { saveFile } from "./nativeExport"
+import { EarlierText } from "./EarlierText"
 import { checkOwner } from "./settingsCatalog"
 
 type Decision = { kind: "remove" | "replace" | "restart"; entry: Retained }
@@ -16,8 +17,7 @@ function ReadOnlyWithdrawals(props: { chat: Conversation }) {
   const label = () => l("丢弃本会话的撤回副本", "Discard this chat’s withdrawn copies",
     "捨棄本對話的撤回副本", "この会話の取り消し済みのコピーを破棄",
     "Supprimer les copies retirées de cette discussion", "इस चैट की वापस ली गई प्रतियाँ हटाएँ")
-  const ready = () => !!c.info()?.birth && c.info()?.executionAllowed === false &&
-    !!w.items().length && !c.busy() && !c.connecting() && !w.reading()
+  const ready = () => w.discardOnly() && !c.busy() && !c.connecting() && !w.reading()
   function ask() {
     if (!ready()) return
     const visit = c.captureVisit(), copies = w.items()
@@ -97,10 +97,14 @@ function location(c: Conversation, resource: string) {
 
 export function DraftRetention(props: { chat: Conversation; save?: typeof saveFile }) {
   const c = props.chat, r = c.retention, w = c.withdrawals
+  const index = signal(0)
+  const position = () => index() % Math.max(1, w.items().length)
+  const selected = () => w.items()[position()]
+  const locked = () => c.busy() || c.connecting() || w.reading()
   const decision = signal<Decision | null>(null), managing = signal(false), exporting = signal(false)
   const attachments = () => !!c.images.items().length || !!c.files.items().length
   const recoverable = () => attachments() || c.protectedDraft() || c.textSaveFailed() || (!c.selected() && !!c.draft())
-  const canOffer = () => !!r.current() || (!!r.scope() && recoverable())
+  const canOffer = () => !!r.current() || (!c.photoReview?.() && !!r.scope() && recoverable())
   const label = () => {
     if (r.saving()) return tr("desktop_saving")
     if (r.uncertain()) return tr("desktop_uncertain")
@@ -166,6 +170,9 @@ export function DraftRetention(props: { chat: Conversation; save?: typeof saveFi
           {l("会话身份已变化。请清空原稿后重新导入。", "This conversation changed. Clear this draft before importing again.")}
         </Text>
       </If>
+      <If when={!!c.priorText?.review()}>
+        <EarlierText chat={c} />
+      </If>
       <If when={r.unavailable()}>
         <View class="flex-row items-center gap-2 px-2">
           <Text class="min-w-0 flex-1 text-xs text-destructive">
@@ -211,20 +218,27 @@ export function DraftRetention(props: { chat: Conversation; save?: typeof saveFi
       <If when={!!c.info()?.birth && c.info()?.executionAllowed === true && !!w.items().length}>
         <View class="flex-row flex-wrap items-center gap-2 px-2 py-1">
           <Text class="min-w-0 flex-1 text-xs text-muted-foreground">
-            {l("已撤回", "Withdrawn") + " · " + w.items().length + " · " + (w.items()[0]?.text.slice(0, 60) || tr("add_images_9f0d4e46"))}
+            {l("已撤回", "Withdrawn", "已撤回", "取り消し済み", "Retiré", "वापस लिया") +
+              " · " + (position() + 1) + "/" + w.items().length + " · " +
+              (selected()?.text.slice(0, 60) || tr("add_images_9f0d4e46"))}
           </Text>
-          <Button id="restore-withdrawn" compact label={tr("composer_restore_previous_draft")}
-            disabled={r.busy() || r.occupied() || !!r.current() || w.reading()}
-            onPress={() => void w.restore(w.items()[0])} />
-          <If when={!!w.items()[0]?.text && (!!w.items()[0]?.images.length || !!w.items()[0]?.incomplete)}>
-            <Button id="restore-withdrawn-text" compact label={tr("analysis_keep")}
-              disabled={r.busy() || r.occupied() || !!r.current() || w.reading()}
-              onPress={() => void w.restore(w.items()[0], true)} />
+          <If when={w.items().length > 1}>
+            <Button id="next-withdrawn" compact disabled={locked()}
+              label={l("下一条", "Next", "下一則", "次の項目", "Suivant", "अगला")}
+              onPress={() => index.set(position() + 1)} />
           </If>
-          <Button id="drop-withdrawn" compact label={tr("remove_6135d415")} disabled={w.reading()} onPress={() => w.drop(w.items()[0])} />
+          <Button id="restore-withdrawn" compact label={tr("composer_restore_previous_draft")}
+            disabled={r.busy() || r.occupied() || !!r.current() || locked()}
+            onPress={() => void w.restore(selected())} />
+          <If when={!!selected()?.text && (!!selected()?.images.length || !!selected()?.incomplete)}>
+            <Button id="restore-withdrawn-text" compact label={tr("analysis_keep")}
+              disabled={r.busy() || r.occupied() || !!r.current() || locked()}
+              onPress={() => void w.restore(selected(), true)} />
+          </If>
+          <Button id="drop-withdrawn" compact label={tr("remove_6135d415")} disabled={locked()} onPress={() => w.drop(selected())} />
         </View>
       </If>
-      <If when={!!c.info()?.birth && c.info()?.executionAllowed === false && !!w.items().length}>
+      <If when={w.discardOnly()}>
         <ReadOnlyWithdrawals chat={c} />
       </If>
       <If when={managing()}>

@@ -8,27 +8,8 @@ import { Composer } from "./Composer"
 import { EnvironmentMenu } from "./DraftContext"
 import { Transcript } from "./ChatView"
 import { createConversation } from "./conversation"
-
-// A context-local, empty live snapshot. The fixture can exercise actual
-// connected-session admission without opening a socket or a system picker.
-class SnapshotSocket {
-  onopen?: () => void
-  onmessage?: (event: { data: string }) => void
-  constructor() {
-    queueMicrotask(() => this.onopen?.())
-  }
-  send(raw: string) {
-    const { type, ch } = JSON.parse(raw)
-    const frame = type === "hello"
-      ? { type: "welcome" }
-      : { ch, seq: 1, event: { type: "snapshot", version: 1, history_committed: false, messages: [] } }
-    if (type === "hello" || ch?.startsWith("message."))
-      queueMicrotask(() => this.onmessage?.({ data: JSON.stringify(frame) }))
-  }
-  close() {}
-  addEventListener() {}
-}
-Object.assign(globalThis, { WebSocket: SnapshotSocket })
+import { SnapshotSocket } from "./SnapshotSocketFixture"
+import { interruptPng } from "./PngDropFixture"
 
 function Restarts(props: {
   chat: ReturnType<typeof createConversation>
@@ -38,11 +19,38 @@ function Restarts(props: {
 }) {
   const c = props.chat
   const attempts = signal(0)
+  // The driver drops URLs immediately. Defer the original receiver's call
+  // to model a host that finishes materializing the files after navigation.
+  const delivery = signal("idle")
+  let release: (() => Promise<void>) | undefined
+  async function toggleDrop() {
+    if (release) {
+      await release()
+      release = undefined
+      delivery.set("delivered")
+      return
+    }
+    const drop = c.dropFiles
+    c.dropFiles = async (...args) => {
+      c.dropFiles = drop
+      release = () => drop(...args)
+      delivery.set("held")
+    }
+  }
   const peer = createConversation(c)
   c.mirror(peer)
   effect(() => {
     if (peer.base() && peer.base() !== c.base() && !peer.busy() && !peer.connecting()) peer.disconnect()
   })
+  const changed = signal(false)
+  async function replaceBackup(text: boolean) {
+    const key = "lotus.composer.recovery.v1"
+    const rows = JSON.parse((await Storage.getItem(key))!)
+    if (text) rows[0].value = "separate text"
+    else rows[0].at--
+    await Storage.setItem(key, JSON.stringify(rows))
+    changed.set(true)
+  }
   function exitHost() {
     bindProfile()
     revokeEngine()
@@ -60,6 +68,7 @@ function Restarts(props: {
       <View class="flex-row gap-1">
         <Button id="host-auto" label="Policy" onPress={() => c.applyPermissionDefault("auto")} />
         <Button id="host-exit" label="Exit host" onPress={exitHost} />
+        <Button id="interrupt-stream" label="Offline" onPress={() => SnapshotSocket.stream?.onclose?.()} />
         <Button id="host-return" label="Reconnect" onPress={() => void restart(props.profile)} />
         <Button id="host-other" label="Rebind" onPress={() => void restart("b8".repeat(16))} />
         <Button id="host-close" label="Quit" onPress={() => void flushBeforeQuit(c.flushForReturn).then(exitHost)} />
@@ -73,9 +82,15 @@ function Restarts(props: {
       </View>
       <View class="flex-row gap-1">
         <DeferredRecovery />
+        <If when={!c.base()}>
+          <Button id="another-text" label={changed() ? "Replaced" : "New text"} onPress={() => void replaceBackup(true)} />
+          <Button id="another-time" label="New time" onPress={() => void replaceBackup(false)} />
+        </If>
         <Button id="peer-toggle" label="Switch editor" onPress={() => props.show(!props.split())} />
         <Button id="peer-new" label="Split draft" onPress={() => peer.select("")} />
         <Text>{[peer.selected(), peer.draft(), peer.sideQuestion(), peer.unsavedForHandoff()].join("|")}</Text>
+        <Button id="defer-drop" label={delivery()} onPress={() => void toggleDrop()} />
+        <Button id="interrupt-png" label="Switch on read" onPress={() => interruptPng(c, delivery.set)} />
       </View>
       <If when={props.split() && !!peer.base()}>
         <Composer chat={peer} secondary />
@@ -123,6 +138,10 @@ function Fixture() {
   return (
     <View class="flex-1">
       <View class="flex-row gap-2 p-2">
+        <Button id="refresh-current" label="Refresh" onPress={c.refreshCurrent} />
+        <If when={c.list().some(s => s.chat_transport === "local-jsonl")}>
+          <Button id="session-quick-photo" label="Local" onPress={() => c.select(c.list().find(s => s.chat_transport === "local-jsonl")!.id)} />
+        </If>
         <Button id="session-one" label="One" onPress={() => c.select("one")} />
         <Button id="session-two" label="Two" onPress={() => c.select("two")} />
         <Button id="new-chat" label="New" onPress={() => c.select("")} />

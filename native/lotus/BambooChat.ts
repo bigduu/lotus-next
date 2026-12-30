@@ -1,4 +1,5 @@
 import { localize as l, text as tr } from "./preferences"
+import { exceedsChatLimit } from "../../src/lib/chatImagePolicy"
 import { localRequest, localReceipt, isLocalTextChatId } from "./LocalChat"
 import { streamSocket, type StreamSocket } from "./Transport"
 import type { Attachment } from "./attachments"
@@ -13,7 +14,7 @@ import {
   type ServerFrame,
 } from "./messageProjection"
 import type { OrdinaryEffort, PickerModelRef } from "./modelEffort"
-import { request, sessionURL, type Connection, type PermissionMode, type SessionSnapshot } from "./BambooSession"
+import { BambooResponseError, request, sendRequest, sessionURL, type Connection, type PermissionMode, type SessionSnapshot } from "./BambooSession"
 
 export interface SessionItem {
   id: string
@@ -168,7 +169,7 @@ export async function tasks(target: Connection): Promise<TaskItem[]> {
     }
   })
 }
-function chatPayload(
+export function chatRequest(
   session: string | undefined,
   message: string,
   id: string,
@@ -187,7 +188,7 @@ function chatPayload(
         root_orchestration_only: options.ultra,
         thinking_mode: options.ultra ? "ultra" : "standard",
       }
-  return JSON.stringify({
+  return {
     session_id: session,
     expected_root_mode: session ? options.expectedRootMode : undefined,
     message,
@@ -201,7 +202,12 @@ function chatPayload(
     images: options.images?.length
       ? options.images.map(({ base64, name, type, size }) => ({ base64, name, type, size }))
       : undefined,
-  })
+  }
+}
+function chatPayload(session: string | undefined, message: string, id: string, options: SendOptions) {
+  const body = chatRequest(session, message, id, options)
+  if (exceedsChatLimit(body)) throw Error(tr("image_request_rejected"))
+  return JSON.stringify(body)
 }
 export async function recoverFirst(base: string, message: string, id: string, options: SendOptions) {
   const response = await request(base + "/api/v1/chat/recover", {
@@ -218,6 +224,10 @@ export async function recoverFirst(base: string, message: string, id: string, op
     return { state: "rejected" as const }
   return { state: "unknown" as const }
 }
+// Only the structured text-only refusal proves that this attempt did not
+// admit the images. A generic 400 or a lost receipt remains unconfirmed.
+export class TextOnlyPhotoError extends BambooResponseError {}
+
 export async function submit(
   base: string,
   session: string | undefined,
@@ -226,7 +236,7 @@ export async function submit(
   options: SendOptions,
 ) {
   const ref = { base, session: session ?? "" }
-  const response = await request(
+  const response = await sendRequest(
     base + "/api/v1/chat",
     options.localText
       ? localRequest(ref, message, id, options)
@@ -236,6 +246,13 @@ export async function submit(
           body: chatPayload(session, message, id, options),
         },
   )
+  if (!response.ok) {
+    if (response.status === 400 && session && options.images?.length && !options.reference) {
+      const failure = await response.json().catch(() => undefined)
+      if (failure?.error?.code === "local_chat_unsupported_input") throw new TextOnlyPhotoError(400)
+    }
+    throw new BambooResponseError(response.status)
+  }
   const receipt = await response.json()
   if (
     options.reference &&

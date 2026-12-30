@@ -106,9 +106,9 @@ export function localRecords<T>(
     inspect: (origin: string, include: (actor: string) => boolean = () => true) =>
       transact((rows) => rows, true, (row) => row.origin === origin && include(row.actor)),
     // An explicit save must fit in full without evicting another room or origin.
-    retain(changes: { scope: RecoveryScope; value?: T }[], allow?: (rows: readonly Saved<T>[]) => boolean) {
+    retain(changes: { scope: RecoveryScope; value?: T }[], allow?: (rows: readonly Saved<T>[], at: number) => boolean) {
       return transact((rows, now) => {
-        if (allow && !allow(rows)) return "stale" as const
+        if (allow && !allow(rows, now)) return "stale" as const
         const next = rows.filter((row) => !changes.some(({ scope }) => sameRecoveryScope(scope, row)))
         for (const { scope, value } of changes) {
           if (value === undefined) continue
@@ -144,9 +144,10 @@ export function localRecords<T>(
   }
 }
 
+export const automaticTextLimit = 8192
 export const drafts = localRecords(
   "lotus.composer.recovery.v1",
   4,
   8 * 60 * 60 * 1000,
-  (value): value is string => typeof value === "string" && value.length > 0 && value.length <= 8192,
+  (value): value is string => typeof value === "string" && value.length > 0 && value.length <= automaticTextLimit,
 )

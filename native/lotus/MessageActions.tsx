@@ -6,6 +6,9 @@ import type { InteractiveConversation } from "./ChatView"
 import { messageOperations, type Source, type Selection } from "./MessageOperations"
 import type { CheckpointPreview } from "./MessageOperations"
 import { sensitive } from "./ConversationHistory"
+import { lessonVisit, sameVisit, type LessonVisit } from "./LessonCorrections"
+import { LessonDialog } from "./LessonDialog"
+import { text as label } from "./preferences"
 
 type Details = SessionSnapshot & { birth?: string; lastRunStatus?: string; resumeInterrupted?: boolean }
 function source(c: InteractiveConversation): Source | null {
@@ -87,6 +90,7 @@ function previewText(value: CheckpointPreview) {
 export function MessageActions(props: { chat: InteractiveConversation; row: TranscriptRow }) {
   const c = props.chat,
     menu = signal(false),
+    lesson = signal<LessonVisit | null>(null),
     dialog = signal<Dialog | null>(null),
     draft = signal("")
   let alive = true
@@ -95,6 +99,8 @@ export function MessageActions(props: { chat: InteractiveConversation; row: Tran
   })
   const current = (d: Dialog) =>
     alive && same(c, d.origin) && JSON.stringify(selection(c, props.row)) === JSON.stringify(d.target)
+  const visit = () => lessonVisit(c, source(c), props.row)
+  const reviewing = () => alive && !!lesson() && sameVisit(lesson()!, visit())
   function options(): Choice[] {
     const items: Choice[] = [{ id: "copy", label: "复制消息", glyph: <Icon name="copy" /> }]
     const target = selection(c, props.row)
@@ -110,6 +116,7 @@ export function MessageActions(props: { chat: InteractiveConversation; row: Tran
       add("edit")
     if (target.row.role === "assistant" && target.latest && target.question && !target.question.delivered)
       add("regenerate")
+    if (visit()) items.push({ id: "correction", label: label("lesson_review") })
     if (!target.latest) add("restore", true)
     return items
   }
@@ -125,6 +132,10 @@ export function MessageActions(props: { chat: InteractiveConversation; row: Tran
     const origin = source(c),
       target = selection(c, props.row)
     if (!origin || !target || !options().some((v) => v.id === id)) return
+    if (id === "correction") {
+      if (!lesson()) lesson.set(visit() ?? null)
+      return
+    }
     const d: Dialog = { action: id as Action, target, origin }
     if (id === "restore") {
       c.busy.set(true)
@@ -225,6 +236,9 @@ export function MessageActions(props: { chat: InteractiveConversation; row: Tran
           </View>
         }
       />
+      <If when={!!lesson()}>
+        <LessonDialog visit={lesson()!} current={reviewing} close={() => lesson.set(null)} />
+      </If>
       <If when={!!dialog()}>
         <Modal
           title={actions[dialog()!.action]}

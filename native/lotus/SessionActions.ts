@@ -1,3 +1,4 @@
+import { clearGuidance, sameGuidance } from "./QueueWithdrawal"
 import { request, sessionURL, validRevision, type Connection, type SessionSnapshot } from "./BambooSession"
 import { attachment, readHistory, sensitive } from "./ConversationHistory"
 import { canResumeGoal, goalReview, type GoalResumeBinding } from "./GoalReview"
@@ -22,7 +23,10 @@ type Permission = {
 export type Question = { id: string; question: string; options: string[]; custom: boolean; permission?: Permission }
 export type Timing = "after_round" | "after_run"
 export type GuidanceUpload = { name: string; base64: string; type: string; size: number }
-export type Guidance = { id: string; text: string; mode: Timing; images: string[]; incomplete?: boolean }
+export type Guidance = {
+  id: string; text: string; mode: Timing; images: string[]; incomplete?: boolean
+  created?: string; revision?: number | string
+}
 export type ChildRequest = {
   parent: string
   session: string
@@ -291,7 +295,7 @@ export function sessionActions(target: Connection, active: () => boolean, accept
   }
   async function queue(): Promise<Guidance[]> {
     const data = await call(path + "/guidance")
-    check(isRecord(data) && Array.isArray(data.messages))
+    check(isRecord(data) && Array.isArray(data.messages) && (data.session_id === undefined || data.session_id === sid))
     const items = data.messages.map((m) => {
       check(
         isRecord(m) &&
@@ -301,12 +305,20 @@ export function sessionActions(target: Connection, active: () => boolean, accept
       )
       const mode: Timing = m.mode === "after_run" ? "after_run" : "after_round"
       const images = strings(m.images) ? m.images.map((id) => attachment(target, id)).filter(Boolean) : []
+      const created = typeof m.created_at === "string" && /^\d{4}-\d\d-\d\dT/.test(m.created_at) &&
+        Number.isFinite(Date.parse(m.created_at)) ? m.created_at : undefined
+      const revision = (typeof m.revision === "string" && !!m.revision.trim()) ||
+        (typeof m.revision === "number" && Number.isSafeInteger(m.revision) && m.revision >= 0)
+        ? m.revision : undefined
       return {
         id: m.id,
         text: m.text,
         mode,
         images,
-        incomplete: m.images != null && (!Array.isArray(m.images) || m.images.length !== images.length),
+        created,
+        revision,
+        incomplete: (m.images != null && (!Array.isArray(m.images) || m.images.length !== images.length)) ||
+          (m.revision != null && revision === undefined),
       }
     })
     check(new Set(items.map((m) => m.id)).size === items.length)
@@ -352,13 +364,25 @@ export function sessionActions(target: Connection, active: () => boolean, accept
     // A later lookup cannot supply the missing identity of the displayed row.
     check(!!birth && key(item.id))
     const queued = (await queue()).find((entry) => entry.id === item.id)
-    check(queued && queued.text === item.text && queued.mode === item.mode &&
-      !item.incomplete && !queued.incomplete && JSON.stringify(queued.images) === JSON.stringify(item.images))
+    check(queued && sameGuidance(queued, item))
     // The same queue ID and payload may exist in a replacement session.
     const { session } = await verify(birth)
     check(session.kind === "root" && !session.parent_session_id && session.created_at === created)
-    await call(path + "/guidance/" + encodeURIComponent(item.id), "DELETE")
+    await cancelGuidance(item.id)
     return queued
+  }
+  async function cancelGuidance(id: string) {
+    check(key(id))
+    await call(path + "/guidance/" + encodeURIComponent(id), "DELETE")
+  }
+  function clearQueue(
+    items: Guidance[], scope: string, current: () => boolean, receiving: () => boolean,
+    confirmed: (item: Guidance) => void,
+  ) {
+    return clearGuidance(items, {
+      target, scope, current: () => active() && current(), receiving: () => acceptQueueReceipt() && receiving(),
+      queue, cancel: cancelGuidance, confirmed,
+    })
   }
   async function hasLoop() {
     const data = await call(api + "bootstrap")
@@ -479,6 +503,7 @@ export function sessionActions(target: Connection, active: () => boolean, accept
     queue,
     prepareGuidance,
     withdraw,
+    clearQueue,
     loop,
     hasLoop,
     saveGoal,

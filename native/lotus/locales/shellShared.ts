@@ -1,6 +1,111 @@
 import type { LabelKey } from "../preferences"
 
 export const shellShared = {
+  local_image_limit: [
+    "目前對話只接受文字。可將本次文字和圖片帶到新對話，原記錄留在這裡。",
+    "ここではテキストのみ送信できます。文章と画像を新しいチャットへ移せます。履歴はここに残ります。",
+    "Ce chat accepte uniquement du texte. Déplacez le brouillon et les images vers un nouveau chat. L’historique reste ici.",
+    "यह चैट केवल टेक्स्ट लेती है। ड्राफ़्ट और चित्र नई चैट में ले जाएँ। पुराना इतिहास यहीं रहेगा।",
+  ],
+  local_image_move: ["帶草稿開新對話", "下書きで新規チャット", "Nouveau chat avec ce brouillon", "ड्राफ़्ट से नई चैट खोलें"],
+  local_image_review: [
+    "傳送前請核對草稿與模型。記錄仍在原對話。",
+    "送信前に下書きとモデルを確認してください。履歴は元のチャットに残ります。",
+    "Vérifiez le brouillon et le modèle avant l’envoi. L’historique reste dans le chat d’origine.",
+    "भेजने से पहले ड्राफ़्ट और मॉडल जाँचें। इतिहास मूल चैट में रहेगा।",
+  ],
+  local_image_return: ["帶草稿返回原對話", "下書きを持って戻る", "Revenir avec le brouillon", "ड्राफ़्ट के साथ वापस जाएँ"],
+  image_route_unknown: [
+    "尚未確認目前模型是否支援圖片。",
+    "このモデルの画像対応は未確認です。",
+    "La prise en charge des images par ce modèle reste à vérifier.",
+    "इस मॉडल में चित्रों का समर्थन अभी सत्यापित नहीं हुआ है।",
+  ],
+  image_route_unsupported: [
+    "目前的模型無法辨識圖片。請選擇支援圖片的模型，或在設定中指定備用視覺模型。",
+    "このモデルでは画像を読み取れません。画像対応モデルを選ぶか、設定で代替の視覚モデルを指定してください。",
+    "Ce modèle ne peut pas lire les images. Sélectionnez un modèle compatible ou configurez un modèle de vision de secours dans les paramètres.",
+    "यह मॉडल चित्र नहीं पढ़ सकता। चित्रों को समझने वाला मॉडल चुनें या सेटिंग में वैकल्पिक विज़न मॉडल तय करें।",
+  ],
+  image_route_fallback: [
+    "圖片可能會傳送給 {{model}} 分析。",
+    "画像は解析のため {{model}} に送信される場合があります。",
+    "Les images peuvent être envoyées à {{model}} pour analyse.",
+    "विश्लेषण के लिए चित्र {{model}} को भेजे जा सकते हैं।",
+  ],
+  image_request_limit: [
+    "圖片編碼後已超過整個請求的 25 MiB 上限。請移除部分圖片或壓縮副本。",
+    "エンコード後の画像だけでリクエストの上限 25 MiB を超えます。画像を減らすか、コピーを圧縮してください。",
+    "Les images encodées dépassent à elles seules la limite de 25 Mio. Retirez des images ou compressez des copies.",
+    "एन्कोड किए गए चित्र ही 25 MiB की सीमा से बड़े हैं। कुछ चित्र हटाएँ या उनकी प्रतियाँ संपीड़ित करें।",
+  ],
+  image_request_rejected: [
+    "整個請求過大。請縮短文字、移除圖片或壓縮副本。",
+    "リクエストが大きすぎます。本文を短くするか、画像を減らすか、コピーを圧縮してください。",
+    "La requête est trop volumineuse. Raccourcissez le texte, retirez des images ou compressez des copies.",
+    "पूरा अनुरोध बहुत बड़ा है। पाठ छोटा करें, कुछ चित्र हटाएँ या उनकी प्रतियाँ संपीड़ित करें।",
+  ],
+  // Reply-specific lesson review
+  lesson_pending_source: ["待同步的經驗", "同期を待っている教訓", "Leçon en attente de synchronisation", "सिंक की प्रतीक्षा में सीख"],
+  lesson_historical: [
+    "這則舊回覆已無法暫時略過經驗。", "古い返信のため、一度だけスキップすることはできません。",
+    "Cette réponse est trop ancienne pour ignorer la leçon une fois.", "इस पुराने जवाब की सीख को एक बार छोड़ना अब संभव नहीं है।",
+  ],
+  lesson_review: ["查看這則回覆的經驗", "この返信の教訓を確認", "Examiner les leçons", "सीखों की समीक्षा करें"],
+  lesson_explain: [
+    "產生這則回覆時，Bamboo 向模型提供了以下經驗。你可以逐一處理。",
+    "Bamboo はこの返信を生成する際に次の教訓をモデルに渡しました。変更する教訓を選んでください。",
+    "Bamboo a fourni ces leçons au modèle pour cette réponse. Choisissez une leçon à modifier.",
+    "इस जवाब के लिए Bamboo ने मॉडल को ये सीखें दीं। बदलाव के लिए एक सीख चुनें।",
+  ],
+  lesson_loading: ["正在讀取經驗…", "教訓を読み込み中…", "Chargement des leçons…", "सीखें लोड हो रही हैं…"],
+  lesson_empty: [
+    "找不到與這則回覆相符的經驗。", "この返信に一致する教訓はありません。", "Aucune leçon trouvée pour cette réponse.",
+    "इस जवाब से मेल खाने वाली कोई सीख नहीं मिली।",
+  ],
+  lesson_read_error: [
+    "這則回覆或目前的伺服器版本無法提供經驗清單。", "この返信またはサーバーのバージョンでは教訓を取得できません。",
+    "Leçons indisponibles pour cette réponse ou cette version du serveur.",
+    "इस जवाब या सर्वर संस्करण के लिए सीखें उपलब्ध नहीं हैं।",
+  ],
+  lesson_write_error: [
+    "無法確認處理結果，請重新開啟面板查看最新狀態。", "変更を確認できません。パネルを開き直して最新の状態を確認してください。",
+    "Modification non confirmée. Rouvrez ce panneau pour vérifier l’état actuel.",
+    "बदलाव की पुष्टि नहीं हो सकी। ताज़ा स्थिति देखने के लिए पैनल दोबारा खोलें।",
+  ],
+  lesson_section: ["區段", "セクション", "Section", "अनुभाग"],
+  lesson_project: ["專案", "プロジェクト", "Projet", "प्रोजेक्ट"],
+  lesson_global: ["全域", "全体", "Global", "सभी जगह"],
+  lesson_once: ["僅略過一次", "一度だけスキップ", "Ignorer une fois", "एक बार छोड़ें"],
+  lesson_withdraw: ["撤回這則經驗", "教訓を取り消す", "Retirer la leçon", "सीख वापस लें"],
+  lesson_once_confirm: [
+    "只在此工作階段的下一則訊息略過這則經驗嗎？", "このセッションの次のメッセージでのみ、この教訓をスキップしますか？",
+    "Ignorer cette leçon uniquement pour le prochain message de cette session ?",
+    "सिर्फ़ इस सत्र के अगले संदेश के लिए यह सीख छोड़ें?",
+  ],
+  lesson_withdraw_confirm: [
+    "要在上方標示的範圍內撤回這則經驗嗎？該範圍內的其他工作階段也會受到影響。",
+    "上記の範囲でこの教訓を取り消しますか？同じ範囲の他のセッションにも影響します。",
+    "Retirer cette leçon du périmètre indiqué ci-dessus, y compris pour les autres sessions concernées ?",
+    "ऊपर दिए गए दायरे से यह सीख वापस लें? इस दायरे के दूसरे सत्र भी प्रभावित होंगे।",
+  ],
+  lesson_pending: [
+    "已在本機暫停，撤回待同步。", "ローカルで停止しました。取り消しの同期待ちです。",
+    "Mise en pause localement. Retrait en attente de synchronisation.", "यहाँ रोक दिया गया है। वापसी सिंक होने की प्रतीक्षा है।",
+  ],
+  lesson_retry: ["重試同步", "同期を再試行", "Réessayer la synchronisation", "फिर से सिंक करें"],
+  lesson_temporary: [
+    "目前的伺服器只支援暫時略過。", "このサーバーでは一度だけスキップできます。",
+    "Ce serveur permet seulement d’ignorer la leçon une fois.", "यह सर्वर सिर्फ़ एक बार छोड़ने की सुविधा देता है।",
+  ],
+  lesson_skipped: [
+    "下一則訊息會略過這則經驗。", "次のメッセージではこの教訓をスキップします。",
+    "Leçon ignorée pour le prochain message.", "अगले संदेश के लिए यह सीख छोड़ दी जाएगी।",
+  ],
+  lesson_withdrawn: ["已撤回這則經驗。", "教訓を取り消しました。", "Leçon retirée.", "सीख वापस ली गई।"],
+  lesson_back: ["返回", "戻る", "Retour", "वापस"],
+  lesson_close: ["關閉", "閉じる", "Fermer", "बंद करें"],
+  lesson_saving: ["正在儲存…", "保存中…", "Enregistrement…", "सहेजा जा रहा है…"],
   // Session navigation, commands and confirmations
   pin_173f88d2: ["釘選", "固定", "Épingler", "पिन करें"],
   unpin_c92179b7: ["取消釘選", "固定を解除", "Désépingler", "पिन हटाएँ"],

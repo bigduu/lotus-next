@@ -81,6 +81,18 @@ export function composerApp(
   })
 }
 
+export const knownImageRoute = {
+  [api + "bamboo/settings/provider-instances"]: {
+    body: {
+      defaults: { chat: { provider: "local", model: "alpha" } },
+      instances: [{
+        id: "local", type: "openai", label: "Local", enabled: true,
+        config: { runtime_models: ["alpha"] },
+      }],
+    },
+  },
+}
+
 export const contextRoutes = {
   [api + "skills?include_disabled=true&include_management=true&refresh=true"]: {
     body: { skills: [{ id: "local", name: "Local" }] },

@@ -27,8 +27,8 @@ function Fixture() {
       </View>
       <View
         testID="reference-work"
+        disabled={!c.owner() || c.retention.editingBlocked()}
         onPress={() => {
-          c.owner.set(true)
           c.referenceWork({ work_id: "work-1", id: "request-2", title: "核对工单" })
           c.draft.set("回复请求")
         }}

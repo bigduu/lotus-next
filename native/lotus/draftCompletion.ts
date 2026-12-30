@@ -20,6 +20,7 @@ export function createDraftCompletion(chat: Conversation) {
     focused() &&
     !composing() &&
     !chat.busy() &&
+    !chat.retention?.editingBlocked() &&
     !chat.running() &&
     !chat.connecting() &&
     !chat.panel() &&

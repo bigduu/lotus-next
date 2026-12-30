@@ -25,7 +25,7 @@ export function DraftOptions(p: { chat: Conversation; close: () => void }) {
     seq++
   })
   const current = () => alive && scope(c) === context && c.owner() && !c.connecting()
-  const locked = () => !current() || c.busy() || c.running()
+  const locked = () => !current() || c.busy() || c.running() || c.retention?.editingBlocked()
   async function read(next: Source) {
     const request = ++seq
     tab.set(next)
@@ -178,7 +178,7 @@ export function EnvironmentMenu(p: { chat: Conversation }) {
         ]
       : []),
     { key: "project", title: "项目与工作目录", icon: "branch" as const, run: () => c.openProjects("folders") },
-    ...(c.owner()
+    ...(c.owner() && !c.photoReview?.()
       ? [{ key: "context", title: "技能与提示词", icon: "book" as const, run: () => c.contextOpen.set(true) }]
       : []),
     { key: "settings", title: "系统设置", icon: "settings" as const, run: () => c.openPanel("settings") },

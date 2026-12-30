@@ -13,7 +13,10 @@ const capacity = () => l("最多 8 个文件，文本合计不超过 2 MiB。", 
 const invalidText = () => l("无法读取，请选择 UTF-8 文本文件。", "Could not read this file. Choose UTF-8 text.")
 export const unverifiedFiles = () => l("无法核对该会话身份，请刷新会话或升级 Bamboo。", "Could not verify this session. Refresh it or update Bamboo.")
 
-export function fileDraft(identity: () => string, locked: () => boolean, report: (message: string) => void) {
+export function fileDraft(
+  identity: () => string, locked: () => boolean, report: (message: string) => void,
+  onAttach?: (file: ReviewedFile) => void,
+) {
   const items = signal<ReviewedFile[]>([])
   const review = signal<Review | null>(null)
   const loading = signal(false)
@@ -100,6 +103,7 @@ export function fileDraft(identity: () => string, locked: () => boolean, report:
       ? items().map((item) => item === source.preview ? confirmed : item)
       : [...items(), confirmed]
     if (!validFiles(next)) return error.set(capacity())
+    if (!source.attached) onAttach?.(confirmed)
     replace(next)
   }
   return {

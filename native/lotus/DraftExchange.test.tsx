@@ -1,5 +1,5 @@
 import { expect, test, type App } from "nsh/test"
-import { api, chooseContext, composerApp, contextRoutes, root } from "./composerHarness"
+import { api, chooseContext, composerApp, contextRoutes, root, type Routes } from "./composerHarness"
 import { managedOrigin } from "./Transport"
 import { exchangeLimit, exportDraft } from "../../src/shared/utils/draftExchange"
 
@@ -19,13 +19,13 @@ async function show(app: App) {
 
 const recoveryKey = "lotus.composer.recovery.v1"
 const previous = "Unsent before restarting"
-async function delayedRecovery(saved = true) {
+async function delayedRecovery(saved = true, routes: Routes = {}) {
   const profile = "a7".repeat(16)
   const record = {
     origin: managedOrigin, resource: root.id, actor: profile + ":" + root.root_mode_birth_token,
     created: root.created_at, value: previous, at: Date.now(),
   }
-  const app = await composerApp("", {}, saved ? { [recoveryKey]: JSON.stringify([record]) } : {}, undefined, profile, true)
+  const app = await composerApp("", routes, saved ? { [recoveryKey]: JSON.stringify([record]) } : {}, undefined, profile, true)
   await app.waitUntil(() => app.enabled("id:draft-exchange"))
   await app.press("id:defer-recovery")
   await app.press("id:session-one")
@@ -40,6 +40,70 @@ async function fill(app: App) {
   await app.press("id:exchange-choose")
   await app.waitFor("id:exchange-fill")
   await app.press("id:exchange-fill")
+}
+
+test("a delayed automatic draft cannot be replaced by typing, picking, history or a ticket", async () => {
+  const app = await delayedRecovery()
+  const controls = ["message-input", "attach-photo", "attach-file", "sent"]
+  const enabled = () => controls.map(id => app.enabled("id:" + id))
+  if (app.enabled("id:message-input")) await app.type("id:message-input", "early edit")
+  expect(enabled()).toEqual([false, false, false, false])
+  // This fixture invokes the handler directly, independently of the disabled editor.
+  await app.press("id:ticket")
+  await app.press("id:defer-recovery")
+  await app.waitUntil(() => app.value("id:message-input") === previous)
+  expect(app.shows("id:clear-ticket-reference")).toBe(false)
+  expect(enabled()).toEqual([true, true, true, true])
+  expect(app.storage()[recoveryKey]?.includes(previous)).toBe(true)
+  expect(writes(app)).toEqual([])
+  await app.type("id:message-input", "reviewed edit")
+  await app.waitUntil(() => !!app.storage()[recoveryKey]?.includes("reviewed edit"))
+})
+
+test("a failed read keeps the editor protected until the same visit retries", async () => {
+  const app = await delayedRecovery()
+  await app.press("id:fail-recovery")
+  await app.waitFor("id:reload-drafts")
+  expect(app.enabled("id:message-input")).toBe(false)
+  expect(app.enabled("id:attach-photo")).toBe(false)
+  await app.press("id:reload-drafts")
+  await app.waitUntil(() => app.value("id:message-input") === previous)
+  expect(app.enabled("id:message-input")).toBe(true)
+  expect(app.storage()[recoveryKey]?.includes(previous)).toBe(true)
+  expect(writes(app)).toEqual([])
+})
+
+test("an empty automatic slot permits ordinary input after the read", async () => {
+  const app = await delayedRecovery(false)
+  expect(app.enabled("id:message-input")).toBe(false)
+  await app.press("id:defer-recovery")
+  await app.waitUntil(() => app.enabled("id:message-input"))
+  await app.type("id:message-input", "first edit")
+  await app.waitUntil(() => !!app.storage()[recoveryKey]?.includes("first edit"))
+  expect(writes(app)).toEqual([])
+})
+
+for (const change of [403, 404, 503, "quick"] as const) {
+  test("a slow automatic read rechecks the actual destination after a refresh · " + change, async () => {
+    let hidden = false
+    const app = await delayedRecovery(true, {
+      [api + "sessions/one"]: () => !hidden ? { headers: { etag: '"1"' }, body: { session: root } }
+        : change === "quick" ? { body: { session: { ...root, chat_transport: "local-jsonl", title: "Converted" } } }
+        : { status: change },
+    })
+    hidden = true
+    await app.press("id:refresh-current")
+    await app.waitFor(change === "quick" ? "text:Converted" : "text:Bamboo 返回 HTTP " + change)
+    await app.press("id:defer-recovery")
+    await app.waitFor("text:Delay recovery")
+    await app.press("id:capture")
+    expect([app.value("id:message-input"), app.storage()[recoveryKey]?.includes(previous)]).toEqual(["", true])
+    expect(app.shows("id:review-recovery")).toBe(false)
+    hidden = false
+    await app.press("id:refresh-current")
+    await app.waitUntil(() => app.value("id:message-input") === previous)
+    expect(writes(app)).toEqual([])
+  })
 }
 
 test("draft exchange cannot erase a delayed automatic recovery", async () => {
