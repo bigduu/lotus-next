@@ -7,6 +7,27 @@ export type ChatImageAttachment = {
   url: string
 }
 
+// The desktop reader verifies the bytes and only returns these raster formats.
+export function splitImageDrop(paths: readonly string[]) {
+  const images: string[] = []
+  const references: string[] = []
+  for (const path of paths) {
+    if (/\.(?:png|jpe?g|jfif|gif|webp)$/i.test(path)) images.push(path)
+    else references.push(path)
+  }
+  return { images, references }
+}
+
+export function localImageAttachment(name: string, url: string): ChatImageAttachment {
+  const header = /^data:(image\/(?:png|jpeg|gif|webp));base64,/.exec(url)
+  if (!header) throw new Error("Unsupported image format")
+  const base64 = url.slice(header[0].length)
+  if (!base64 || base64.length % 4) throw new Error("Invalid image data")
+  // Bodhi uses padded standard base64. Avoid decoding a second copy for the size.
+  const size = base64.length / 4 * 3 - (base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0)
+  return { id: `${name}-${size}-${url.length}`, name, type: header[1], size, base64, url }
+}
+
 export function fileToAttachment(file: File): Promise<ChatImageAttachment> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()

@@ -3,30 +3,33 @@
     box-shadow var(--motion-fast) var(--motion-ease);
 }
 
+/* A webview without :has() still needs one focus cue on the whole composer. */
+[data-composer-surface]:focus-within {
+  border-color: var(--focus-ring);
+}
+
+[data-composer-surface] .composer-editor:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
 @supports selector(:has(*)) {
   [data-composer-surface]:has(.composer-editor:focus-visible) {
     background: var(--focus-surface);
     border-color: transparent;
-    outline: 2px solid transparent;
-    outline-offset: 2px;
     box-shadow: var(--focus-shadow);
-  }
-
-  [data-composer-surface] .composer-editor:focus-visible {
-    outline: none;
-    box-shadow: none;
   }
 }
 
 @media (forced-colors: active) {
-  [data-composer-surface]:has(.composer-editor:focus-visible) {
+  [data-composer-surface]:focus-within {
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }
 }
 
 /* Tiptap's placeholder and prediction are decorations on the same textbox. */
-.composer-editor p.is-editor-empty:first-child:not(:has([data-draft-completion]))::before {
+.composer-editor:not(.has-draft-completion) p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
   float: left;
   height: 0;

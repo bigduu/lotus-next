@@ -13,7 +13,7 @@
 
 .sidebar-compose {
   background: var(--nav-accent);
-  border-radius: .625rem;
+  border-radius: var(--radius-md);
   color: var(--workspace-accent-foreground, var(--sidebar-primary-foreground));
   box-shadow: 0 1px 2px #001c1810;
 }
@@ -23,8 +23,8 @@
   font-weight: 550;
   color: inherit;
 }
-.sidebar-compose > button:hover,
-.sidebar-compose > button[data-state="open"] { background: color-mix(in srgb, currentColor 10%, transparent); }
+.sidebar-compose > button:is(:hover, [data-state="open"]) { background: #ffffff14; }
+.dark .sidebar-compose > button:is(:hover, [data-state="open"]) { background: #00000014; }
 .sidebar-search > input {
   font-size: .8125rem;
   height: 2.25rem;
