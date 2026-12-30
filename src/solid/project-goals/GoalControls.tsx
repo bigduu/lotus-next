@@ -162,11 +162,13 @@ function CurrentWork(props: { goal: ProjectGoal; paused: boolean; date: GoalProp
   const g = props.goal
   const next = !props.paused && (g.status === "active" || g.status === "blocked") && g.next_check_at
   const waiting = !props.paused && g.status === "active" && g.next_check_at === null
-  const reason = g.reason === "changes" && !waiting ? null : g.reason
-  return <Show when={g.blocker || next || reason || g.progress || g.steps?.length}>
+  const reviewing = g.status === "active" && !!g.proposed_plan?.length
+  const reason = (g.reason === "changes" && !waiting) || (reviewing && g.reason === "owner") ? null : g.reason
+  const blocker = reviewing ? null : g.blocker
+  return <Show when={blocker || next || reason || g.progress || g.steps?.length}>
     <div class="goal-now">
-      <Show when={g.blocker}><div class="goal-blocker">
-        <CircleAlert aria-hidden="true" /><div><strong>{text("goals_blocked")}</strong><p class="fu-report" dir="auto">{g.blocker}</p></div>
+      <Show when={blocker}><div class="goal-blocker">
+        <CircleAlert aria-hidden="true" /><div><strong>{text("goals_blocked")}</strong><p class="fu-report" dir="auto">{blocker}</p></div>
       </div></Show>
       <Show when={next}>{at =>
         <div class="goal-next"><Clock3 aria-hidden="true" /><div>

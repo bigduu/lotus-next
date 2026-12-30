@@ -637,7 +637,8 @@ for (const mode of ["legacy", "guest"] as const) {
 
 function ticketProposal(): ProjectGoal {
   return { ...goal("active"), mode: "manage", reason: "owner", next_check_at: null, steps: [],
-    progress: null, blocker: null, next_reason: null, ticket_ids: [], expires_at: "2100-01-01T00:00:00Z",
+    progress: "先生成带签名的安装包，再验证从稳定版升级。", blocker: "请审核工单计划。", next_reason: null, ticket_ids: [],
+    expires_at: new Date(Date.now() + 29 * 86400_000).toISOString(),
     proposed_plan: [
       { title: "生成安装包", objective: "构建 Windows 测试版安装包", acceptance: "签名验证通过", depends_on: [] },
       { title: "验证升级路径", objective: "从上一个稳定版升级到测试版", acceptance: "升级后用户设置完整保留", depends_on: [1] },
@@ -649,6 +650,7 @@ test("the owner can approve the displayed plan and open its exact board ticket",
   data.dispatch_enabled = true
   await entry.click()
   await expect(dialog.getByText("依赖 #1")).toBeVisible()
+  await expect(dialog.getByText("你已暂停这项跟进。")).toHaveCount(0)
   await expect(dialog.getByText("升级后用户设置完整保留")).toBeVisible()
   await captureDialog(page, info, "ticket-plan.png")
   await button("创建 2 张工单").click()
