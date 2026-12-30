@@ -8,6 +8,7 @@ import { getBackendStorageScope } from "@services/api"
 import { getErrorMessage } from "@services/api/errors"
 import { SESSION_CONTENT_SEARCH_FEATURE } from "@services/chat/sessionContentSearch"
 import { SIDE_CHAT_FEATURE } from "@services/chat/sideChat"
+import { appendSideAnswer } from "@services/chat/sideChatProtocol"
 import { DISCUSSION_GUESTS_FEATURE } from "@services/discussionGuests"
 import type { ProjectManifest } from "@services/project/types"
 import {
@@ -61,6 +62,7 @@ import { createGoalLauncher } from "../project-goals/launcher"
 import { GoalButton, LazyProjectGoals } from "../project-goals/LazyProjectGoals"
 import { createDesktopDrafts } from "../chat/createDesktopDrafts"
 import { useComposerDraftOrigin } from "../bootstrap/composerDraftOrigin"
+import { createDraftLifetime } from "../chat/createComposerDraftRecovery"
 import { ComposerPanel, type ComposerDraftEditor, type ComposerMounts, type ImageDraftHandoff } from "../chat/ComposerPanel"
 import { newChatRequestId } from "@services/chat/requestId"
 import type { InputState } from "@shared/store/appStore/slices/inputStateSlice"
@@ -655,14 +657,16 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       || session.isRunning || chat.sending) return undefined
     return { id: session.id, title: session.title, createdAt: session.createdAtExact, projectId }
   }
+  const sideLifetime = createDraftLifetime(currentSession, () => rootAuthority.authority?.birthToken)
   const sideChatScope = createMemo(() => {
     const session = chat.currentChat
     const key = workbench.key()
     if (!key || !supportsSideChat() || supervisorWorkEnabled() || session?.kind !== "root" ||
       session.parentSessionId || session.id !== currentSession()) return null
-    return { sourceId: session.id, key }
+    return { sourceId: session.id, key, lifetime: sideLifetime() }
   }, {
-    equals: (before, after) => before === after || Boolean(before && after && before.sourceId === after.sourceId && before.key === after.key),
+    equals: (before, after) => before === after || Boolean(before && after && before.sourceId === after.sourceId &&
+      before.key === after.key && before.lifetime === after.lifetime),
   })
   type SideChatScope = NonNullable<ReturnType<typeof sideChatScope>>
   const [sideActivity, setSideActivity] = createSignal<{ scope: SideChatScope; status: SideChatTurn["status"] }>()
@@ -1486,11 +1490,13 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   const quoteToMain = (scope: SideChatScope, answer: string) => {
     const store = appStore.getState()
-    if (sideChatScope() !== scope || store.currentSessionId !== scope.sourceId) return
+    if (!answer.trim() || sideChatScope() !== scope || store.currentSessionId !== scope.sourceId ||
+      !composerEditor()?.canQuoteToMain(scope.sourceId)) return false
     const draft = store.getInputState(scope.sourceId)
-    const quote = answer.split("\n").map((line) => "> " + line).join("\n")
-    store.setInputContentIfRevision(scope.sourceId, draft.contentRevision, draft.content ? draft.content + "\n\n" + quote : quote)
+    if (!store.setInputContentIfRevision(scope.sourceId, draft.contentRevision,
+      appendSideAnswer(draft.content, answer), { protect: draft })) return false
     if (!docked()) workbench.capture().setField("open", false)
+    return true
   }
   const revealSideChatSource = (scope: SideChatScope, id: string) => {
     if (sideChatScope() !== scope || appStore.getState().currentSessionId !== scope.sourceId) return

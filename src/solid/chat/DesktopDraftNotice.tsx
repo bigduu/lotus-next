@@ -10,10 +10,13 @@ export function DesktopDraftNotice(props: {
   scope: string
   draftKey: string
   canSave: boolean
+  unconfirmed: boolean
   occupied: boolean
   busy: boolean
   onRestore: (key: string) => void
   onCheck: () => void
+  onStartFresh: () => void
+  onForget: () => void
 }) {
   const text = createUiText()
   const entry = () => props.drafts.get(props.scope)
@@ -22,14 +25,18 @@ export function DesktopDraftNotice(props: {
   const check = () => Boolean(attempt() && !props.busy)
   const failed = () => entry()?.state === "failed"
   const busy = () => props.busy || Boolean(props.drafts.checking())
-  return <Show when={props.drafts.expired(props.scope)} fallback={<Show when={entry() || props.canSave}>
+  const save = () => { void props.drafts.edit(props.scope, props.draftKey, appStore.getState().getInputState(props.draftKey), props.unconfirmed) }
+  return <Show when={props.drafts.needsReview(props.scope)} fallback={<Show when={entry() || props.canSave}>
     <div class="mx-2 mb-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
       <Show when={entry()} fallback={
         <Button size="sm" variant="ghost" type="button" disabled={busy()} title={text("desktop_save_detail")}
-          onClick={() => { void props.drafts.edit(props.scope, props.draftKey, appStore.getState().getInputState(props.draftKey)) }}>
+          onClick={save}>
           {text("desktop_save")}
         </Button>
       }>
+        <Show when={row()?.unconfirmed && !props.busy}>
+          <span role="status">{text("desktop_uncertain")}</span>
+        </Show>
         <Show when={check()}>
           <span role="status">{text("desktop_uncertain")}</span>
           <Button type="button" size="sm" disabled={busy()} onClick={props.onCheck}>{text("desktop_check")}</Button>
@@ -37,7 +44,7 @@ export function DesktopDraftNotice(props: {
         <Show when={failed()}>
           <span role="alert">{text("desktop_save_failed")}</span>
           <Button type="button" size="sm" variant="outline" disabled={busy()}
-            onClick={() => { void props.drafts.edit(props.scope, props.draftKey, appStore.getState().getInputState(props.draftKey)) }}>
+            onClick={save}>
             {text("desktop_retry")}
           </Button>
           <Button type="button" size="sm" variant="ghost" onClick={() => { void copyText(row()?.content ?? "") }}>
@@ -57,15 +64,20 @@ export function DesktopDraftNotice(props: {
         </Show>
         <Show when={entry()?.state !== "memory"}>
           <Button type="button" size="sm" variant="ghost" disabled={busy()}
-            onClick={() => { void props.drafts.forget(props.scope) }}>{text("desktop_forget")}</Button>
+            onClick={props.onForget}>{text("desktop_forget")}</Button>
         </Show>
       </Show>
     </div>
   </Show>}>
     <div class="mx-2 mb-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-      <span role="alert">{text("desktop_expired")}</span>
-      <Button type="button" size="sm" variant="outline" disabled={busy()}
-        onClick={() => props.drafts.startFresh(props.scope)}>{text("desktop_new_draft")}</Button>
+      <span role="alert">{text(props.drafts.expired(props.scope) ? "desktop_expired" : "desktop_uncertain")}</span>
+      <Show when={failed()}><span role="alert">{text("desktop_save_failed")}</span></Show>
+      <Show when={entry()?.state === "delete-failed"}>
+        <span role="alert">{text("desktop_delete_failed")}</span>
+        <Button type="button" size="sm" variant="ghost" disabled={busy()} onClick={props.onForget}>{text("desktop_forget")}</Button>
+      </Show>
+      <Button type="button" size="sm" variant="outline" disabled={busy() || entry()?.state === "saving" || entry()?.state === "delete-failed"}
+        onClick={props.onStartFresh}>{text("desktop_new_draft")}</Button>
     </div>
   </Show>
 }

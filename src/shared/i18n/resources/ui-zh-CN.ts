@@ -1,5 +1,17 @@
 // Application-owned UI copy.
 export const uiZhCn = {
+  "exchange_title": "草稿交接",
+  "exchange_help": "仅导出当前草稿，文件未加密，请妥善保管。导入只填入空草稿，不会发送。",
+  "exchange_limits": "JSON 最大 2 MiB。PNG 或 JPEG 每张限 1 MiB，单边最多 4096 像素，合计不超过 800 万像素。",
+  "exchange_export": "导出 JSON",
+  "exchange_choose": "选择草稿文件",
+  "exchange_fill": "填入空草稿",
+  "exchange_saved": "已导出草稿。",
+  "exchange_held": "请先恢复或删除本机副本，再导入。",
+  "exchange_read_only": "尚未确认是否送达。为防止重复发送，此文件只能查看。",
+  "exchange_invalid": "无法打开。请选择未修改、大小符合限制的 Lotus 草稿文件。",
+  "exchange_failed": "导出失败。请检查附件限制和文件夹权限。",
+  "exchange_changed": "草稿或会话已更改，请重新打开并核对。",
   "skill_page_hint": "在对话中输入 / 选择已启用的技能。禁用后仍可在这里查看。",
   "skill_find": "搜索技能",
   "skill_any_state": "全部状态",

@@ -31,7 +31,7 @@ export type SideChatPaneProps = SourceIdentity & {
   /** Explicit open requests are the only path allowed to focus the composer. */
   focusRequest?: SideChatFocusRequest
   onConsumeFocusRequest: (token: number) => void
-  onQuoteToMain: (text: string) => void
+  onQuoteToMain: (text: string) => boolean
   onRevealSource: (id: string) => void
   theme?: "light" | "dark"
   onOpenLink?: (url: string) => void
@@ -85,7 +85,7 @@ function SourcePane(props: { identity: SourceIdentity; options: SideChatPaneProp
   const [readFailed, setReadFailed] = createSignal(false)
   const [operation, setOperation] = createSignal<Operation | null>(null)
   const [problem, setProblem] = createSignal<Operation | null>(null)
-  const [quoted, setQuoted] = createSignal(false)
+  const [quoted, setQuoted] = createSignal<boolean | null>(null)
   const lifetime = new AbortController()
   let readRequest: AbortController | undefined
   let busy = false
@@ -279,11 +279,10 @@ function SourcePane(props: { identity: SourceIdentity; options: SideChatPaneProp
     const body = button.parentElement?.querySelector("[data-side-chat-answer]")
     const selected = selection && body?.contains(selection.anchorNode) && body.contains(selection.focusNode)
       ? selection.toString().trim() : ""
-    options().onQuoteToMain(selected || answer)
-    setQuoted(true)
+    setQuoted(options().onQuoteToMain(selected || answer))
   }
   const changeText = (value: string) => {
-    setQuoted(false)
+    setQuoted(null)
     changeDraft({
       text: value,
       quote: editing.quote,
@@ -388,6 +387,11 @@ function SourcePane(props: { identity: SourceIdentity; options: SideChatPaneProp
           </p>
         </Show>
         <div class="flex min-h-8 items-center justify-end gap-2">
+          <Show when={quoted() === false}>
+            <span role="alert" class="mr-auto text-xs text-destructive">
+              {text("side_chat_quote_to_main")} · {text("failed_28384d7a")}
+            </span>
+          </Show>
           <Show when={quoted()}><span role="status" class="mr-auto text-xs text-muted-foreground">{text("side_chat_added_to_draft")}</span></Show>
           <Show when={running()} fallback={
             <Button type="submit" size="sm" disabled={Boolean(operation()) || readFailed() || snapshot() === undefined

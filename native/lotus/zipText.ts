@@ -1,33 +1,17 @@
 import { inflateRawSync } from "zlib"
+import { crc32 } from "../../src/shared/utils/crc32"
+import { memberLimit, safeLabel, selectionLimit } from "../../src/shared/utils/draftFiles"
+
+export { memberLimit, safeLabel, selectionLimit }
 
 // The picker grants bytes. A ZIP name is only a label and never reaches the filesystem.
 // Only classic, single-disk stored/deflated ZIPs are accepted. Keep the parsed index
 // separate from extraction so opening a listing never expands even one member.
 export const archiveLimit = 12 * 1024 * 1024
-export const selectionLimit = 256 * 1024
-export const memberLimit = 256
-
-export function safeLabel(label: string) {
-  return (
-    !!label && label.length <= 512 &&
-    !/[\\:\p{Cc}\p{Cf}\u2028\u2029]/u.test(label) &&
-    label.split("/").every((part) => !!part && part !== "." && part !== ".." && part === part.trim())
-  )
-}
 
 export function readText(bytes: Uint8Array) {
   if (bytes.includes(0)) throw Error("binary")
   return new TextDecoder("utf-8", { fatal: true }).decode(bytes)
-}
-
-const crcTable = Uint32Array.from({ length: 256 }, (_, i) => {
-  for (let bit = 0; bit < 8; bit++) i = (i >>> 1) ^ ((i & 1) ? 0xedb88320 : 0)
-  return i
-})
-function checksum(bytes: Uint8Array) {
-  let value = 0xffffffff
-  for (const byte of bytes) value = crcTable[(value ^ byte) & 0xff] ^ (value >>> 8)
-  return (value ^ 0xffffffff) >>> 0
 }
 
 function check(ok: boolean): asserts ok {
@@ -110,7 +94,7 @@ export function zipIndex(bytes: Uint8Array, include: (name: string) => boolean) 
         const out = item.method === 0
           ? item.data
           : inflateRawSync(item.data, { maxOutputLength: Math.max(1, item.size) })
-        check(out.length === item.size && out.length <= remaining && checksum(out) === item.crc)
+        check(out.length === item.size && out.length <= remaining && crc32(out) === item.crc)
         remaining -= out.length
         return { path, text: readText(out) }
       })

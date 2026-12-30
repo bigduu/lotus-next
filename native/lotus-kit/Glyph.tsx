@@ -13,6 +13,7 @@ const strokes = {
   clip: "M21 11l-9 9a6.4 6.4 0 0 1-9-9l9-9a4.5 4.5 0 0 1 6.4 6.4L10 17a2.4 2.4 0 0 1-3.4-3.4l8.5-8.5",
   split: "M3 4h18v16H3ZM12 4v16",
   download: "M12 3v13M7 11l5 5 5-5M4 16v5h16v-5",
+  exchange: "M3 7h18l-4-4m4 14H3l4 4M21 7l-4 4M3 17l4-4",
   terminal: "M3 5l7 7-7 7M12 19h9",
   image: "M3 3h18v18H3ZM3 17l5-5 4 4 4-6 5 7M8 8h.1",
   tune: "M4 6h4m4 0h8M4 18h8m4 0h4M8 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0M12 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0",

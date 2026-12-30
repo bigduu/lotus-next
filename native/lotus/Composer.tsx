@@ -8,6 +8,7 @@ import { ContextRing } from "./ContextRing"
 import { AttachmentStrip } from "./AttachmentStrip"
 import { FileStrip } from "./FileReview"
 import { DraftRetention } from "./DraftRetention"
+import { DraftExchange } from "./DraftExchange"
 import { fileLimit } from "./attachments"
 import { createDraftCompletion } from "./draftCompletion"
 import { text as tr, localize as l } from "./preferences"
@@ -366,6 +367,7 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
               disabled={c.files.locked() || c.files.pending() || !!c.workReference()}
               onPress={c.pickFile}
             />
+            <DraftExchange chat={c} />
           </If>
           <If when={!props.welcome && !mode() && windowSize().width > 500}>
             <IconButton

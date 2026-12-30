@@ -78,8 +78,83 @@ describe("independent thinking-mode drafts", () => {
 })
 
 describe("input draft revision ownership", () => {
+  it("protects a side answer in the same update that appends it, retaining text, images and references", () => {
+    const store = createHarness().getState()
+    const image = { id: "photo", name: "photo.png", size: 1, type: "image/png", base64: "AA==" }
+    store.setInputContent("main", "my draft ")
+    store.setAttachments("main", [image])
+    store.setReferenceText("main", "reference")
+    const before = store.getInputState("main")
+    const content = before.content + "\n\n> private answer"
+    expect(store.setInputContentIfRevision("main", before.contentRevision, content, { protect: before })).toBe(true)
+    const quoted = store.getInputState("main")
+    expect(quoted).toMatchObject({ content, protectedDraft: true, referenceText: "reference" })
+    expect(quoted.attachments).toBe(before.attachments)
+    expect(quoted.contentRevision).not.toBe(before.contentRevision)
+    store.setInputContent("main", "edited")
+    expect(store.getInputState("main").protectedDraft).toBe(true)
+    store.setInputContent("main", "")
+    expect(store.getInputState("main").protectedDraft).toBe(true)
+    store.setAttachments("main", [])
+    expect(store.getInputState("main").protectedDraft).toBeUndefined()
+  })
+
+  it.each(["text", "images", "reference"])("rejects a protected append if the %s changed", (field) => {
+    const store = createHarness().getState()
+    store.setInputContent("main", "draft")
+    const before = store.getInputState("main")
+    if (field === "text") store.setInputContent("main", "draft")
+    if (field === "images") store.setAttachments("main", [{ id: "a", name: "a", size: 1, type: "image/png", base64: "AA==" }])
+    if (field === "reference") store.setReferenceText("main", "new")
+    const latest = store.getInputState("main")
+    expect(store.setInputContentIfRevision("main", before.contentRevision, "draft\n\n> answer", { protect: before })).toBe(false)
+    expect(store.getInputState("main")).toBe(latest)
+  })
+
+  it("fills text and images in one empty draft, preserving its own settings", () => {
+    const store = createHarness().getState()
+    const draft = { content: "import", attachments: [{ id: "x", base64: "", name: "x", type: "image/png", size: 1 }] }
+    store.setInputThinkingMode("target", "ultra")
+    const original = store.getInputState("target")
+    store.setInputContent("target", " ")
+    expect(store.fillEmptyDraft("target", store.getInputState("target"), draft)).toBe(false)
+    store.setInputContent("target", "")
+    expect(store.fillEmptyDraft("target", original, draft)).toBe(false)
+    const empty = store.getInputState("target")
+    store.setAttachments("target", draft.attachments)
+    expect(store.fillEmptyDraft("target", store.getInputState("target"), draft)).toBe(false)
+    store.setAttachments("target", [])
+    expect(store.fillEmptyDraft("target", empty, draft)).toBe(false)
+    store.setReferenceText("target", "ticket")
+    expect(store.fillEmptyDraft("target", store.getInputState("target"), draft)).toBe(false)
+    store.setReferenceText("target", null)
+    const latest = store.getInputState("target")
+    expect(store.fillEmptyDraft("target", latest, draft)).toBe(true)
+    expect(store.getInputState("target")).toMatchObject({ ...draft, thinkingMode: "ultra" })
+    expect(store.getInputState("target").contentRevision).not.toEqual(latest.contentRevision)
+    expect(store.fillEmptyDraft("target", latest, draft)).toBe(false)
+  })
   beforeEach(() => {
     localStorage.clear()
+  })
+
+  it("keeps the import privacy flag with the text and images until both clear", () => {
+    const store = createHarness().getState()
+    const attachments = [{ id: "x", base64: "YQ==", name: "x", type: "image/png", size: 1 }]
+    store.fillEmptyDraft("source", store.getInputState("source"), { content: "", attachments })
+    const source = store.getInputState("source")
+    expect(source.protectedDraft).toBe(true)
+    expect(store.moveInputContentIfRevision("source", source, "target")).toBe(true)
+    expect(store.getInputState("source").protectedDraft).toBeUndefined()
+    store.setInputContent("target", "caption")
+    store.setAttachments("target", [])
+    const target = store.getInputState("target")
+    expect(target.protectedDraft).toBe(true)
+    store.setInputContentIfRevision("target", target.contentRevision, "")
+    expect(store.getInputState("target").protectedDraft).toBeUndefined()
+    store.fillEmptyDraft("target", store.getInputState("target"), { content: "", attachments })
+    store.setAttachments("target", [])
+    expect(store.getInputState("target").protectedDraft).toBeUndefined()
   })
 
   it("rejects stale compare-and-clear even when another pane writes the same value", () => {
