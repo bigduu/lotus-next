@@ -102,6 +102,7 @@ export interface BoardAssignment {
 }
 export interface BoardWorkView extends Omit<WorkView, "assignments"> {
   assignments: BoardAssignment[]
+  managed_admissions?: Record<string, { target_session_id: string; target_created_at: string; run_id: string }>
   // Only reconciled assignments whose writer epoch changed have an override.
   dispatch_authority_epochs?: Record<string, number>
 }

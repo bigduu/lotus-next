@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 
 import { controlStopStatus, patrolReadTargets, type HealthRead } from "@/lib/project-work/assignmentHealth"
+import { openWorkRequests } from "@/lib/project-work/delivery"
 import { getErrorMessage } from "@services/api"
 import type { AssignmentSessionTarget } from "@services/tickets/assignmentSessions"
 import { readPatrolStatus, type PatrolStatusRead } from "@services/tickets/patrolStatus"
@@ -180,12 +181,7 @@ export function WorkDetails(props: {
         </Show>
       }>{(inspection) => (
         <>
-          <For each={inspection().requests.filter((item) => item.status === "open" && item.work_id === ticket().id
-            && item.generation === ticket().generation && item.contract_revision === ticket().contract_revision
-            && (!item.assignment_id || item.assignment_id === ticket().active_assignment
-              || (!ticket().active_assignment && inspection().assignments.some((attempt) =>
-                attempt.id === item.assignment_id && attempt.work_id === item.work_id && attempt.generation === item.generation
-                && attempt.contract_revision === item.contract_revision && attempt.awaiting_request === item.id))))}>
+          <For each={openWorkRequests(ticket(), inspection())}>
             {(item) => (
               <details class="mt-4 break-words border-t pt-4">
                 <summary class="cursor-pointer py-1 font-medium">
