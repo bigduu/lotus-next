@@ -846,6 +846,7 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     "ticket_accepted_2b9fcea2": "स्वीकृत",
     "ticket_blocked_9059acb4": "अवरुद्ध",
     "project_work_cancelled": "रद्द किए गए टिकट दिखाएँ",
+    "delivery_owner_partial": "आपकी कार्रवाई · {{count}} की पुष्टि, कुछ जाँच बाकी",
     "project_coding_report": "Worker की रिपोर्ट",
     goals_title: "प्रोजेक्ट का लक्ष्य",
     goals_reports: "प्रोजेक्ट रिपोर्ट",

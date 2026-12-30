@@ -846,6 +846,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     "ticket_accepted_2b9fcea2": "已驗收",
     "ticket_blocked_9059acb4": "受阻",
     "project_work_cancelled": "顯示已取消的工單",
+    "delivery_owner_partial": "待你處理 · 已確認 {{count}} 項，部分工單未核實",
     "project_coding_report": "Worker 報告",
     goals_title: "專案目標",
     goals_reports: "專案報告",

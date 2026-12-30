@@ -2279,6 +2279,7 @@ export const uiEnUs = {
   "delivery_unavailable": "Record unavailable. Refresh to check again.",
   "delivery_after": "Depends on",
   "delivery_more": "Show more · {{count}} remaining",
+  "delivery_owner_partial": "Needs you · {{count}} confirmed, some unchecked",
   "project_coding_report": "Worker report",
   "goals_title": "Project goal",
   "goals_reports": "Project reports",

@@ -76,6 +76,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
   const locale = createUiLocale()
   const localTime = createMemo(() => new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeStyle: "short" }))
   const [mode, setMode] = createSignal<"list" | "board" | "delivery">("board")
+  const [deliveryLimit, setDeliveryLimit] = createSignal(12)
   const canViewDelivery = () => props.ownerAccess && props.project.status === "active" && !props.executionSession
   const delivery = () => mode() === "delivery" && canViewDelivery()
   const [cancelled, setCancelled] = createSignal(false)
@@ -547,6 +548,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
         <Show when={page()}>
           <Show when={deliveryScope()} keyed>{scope =>
             <ProjectDelivery page={scope.page} decisions={scope.decisions} manager={scope.manager} onOpenSession={props.onOpenSession}
+              limit={deliveryLimit()} more={() => setDeliveryLimit(n => n + 12)}
               current={() => deliveryScope() === scope} open={openDetails} />
           }</Show>
           <Show when={mode() === "list"}>{cards(rows)}</Show>

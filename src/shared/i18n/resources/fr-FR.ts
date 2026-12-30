@@ -846,6 +846,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     "ticket_accepted_2b9fcea2": "Validé",
     "ticket_blocked_9059acb4": "Bloqué",
     "project_work_cancelled": "Afficher les tickets annulés",
+    "delivery_owner_partial": "À traiter · {{count}} confirmés, vérification partielle",
     "project_coding_report": "Rapport du Worker",
     goals_title: "Objectif du projet",
     goals_reports: "Rapports de projet",

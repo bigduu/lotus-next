@@ -18,7 +18,6 @@ import type { OpenWorkSession } from "./WorkDetails"
 type Facts = NonNullable<ReturnType<typeof deliveryFacts>>
 type Session = NonNullable<Facts["session"]>
 type Change = ReturnType<typeof projectChanges>[number]
-const chunk = 12
 const states = { satisfied: "delivery_pass", failed: "org_failed", pending: "org_pending", unknown: "org_unavailable" } as const
 
 function Result(props: { title: string; state: CheckResult }) {
@@ -78,6 +77,8 @@ function ChangeRow(props: {
 export function ProjectDelivery(props: {
   page: ProjectBoardPage
   decisions: Set<string>
+  limit: number
+  more: () => void
   manager?: string | null
   open: (id: string) => void
   onOpenSession?: OpenWorkSession
@@ -94,7 +95,7 @@ export function ProjectDelivery(props: {
   const tickets = order.map(row => row.ticket)
   const byId = new Map(tickets.map(t => [t.id, t]))
   const valid = boardCountsKnown(props.page)
-  const [limit, setLimit] = createSignal(chunk)
+  const limit = () => Math.min(props.limit, order.length)
   const [records, setRecords] = createSignal(new Map<string, Facts | null>())
   const [inventory, setInventory] = createSignal<ProjectWorktrees>()
   const [summary, setSummary] = createSignal<Orchestration | null>()
@@ -123,6 +124,11 @@ export function ProjectDelivery(props: {
     finally { if (!signal.aborted) setOpening(false) }
   }
   const waiting = (t: ProjectBoardTicket) => !t.archived && (props.decisions.has(t.id) || records().get(t.id)?.waiting)
+  const decisionsLabel = createMemo(() => {
+    const partial = !!props.page.next_cursor || tickets.some(t => needsInspection(t) && !props.decisions.has(t.id)
+      && records().get(t.id)?.waiting === undefined)
+    return text(partial ? "delivery_owner_partial" : "delivery_owner", { count: tickets.filter(waiting).length })
+  })
 
   // Only inspect rows that can actually have an execution or submission.
   // Limit concurrent reads and allow a user to page through a large board.
@@ -130,7 +136,7 @@ export function ProjectDelivery(props: {
   const inspect = async () => {
     readers++
     try {
-      while (current() && cursor < Math.min(limit(), order.length)) {
+      while (current() && cursor < limit()) {
         const t = order[cursor++].ticket
         if (!needsInspection(t)) continue
         let result: Facts | undefined
@@ -145,7 +151,7 @@ export function ProjectDelivery(props: {
     } finally { readers-- }
   }
   createEffect(limit, () => queueMicrotask(() => {
-    for (let i = readers; i < 3 && cursor < Math.min(limit(), order.length); i++) void inspect()
+    for (let i = readers; i < 3 && cursor < limit(); i++) void inspect()
   }))
   onCleanup(() => controller.abort())
   onSettled(() => {
@@ -194,7 +200,7 @@ export function ProjectDelivery(props: {
       <Show when={order.length}>
         <div class="mt-4 flex flex-wrap items-center justify-between gap-1 border-t pt-3">
           <h3>{text("delivery_order")}</h3>
-          <span class="text-xs font-medium text-[var(--work-review)]">{text("delivery_owner", { count: tickets.filter(waiting).length })}</span>
+          <span class="text-xs font-medium text-[var(--work-review)]">{decisionsLabel()}</span>
         </div>
         <p class="mt-1 mb-3 text-xs text-muted-foreground">{text("delivery_order_hint")}</p>
         <Show when={props.page.next_cursor}><p class="mb-2 text-xs">{text("delivery_partial")}</p></Show>
@@ -251,7 +257,7 @@ export function ProjectDelivery(props: {
           }}</For>
         </ol>
         <Show when={limit() < order.length}>
-          <Button size="sm" variant="outline" class="mt-3" onClick={() => setLimit(n => n + chunk)}>
+          <Button size="sm" variant="outline" class="mt-3" onClick={props.more}>
             {text("delivery_more", { count: order.length - limit() })}
           </Button>
         </Show>

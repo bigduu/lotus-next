@@ -41,13 +41,29 @@ const view: BoardWorkView = {
 it("requires one current, complete assignment and submission, and only links a managed Worker with a matching birth record", () => {
   expect(deliveryFacts(ticket, view, 3)?.session).toEqual({ ...runtime, assignment_id: "a", createdAt: at })
   expect(deliveryFacts(ticket, { ...view, managed_admissions: undefined }, 3)?.session).toBeUndefined()
-  expect(deliveryFacts(ticket, view, 4)).toBeUndefined()
+  expect(deliveryFacts(ticket, view, 2)).toBeUndefined()
   for (const change of [
     { sections: undefined }, { ticket: { ...ticket, record_revision: 8 } }, { assignments: [attempt, attempt] },
     { assignments: [{ ...attempt, generation: 1 }] }, { submissions: [{ ...submission, stale: true }] },
     { submissions: [{ ...submission, runtime: { ...runtime, run_id: "old" } }] },
     { managed_admissions: { a: { ...view.managed_admissions!.a, target_session_id: "another" } } },
   ]) expect(deliveryFacts(ticket, { ...view, ...change }, 3)).toBeUndefined()
+})
+
+it("accepts a paused Ticket before first dispatch without conferring any execution link", () => {
+  const paused = { ...row("new", [], "blocked").ticket, paused: true, generation: 0 }
+  const data: BoardWorkView = { ...view, ticket: paused, sections: ["assignments", "requests"], assignments: [], submissions: [] }
+  expect(deliveryFacts(paused, data, 3)).toMatchObject({ waiting: false, session: undefined, attempt: undefined })
+})
+
+it("retains submitted and accepted work after a Host restart without reviving an older execution", () => {
+  const accepted = { ...ticket, state: "accepted" as const, accepted_submission: submission.id }
+  expect(deliveryFacts(ticket, view, 4)?.submission).toBe(submission)
+  expect(deliveryFacts(accepted, { ...view, ticket: accepted }, 4)?.submission).toBe(submission)
+  const active = { ...ticket, state: "active" as const, active_assignment: attempt.id, current_submission: null }
+  const running = { ...view, ticket: active, assignments: [{ ...attempt, state: "running" }] }
+  expect(deliveryFacts(active, running, 3)?.session?.session_id).toBe("worker")
+  expect(deliveryFacts(active, running, 4)).toBeUndefined()
 })
 
 it("resolves a repository only from one matching Project checkout and branch", () => {
@@ -94,6 +110,24 @@ it("checks GitLab instance, repository and MR and never treats a missing review 
   expect(change({ ...forge, request, observations: ["pending"], evidence: { 0: { url: mr } } }))
     .toMatchObject({ gitlab: true, url: mr, tests: "pending", review: "unknown" })
   expect(change({ ...forge, request, observations: ["pending"] }).url).toBeUndefined()
+  const both = { ...request, conditions: [...request.conditions, { kind: "review_passed", target: "7" }] }
+  expect(change({ ...forge, request: both, observations: ["satisfied", "unavailable"],
+    evidence: { 0: { url: mr }, 1: { url: mr, detail: "approval_revision_unproven" } } }))
+    .toMatchObject({ url: mr, tests: "satisfied", review: "unknown" })
+})
+
+it("keeps legacy PR offsets when an Issue comes first, and permits a verified standalone receipt without a Ticket link", () => {
+  const request = { ...forge.request, delivery_v3: undefined, conditions: [
+    { kind: "issue_closed", target: "17" }, { kind: "ci_passed", target: "7" },
+  ] }
+  const mixed = { ...forge, request, observations: ["pending", "failed"],
+    evidence: { 0: { url: "https://github.com/example/engine/issues/17" }, 1: { url } } }
+  expect(change(mixed)).toMatchObject({ number: "7", tests: "failed", review: "unknown", url })
+  const delivery = { ...mixed, request: { ...request, delivery_task: undefined }, satisfied: true, observations: ["satisfied", "satisfied"] }
+  expect(projectChanges({ ...snapshot(), delivery }, [ticket], 0)).toEqual([])
+  const data = { ...snapshot(report), delivery, delivery_status: "verified" as const }
+  expect(projectChanges(data, [ticket], 0)[0]).toMatchObject({ tests: "satisfied", url, ticket: undefined })
+  expect(nextExpiry(data, 899_999)).toBe(1)
 })
 
 it("drops navigation and check results when proof expires or the Host cannot confirm the same revision", () => {
@@ -104,7 +138,7 @@ it("drops navigation and check results when proof expires or the Host cannot con
   expect(projectChanges({ ...data, observed_at: undefined }, [ticket], 0)[0]).toMatchObject(invalid)
   for (const patch of [
     { timed_out: true }, { observed_at: "2026-12-28T09:01:00Z" }, { evidence: { 0: { url }, 1: { url: url + "8" } } },
-    { observations: ["satisfied", "revision_changed"] }, { observations: ["satisfied", "unavailable"] },
+    { observations: ["satisfied", "revision_changed"] }, { observations: ["unavailable", "unavailable"] },
     { observations: ["satisfied"] }, { observations: ["satisfied", "satisfied"], satisfied: false },
   ]) expect(change({ ...forge, ...patch }, report)).toMatchObject(invalid)
   expect(change({ ...forge, request: { ...forge.request, repository: "../other" } })).toBeUndefined()

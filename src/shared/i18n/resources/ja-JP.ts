@@ -846,6 +846,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     "ticket_accepted_2b9fcea2": "検収済み",
     "ticket_blocked_9059acb4": "ブロック中",
     "project_work_cancelled": "キャンセル済みを表示",
+    "delivery_owner_partial": "要対応 · {{count}} 件を確認済み、一部未確認",
     "project_coding_report": "Worker の報告",
     goals_title: "プロジェクト目標",
     goals_reports: "プロジェクトレポート",

@@ -2,6 +2,7 @@ import type { Orchestration, Receipt } from "@services/chat/orchestration"
 import type { BoardWorkView, ProjectBoardRow, ProjectBoardTicket } from "@services/tickets/projectBoard"
 import type { Submission, Work } from "@services/tickets/types"
 import type { ProjectWorktrees } from "@services/workspace/WorktreeService"
+import { scopedAttempts } from "./assignmentHealth"
 
 const finished = (t: ProjectBoardTicket) => t.state === "accepted" || t.state === "cancelled"
 
@@ -62,7 +63,8 @@ export function deliveryFacts(t: ProjectBoardTicket, view: BoardWorkView, epoch:
   const v = view.ticket
   if (!v || v.id !== t.id || !t.scope_id || v.scope_id !== t.scope_id || t.kind !== "work" || v.kind !== "work"
     || t.archived !== false || v.archived !== false
-    || ![t.generation, t.record_revision, t.contract_revision, epoch].every(n => Number.isSafeInteger(n) && n > 0)
+    || !Number.isSafeInteger(t.generation) || t.generation < 0
+    || ![t.record_revision, t.contract_revision, epoch].every(n => Number.isSafeInteger(n) && n > 0)
     || v.generation !== t.generation || v.contract_revision !== t.contract_revision || v.state !== t.state
     || v.record_revision !== t.record_revision || v.active_assignment !== t.active_assignment
     || v.current_submission !== t.current_submission || v.accepted_submission !== t.accepted_submission
@@ -78,16 +80,20 @@ export function deliveryFacts(t: ProjectBoardTicket, view: BoardWorkView, epoch:
       || !Array.isArray(matches[0].artifacts)) return
     submission = matches[0]
   }
-  const requests = view.sections.includes("requests") && Array.isArray(view.requests) ? openWorkRequests(t, view) : []
-  const waiting = !finished(t) && requests.length > 0
+  const requests = view.sections.includes("requests") && Array.isArray(view.requests) ? openWorkRequests(t, view) : undefined
+  const waiting = !finished(t) && requests && requests.length > 0
   const assignmentId = t.active_assignment ?? submission?.assignment_id
   if (!assignmentId && t.state === "blocked" && !submission) {
     return { waiting, attempt: undefined, submission: undefined, session: undefined }
   }
-  if (!assignmentId || (submission && assignmentId !== submission.assignment_id)) return
-  const matches = view.assignments.filter(a => a.id === assignmentId)
-  const attempt = matches[0]
-  if (matches.length !== 1 || !same(attempt) || attempt.authority_epoch !== epoch) return
+  if (!t.generation || !assignmentId || (submission && assignmentId !== submission.assignment_id)) return
+  if (view.assignments.filter(a => a.id === assignmentId).length !== 1) return
+  const attempt = scopedAttempts(t, view, epoch).find(a => a.id === assignmentId)
+  // A writer restart invalidates active permissions. Immutable submissions
+  // still refer to their original attempt, just as in the Ticket inspector.
+  if (!attempt || (submission
+    ? t.active_assignment !== null || attempt.state !== "submitted" || (t.state !== "submitted" && t.state !== "accepted")
+    : attempt.authority_epoch !== epoch)) return
   const admission = view.managed_admissions?.[assignmentId]
   const runtime = attempt.runtime
   if (runtime && (typeof runtime.session_id !== "string" || !runtime.session_id.trim()
@@ -112,17 +118,26 @@ export function repositoryFor(trees: ProjectWorktrees | undefined, project: stri
 export type CheckResult = "satisfied" | "failed" | "pending" | "unknown"
 const headPattern = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/
 const freshFor = 15 * 60_000
+const changeKinds = new Set(["pr_created", "change_created", "ci_passed", "checks_passed", "review_passed", "pr_merged", "change_merged"])
+
+function deliveryReceipts(data: Orchestration) {
+  const targets = data.delivery_targets ?? []
+  const legacy = data.delivery
+  return legacy && !legacy.request.delivery_task && data.delivery_status === "verified" && legacy.satisfied
+    ? [...targets, legacy] : targets
+}
 
 export function nextExpiry(data: Orchestration, elapsed: number) {
   const now = Date.parse(data.observed_at ?? "") + elapsed
-  const delays = (data.delivery_targets ?? []).map(r => Date.parse(r.observed_at ?? "") + freshFor - now)
+  const delays = deliveryReceipts(data).map(r => Date.parse(r.observed_at ?? "") + freshFor - now)
   return Math.min(...delays.filter(ms => ms > 0 && ms <= freshFor))
 }
 
 function current(r: Receipt, now: number) {
   const at = Date.parse(r.observed_at ?? "")
   return r.timed_out === false && at <= now && now - at < freshFor && r.observations.length === r.request.conditions.length
-    && r.observations.every(v => v === "satisfied" || v === "failed" || v === "pending")
+    && r.observations.every(v => ["satisfied", "failed", "pending", "unavailable"].includes(v))
+    && r.observations.some(v => v !== "unavailable")
     && r.satisfied === r.observations.every(v => v === "satisfied")
 }
 
@@ -144,20 +159,24 @@ function proofLink(receipt: Receipt, number: string, repository: string) {
 }
 
 export function projectChanges(data: Orchestration, tickets: ProjectBoardTicket[], elapsed: number) {
-  const targets = data.delivery_targets ?? []
+  const targets = deliveryReceipts(data)
   // Anchor age to the Host clock so local timezone and clock skew do not
   // extend the lifetime of a receipt after the page has opened.
   const now = Date.parse(data.observed_at ?? "") + elapsed
   return targets.flatMap(receipt => {
     const plan = receipt.request
     const { repository, head, base, delivery_task: task, conditions } = plan
-    const number = conditions[0]?.target
-    if (plan.delivery !== true || !task || !repository || !head || !headPattern.test(head) || !base
-      || !/^[1-9]\d*$/.test(number) || !conditions.every(c => c.target === number &&
-        ["pr_created", "change_created", "ci_passed", "checks_passed", "review_passed", "pr_merged", "change_merged"].includes(c.kind))) return []
+    // A pre-v3 GitHub receipt can wait on an Issue and a PR together.
+    // Keep original offsets into observations and proofs for the PR only.
+    const slots = conditions.flatMap((c, i) => changeKinds.has(c.kind) ? [i] : [])
+    const number = conditions[slots[0]]?.target
+    if (plan.delivery !== true || (!task && receipt !== data.delivery) || !repository || !head || !headPattern.test(head) || !base
+      || !/^[1-9]\d*$/.test(number) || !slots.every(i => conditions[i].target === number)
+      || (plan.delivery_v3 && slots.length !== conditions.length)) return []
     const expected = proofLink(receipt, number, repository)
     if (!expected) return []
-    const fresh = current(receipt, now) && conditions.every((_, i) => receipt.evidence?.[i]?.url === expected)
+    const fresh = current(receipt, now) && slots.every(i => receipt.evidence?.[i]?.url === expected)
+      && slots.some(i => receipt.observations[i] !== "unavailable")
     const result = (...kinds: string[]): CheckResult => {
       const values = receipt.observations.filter((_, i) => kinds.includes(conditions[i]?.kind))
       const value = values[0]
@@ -166,7 +185,7 @@ export function projectChanges(data: Orchestration, tickets: ProjectBoardTicket[
     }
     // A delivery_task identifies a session task. Link a Ticket only through
     // an unambiguous report for its exact submission and the same Git head.
-    const linked = fresh ? targets.flatMap(row => {
+    const linked = fresh && task ? targets.flatMap(row => {
       const source = row.request.delivery_v3?.source
       if (source?.provider !== "ticket" || !current(row, now) || source.report?.head !== head
         || row.request.delivery_task !== task) return []

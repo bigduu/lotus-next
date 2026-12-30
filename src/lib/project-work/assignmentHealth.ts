@@ -118,7 +118,7 @@ function matchesPinnedWork(work: Work, view: BoardWorkView) {
     && view.assignments.every((attempt) => attempt.work_id === undefined || attempt.work_id === work.id)
 }
 
-function scopedAttempts(work: Work, view: BoardWorkView, authorityEpoch: number) {
+export function scopedAttempts(work: Work, view: BoardWorkView, authorityEpoch: number) {
   // A reopened writer advances the snapshot epoch. An attempt can retain its
   // dispatch epoch, which Bamboo returns in the Scope.
   return view.assignments.filter((attempt): attempt is BoardAssignment & { authority_epoch: number } =>

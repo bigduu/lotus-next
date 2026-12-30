@@ -2277,6 +2277,7 @@ export const uiZhCn = {
   "delivery_unavailable": "记录不可用，请刷新后重试。",
   "delivery_after": "依赖",
   "delivery_more": "显示更多 · 还剩 {{count}} 项",
+  "delivery_owner_partial": "待你处理 · 已确认 {{count}} 项，部分工单未核实",
   "project_coding_report": "Worker 报告",
   "goals_title": "项目目标",
   "goals_reports": "项目报告",

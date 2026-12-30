@@ -139,7 +139,23 @@ it("keeps partial and legacy snapshots read-only and suppresses stale pointers a
   await settle(() => button("Refresh")!.click())
   expect(overview()?.querySelector("button")?.disabled).toBe(true)
   expect(overview()?.textContent).toContain("Record unavailable")
+  expect(overview()?.textContent).toContain("some unchecked")
   expect(button("worker")).toBeUndefined()
+})
+
+it("marks an incomplete count until the last question is loaded and preserves the expanded rows on refresh", async () => {
+  const ready = Array.from({ length: 12 }, (_, i) => ({ ...page.data.rows[0],
+    ticket: { ...ticket, id: "r-" + i, active_assignment: null, state: "ready" as const } }))
+  vi.mocked(projectBoardClient.page).mockResolvedValue({ ...page, data: { ...page.data, rows: [...ready, ...page.data.rows] } })
+  await enter()
+  expect(overview()?.textContent).toContain("some unchecked")
+  expect(projectBoardClient.inspect).not.toHaveBeenCalled()
+  await settle(() => button("Show more")!.click())
+  expect(overview()?.textContent).toContain("Needs you · 1")
+  expect(overview()?.textContent).not.toContain("some unchecked")
+  await settle(() => button("Refresh")!.click())
+  expect(overview()?.querySelectorAll("[data-delivery-ticket]")).toHaveLength(13)
+  expect(overview()?.textContent).toContain("Needs you · 1")
 })
 
 it("loads a dozen rows at a time with at most three concurrent reads", async () => {
