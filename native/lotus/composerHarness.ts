@@ -1,4 +1,4 @@
-import { open, type OpenOptions } from "nsh/test"
+import { open, type App, type OpenOptions } from "nsh/test"
 import { managedOrigin } from "./Transport"
 
 export const origin = "http://127.0.0.1:19371"
@@ -48,6 +48,7 @@ export function composerApp(
   storage: Record<string, string> = {},
   entry = "./ComposerFixture.tsx",
   profile?: string,
+  rebind = false,
 ) {
   const base = profile ? managedOrigin : origin
   const network: Routes = {
@@ -75,7 +76,30 @@ export function composerApp(
       ...storage,
       ["lotus.session." + base]: session,
     },
-    host: { params: { profile: profile || "" } },
+    host: { params: { profile: profile || "", rebind: rebind ? "yes" : "" } },
     network: Object.fromEntries(Object.entries(network).map(([url, route]) => [url.replace(origin, base), route])),
   })
+}
+
+export const contextRoutes = {
+  [api + "skills?include_disabled=true&include_management=true&refresh=true"]: {
+    body: { skills: [{ id: "local", name: "Local" }] },
+  },
+  [api + "bamboo/config"]: { body: { skills: { disabled: [] } } },
+  [api + "prompt-presets"]: {
+    body: { prompts: [{ id: "p", name: "Preset", content: "Private context", is_default: false }] },
+  },
+}
+
+export async function chooseContext(app: App, kind: "prompt" | "skill") {
+  await app.press("id:environment")
+  await app.press("id:environment-context")
+  await app.waitFor("id:pick-skills-local")
+  if (kind === "prompt") {
+    await app.press("id:context-prompts")
+    await app.waitFor("id:pick-prompts-p")
+    await app.press("id:pick-prompts-p")
+  } else await app.press("id:pick-skills-local")
+  await app.press("id:confirm")
+  await app.waitFor(kind === "prompt" ? "id:remove-prompt" : "id:remove-skill-local")
 }

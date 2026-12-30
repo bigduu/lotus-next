@@ -168,8 +168,7 @@ export async function tasks(target: Connection): Promise<TaskItem[]> {
     }
   })
 }
-export async function submit(
-  base: string,
+function chatPayload(
   session: string | undefined,
   message: string,
   id: string,
@@ -180,7 +179,7 @@ export async function submit(
     : {
         model: options.model?.model,
         provider: options.model?.provider,
-        model_ref: options.model,
+        model_ref: options.model ? { provider: options.model.provider, model: options.model.model } : undefined,
         permission_mode: options.inheritPermission ? undefined : options.permission,
         reasoning_effort: options.effort === "auto" ? undefined : options.effort,
         workspace_path: options.workspacePath || undefined,
@@ -188,6 +187,44 @@ export async function submit(
         root_orchestration_only: options.ultra,
         thinking_mode: options.ultra ? "ultra" : "standard",
       }
+  return JSON.stringify({
+    session_id: session,
+    expected_root_mode: session ? options.expectedRootMode : undefined,
+    message,
+    message_id: id,
+    ...(session && options.reference
+      ? { thread_id: options.reference.work_id, in_reply_to: options.reference.id, correlation_id: id }
+      : {}),
+    ...profile,
+    selected_skill_ids: options.skillIds?.length ? options.skillIds : undefined,
+    system_prompt: options.prompt || undefined,
+    images: options.images?.length
+      ? options.images.map(({ base64, name, type, size }) => ({ base64, name, type, size }))
+      : undefined,
+  })
+}
+export async function recoverFirst(base: string, message: string, id: string, options: SendOptions) {
+  const response = await request(base + "/api/v1/chat/recover", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Idempotency-Key": id },
+    body: chatPayload(undefined, message, id, options),
+  })
+  const result = await response.json()
+  if (result?.status === "committed" && result.message_id === id &&
+    typeof result.session_id === "string" && result.session_id.trim())
+    return { state: "committed" as const, session: result.session_id as string }
+  if (result?.status === "not_admitted" ||
+    (result?.status === "rejected" && typeof result.error?.message === "string" && result.error.message.trim()))
+    return { state: "rejected" as const }
+  return { state: "unknown" as const }
+}
+export async function submit(
+  base: string,
+  session: string | undefined,
+  message: string,
+  id: string,
+  options: SendOptions,
+) {
   const ref = { base, session: session ?? "" }
   const response = await request(
     base + "/api/v1/chat",
@@ -196,25 +233,7 @@ export async function submit(
       : {
           method: "POST",
           headers: { "Content-Type": "application/json", "Idempotency-Key": id },
-          body: JSON.stringify({
-            session_id: session,
-            expected_root_mode: session ? options.expectedRootMode : undefined,
-            message,
-            message_id: id,
-            ...(session && options.reference
-              ? {
-                  thread_id: options.reference.work_id,
-                  in_reply_to: options.reference.id,
-                  correlation_id: id,
-                }
-              : {}),
-            ...profile,
-            selected_skill_ids: options.skillIds?.length ? options.skillIds : undefined,
-            system_prompt: options.prompt || undefined,
-            images: options.images?.length
-              ? options.images.map(({ base64, name, type, size }) => ({ base64, name, type, size }))
-              : undefined,
-          }),
+          body: chatPayload(session, message, id, options),
         },
   )
   const receipt = await response.json()

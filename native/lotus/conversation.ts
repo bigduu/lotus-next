@@ -1,21 +1,29 @@
+import { createEditorBinding } from "./EditorBinding"
 import type { SideIntent } from "./SideExchange"
 import { separateDraft, type DetachedDraft } from "./DetachedDraft"
 import { drafts as recoveryRecords, forProfile } from "./LocalRecovery"
 import { discardDiscussionDrafts } from "./DiscussionRecovery"
 import { composerRecovery, type Recalled } from "./ComposerRecovery"
+import { draftScope, hasContent, type DraftContent } from "./DraftStorage"
+import { createRetention } from "./RetainedDrafts"
+import { withdrawnDrafts } from "./WithdrawnDrafts"
+import type { Guidance } from "./SessionActions"
+import { nativeProfileScope, profileVisit } from "./ProfileIdentity"
+import { nativeText } from "./locales/native"
 import { commandWait, canCancelCommand, cancelCommand } from "./CommandObservation"
 import { createDock } from "./WorkbenchLayout"
 import { pendingImports } from "./PendingImports"
 import { isLocalTextChatId, loopback, observeLocalTurn } from "./LocalChat"
-import { isBundledEngine, sameAuthorization, signIn, signOut, type SignIn } from "./Transport"
+import { isBundledEngine, managedOrigin, sameAuthorization, signIn, signOut, type SignIn } from "./Transport"
 import { imageDraft, type Attachment } from "./attachments"
+import { recheckPermission } from "./ComposerPermission"
 import { fileDraft, fileMessage, unverifiedFiles, type ReviewedFile } from "./fileDraft"
 import { readConfirmedSession, changeRootMode } from "./RootMode"
 import { readProtectedSession } from "./ProtectedIngress"
 import { checkOwner } from "./settingsCatalog"
 import { loadSnapshot, type Snapshot as ProviderSnapshot } from "./ProviderAPI"
 import { modelPending, readVerification } from "./ModelVerification"
-import { importedProfile, nativeProfileScope, profileVisit } from "./ProfileIdentity"
+import { importedProfile } from "./ProfileIdentity"
 import { watchMagpie, type MagpieConnection } from "./Magpie"
 import { localMagpieOrigin, type MagpieHandoff } from "../../src/services/config/magpieProtocol"
 import { createPreferences, localize as l } from "./preferences"
@@ -33,6 +41,7 @@ import {
 } from "./messageProjection"
 import type { ModelGroup, PickerModelRef, PickerSelection, OrdinaryEffort } from "./modelEffort"
 import {
+  BambooResponseError,
   editSidebar,
   type SidebarEdit,
   type PermissionMode,
@@ -41,6 +50,7 @@ import {
   type Connection,
   matchesLifetime,
   type SessionEdit,
+  type SessionLifetime,
   type SessionSnapshot,
 } from "./BambooSession"
 import * as api from "./BambooChat"
@@ -52,9 +62,19 @@ const backendKey = "lotus.backend"
 const sessionKey = (base: string) => "lotus.session." + base
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 type WorkReference = { work_id: string; id: string; title: string }
+type ManagedVisit = NonNullable<ReturnType<typeof profileVisit>> & {
+  owner: boolean
+  credential: boolean
+  memory: string
+  sameAccount(): boolean
+}
+type DraftPosition = { prefix: string; session: string; project: string; path: string; quick: boolean; unsaved: boolean }
+type FirstDelivery = { id: string; current(): boolean }
 type Draft = {
-  birth?: string
-  created?: string
+  firstDelivery?: FirstDelivery
+  // Even a detail with neither field is an observation. Only a draft
+  // created before a successful read has no lifetime witness at all.
+  lifetime?: SessionLifetime
   detached?: DetachedDraft
   recall?: Recalled
   reference?: WorkReference
@@ -65,6 +85,8 @@ type Draft = {
   text: string
   images?: Attachment[]
   files?: ReviewedFile[]
+  withdrawn?: Guidance[]
+  protectedScope?: string
   skillIds?: string[]
   sideQuestion?: string
   sideIntent?: SideIntent
@@ -89,16 +111,32 @@ interface Companion {
   busy(): boolean
   connecting(): boolean
   selected(): string
+  historyLifetimes(id: string): SessionLifetime[]
+  hasDetachedDraft(id: string): boolean
   reloadSession(id: string, cleared?: boolean): void
-  forgetSession(id: string): void
+  forgetSession(id: string, deleted: SessionLifetime): void
   refreshCurrent(): void
   refreshList(): Promise<void>
   invalidateRouting(): void
   restoreRouting(): void
   applyPermissionDefault(mode: PermissionMode): void
   refreshDefaults(snapshot?: ProviderSnapshot): Promise<void>
+  resumeProfile(origin: string): void
+  forgetSuspended(id: string): void
+  disconnect(): void
 }
-export function createConversation(auxiliary = false, restoreBackend = true) {
+interface Primary {
+  base(): string
+  recoverableProfile(): string | undefined
+}
+interface CredentialReview {
+  origin: string
+  suspend: boolean
+  current(): boolean
+  cancel(): void
+}
+export function createConversation(primary: Primary | false = false, restoreBackend = true) {
+  const auxiliary = !!primary
   let companion: Companion | undefined, sibling: Companion | undefined
   function shareList(other: Companion) {
     sibling = other
@@ -123,6 +161,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     if (panel() === "session") dock.close()
     else panel.set(null)
   }
+  const editor = createEditorBinding()
   const searchJump = signal<{ session: string; message: string } | null>(null)
   function mirror(other: Companion) {
     if (!auxiliary) companion = other
@@ -158,11 +197,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     lines = signal<MessageTranscriptState>(emptyMessageTranscript())
   const rows = computed(() => messageTranscriptToUi(lines()))
   const detached = signal<DetachedDraft | undefined>(undefined)
-  type ManagedVisit = NonNullable<ReturnType<typeof profileVisit>> & {
-    memory: string; owner: boolean; sameAccount(): boolean
-  }
-  const connected = signal<ManagedVisit | undefined>(undefined)
-  let activeLifetime: Pick<SessionSnapshot, "birth" | "created"> | undefined
+  let activeLifetime: SessionLifetime | undefined
   const draft = signal(""),
     draftModel = signal<PickerModelRef | undefined>(undefined),
     draftEffort = signal<OrdinaryEffort>("auto")
@@ -205,7 +240,24 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     todoError = signal(""),
     taskLoading = signal(false)
   const drafts = new Map<string, Draft>()
-  let serviceGeneration = 0,
+  const firstDelivery = signal<FirstDelivery | undefined>(undefined)
+  const connected = signal<ManagedVisit | undefined>(undefined)
+  const suspended = signal(new Map<string, DraftPosition>())
+  function takeSuspended(id: string) {
+    const position = suspended().get(id)
+    if (position) {
+      const next = new Map(suspended())
+      next.delete(id)
+      suspended.set(next)
+    }
+    return position
+  }
+  const admittedHere = () => {
+    const visit = connected()
+    return !visit || (visit.current() && visit.sameAccount() && visit.owner === owner())
+  }
+  let serviceVersion = "",
+    serviceGeneration = 0,
     generation = 0,
     historyRead = 0,
     infoRead = 0,
@@ -225,18 +277,14 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     themeRevision = 0
   const quickDraft = signal(false)
   const localText = () => quickDraft() || info()?.localText === true || (isLocalTextChatId(selected()) && !info())
-  // Save the departing editor under the connection that populated it, even
-  // if a different profile has already been admitted on the same port.
+  // Memory belongs to the connection that populated the editor. Revocation
+  // must never change its destination to the next host on this port.
   const draftPrefix = () => JSON.stringify([base(), connected()?.memory, connected()?.owner ?? owner()]) + "\0"
-  const admittedHere = () => {
-    const visit = connected()
-    return !visit || (visit.current() && visit.sameAccount() && visit.owner === owner())
-  }
+  const draftKey = (sid = selected()) =>
+    draftPrefix() + (sid || "\0" + JSON.stringify([projectId(), workspacePath(), quickDraft()]))
   const detachedScope = () => admittedHere() && (!connected() || owner()) ? draftPrefix() : undefined
   const ownedDraft = (value?: DetachedDraft) => value && value.scope === detachedScope() ? value : undefined
   const detachedDraft = () => ownedDraft(detached())
-  const draftKey = (sid = selected()) =>
-    draftPrefix() + (sid || "\0" + JSON.stringify([projectId(), workspacePath(), quickDraft()]))
   function discardDetached(expected: DetachedDraft) {
     if (detachedDraft() !== expected) return
     const saved = drafts.get(draftKey())
@@ -247,8 +295,21 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
   // lifetime must also match missing fields if a later read supplies them.
   function observedLifetime(sid: string) {
     if (sid === selected() && activeLifetime) return activeLifetime
-    const saved = drafts.get(draftKey(sid))
-    if (saved?.birth !== undefined || saved?.created !== undefined) return saved
+    return drafts.get(draftKey(sid))?.lifetime
+  }
+  // Deleting a row also drops parked edits and the split pane's copy.
+  // Only share their witnesses, never the drafts themselves.
+  function historyLifetimes(sid: string): SessionLifetime[] {
+    const known = peer()?.historyLifetimes(sid) ?? []
+    const seen = (sid === selected() ? info() : null) ?? observedLifetime(sid)
+    if (seen) known.push({ birth: seen.birth, created: seen.created })
+    return known
+  }
+  // A detached side question or pending retry belongs to a replaced
+  // lifetime. Deleting the new chat would also remove its review entry.
+  function hasDetachedDraft(sid: string): boolean {
+    const saved = sid === selected() ? detachedDraft() : ownedDraft(drafts.get(draftKey(sid))?.detached)
+    return !!saved || !!peer()?.hasDetachedDraft(sid)
   }
   const attachmentsLocked = () => !base() || busy() || connecting() || destroyed || localText()
   const images = imageDraft(draftKey, attachmentsLocked, notice.set)
@@ -257,6 +318,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       draftKey(), seen?.birth, seen?.created, seen?.projectId, seen?.workspace,
       selected() ? seen?.provider : draftModel()?.provider, selected() ? seen?.model : draftModel()?.model,
       seen?.expectedRootMode, selected() ? seen?.mode : draftUltra(),
+      selected() ? seen?.permission : draftPermission(), selected() ? seen?.dispatchInherits : undefined,
     ])
   const files = fileDraft(
     fileTarget,
@@ -268,8 +330,83 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     if (selected() && !info()?.expectedRootMode) return notice.set(unverifiedFiles())
     void files.pick()
   }
+  const protectedScope = signal<string | undefined>(undefined)
+  const authority = () => JSON.stringify([draftKey(), info()?.birth, info()?.created])
+  const content = (): DraftContent => ({ text: draft(), images: images.items(), files: files.items() })
+  // Native Undo can bring back the old text after a full deletion. Keep
+  // edits private until this input's undo history is retired. An empty input
+  // itself is neither a draft nor a reason to block a handoff.
+  const protectedDraft = () => protectedScope() !== undefined && hasContent(content())
+  const matchesContext = (expected?: Pick<api.SendOptions, "prompt" | "skillIds">) =>
+    !workReference() && !localText() && prompt() === (expected?.prompt ?? "") &&
+    skillIds().length === (expected?.skillIds?.length ?? 0) &&
+    skillIds().every((skill, i) => skill === expected?.skillIds?.[i])
+  const target = (): Connection => ({ base: base(), session: selected() })
   const storeAllowed = () => localRecovery() && owner() && !destroyed && admittedHere() &&
     (!isBundledEngine(base()) || !!nativeProfileScope(base()))
+  const recoverableProfile = () => storeAllowed() ? connected()?.id : undefined
+  const locked = () => attachmentsLocked() || files.pending() || images.loading()
+  const applyDraft = (next: DraftContent) => batch(() => {
+    recovery.recall.set(undefined)
+    if (!hasContent(next)) {
+      if (protectedScope() !== undefined) editor.reset()
+      skillIds.set([])
+      prompt.set("")
+    }
+    protectedScope.set(hasContent(next) ? authority() : undefined)
+    draft.set(next.text)
+    images.replace(next.images)
+    files.replace(next.files)
+  })
+  const withdrawals: ReturnType<typeof withdrawnDrafts> = withdrawnDrafts({
+    target,
+    snapshot: info,
+    free: () => !locked() && matchesContext() && !hasContent(content()) && !retention.current() && !retention.busy(),
+    apply: applyDraft,
+    report: notice.set,
+  })
+  // Handoff and the management sheet must describe exactly the same profile.
+  // A draft at another origin can only be resolved by returning to its host.
+  function waitingDrafts() {
+    const prefix = draftPrefix(), active = draftKey()
+    return Array.from(drafts.entries()).flatMap(([key, item]) => {
+      if (!key.startsWith(prefix) || key === active ||
+        !(item.firstDelivery || item.text || item.detached || item.images?.length || item.files?.length || item.withdrawn?.length ||
+          item.skillIds?.length || item.sideQuestion || item.sideIntent || item.sideQuote || item.prompt || item.reference)) return []
+      return [key.slice(prefix.length)]
+    })
+  }
+  const retention: ReturnType<typeof createRetention> = createRetention({
+    origin: base,
+    session: selected,
+    snapshot: info,
+    project: projectId,
+    workspace: workspacePath,
+    target: (snapshot) => JSON.stringify([generation, fileTarget(snapshot)]),
+    // This identity must survive a restart, unlike an in-flight picker visit.
+    guidanceTarget: () => fileTarget(),
+    allowed: storeAllowed,
+    manualReceipt: () => !!firstDelivery(),
+    quick: localText,
+    stale: () => protectedScope() !== undefined && hasContent(content()) && protectedScope() !== authority(),
+    locked,
+    matchesContext,
+    recalled: () => recovery.canRestore(),
+    content,
+    apply: applyDraft,
+    resolved(session) {
+      void refreshList()
+      if (session === selected()) refreshCurrent()
+      notice.set(l("消息已确认送达。", "Message delivery confirmed.") + " " + session)
+    },
+    report: notice.set,
+    retireAttempt(id) {
+      for (const [key, previous] of drafts)
+        if (previous.id === id) drafts.set(key, { ...previous, id: undefined, signature: undefined })
+    },
+    pendingElsewhere: () => !!firstDelivery() || hasDraftContent() || !!detachedDraft() || !!sideQuestion() || !!sideIntent() || !!sideQuote() || !!workReference() ||
+      !!withdrawals.items().length || waitingDrafts().length > 0,
+  })
   const recovery = composerRecovery({
     enabled: storeAllowed,
     writeGuard() {
@@ -282,9 +419,8 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     info,
     draft,
     hasWork: () => !!workReference(),
-    transient: () => !!images.items().length || !!files.items().length || !!skillIds().length || !!prompt(),
+    transient: () => !!firstDelivery() || protectedDraft() || !!retention.current() || !!images.items().length || !!files.items().length || !!skillIds().length || !!prompt(),
   })
-  const target = (): Connection => ({ base: base(), session: selected() })
   const valid = (g: number) => !destroyed && g === generation
   const sameService = (g: number) => !destroyed && g === serviceGeneration
   let closeLocal: (() => void) | undefined
@@ -319,14 +455,16 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       old = drafts.get(key)
     drafts.set(key, {
       ...old,
-      birth: activeLifetime?.birth ?? old?.birth,
-      created: activeLifetime?.created ?? old?.created,
+      firstDelivery: firstDelivery(),
+      lifetime: activeLifetime ?? old?.lifetime,
       detached: detached(),
       recall: recovery.recall(),
       text: draft(),
       reference: workReference(),
       images: images.items(),
       files: files.items(),
+      withdrawn: withdrawals.items(),
+      protectedScope: protectedDraft() ? protectedScope() : undefined,
       skillIds: skillIds(),
       sideQuestion: sideQuestion(),
       sideIntent: sideIntent(),
@@ -586,6 +724,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     const g = ++generation
     activeLifetime = undefined
     batch(() => {
+      editor.reset()
       // Invalidate the previous generation's admission and release its busy state together.
       sessionBusy.set(false)
       searchJump.set(null)
@@ -600,6 +739,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       projectId.set(sid ? "" : project)
       workspacePath.set(sid ? "" : path)
       const saved = drafts.get(draftKey(sid))
+      firstDelivery.set(saved?.firstDelivery)
       detached.set(ownedDraft(saved?.detached))
       command.set(null)
       workReference.set(saved?.reference)
@@ -608,6 +748,8 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       sideQuote.set(saved?.sideQuote ?? "")
       images.replace(saved?.images ?? [])
       files.replace(saved?.files ?? [])
+      withdrawals.replace(saved?.withdrawn ?? [])
+      protectedScope.set(saved?.protectedScope)
       skillIds.set(saved?.skillIds ?? [])
       prompt.set(saved?.prompt ?? "")
       info.set(null)
@@ -725,23 +867,32 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     if (cleared && previous) drafts.set(key, { ...previous, id: undefined, signature: undefined })
     if (sid === selected()) enter(sid)
   }
-  function forgetSession(sid: string) {
-    peer()?.forgetSession(sid)
+  function forgetSession(sid: string, deleted: SessionLifetime) {
+    peer()?.forgetSession(sid, deleted)
     if (!base() || !sid || destroyed) return
     const key = draftKey(sid)
     drafts.delete(key)
-    recovery.forget(base(), sid)
+    // A single confirmed deletion names one lifetime. An unbound local
+    // JSONL chat has no authority over an ordinary Root's copies.
+    const exact = storeAllowed() ? draftScope(base(), sid, deleted, "", "") : undefined
+    if (exact) {
+      recovery.forget(base(), sid, exact)
+      retention.forget(base(), sid, exact)
+    }
     if (sid === selected()) enter("")
     ++listRead
     list.update((items) => items.filter((s) => s.id !== sid))
   }
   function afterCleanup(ids?: string[]) {
     if (!base() || destroyed) return
+    // Settings cleanup confirms a set of IDs for this profile, without
+    // individual lifetimes. Only this bulk action removes all their copies.
     if (ids) {
       const gone = new Set(ids)
       for (const sid of gone) {
         drafts.delete(draftKey(sid))
         recovery.forget(base(), sid)
+        retention.forget(base(), sid)
       }
       ++listRead
       list.update((items) => items.filter((s) => !gone.has(s.id)))
@@ -770,24 +921,55 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     remember()
     enter(sid)
   }
-  // A revoked host cannot continue displaying the previous owner's editor.
-  // Keep the verified profile's drafts in memory for an authorized reconnect.
+  function forgetMemory(prefix: string) {
+    for (const key of drafts.keys()) if (key.startsWith(prefix)) drafts.delete(key)
+  }
+  // A split pane may have failed to reconnect. Its base and current visit
+  // are then empty, but the verified primary can still revoke this profile.
+  function forgetSuspended(id: string) {
+    const position = takeSuspended(id)
+    if (position) forgetMemory(position.prefix)
+    companion?.forgetSuspended(id)
+  }
+  // Host exits suspend the editor and its stream. Explicit sign-out clears
+  // drafts, including copies persisted under the verified identity.
   function detach(interrupted: boolean) {
     const visit = connected()
-    if (interrupted && visit?.id && visit.memory === visit.id) remember()
+    if (interrupted && visit?.id && visit.memory === visit.id) {
+      remember()
+      suspended.set(new Map(suspended()).set(visit.id, {
+        prefix: draftPrefix(), session: selected(), project: projectId(), path: workspacePath(), quick: quickDraft(),
+        // Loss of admission hides the copy action before suspension runs.
+        // Keep the guard for the old profile even if its editors are empty.
+        unsaved: retention.blocksHandoff() || detached()?.scope === draftPrefix(),
+      }))
+    }
     magpieConnection.set(null)
     magpieReview.set(null)
     serviceGeneration++
     ++defaultsRead
-    if (!interrupted || visit?.memory !== visit?.id) {
-      const prefix = draftPrefix()
-      for (const key of drafts.keys()) if (key.startsWith(prefix)) drafts.delete(key)
+    if (interrupted) {
+      // The host may stay alive while this particular account loses access.
+      // Retire only that account, never credentials installed by a newer visit.
+      if (visit && visit.memory !== visit.id) forgetMemory(draftPrefix())
+      if (!auxiliary && visit?.sameAccount()) signOut(base())
+      recovery.leave()
+    } else {
+      if (!auxiliary) signOut(base())
+      // Disconnect revokes both panes of this connection. Other verified
+      // profiles may have edits that never reached disk before a host exit.
+      const profile = recoverableProfile()
+      if (profile) forgetSuspended(profile)
+      const keep = Array.from(suspended().values(), (position) => position.prefix)
+      for (const key of drafts.keys()) {
+        if (!keep.some((prefix) => key.startsWith(prefix))) drafts.delete(key)
+      }
+      if (storeAllowed()) {
+        recovery.forget(base())
+        retention.forget(base())
+        void discardDiscussionDrafts(base())
+      } else recovery.leave()
     }
-    if (!interrupted && storeAllowed()) {
-      recovery.forget(base())
-      void discardDiscussionDrafts(base())
-    } else recovery.leave()
-    if (!auxiliary && (!visit || visit.sameAccount())) signOut(base())
     localRecovery.set(false)
     defaultModel = undefined
     defaultEffort = "auto"
@@ -813,12 +995,48 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
   })
   function disconnect() {
     if (busy() || connecting() || peerLocked()) return
-    detach(!admittedHere())
+    // Explicit sign-out retires both live editors before dropping credentials.
+    // A pane orphaned by loss of its primary connection is only suspended.
+    const interrupted = !admittedHere() || (!!primary && primary.base() !== base())
+    if (!interrupted) peer()?.disconnect()
+    detach(interrupted)
   }
-  async function connect(value: string, firstSession?: string, auth?: SignIn) {
+  function resumeProfile(origin: string) {
+    const id = nativeProfileScope(origin)
+    if (auxiliary && !base() && id && suspended().has(id)) void connect(origin)
+  }
+  function unsavedForHandoff() {
+    // A split pane may still be offline after the primary has reconnected.
+    // It must not hide a draft from this profile's return preflight.
+    const id = nativeProfileScope(managedOrigin)
+    return retention.blocksHandoff() || !!(id && connected()?.memory !== id && suspended().get(id)?.unsaved)
+  }
+  // Make the same offer for every managed profile. A sign-in screen must not
+  // inspect the previous owner's storage or reveal whether it contains drafts.
+  let pendingReview: CredentialReview | undefined
+  function reviewCredentials(value: string, remote: boolean) {
+    let origin: string
+    try {
+      origin = api.backendOrigin(value, remote)
+    } catch {
+      return // connect() reports the invalid origin.
+    }
+    const visit = profileVisit(origin)
+    if (!visit?.id || !visit.current()) return
+    const sameAccount = sameAuthorization(origin), connection = serviceGeneration
+    const review: CredentialReview = {
+      origin,
+      suspend: origin === base() && recoverableProfile() === visit.id,
+      current: () => !destroyed && pendingReview === review && sameService(connection) && sameAccount() && visit.current(),
+      cancel() { if (pendingReview === review) pendingReview = undefined },
+    }
+    pendingReview = review
+    return review
+  }
+  async function connect(value: string, firstSession?: string, auth?: SignIn, review?: CredentialReview) {
     if (busy() || connecting() || peerLocked()) return
     // A credential change always starts from a detached pair of panes.
-    if (auth && base()) {
+    if (auth && base() && !review) {
       notice.set(
         l(
           "请先断开当前连接再重新验证",
@@ -840,17 +1058,41 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     }
     const visit = profileVisit(origin)
     if (visit && !visit.current()) return
+    const credential = Boolean(auth?.secret || auth?.remote)
+    const approved = review && credential && visit?.id && review === pendingReview && review.origin === origin && review.current()
+    pendingReview = undefined
+    if ((review || (visit?.id && credential)) && !approved) {
+      notice.set(nativeText("credentialReviewRequired"))
+      return
+    }
+    if (review && base()) {
+      // Keep local recovery available until both authentication and the
+      // subsequent owner read succeed. A failed login must not erase drafts.
+      if (review.suspend) {
+        const split = peer()
+        batch(() => {
+          detach(true)
+          split?.disconnect()
+          panel.set("connection")
+        })
+      } else disconnect()
+    }
     connecting.set(true)
     notice.set("")
     let undo: (() => void) | undefined
     try {
-      if (auth && (auth.secret || auth.remote)) {
+      if (auth && credential) {
         const before = sameAuthorization(origin)
         undo = await signIn(origin, auth, () => !destroyed && before() && (!visit || visit.current()))
       }
       const sameAccount = sameAuthorization(origin)
-      const current = () => !destroyed && sameAccount() && (!visit || visit.current())
+      const current = () => !destroyed && sameAccount() && (!visit || visit.current()) && (!primary || primary.base() === origin)
+      if (!current()) {
+        undo?.()
+        return
+      }
       let caps: string[] = [],
+        version = "",
         admitted = false
       const restoreLocal =
         !auxiliary &&
@@ -863,13 +1105,11 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
         readGroups({ base: origin, session: "" }),
         api.defaults(origin).catch(() => undefined),
         restoreLocal ? Storage.getItem(sessionKey(origin)).catch(() => null) : null,
-        checkOwner(origin, (value) => {
-          caps = value
-        })
+        checkOwner(origin, value => { caps = value }, value => { version = value })
           .then(async (ok) => {
             admitted = ok
-            if (ok) await readVerification(origin).catch(() => {})
-            return ok ? loadSnapshot(origin) : undefined
+            if (ok && current()) await readVerification(origin).catch(() => {})
+            return ok && current() ? loadSnapshot(origin) : undefined
           })
           .catch(() => undefined),
       ])
@@ -877,24 +1117,37 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
         undo?.()
         return
       }
+      // Keep the reconnect action reachable if owner verification failed.
+      // A fresh unverified editor would hide the suspended draft and receipt.
+      if (visit?.id && (credential || suspended().has(visit.id)) && !admitted) throw Error(nativeText("accessUnavailable"))
       if (!auxiliary && base() !== origin) signOut(base())
       magpieConnection.set(null)
       magpieReview.set(null)
       remember()
       recovery.leave()
-      if (!auxiliary && loopback(origin) && (auth?.secret || auth?.remote)) {
+      // A URL is not a first-chat identity. Only existing, bound recoveries
+      // can cross connections, even when the next host uses the same port.
+      for (const [key, item] of drafts) if (item.firstDelivery) drafts.delete(key)
+      if (!auxiliary && admitted && loopback(origin) && credential) {
+        if (visit?.id) forgetSuspended(visit.id)
         void discardDiscussionDrafts(origin)
         void recoveryRecords.remove(origin, undefined, forProfile(nativeProfileScope(origin)))
+        retention.forget(origin)
       }
       serviceGeneration++
+      serviceVersion = version
       defaultModel = defaults?.model
       defaultUltra = provider?.ultra ?? false
       defaultEffort = provider?.routes.chat.effort ?? "auto"
       defaultPermission = defaults?.permission ?? "default"
       batch(() => {
-        const memory = visit?.id && admitted && restoreLocal ? visit.id : undefined
+        // Split panes inherit the primary's recovery policy. A credentialed
+        // visit or guest must never adopt or populate local owner's drafts.
+        const memory = visit?.id && admitted && (restoreLocal || (primary && primary.recoverableProfile() === visit.id))
+          ? visit.id : undefined
+        const position = memory ? takeSuspended(memory) : undefined
         connected.set(visit && {
-          ...visit, owner: admitted, sameAccount, memory: memory ?? visit.ephemeral + "." + serviceGeneration,
+          ...visit, owner: admitted, sameAccount, credential, memory: memory ?? visit.ephemeral + "." + serviceGeneration,
         })
         localRecovery.set(restoreLocal)
         base.set(origin)
@@ -908,9 +1161,12 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
         groups.set(catalog)
         routingInvalid.set(false)
         if (panel() !== "discussionGuest") panel.set(null)
-        enter(firstSession ?? (last && page.items.some((s) => s.id === last) ? last : ""))
+        if (position && firstSession === undefined)
+          enter(position.session, position.project, position.path, position.quick)
+        else enter(firstSession ?? (last && page.items.some((s) => s.id === last) ? last : ""))
       })
       if (!auxiliary) {
+        if (visit?.id && admitted && restoreLocal) companion?.resumeProfile(origin)
         if (admitted && caps.includes("magpie.handoff.v1") && localMagpieOrigin(origin, true)) {
           magpieConnection.set({ origin })
         }
@@ -928,7 +1184,10 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
   // permissive policy must not silently elevate a message already being written.
   function inheritedPermission(current: PermissionMode, started: boolean, manual: boolean) {
     const rank = { default: 0, bypass: 1, auto: 2 }
-    return manual || (started && rank[current] < rank[defaultPermission]) ? current : defaultPermission
+    if (manual) return current
+    // Never pin an inherited elevation as an explicit override. The visible
+    // change also invalidates an in-flight owner check and any file reviews.
+    return started && rank[current] < rank[defaultPermission] ? "default" : defaultPermission
   }
   function applyPermissionDefault(mode: PermissionMode) {
     peer()?.applyPermissionDefault(mode)
@@ -989,7 +1248,12 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     const origin = base(),
       revision = serviceGeneration
     if (!origin) return
-    if (!(await checkOwner(origin))) {
+    const verified = await checkOwner(origin).catch((error) => {
+      if (connected()?.credential && error instanceof BambooResponseError &&
+        (error.status === 401 || error.status === 403)) return false
+      throw error
+    })
+    if (!verified) {
       if (sameService(revision)) {
         owner.set(false)
         if (localRecovery()) void discardDiscussionDrafts(origin)
@@ -1061,9 +1325,31 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     (owner() && !selected() && modelPending(base())) ||
     (!!selected() && importedProfile(base()) && !info()) ||
     !!modelRepair()
+  // A first chat without a recovery scope has no verified actor. Keep only
+  // a guard on this visit's existing draft. Never post it to /chat/recover.
+  function firstAttempt(id: string): FirstDelivery {
+    const account = sameAuthorization(base()), service = serviceGeneration, admitted = owner()
+    return { id, current: () => admitted && owner() && sameService(service) && account() }
+  }
+  function firstBlocked() {
+    const attempt = firstDelivery()
+    if (!attempt) return false
+    const previous = drafts.get(draftKey())
+    return !attempt.current() || previous?.id !== attempt.id || previous.signature !== preparedSend().sig
+  }
+  function discardFirstDelivery(attempt: FirstDelivery) {
+    if (locked() || firstDelivery() !== attempt) return
+    for (const [key, item] of drafts) {
+      if (item.id === attempt.id) drafts.set(key, { ...item, firstDelivery: undefined, id: undefined, signature: undefined })
+    }
+    firstDelivery.set(undefined)
+    notice.set("")
+  }
   const canSend = () =>
     Boolean(
       base() &&
+      !firstBlocked() &&
+      !retention.blocksSend() &&
       !executionBlocked() &&
       (!workReference() || (!!selected() && !localText() && owner())) &&
       (!localText() ||
@@ -1084,7 +1370,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       (!selected() || (online() && info()?.canSend)),
     )
   async function send() {
-    if (busy() || connecting() || running() || executionBlocked() || files.pending()) return
+    if (busy() || connecting() || running() || executionBlocked() || files.pending() || retention.blocksSend() || firstBlocked()) return
     const input = draft().trim()
     if (files.items().length && /^\/(compact|workflow|side|loop|goal)(?:\s|$)/i.test(input)) {
       notice.set(l("运行命令前请先移除文件。", "Remove the files before running a command."))
@@ -1187,6 +1473,9 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       }
     }
     if (!canSend()) return
+    await submitDraft()
+  }
+  function preparedSend() {
     const original = draft(),
       reviewed = files.items(),
       text = fileMessage(original, reviewed),
@@ -1197,8 +1486,10 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     // stamps its durable policy even when a previous readback timed out.
     const inheritPermission =
       !pickedPermission && draftPermission() === defaultPermission && defaultPermission !== "default"
+    const guarded = !!(reviewed.length || protectedDraft() || (retention.current() && !retention.memoryOnly()))
+    const destination = fileTarget()
     const options = {
-      expectedRootMode: oldSid && reviewed.length ? info()?.expectedRootMode : undefined,
+      expectedRootMode: oldSid && guarded ? info()?.expectedRootMode : undefined,
       model,
       reference: workReference(),
       projectId: projectId(),
@@ -1212,46 +1503,89 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       effort: draftEffort(),
       ultra: !localText() && draftUltra(),
     }
+    const inheritedUpload = !oldSid && options.inheritPermission && (guarded || !!options.images.length)
+    const policyChanged = () => destination !== fileTarget() || defaultPermission !== options.permission
     const sig = JSON.stringify([
-        text,
-        options.expectedRootMode,
-        images.items().map((i) => i.id),
-        skillIds(),
-        prompt(),
-        workReference(),
-        oldSid ? null : { ...options, images: undefined },
-      ]),
-      old = drafts.get(key)
+      text,
+      options.expectedRootMode,
+      images.items().map((i) => i.id),
+      skillIds(),
+      prompt(),
+      workReference(),
+      oldSid ? null : { ...options, images: undefined },
+    ])
+    return { original, reviewed, text, oldSid, key, guarded, destination, options, sig, inheritedUpload, policyChanged }
+  }
+  async function submitDraft() {
+    const { original, reviewed, text, oldSid, key, guarded, destination, options, sig, inheritedUpload, policyChanged } = preparedSend()
+    const old = drafts.get(key)
     const id = old?.signature === sig && old.id ? old.id : crypto.randomUUID()
     drafts.set(key, {
       text: original,
       files: reviewed,
       ...options,
-      birth: info()?.birth,
-      created: info()?.created,
+      lifetime: activeLifetime ?? old?.lifetime,
       detached: detachedDraft(),
       signature: sig,
       id,
     })
     const sendingGeneration = generation
+    const previous = firstDelivery()
+    let attempted: FirstDelivery | undefined
     recovery.submit()
     sessionBusy.set(true)
     notice.set("")
     try {
-      if (oldSid && reviewed.length) {
+      if (previous) {
+        let version = ""
+        const authorized = await checkOwner(base(), undefined, value => { version = value }).catch(() => false)
+        if (!valid(sendingGeneration)) return
+        if (!authorized || version !== serviceVersion || firstDelivery() !== previous || firstBlocked()) {
+          firstDelivery.set({ id: previous.id, current: () => false })
+          return recovery.finish(false)
+        }
+      }
+      if (inheritedUpload) {
+        // An inherited permission is omitted on the wire. Do not upload to
+        // a different default or convert a previous elevation to an override.
+        const fresh = await api.defaults(base()).catch(() => undefined)
+        if (!valid(sendingGeneration)) return
+        if (!fresh || policyChanged()) throw Error(recheckPermission())
+        if (fresh.permission !== options.permission) {
+          applyPermissionDefault(fresh.permission)
+          throw Error(recheckPermission())
+        }
+      }
+      if (oldSid && guarded) {
         // Recheck before transmitting bytes, then bind the actual admission under
         // Bamboo's persistence lock to the same Root and tool authority.
         const fresh = await readProtectedSession(target(), info()?.mode, () => valid(sendingGeneration))
         if (!valid(sendingGeneration)) return
         if (!fresh.canSend || !options.expectedRootMode || executionBlocked() || workReference() ||
-          reviewed.some((file) => file.destination !== fileTarget(fresh))) {
+          destination !== fileTarget(fresh) || reviewed.some((file) => file.destination !== destination)) {
           void refreshInfo(sendingGeneration)
           throw Error(unverifiedFiles())
         }
       }
+      const held = await retention.begin(id, options)
+      if (!valid(sendingGeneration)) return
+      if (inheritedUpload && policyChanged()) throw Error(recheckPermission())
+      if (executionBlocked() || (guarded && destination !== fileTarget())) throw Error(unverifiedFiles())
+      if (previous && (firstDelivery() !== previous || firstBlocked())) return recovery.finish(false)
+      if (!oldSid && !options.localText && !held) attempted = previous ?? firstAttempt(id)
       const receipt = await api.submit(base(), oldSid || undefined, text, id, options)
       if (!valid(sendingGeneration)) return
+      if ((held || previous) && receipt.messageId !== id)
+        throw Error(l("发送结果待核对。", "Check the delivery status."))
+      if (held) {
+        await retention.accepted(held)
+        if (!valid(sendingGeneration)) return
+      }
       recovery.finish(true)
+      if (protectedScope() !== undefined) {
+        editor.reset()
+        protectedScope.set(undefined)
+      }
       drafts.delete(key)
       workReference.set(undefined)
       draft.set("")
@@ -1276,6 +1610,8 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       if (sibling?.base() === base()) void sibling.refreshList()
     } catch (e) {
       if (valid(sendingGeneration)) {
+        if (attempted) firstDelivery.set(e instanceof BambooResponseError && (e.status === 401 || e.status === 403)
+          ? { id: attempted.id, current: () => false } : attempted)
         recovery.finish(false)
         notice.set(messageOf(e))
       }
@@ -1511,19 +1847,25 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       .catch(() => {})
   return {
     preferences,
+    resumeProfile,
+    reviewCredentials,
+    recoverableProfile,
+    forgetSuspended,
     dock,
     localText,
     localRecovery,
     reviewRoom,
     flushForReturn: recovery.flush,
-    unsavedForHandoff: () =>
-      hasDraftContent() || !!detachedDraft() || !!sideQuestion() || !!sideIntent() || !!sideQuote() || !!workReference() ||
-      Array.from(drafts.entries()).some(([key, item]) =>
-        key.startsWith(draftPrefix()) && key !== draftKey() && !!(
-          item.text || ownedDraft(item.detached) || item.images?.length || item.skillIds?.length ||
-          item.sideQuestion || item.sideIntent || item.sideQuote || item.prompt || item.reference
-        ),
-      ),
+    unsavedForHandoff,
+    retention,
+    firstDelivery,
+    firstBlocked,
+    discardFirstDelivery,
+    withdrawals,
+    protectedDraft,
+    editor,
+    textSaveFailed: recovery.saveFailed,
+    waitingDrafts,
     recall: recovery.choose,
     canRestore: recovery.canRestore,
     detachedDraft,
@@ -1572,6 +1914,8 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     reloadSession,
     afterCleanup,
     forgetSession,
+    historyLifetimes,
+    hasDetachedDraft,
     rename,
     pin,
     permission,

@@ -1,5 +1,6 @@
 import { computed, Scroll, signal, Text, View, windowSize } from "nsh"
 import { Button, DialogFrame, Icon, IconButton } from "../lotus-kit"
+import { permissionSummary } from "./ComposerPermission"
 import type { Conversation } from "./conversation"
 import { fileLabel, type ReviewedFile } from "./fileDraft"
 import { localize as l, text as tr } from "./preferences"
@@ -46,6 +47,7 @@ function Review(props: { chat: Conversation }) {
           <View class="gap-2">
             <Text class="text-sm text-muted-foreground">{tr("analysis_snapshot")}</Text>
             <Text testID="file-destination" class="text-sm font-medium text-foreground">{destination()}</Text>
+            <Text testID="file-permission" class="text-sm text-foreground">{permissionSummary(c)}</Text>
             <If when={!source()?.preview}>
               <Text class="text-sm font-medium text-foreground">{source()?.name}</Text>
               <Text class="text-xs text-muted-foreground">{tr("analysis_limit")}</Text>

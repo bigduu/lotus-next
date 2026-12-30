@@ -26,7 +26,6 @@ function ConnectionSettings(props: {
   check: () => void
   owner: boolean
   writing: boolean
-  secondary?: Conversation
 }) {
   const c = props.chat
   const remote = signal(!/^https?:\/\/(127\.0\.0\.1|localhost)(:|$)/.test(c.base() || c.address()))
@@ -49,25 +48,38 @@ function ConnectionSettings(props: {
   const method = signal<"password" | "device">("password"),
     secret = signal("")
   const locked = () => props.writing || c.busy() || c.connecting() || c.peerLocked()
-  const leaving = signal<"connect" | "disconnect" | null>(null)
-  function change(action: "connect" | "disconnect") {
+  type Change = { action: "connect" | "disconnect"; requested: string; review?: ReturnType<Conversation["reviewCredentials"]> }
+  const leaving = signal<Change | null>(null)
+  function cancel() {
+    leaving()?.review?.cancel()
+    leaving.set(null)
+    secret.set("")
+  }
+  cleanup(() => leaving()?.review?.cancel())
+  effect(() => {
+    const change = leaving()
+    if (change?.review && (!change.review.current() || change.requested !== c.address())) cancel()
+  })
+  function change(action: Change["action"], confirmed?: Change) {
     if (locked()) return
-    if (c.base() && leaving() !== action) {
-      leaving.set(action)
-      return
+    const requested = c.address()
+    if (!confirmed) {
+      const review = action === "connect" && (secret() || remote()) ? c.reviewCredentials(requested, remote()) : undefined
+      if (c.base() || review) {
+        leaving.set({ action, requested, review })
+        return
+      }
+    } else if (confirmed.review && (!confirmed.review.current() || confirmed.requested !== requested)) {
+      return cancel()
     }
     const input = { remote: remote(), method: method(), secret: secret() }
     secret.set("")
     leaving.set(null)
-    if (c.base()) {
-      props.secondary?.disconnect()
-      c.disconnect()
-    }
+    if (c.base() && !confirmed?.review) c.disconnect()
     if (action === "connect") {
       const save = remember()
       const protectedConnection = input.remote || !!input.secret
-      const requested = c.address()
-      void c.connect(requested, undefined, input).then(() => {
+      void c.connect(requested, undefined, input, confirmed?.review).then(() => {
         if (protectedConnection) void saveVerifiedOrigin(requested, c.base(), save).catch(() => {})
       })
     }
@@ -163,15 +175,17 @@ function ConnectionSettings(props: {
         </If>
         <If when={!!leaving()}>
           <Modal
-            title={leaving() === "connect" ? nativeText("reconnectTitle") : nativeText("disconnectTitle")}
-            description={nativeText("disconnectWarning")}
-            action={leaving() === "connect" ? nativeText("reconnect") : nativeText("confirmDisconnect")}
+            title={leaving()?.action === "connect" ? nativeText("reconnectTitle") : nativeText("disconnectTitle")}
+            description={leaving()?.review ? nativeText("credentialReviewWarning") : nativeText("disconnectWarning")}
+            detail={leaving()?.review && !leaving()?.review?.suspend && c.base() ? nativeText("disconnectWarning") : undefined}
+            action={leaving()?.review ? nativeText("credentialReviewAction") :
+              leaving()?.action === "connect" ? nativeText("reconnect") : nativeText("confirmDisconnect")}
             danger
             disabled={locked()}
-            cancel={() => leaving.set(null)}
+            cancel={cancel}
             confirm={() => {
-              const action = leaving()
-              if (action) change(action)
+              const decision = leaving()
+              if (decision) change(decision.action, decision)
             }}
           />
         </If>
@@ -498,7 +512,6 @@ export function Settings(props: {
                 <If when={current() === "system"}>
                   <ConnectionSettings
                     writing={writing()}
-                    secondary={props.secondary}
                     chat={c}
                     owner={owner()}
                     check={check}

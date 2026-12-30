@@ -1,5 +1,6 @@
 import { expect, test, type App } from "nsh/test"
-import { api, composerApp, root, supervisor, supervisorRoutes } from "./composerHarness"
+import { api, bootstrap, composerApp, root, supervisor, supervisorRoutes } from "./composerHarness"
+import { retentionKey } from "./DraftStorage"
 import { archiveLimit } from "./zipText"
 import { fileDraft } from "./fileDraft"
 
@@ -248,10 +249,115 @@ for (const state of ["standard", "disabled", "uninitialized"]) {
   })
 }
 
+test("a late policy change while verifying the owner keeps a saved first photo unsent", async () => {
+  let reads = 0, preflight = false
+  const a = await composerApp("", {
+    [api + "execute/defaults"]: () => {
+      reads++
+      return { body: { provider: "local", model: "alpha", default_session_permission_mode: "bypass" } }
+    },
+    [api + "bootstrap"]: () => {
+      if (reads < 2) return bootstrap
+      preflight = true
+      return { ...bootstrap, delay: 1200 }
+    },
+  }, {}, undefined, "8a".repeat(16), true)
+  await a.waitFor("text:仅强制确认")
+  await a.paste("id:message-input", { files: ["./fixtures/icon.png"] })
+  await a.waitFor("id:photo-0")
+  await a.waitUntil(() => a.enabled("id:save-draft"))
+  await a.press("id:save-draft")
+  await a.waitUntil(() => a.shows("id:forget-draft") && a.enabled("id:send"))
+  const saved = a.storage()[retentionKey]
+  const requests = () => a.requests().filter(r => r.method === "POST" && r.url.endsWith("/api/v1/chat"))
+  await a.press("id:send")
+  await a.waitUntil(() => preflight)
+  await a.press("id:host-auto")
+  await a.waitUntil(() => !!requests().length || a.shows("text:草稿已更改，请重新核对。"))
+  expect(requests().length).toBe(0)
+  expect(a.shows("id:photo-0")).toBe(true)
+  expect(a.shows("id:check-delivery")).toBe(false)
+  expect(a.storage()[retentionKey]).toBe(saved)
+  await a.waitFor("text:按需确认")
+  await a.waitUntil(() => a.enabled("id:send"))
+  await a.press("id:send")
+  await a.waitUntil(() => requests().length === 1)
+  expect(JSON.parse(requests()[0].body!).permission_mode).toBe("default")
+})
+
+const permissionWarning = "无法确认新会话权限。草稿已保留，请核对权限后重试。"
+
+for (const kind of ["file", "photo"] as const) for (const change of ["auto", "default", "unavailable", "same"] as const) {
+  test("the first " + kind + " checks inherited permission before uploading · " + change, async () => {
+    const defaults = api + "execute/defaults"
+    let pending = false
+    const a = await composerApp("", {
+      [defaults]: () => pending && change === "unavailable" ? { status: 503 } : {
+        body: { provider: "local", model: "alpha", default_session_permission_mode: pending && change !== "same" ? change : "bypass" },
+      },
+    })
+    await a.waitFor("text:仅强制确认")
+    if (kind === "file") await attach(a)
+    else {
+      await a.paste("id:message-input", { files: ["./fixtures/icon.png"] })
+      await a.waitFor("id:photo-0")
+    }
+    await a.type("id:message-input", "Keep this")
+    await a.waitUntil(() => a.enabled("id:send"))
+    pending = true
+    await a.press("id:send")
+    await a.waitUntil(() => !!writes(a).length || a.shows("text:" + permissionWarning))
+    if (change !== "same") {
+      expect(writes(a).length).toBe(0)
+      expect(a.shows("id:check-delivery")).toBe(false)
+      expect(a.shows("id:" + kind + "-0")).toBe(true)
+      expect(a.value("id:message-input")).toBe("Keep this")
+      if (change === "unavailable") pending = false
+      else {
+        await a.waitFor("text:按需确认")
+        if (kind === "file") {
+          expect(a.enabled("id:send")).toBe(false)
+          await a.press("id:file-0")
+          await a.waitFor("text:仅适用于下一个会话 · 按需确认")
+          await a.press("id:file-confirm")
+        }
+      }
+      await a.waitUntil(() => a.enabled("id:send"))
+      await a.press("id:send")
+      await a.waitUntil(() => writes(a).length === 1)
+    }
+    const inherited = change === "same" || change === "unavailable"
+    expect(JSON.parse(writes(a)[0].body!).permission_mode).toBe(inherited ? undefined : "default")
+    expect(a.requests().filter(r => r.url === defaults).length).toBe(change === "unavailable" ? 3 : 2)
+  })
+}
+
+test("changing the first message permission needs another file review", async () => {
+  const a = await composerApp()
+  await a.waitUntil(() => a.enabled("id:attach-file"))
+  await attach(a)
+  await a.press("id:permission")
+  await a.waitFor("id:permissions-bypass")
+  await a.press("id:permissions-bypass")
+  await a.waitFor("text:仅强制确认")
+  expect(a.enabled("id:send")).toBe(false)
+  expect(writes(a).length).toBe(0)
+  await a.press("id:file-0")
+  await a.waitFor("text:确认发送目标")
+  await a.press("id:file-confirm")
+  await a.waitUntil(() => a.enabled("id:send"))
+  await a.press("id:send")
+  await a.waitUntil(() => writes(a).length === 1)
+  expect(JSON.parse(writes(a)[0].body!).permission_mode).toBe("bypass")
+  expect(a.requests().filter(r => r.url === api + "execute/defaults").length).toBe(1)
+})
+
 for (const [field, replacement] of [
   ["provider", { provider: "other", model: "beta" }],
   ["workspace", { workspace_path: "/different" }],
   ["authority", { root_tool_authority_revision: 17 }],
+  ["permission", { permission_mode: "bypass" }],
+  ["inheritance", { supervisor_dispatch_inherits_permission_mode: true }],
 ] as const) test("a changed " + field + " needs a new review before sending a file", async () => {
   let changed = false
   const a = await composerApp("one", {
@@ -264,11 +370,13 @@ for (const [field, replacement] of [
   await attach(a)
   changed = true
   await a.press("id:send")
-  await a.waitFor("text:请打开标记的文件，重新核对发送目标。")
+  await a.waitUntil(() => !!writes(a).length || a.shows("text:请打开标记的文件，重新核对发送目标。"))
   expect(writes(a).length).toBe(0)
   expect(a.enabled("id:send")).toBe(false)
   await a.press("id:file-0")
   await a.waitFor("text:确认发送目标")
+  if (field === "permission") expect(a.shows("text:当前会话 · 仅强制确认")).toBe(true)
+  if (field === "inheritance") expect(a.shows("text:此 Supervisor 及其新建的执行会话 · 按需确认")).toBe(true)
   await a.press("id:file-confirm")
   await a.waitUntil(() => a.enabled("id:send"))
   await a.press("id:send")

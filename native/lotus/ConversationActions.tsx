@@ -14,6 +14,7 @@ import {
 } from "./SessionActions"
 import type { SessionSnapshot } from "./BambooSession"
 import { SessionAutomation } from "./SessionAutomation"
+import { localize as l } from "./preferences"
 
 type Details = SessionSnapshot & { birth?: string; planStatus?: string; executionAllowed?: boolean }
 function context(c: InteractiveConversation) {
@@ -333,7 +334,7 @@ function GuidancePanel(props: { ctx: ActionContext }) {
     )
   const cache = retries.get(c) ?? new Map<string, { id: string; signature: string }>()
   retries.set(c, cache)
-  const key = JSON.stringify([target, info()?.birth])
+  const key = JSON.stringify([target, info()?.birth, info()?.created])
   const mode = signal<Timing>("after_round"),
     queued = signal<Guidance[]>([]),
     failed = signal(false),
@@ -386,29 +387,49 @@ function GuidancePanel(props: { ctx: ActionContext }) {
   function signature() {
     return JSON.stringify([c.draft(), mode(), c.images?.items().map((i) => i.id) ?? []])
   }
+  // Guidance has no atomic expected_root_mode precondition. A filled draft
+  // needs ordinary chat admission. A saved activation retry is already bound
+  // to the original guidance ID, timing and bytes by retention.blocksSend.
+  const deferDraft = () => {
+    const saved = c.retention?.current()
+    return (c.protectedDraft?.() && !saved?.value.delivery?.guidance) ||
+      (!!saved && !c.retention.memoryOnly(saved) && (!info()?.expectedRootMode || info()?.mode !== "standard"))
+  }
   const ready = () =>
     canGuide() &&
+    !deferDraft() &&
     !c.executionBlocked?.() &&
     !disabled() &&
     !failed() &&
+    !c.retention?.blocksSend(mode()) &&
     !extras() &&
     !c.images?.loading() &&
     !!(c.draft().trim() || c.images?.items().length)
   function enqueue() {
     if (!ready()) return
     const sig = signature(),
-      previous = cache.get(key)
+      previous = c.retention?.scope() ? undefined : cache.get(key)
     const images = (c.images?.items() ?? []).map(({ name, base64, type, size }) => ({ name, base64, type, size }))
     const item = {
       text: c.draft(),
       mode: mode(),
-      id: previous?.signature === sig ? previous.id : crypto.randomUUID(),
+      id: c.retention?.current()?.value.delivery?.id ?? (previous?.signature === sig ? previous.id : crypto.randomUUID()),
       images,
     }
-    cache.set(key, { id: item.id, signature: sig })
+    const saved = c.retention?.current()
+    const seen = saved && !c.retention.memoryOnly(saved) ? info() : undefined
+    const destination = saved && c.retention.guidanceTarget()
+    const current = () => active() && canGuide() && info()?.executionAllowed === true && !c.executionBlocked?.() &&
+      signature() === sig && !extras() && (!saved || destination === c.retention.guidanceTarget())
     void write(async () => {
-      if (c.executionBlocked?.()) throw Error()
-      await api.guide(item, info()?.birth)
+      if (!current()) throw Error()
+      const dispatch = await api.prepareGuidance(item, info()?.birth, seen ?? undefined)
+      if (!current() || deferDraft() || c.retention?.current() !== saved) throw Error()
+      cache.set(key, { id: item.id, signature: sig })
+      const held = await c.retention?.begin(item.id, undefined, item.mode)
+      if (!current() || (saved && !held)) throw Error()
+      await dispatch()
+      if (active() && held) await c.retention.accepted(held)
       if (active()) {
         cache.delete(key)
         if (sig === signature() && !extras()) {
@@ -421,10 +442,16 @@ function GuidancePanel(props: { ctx: ActionContext }) {
       }
     })
   }
-  function withdraw(id: string) {
+  function withdraw(item: Guidance) {
     void write(async () => {
-      await api.withdraw(id, info()?.birth)
-      if (active()) {
+      const id = item.id
+      const seen = info()
+      const removed = await api.withdraw(item, seen?.birth, seen?.created)
+      if (active() && seen?.created === info()?.created) {
+        const held = c.retention?.current()
+        if (held?.value.delivery?.guidance && held.value.delivery.id === id) await c.retention.accepted(held)
+        if (!active()) return
+        if (removed && seen?.birth && seen.birth === info()?.birth) c.withdrawals?.hold(removed)
         if (cache.get(key)?.id === id) cache.delete(key)
         queued.update((items) => items.filter((m) => m.id !== id))
         accepted.update((items) => items.filter((m) => m.id !== id))
@@ -450,13 +477,14 @@ function GuidancePanel(props: { ctx: ActionContext }) {
                     ? "本轮结束后补充"
                     : "已发送"}
               </Text>
-              <If when={queued().some((m) => m.id === item().id)}>
+              <If when={queued().some((m) => m.id === item().id) && !item().incomplete &&
+                !item().images.some((src) => src.startsWith("data:"))}>
                 <Button
                   id={"withdraw-" + item().id}
                   label="撤回"
                   compact
                   disabled={disabled() || failed()}
-                  onPress={() => withdraw(item().id)}
+                  onPress={() => withdraw(item())}
                 />
               </If>
             </View>
@@ -465,6 +493,22 @@ function GuidancePanel(props: { ctx: ActionContext }) {
       </Each>
       <If when={canGuide()}>
         <View class="gap-2 rounded-xl border border-border p-3">
+          <If when={c.retention?.guidanceChanged()}>
+            <Text testID="guide-changed" class="text-xs text-muted-foreground">
+              {l("无法核对原发送目标。请先检查消息是否送达。", "The original destination could not be verified. Check delivery first.",
+                "無法核對原傳送目標。請先檢查訊息是否送達。", "元の送信先を確認できません。まず配信状況を確認してください。",
+                "La destination initiale est incertaine. Vérifiez d’abord si le message a été reçu.",
+                "मूल गंतव्य की पुष्टि नहीं हो सकी। पहले देखें कि संदेश पहुँचा या नहीं।")}
+            </Text>
+          </If>
+          <If when={!c.retention?.guidanceChanged() && deferDraft()}>
+            <Text testID="guide-wait" class="text-xs text-muted-foreground">
+              {l("草稿已保留。请等待运行结束，核对会话后再发送。", "Your draft is intact. When the run ends, review the chat before sending.",
+                "草稿已保留。請等候執行結束，核對會話後再傳送。", "下書きを保持しています。実行終了後に会話を確認してから送信してください。",
+                "Votre brouillon est conservé. À la fin de l’exécution, vérifiez la conversation avant l’envoi.",
+                "आपका ड्राफ़्ट सुरक्षित है। रन पूरा होने पर भेजने से पहले चैट की जाँच करें।")}
+            </Text>
+          </If>
           <If when={extras()}>
             <Text class="text-xs text-muted-foreground">
               {c.files?.items().length || c.files?.pending()

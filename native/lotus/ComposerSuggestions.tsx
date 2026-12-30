@@ -57,7 +57,7 @@ export function createComposerSuggestions(c: Host, completion: ReturnType<typeof
   const key = (item: Candidate) => item.kind + "-" + item.id
   const workspace = () => (c.selected() ? (c.info()?.workspace ?? "") : (c.workspacePath?.() ?? ""))
   const owner = () => c.owner?.() === true
-  const scope = computed(() => JSON.stringify([c.base(), c.selected(), c.projectId?.(), workspace(), owner()]))
+  const scope = computed(() => JSON.stringify([c.base(), c.selected(), c.projectId?.(), workspace(), owner(), c.editor?.visit()]))
   const signature = computed(() => JSON.stringify([scope(), c.draft(), cursor()]))
   const trigger = computed(() => {
     if (
@@ -192,6 +192,12 @@ export function createComposerSuggestions(c: Host, completion: ReturnType<typeof
   })
   cleanup(() => completion.paused.set(false))
   return {
+    startEditor() {
+      input = undefined
+      cursor.set(-1)
+      dismissed.set("")
+      completion.reset()
+    },
     entries,
     active,
     index,

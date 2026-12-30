@@ -12,6 +12,8 @@ export function createDraftCompletion(chat: Conversation) {
   let input: InputRef | undefined
   const active = () =>
     !chat.localText?.() &&
+    !chat.protectedDraft?.() &&
+    !chat.firstDelivery?.() &&
     !chat.executionBlocked?.() &&
     !paused() &&
     chat.preferences.prefs().completion &&
@@ -91,6 +93,13 @@ export function createDraftCompletion(chat: Conversation) {
       )
   })
   return {
+    reset() {
+      input = undefined
+      focused.set(false)
+      composing.set(false)
+      cursor.set(-1)
+      suffix.set("")
+    },
     paused,
     suffix,
     accept,

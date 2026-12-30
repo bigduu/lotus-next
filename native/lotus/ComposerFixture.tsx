@@ -1,7 +1,11 @@
-import { mount, Text, View } from "nsh"
+import { effect, host, mount, signal, Text, View } from "nsh"
+import { bindProfile } from "./ProfileIdentity"
+import { admitEngine, managedOrigin, revokeEngine } from "./Transport"
+import { flushBeforeQuit } from "./DesktopUpdates"
 import { Button } from "../lotus-kit"
 import { installTheme } from "../lotus-theme"
 import { Composer } from "./Composer"
+import { EnvironmentMenu } from "./DraftContext"
 import { Transcript } from "./ChatView"
 import { createConversation } from "./conversation"
 
@@ -22,11 +26,60 @@ class SnapshotSocket {
       queueMicrotask(() => this.onmessage?.({ data: JSON.stringify(frame) }))
   }
   close() {}
+  addEventListener() {}
 }
 Object.assign(globalThis, { WebSocket: SnapshotSocket })
 
+function Restarts(props: { chat: ReturnType<typeof createConversation>; profile: string }) {
+  const c = props.chat
+  const attempts = signal(0)
+  const peer = createConversation(c)
+  c.mirror(peer)
+  effect(() => {
+    if (peer.base() && peer.base() !== c.base() && !peer.busy() && !peer.connecting()) peer.disconnect()
+  })
+  function exitHost() {
+    bindProfile()
+    revokeEngine()
+  }
+  async function restart(id: string, token?: string) {
+    admitEngine()
+    bindProfile(id)
+    await c.connect(managedOrigin, c.selected() || undefined,
+      token ? { method: "device", secret: token, remote: false } : undefined,
+      token ? c.reviewCredentials(managedOrigin, false) : undefined)
+    attempts.update((value) => value + 1)
+  }
+  return (
+    <View class="gap-1">
+      <View class="flex-row gap-1">
+        <Button id="host-auto" label="Policy" onPress={() => c.applyPermissionDefault("auto")} />
+        <Button id="host-exit" label="Exit host" onPress={exitHost} />
+        <Button id="host-return" label="Reconnect" onPress={() => void restart(props.profile)} />
+        <Button id="host-other" label="Rebind" onPress={() => void restart("b8".repeat(16))} />
+        <Button id="host-close" label="Quit" onPress={() => void flushBeforeQuit(c.flushForReturn).then(exitHost)} />
+        <Button id="peer-open" label="Pane" disabled={c.peerLocked()} onPress={() => void peer.connect(c.base(), "two")} />
+        <Button id="host-auth" label="Sign in" onPress={() => void restart(props.profile, "test-device")} />
+        <Button id="peer-type" label="Type" onPress={() => {
+          peer.draft.set("private split")
+          peer.sideQuestion.set("private side")
+        }} />
+        <Text>{"handshakes-" + attempts()}</Text>
+      </View>
+      <Text>{[peer.selected(), peer.draft(), peer.sideQuestion(), peer.unsavedForHandoff()].join("|")}</Text>
+    </View>
+  )
+}
+
 function Fixture() {
+  const profile = typeof host.params.profile === "string" ? host.params.profile : ""
+  if (profile) {
+    admitEngine()
+    bindProfile(profile)
+  }
   const c = createConversation()
+  const captured = signal("")
+  let destination: string | undefined
   return (
     <View class="flex-1">
       <View class="flex-row gap-2 p-2">
@@ -35,7 +88,24 @@ function Fixture() {
         <Button id="new-chat" label="New" onPress={() => c.select("")} />
         <Button id="local-chat" label="Quick" onPress={c.startLocalChat} />
         <Button id="ticket" label="Ticket" onPress={() => c.referenceWork({ work_id: "t", id: "r", title: "Ticket" })} />
+        <Button id="disconnect" label="Leave" onPress={c.disconnect} />
+        <Button id="switch-origin" label="Switch" onPress={() => {
+          const prefix = "http://127.0.0.1:"
+          void c.connect(prefix + (c.base().endsWith(":19371") ? "19372" : "19371"), "one")
+        }} />
+        <Button id="capture" label="Capture" onPress={() => {
+          const snapshot = c.retention.exchange()
+          destination = snapshot?.identity
+          captured.set(!snapshot ? "unavailable" : snapshot.uncertain ? "verify" : "transferable")
+        }} />
+        <Button id="import" label="Import" onPress={() => {
+          if (destination) c.retention.importContent({ text: "imported", files: [], images: [] }, destination)
+        }} />
       </View>
+      <If when={host.params.rebind === "yes"}><Restarts chat={c} profile={profile} /></If>
+      <Text>{c.retention.blocksHandoff() ? "blocked" : "ready"}</Text>
+      <EnvironmentMenu chat={c} />
+      <Text>{captured()}</Text>
       <Text>{c.info()?.title}</Text>
       <Text>{c.notice() || c.streamNotice()}</Text>
       <Transcript chat={c} />

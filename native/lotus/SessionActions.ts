@@ -1,4 +1,4 @@
-import { request, sessionURL, validRevision, type Connection } from "./BambooSession"
+import { request, sessionURL, validRevision, type Connection, type SessionSnapshot } from "./BambooSession"
 import { attachment, readHistory, sensitive } from "./ConversationHistory"
 import { canResumeGoal, goalReview, type GoalResumeBinding } from "./GoalReview"
 import { compareRfc3339Instants } from "../../src/shared/utils/compareRfc3339Instants"
@@ -22,7 +22,7 @@ type Permission = {
 export type Question = { id: string; question: string; options: string[]; custom: boolean; permission?: Permission }
 export type Timing = "after_round" | "after_run"
 export type GuidanceUpload = { name: string; base64: string; type: string; size: number }
-export type Guidance = { id: string; text: string; mode: Timing; images: string[] }
+export type Guidance = { id: string; text: string; mode: Timing; images: string[]; incomplete?: boolean }
 export type ChildRequest = {
   parent: string
   session: string
@@ -293,29 +293,60 @@ export function sessionActions(target: Connection, active: () => boolean) {
           (!m.mode || m.mode === "after_round" || m.mode === "after_run"),
       )
       const mode: Timing = m.mode === "after_run" ? "after_run" : "after_round"
+      const images = strings(m.images) ? m.images.map((id) => attachment(target, id)).filter(Boolean) : []
       return {
         id: m.id,
         text: m.text,
         mode,
-        images: strings(m.images) ? m.images.map((id) => attachment(target, id)).filter(Boolean) : [],
+        images,
+        incomplete: m.images != null && (!Array.isArray(m.images) || m.images.length !== images.length),
       }
     })
     check(new Set(items.map((m) => m.id)).size === items.length)
     return items
   }
-  async function guide(item: Omit<Guidance, "images"> & { images: GuidanceUpload[] }, birth?: string) {
+  async function prepareGuidance(
+    item: Omit<Guidance, "images"> & { images: GuidanceUpload[] },
+    birth?: string,
+    retained?: SessionSnapshot,
+  ) {
     const { session: current } = await verify(birth)
     check(
       current.is_running === true && current.has_pending_question === false && current.has_pending_approval !== true,
     )
+    if (retained) {
+      const root = retained.expectedRootMode
+      const model = isRecord(current.model_ref) ? current.model_ref : undefined
+      check(
+        root && retained.created && retained.mode === "standard" && retained.permission &&
+        current.kind === "root" && !current.parent_session_id && (!current.root_session_id || current.root_session_id === sid) &&
+        current.created_at === retained.created && current.thinking_mode === "standard" && current.root_orchestration_only === false &&
+        current.root_mode_birth_token === root.birth_token && current.root_mode_transition_epoch === root.epoch &&
+        current.root_tool_authority_revision === root.tool_authority_revision && current.permission_mode === retained.permission &&
+        (current.supervisor_dispatch_inherits_permission_mode ?? false) === retained.dispatchInherits &&
+        (current.project_id ?? "") === retained.projectId && (current.workspace_path ?? "") === retained.workspace &&
+        (model?.provider ?? current.provider) === retained.provider && (model?.model ?? current.model) === retained.model &&
+        (!isRecord(current.plan_mode) || current.plan_mode.status !== "awaiting_approval"),
+      )
+    }
     check(key(item.id) && (item.text.trim() || item.images.length))
-    const receipt = await call(path + "/guidance", "POST", item)
-    check(isRecord(receipt) && receipt.id === item.id && typeof receipt.activation_pending === "boolean")
+    // Finish validation before the caller records a possible delivery. After
+    // that point dispatch synchronously, with no intervening session read.
+    return async () => {
+      const receipt = await call(path + "/guidance", "POST", item)
+      check(isRecord(receipt) && receipt.id === item.id && typeof receipt.activation_pending === "boolean")
+    }
   }
-  async function withdraw(id: string, birth?: string) {
-    await verify(birth)
-    check(key(id))
-    await call(path + "/guidance/" + encodeURIComponent(id), "DELETE")
+  async function withdraw(item: Guidance, birth?: string, created?: string) {
+    check(key(item.id))
+    const queued = (await queue()).find((entry) => entry.id === item.id)
+    check(queued && queued.text === item.text && queued.mode === item.mode &&
+      !item.incomplete && !queued.incomplete && JSON.stringify(queued.images) === JSON.stringify(item.images))
+    // The same queue ID and payload may exist in a replacement session.
+    const { session } = await verify(birth)
+    check(session.created_at === created)
+    await call(path + "/guidance/" + encodeURIComponent(item.id), "DELETE")
+    return queued
   }
   async function hasLoop() {
     const data = await call(api + "bootstrap")
@@ -434,7 +465,7 @@ export function sessionActions(target: Connection, active: () => boolean) {
     children,
     child,
     queue,
-    guide,
+    prepareGuidance,
     withdraw,
     loop,
     hasLoop,
