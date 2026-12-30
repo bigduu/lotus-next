@@ -12,7 +12,7 @@ export function createDraftCompletion(chat: Conversation) {
   let input: InputRef | undefined
   const active = () =>
     !chat.localText?.() &&
-    !chat.routingStale?.() &&
+    !chat.executionBlocked?.() &&
     !paused() &&
     chat.preferences.prefs().completion &&
     focused() &&

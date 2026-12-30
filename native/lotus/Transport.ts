@@ -18,6 +18,11 @@ export function signOut(origin: string) {
 export const managedOrigin = "http://127.0.0.1:49562"
 let lease: AbortController | null | undefined
 const tools = signal<BrowserBridge | null>(null)
+// Hold an identity check for multi-step requests, never a copy of the credentials.
+export function sameAuthorization(origin: string) {
+  const account = sessions.get(origin), engine = origin === managedOrigin ? lease : undefined
+  return () => account === sessions.get(origin) && (origin !== managedOrigin || (engine !== null && engine === lease))
+}
 export function browserAccess(origin: string) {
   return origin === managedOrigin ? tools() : null
 }
@@ -134,8 +139,11 @@ async function inspect(origin: string, headers: AuthHeaders) {
   return doc.auth
 }
 
-export async function signIn(origin: string, options: SignIn) {
+export async function signIn(origin: string, options: SignIn, current: () => boolean = () => true) {
   const initial = await inspect(origin, {})
+  // A supervisor may rebind the same loopback origin while bootstrap is in
+  // flight. Recheck the reviewed visit before each credential-bearing step.
+  if (!current()) throw Error(nativeText("accessUnavailable"))
   let auth: AuthHeaders = {}
   if (options.remote && initial.policy === "open") throw Error(nativeText("remoteAuthRequired"))
   if (options.secret) {
@@ -201,7 +209,9 @@ export async function signIn(origin: string, options: SignIn) {
       auth = { Cookie: cookie }
     }
   }
+  if (!current()) throw Error(nativeText("accessUnavailable"))
   const verified = options.secret ? await inspect(origin, auth) : initial
+  if (!current()) throw Error(nativeText("accessUnavailable"))
   if (
     !(verified.policy === "credential_required" && verified.request_state === "authenticated") &&
     !(verified.request_state === "local_bypass" && !options.remote)

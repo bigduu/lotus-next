@@ -1,3 +1,4 @@
+import { bootstrap } from "./composerHarness"
 import { expect, test, open, type OpenOptions } from "nsh/test"
 import {
   applyMessageChannelEvent as receive,
@@ -395,3 +396,57 @@ test("reloading the selected row keeps the calling menu busy through its list re
   await app.press("id:end-reload")
   await app.waitFor("text:发送工单回复")
 })
+
+test("a ticket reference cannot erase backups from another session lifetime", async () => {
+  const network = routes()
+  const key = "lotus.composer.recovery.v1", actor = "a6".repeat(32)
+  const now = { origin: base, actor, resource: "one", created: created_at, value: "current note", at: Date.now() - 1000 }
+  const earlier = { ...now, created: "2026-12-19T02:59:59Z", value: "earlier note" }
+  const different = { ...now, actor: "b7".repeat(32), value: "another identity" }
+  network[base + "/api/v1/bootstrap"] = bootstrap
+  network[endpoint] = { headers: { etag: '"5"' }, body: { session: {
+    ...session, created_at, root_mode_birth_token: actor, root_mode_transition_epoch: 0,
+  } } }
+  const app = await open("./ChatFixture.tsx", {
+    platform: "macos", network,
+    storage: { "lotus.backend": base, ["lotus.session." + base]: "one", [key]: JSON.stringify([now, earlier, different]) },
+  })
+  await app.waitFor("text:初始标题")
+  await app.press("id:reference-work")
+  await app.waitFor("text:核对工单")
+  await app.waitUntil(() => !(app.storage()[key] || "").includes("current note"))
+  expect(JSON.parse(app.storage()[key] || "[]")).toEqual([earlier, different])
+})
+
+for (const action of ["pin-session", "change-model"])
+  test("receiving a creation time during " + action + " cannot authorize a different lifetime", async () => {
+    let dated = false, written = false
+    const network = routes()
+    const actor = { ...session, root_mode_birth_token: "f7".repeat(32), root_mode_transition_epoch: 0,
+      model_ref: { provider: "local", model: "alpha" }, pinned: false }
+    network[base + "/api/v1/sessions?kind=root&limit=60&offset=0"] = {
+      body: { sessions: [{ ...actor, created_at }], total: 1 },
+    }
+    network[endpoint] = () => ({ headers: { etag: written ? '"6"' : '"5"' }, body: { session: {
+      ...actor, created_at: dated ? created_at : undefined,
+      ...(written && action === "pin-session" ? { pinned: true } : {}),
+      ...(written && action === "change-model" ? { model_ref: { provider: "local", model: "beta" } } : {}),
+    } } })
+    network["PATCH " + endpoint] = () => {
+      written = true
+      return { body: {} }
+    }
+    const app = await open("./ChatFixture.tsx", {
+      platform: "macos", network, storage: { "lotus.backend": base, ["lotus.session." + base]: "one" },
+    })
+    await app.waitFor("text:初始标题")
+    await app.press("id:reference-work")
+    await app.waitFor("text:核对工单")
+    dated = true
+    await app.press("id:" + action)
+    await app.waitUntil(() => !app.shows("text:进行中"))
+    expect(app.requests().some(request => request.method === "PATCH")).toBe(false)
+    await app.waitFor("text:旧稿已隔离")
+    expect(app.shows("text:未引用工单")).toBe(true)
+    expect(app.requests().some(request => request.method === "POST")).toBe(false)
+  })
