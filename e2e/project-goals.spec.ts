@@ -122,6 +122,15 @@ async function setup(page: Page, mode: "manager" | "reports" | "legacy" | "guest
         case "start": data.goal = { ...goal("active"), mode: body.mode, objective: body.objective, evidence: { ...observed, worker_count: 0 },
           acceptance: body.acceptance, ticket_ids: body.ticket_ids }; break
         case "approve": data.goal = { ...goal("active"), mode: body.mode }; break
+        case "approve_plan":
+          data.goal!.planned_tickets = ["win-build", "win-test"]
+          delete data.goal!.proposed_plan
+          data.goal!.reason = "cooldown"
+          break
+        case "reject_plan":
+          delete data.goal!.proposed_plan
+          data.goal!.status = "paused"
+          break
         case "pause": data.goal!.status = "paused"; break
         case "resume": data.goal!.status = "active"; break
         case "stop": data.goal!.status = "stopped"; break
@@ -625,3 +634,50 @@ for (const mode of ["legacy", "guest"] as const) {
     expect([calls.reads, calls.reports, calls.counts, calls.posts.length]).toEqual([0, 0, 0, 0])
   })
 }
+
+function ticketProposal(): ProjectGoal {
+  return { ...goal("active"), mode: "manage", reason: "owner", next_check_at: null, steps: [],
+    progress: "先生成带签名的安装包，再验证从稳定版升级。", blocker: "请审核工单计划。", next_reason: null, ticket_ids: [],
+    expires_at: new Date(Date.now() + 29 * 86400_000).toISOString(),
+    proposed_plan: [
+      { title: "生成安装包", objective: "构建 Windows 测试版安装包", acceptance: "签名验证通过", depends_on: [] },
+      { title: "验证升级路径", objective: "从上一个稳定版升级到测试版", acceptance: "升级后用户设置完整保留", depends_on: [1] },
+    ] }
+}
+
+test("the owner can approve the displayed plan and open its exact board ticket", async ({ page }, info) => {
+  const { entry, dialog, button, data, calls } = await setup(page, "manager", ticketProposal())
+  data.dispatch_enabled = true
+  await entry.click()
+  await expect(dialog.getByText("依赖 #1")).toBeVisible()
+  await expect(dialog.getByText("你已暂停这项跟进。")).toHaveCount(0)
+  await expect(dialog.getByText("升级后用户设置完整保留")).toBeVisible()
+  await captureDialog(page, info, "ticket-plan.png")
+  await button("创建 2 张工单").click()
+  await expect(dialog.getByText("已创建的工单")).toBeVisible()
+  expect(calls.posts).toEqual([{ action: "approve_plan", expected_revision: "1", id: "goal" }])
+  await page.route("**/api/v1/tickets/project-board", route => route.fulfill({ json: {
+    snapshot: { commit: "snapshot", seq: 6, authority_epoch: 1 }, index_seq: 6, coverage: "authoritative_scope",
+    truncated: false, omitted_count: 0, next_cursor: null,
+    data: { project_id: "alpha", counts: { todo: 1, doing: 0, testing: 0, done: 0, blocked: 0, cancelled: 0, total: 1 },
+      rows: [{ ticket: { id: "win-test", scope_id: "scope", kind: "work", state: "ready", generation: 0,
+        record_revision: 1, contract_revision: 1, updated_seq: 6, archived: false, depends_on: [], paused: false,
+        contract: { title: "验证升级路径", objective: "核对升级结果", constraints: [], acceptance: ["配置保留"] },
+        active_assignment: null, current_submission: null, accepted_submission: null, blocked: null },
+        stage: "todo", context: null, adopted_context: null }] },
+  } }))
+  await dialog.getByRole("button", { name: /查看工单 2/ }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.locator("[data-project-work-task-detail]")).toContainText("核对升级结果")
+  expect(calls.posts).toHaveLength(1)
+})
+
+test("declining a plan pauses the goal without accepting any work", async ({ page }) => {
+  const { entry, button, data, calls } = await setup(page, "manager", ticketProposal())
+  data.dispatch_enabled = true
+  await entry.click()
+  await button("拒绝并暂停").click()
+  await expect(button("继续跟进")).toBeVisible()
+  await expect(button("创建 2 张工单")).toHaveCount(0)
+  expect(calls.posts).toEqual([{ action: "reject_plan", expected_revision: "1", id: "goal" }])
+})
