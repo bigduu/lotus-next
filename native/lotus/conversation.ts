@@ -455,7 +455,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       old = drafts.get(key)
     drafts.set(key, {
       ...old,
-      firstDelivery: firstDelivery(),
+      firstDelivery: firstDelivery() ?? old?.firstDelivery,
       lifetime: activeLifetime ?? old?.lifetime,
       detached: detached(),
       recall: recovery.recall(),
@@ -924,6 +924,12 @@ export function createConversation(primary: Primary | false = false, restoreBack
   function forgetMemory(prefix: string) {
     for (const key of drafts.keys()) if (key.startsWith(prefix)) drafts.delete(key)
   }
+  function forgetUnbound(which: "all" | "first-deliveries") {
+    const keep = Array.from(suspended().values(), (position) => position.prefix)
+    for (const [key, item] of drafts) {
+      if ((which === "all" || item.firstDelivery) && !keep.some((prefix) => key.startsWith(prefix))) drafts.delete(key)
+    }
+  }
   // A split pane may have failed to reconnect. Its base and current visit
   // are then empty, but the verified primary can still revoke this profile.
   function forgetSuspended(id: string) {
@@ -960,10 +966,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       // profiles may have edits that never reached disk before a host exit.
       const profile = recoverableProfile()
       if (profile) forgetSuspended(profile)
-      const keep = Array.from(suspended().values(), (position) => position.prefix)
-      for (const key of drafts.keys()) {
-        if (!keep.some((prefix) => key.startsWith(prefix))) drafts.delete(key)
-      }
+      forgetUnbound("all")
       if (storeAllowed()) {
         recovery.forget(base())
         retention.forget(base())
@@ -1125,9 +1128,9 @@ export function createConversation(primary: Primary | false = false, restoreBack
       magpieReview.set(null)
       remember()
       recovery.leave()
-      // A URL is not a first-chat identity. Only existing, bound recoveries
-      // can cross connections, even when the next host uses the same port.
-      for (const [key, item] of drafts) if (item.firstDelivery) drafts.delete(key)
+      // Only suspended managed profiles can keep a split pane's first draft.
+      // Its old service generation cannot authorize retry on the new visit.
+      forgetUnbound("first-deliveries")
       if (!auxiliary && admitted && loopback(origin) && credential) {
         if (visit?.id) forgetSuspended(visit.id)
         void discardDiscussionDrafts(origin)
@@ -1520,7 +1523,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     const { original, reviewed, text, oldSid, key, guarded, destination, options, sig, inheritedUpload, policyChanged } = preparedSend()
     const old = drafts.get(key)
     const id = old?.signature === sig && old.id ? old.id : crypto.randomUUID()
-    drafts.set(key, {
+    const sending: Draft = {
       text: original,
       files: reviewed,
       ...options,
@@ -1528,7 +1531,8 @@ export function createConversation(primary: Primary | false = false, restoreBack
       detached: detachedDraft(),
       signature: sig,
       id,
-    })
+    }
+    drafts.set(key, sending)
     const sendingGeneration = generation
     const previous = firstDelivery()
     let attempted: FirstDelivery | undefined
@@ -1572,7 +1576,12 @@ export function createConversation(primary: Primary | false = false, restoreBack
       if (inheritedUpload && policyChanged()) throw Error(recheckPermission())
       if (executionBlocked() || (guarded && destination !== fileTarget())) throw Error(unverifiedFiles())
       if (previous && (firstDelivery() !== previous || firstBlocked())) return recovery.finish(false)
-      if (!oldSid && !options.localText && !held) attempted = previous ?? firstAttempt(id)
+      if (!oldSid && !options.localText && !held) {
+        attempted = previous ?? firstAttempt(id)
+        // The host can exit after dispatch but before the request settles.
+        // Leave a manual-only marker for remember() without changing the live UI.
+        sending.firstDelivery = { id, current: () => false }
+      }
       const receipt = await api.submit(base(), oldSid || undefined, text, id, options)
       if (!valid(sendingGeneration)) return
       if ((held || previous) && receipt.messageId !== id)

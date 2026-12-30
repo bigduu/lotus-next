@@ -26,6 +26,144 @@ async function bind(app: App, n: number, other = false) {
   await app.waitFor("text:handshakes-" + n)
 }
 
+async function splitDraft(routes: Routes) {
+  const app = await start("one", routes)
+  await app.waitFor("text:First session")
+  await app.press("id:peer-open")
+  await app.waitFor("text:two|||false")
+  await app.press("id:peer-new")
+  await app.press("id:peer-toggle")
+  await attach(app)
+  await app.waitUntil(() => app.enabled("id:send"))
+  await app.press("id:send")
+  await app.waitUntil(() => chatWrites(app).length === 1)
+  return app
+}
+
+async function expectEmptySplitDraft(app: App) {
+  await app.waitFor("text:two|||false")
+  await app.press("id:peer-new")
+  await app.waitFor("text:|||false")
+  expect(app.value("id:message-input")).toBe("")
+  expect(app.shows("id:first-delivery")).toBe(false)
+  expect(app.shows("id:file-0")).toBe(false)
+  expect(app.shows("id:photo-0")).toBe(false)
+}
+
+for (const early of [false, true]) {
+  test("split first delivery stays manual across a verified restart " + (early ? "before receipt" : "after 503"), async () => {
+    const app = await splitDraft({
+      ["POST " + api + "chat"]: request => early
+        ? { delay: 1200, body: { status: "accepted", session_id: "two", message_id: JSON.parse(request.body!).message_id } }
+        : { status: 503 },
+    })
+    if (early) expect(app.enabled("id:attach-file")).toBe(false)
+    else {
+      await app.waitUntil(() => app.shows("id:discard-first-delivery") && app.enabled("id:discard-first-delivery"))
+      expect(app.enabled("id:send")).toBe(true)
+    }
+    await app.press("id:host-exit")
+    await app.press("id:peer-toggle")
+    await bind(app, 1)
+    await app.waitUntil(() => app.enabled("id:peer-open"))
+    expect(app.value("id:message-input")).toBe("")
+    expect(app.shows("id:first-delivery")).toBe(false)
+    await app.press("id:peer-toggle")
+    await app.waitUntil(() => app.shows("id:attach-file") && app.enabled("id:attach-file"))
+    if (early) await app.wait(1250)
+    expect(app.value("id:message-input")).toBe(text)
+    expect(app.shows("id:file-0")).toBe(true)
+    expect(app.shows("id:photo-0")).toBe(true)
+    expect(app.shows("id:first-delivery")).toBe(true)
+    expect(app.shows("id:check-delivery")).toBe(false)
+    expect(app.enabled("id:send")).toBe(false)
+    await app.clear("id:message-input")
+    await app.press("id:remove-photo-0")
+    await app.press("id:remove-file-0")
+    await app.waitFor("text:|||true")
+    await app.type("id:message-input", "new draft")
+    await app.keyboard.press("enter")
+    await app.press("id:discard-first-delivery")
+    await app.press("id:cancel")
+    expect(app.enabled("id:send")).toBe(false)
+    await app.press("id:discard-first-delivery")
+    await app.press("id:confirm")
+    await app.waitUntil(() => app.enabled("id:send"))
+    expect(app.value("id:message-input")).toBe("new draft")
+    await app.clear("id:message-input")
+    await app.waitFor("text:|||false")
+    expect(chatWrites(app).length).toBe(1)
+    expect(app.requests().some(r => r.url.endsWith("/chat/recover"))).toBe(false)
+    const stored = JSON.stringify(app.storage())
+    for (const value of [text, "local document", "iVBORw0", JSON.parse(chatWrites(app)[0].body!).message_id])
+      expect(stored.includes(value)).toBe(false)
+  })
+}
+
+test("split first delivery stays private while the owner is unavailable or a different profile is active", async () => {
+  let denied = false
+  const app = await splitDraft({
+    [api + "bootstrap"]: () => denied ? { status: 403 } : bootstrap,
+    ["POST " + api + "chat"]: { status: 503 },
+  })
+  await app.waitFor("id:first-delivery")
+  await app.press("id:host-exit")
+  denied = true
+  await bind(app, 1)
+  await app.waitFor("text:|||true")
+  expect(app.shows("id:first-delivery")).toBe(false)
+  expect(app.shows("id:photo-0")).toBe(false)
+  denied = false
+  await app.press("id:host-exit")
+  await bind(app, 2, true)
+  await app.press("id:peer-open")
+  await expectEmptySplitDraft(app)
+  await app.press("id:host-exit")
+  await bind(app, 3)
+  await app.waitFor("id:first-delivery")
+  expect(app.value("id:message-input")).toBe(text)
+  expect(app.shows("id:file-0")).toBe(true)
+  expect(app.shows("id:photo-0")).toBe(true)
+  expect(app.enabled("id:send")).toBe(false)
+  expect(chatWrites(app).length).toBe(1)
+})
+
+test("split first delivery denied by the server stays blocked and cannot follow a credential takeover", async () => {
+  let credential = false
+  const app = await splitDraft({
+    [api + "bootstrap"]: req => !credential ? bootstrap : { body: { ...bootstrap.body, auth: {
+      policy: "credential_required", password_enabled: false, device_auth_enabled: true,
+      request_state: new Headers(req.headers).get("authorization") ? "authenticated" : "required",
+    } } },
+    ["POST " + api + "chat"]: { status: 403 },
+  })
+  await app.waitFor("id:first-delivery")
+  expect(app.enabled("id:send")).toBe(false)
+  await app.press("id:host-exit")
+  credential = true
+  await app.press("id:host-auth")
+  await app.waitFor("text:handshakes-1")
+  await app.press("id:peer-open")
+  await expectEmptySplitDraft(app)
+  await app.press("id:host-exit")
+  credential = false
+  await bind(app, 2)
+  await app.waitFor("text:|||false")
+  expect(chatWrites(app).length).toBe(1)
+})
+
+test("split first delivery with a receipt leaves no warning or draft after restart", async () => {
+  const app = await splitDraft({
+    ["POST " + api + "chat"]: request =>
+      ({ body: { status: "accepted", session_id: "two", message_id: JSON.parse(request.body!).message_id } }),
+  })
+  await app.waitFor("text:two|||false")
+  await app.press("id:host-exit")
+  await bind(app, 1)
+  await expectEmptySplitDraft(app)
+  expect(chatWrites(app).length).toBe(1)
+})
+
 test("offline navigation cannot overwrite a different managed draft with the blank editor", async () => {
   const app = await start("")
   await attach(app)

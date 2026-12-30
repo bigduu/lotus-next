@@ -30,7 +30,12 @@ class SnapshotSocket {
 }
 Object.assign(globalThis, { WebSocket: SnapshotSocket })
 
-function Restarts(props: { chat: ReturnType<typeof createConversation>; profile: string }) {
+function Restarts(props: {
+  chat: ReturnType<typeof createConversation>
+  profile: string
+  split(): boolean
+  show(value: boolean): void
+}) {
   const c = props.chat
   const attempts = signal(0)
   const peer = createConversation(c)
@@ -66,7 +71,14 @@ function Restarts(props: { chat: ReturnType<typeof createConversation>; profile:
         }} />
         <Text>{"handshakes-" + attempts()}</Text>
       </View>
-      <Text>{[peer.selected(), peer.draft(), peer.sideQuestion(), peer.unsavedForHandoff()].join("|")}</Text>
+      <View class="flex-row gap-1">
+        <Button id="peer-toggle" label="Switch editor" onPress={() => props.show(!props.split())} />
+        <Button id="peer-new" label="Split draft" onPress={() => peer.select("")} />
+        <Text>{[peer.selected(), peer.draft(), peer.sideQuestion(), peer.unsavedForHandoff()].join("|")}</Text>
+      </View>
+      <If when={props.split() && !!peer.base()}>
+        <Composer chat={peer} secondary />
+      </If>
     </View>
   )
 }
@@ -78,6 +90,7 @@ function Fixture() {
     bindProfile(profile)
   }
   const c = createConversation()
+  const split = signal(false)
   const captured = signal("")
   let destination: string | undefined
   return (
@@ -102,14 +115,14 @@ function Fixture() {
           if (destination) c.retention.importContent({ text: "imported", files: [], images: [] }, destination)
         }} />
       </View>
-      <If when={host.params.rebind === "yes"}><Restarts chat={c} profile={profile} /></If>
+      <If when={host.params.rebind === "yes"}><Restarts chat={c} profile={profile} split={split} show={split.set} /></If>
       <Text>{c.retention.blocksHandoff() ? "blocked" : "ready"}</Text>
       <EnvironmentMenu chat={c} />
       <Text>{captured()}</Text>
       <Text>{c.info()?.title}</Text>
       <Text>{c.notice() || c.streamNotice()}</Text>
       <Transcript chat={c} />
-      <Composer chat={c} welcome={!c.selected()} />
+      <If when={!split()}><Composer chat={c} welcome={!c.selected()} /></If>
     </View>
   )
 }
