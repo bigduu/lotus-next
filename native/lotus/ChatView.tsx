@@ -6,6 +6,7 @@ import { BackgroundCommand } from "./BackgroundCommand"
 import { commandNotice } from "./CommandObservation"
 import { LinkedMarkdown } from "./LinkActions"
 import { text as localized, localize as l } from "./preferences"
+import type { PersonalActions } from "./PersonalAssistant"
 import { SupervisorInbox } from "./SupervisorInbox"
 import { MessageActions, ResumeTurn } from "./MessageActions"
 import {
@@ -170,7 +171,7 @@ function MeasuredRow(props: {
     </View>
   )
 }
-export function Transcript(props: { chat: InteractiveConversation }) {
+export function Transcript(props: { chat: InteractiveConversation; personal?: PersonalActions }) {
   const c = props.chat
   const pane = createTranscriptScroll(c)
   return (
@@ -238,7 +239,7 @@ export function Transcript(props: { chat: InteractiveConversation }) {
             </Text>
           </If>
           <If when={c.selected() === "bamboo-default-supervisor" && c.owner?.()}>
-            <SupervisorInbox chat={c} />
+            <SupervisorInbox chat={c} personal={props.personal} />
           </If>
           <ResumeTurn chat={c} />
           <Each

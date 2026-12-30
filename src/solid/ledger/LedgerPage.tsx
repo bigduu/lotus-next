@@ -22,7 +22,7 @@ import type { ProjectManifest } from "@services/project"
 import { createUiLocale, createUiText } from "../shell/uiText"
 import { ConfirmActionDialog } from "../ui/confirm-action-dialog"
 import { createLedger } from "./controller"
-import { keyOf, tabs, tabOf } from "./model"
+import { keyOf, tabs, tabOf } from "../../lib/ledger/model"
 import { LedgerEditor } from "./LedgerEditor"
 import "./ledger.css"
 

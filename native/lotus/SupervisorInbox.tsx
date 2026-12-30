@@ -1,3 +1,4 @@
+import { PersonalHome, type PersonalActions } from "./PersonalAssistant"
 import { supervisorLabels as labels } from "./SupervisorLabels"
 import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh"
 import { Button, Card, Modal, typography } from "../lotus-kit"
@@ -53,18 +54,18 @@ export async function readSupervisorApprovals(api: ProjectClient) {
   return Array.from(seen.values())
 }
 
-export function SupervisorInbox(props: { chat: Host }) {
+export function SupervisorInbox(props: { chat: Host; personal?: PersonalActions }) {
   const c = props.chat
   return (
     <If when={c.owner() && c.selected() === supervisorId && !c.connecting() && !!c.base() && !!c.info()?.created}>
       <Each of={[JSON.stringify([c.base(), c.info()?.created])]} key={(k) => k}>
-        {() => <Inbox chat={c} />}
+        {() => <Inbox chat={c} personal={props.personal} />}
       </Each>
     </If>
   )
 }
 
-function Inbox(props: { chat: Host }) {
+function Inbox(props: { chat: Host; personal?: PersonalActions }) {
   const c = props.chat
   const base = c.base()
   const created = c.info()?.created
@@ -182,6 +183,9 @@ function Inbox(props: { chat: Host }) {
           onPress={() => void refresh()}
         />
       </View>
+      <If when={!!props.personal && !busy() && !error() && !cards().length && !receipts().length}>
+        <PersonalHome state={props.personal!} />
+      </If>
       <If when={!!error()}>
         <Text testID="inbox-error" class="text-sm text-destructive">
           {error()}

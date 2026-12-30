@@ -6,6 +6,7 @@ import { EngineNotice, managed, startDesktop } from "./DesktopEngine"
 import { ResizeHandle, Button, Icon, IconButton, SelectField } from "../lotus-kit"
 import { text as tr, localize as l } from "./preferences"
 import { Text, View, mount, signal, windowSize, effect, token } from "nsh"
+import { PersonalTitle, createPersonalAssistant, type PersonalActions } from "./PersonalAssistant"
 import { Commands } from "./CommandPalette"
 import { createManagerGoals, type ManagerGoals } from "./ProjectGoalController"
 import { ProjectGoalPanel } from "./ProjectGoalPanel"
@@ -18,6 +19,8 @@ import { Transcript } from "./ChatView"
 import { Composer } from "./Composer"
 import { EnvironmentMenu } from "./DraftContext"
 import { WorkspaceHeader } from "./WorkspaceHeader"
+import { FollowupPage } from "./followups/Page"
+import { LedgerPage, LedgerReminder } from "./ledger/Page"
 import { Navigation } from "./Navigation"
 import { SidePanel } from "./SidePanel"
 import { installTheme } from "../lotus-theme"
@@ -29,6 +32,9 @@ function App() {
   installRenderers()
   const c = createConversation(false, !managed())
   const service = startDesktop(c)
+  // The connection outlives Chat while an editor or settings page is open.
+  const personal = createPersonalAssistant(c)
+  const { ledger, followups } = personal
   const preferences = panelPreferences(),
     split = signal(false)
   const secondary = createConversation(c)
@@ -45,7 +51,7 @@ function App() {
   })
   const workspace = () => (
     <If
-      when={c.panel() === "projects"}
+      when={c.panel() === "projects" || ledger.opened() || followups.opened()}
       else={
         <If
           when={c.panel() === "discussions" || c.panel() === "discussionGuest"}
@@ -55,6 +61,7 @@ function App() {
               else={
                 <Chat
                   chat={c}
+                  personal={personal}
                   secondary={secondary}
                   split={split}
                   preferences={preferences}
@@ -79,7 +86,9 @@ function App() {
         </If>
       }
     >
-      <Projects chat={c} />
+      <If when={ledger.opened()}><LedgerPage ledger={ledger} /></If>
+      <If when={followups.opened()}><FollowupPage state={followups} /></If>
+      <If when={c.panel() === "projects"}><Projects chat={c} /></If>
     </If>
   )
   return (
@@ -213,6 +222,7 @@ function SecondPane(p: { primary: Conversation; chat: Conversation; goals: Manag
 }
 function Chat(props: {
   chat: Conversation
+  personal: PersonalActions
   secondary: Conversation
   split: ReturnType<typeof signal<boolean>>
   service: ReturnType<typeof startDesktop>
@@ -220,6 +230,7 @@ function Chat(props: {
   preferences: ReturnType<typeof panelPreferences>
 }) {
   const c = props.chat,
+    personal = props.personal,
     goals = createManagerGoals(c),
     nav = signal(false),
     prefs = props.preferences,
@@ -269,7 +280,7 @@ function Chat(props: {
   return (
     <View class="relative flex-1 flex-row bg-background">
       <If when={docked()}>
-        <Navigation chat={c} close={closeNav} collapse={toggle} width={left()} />
+        <Navigation chat={c} ledger={personal.ledger} followups={personal.followups} close={closeNav} collapse={toggle} width={left()} />
         <ResizeHandle
           id="nav-resize"
           label={l(
@@ -310,27 +321,31 @@ function Chat(props: {
               onPress={toggle}
             />
           </If>
-          <Text
-            testID="chat-title"
-            class={
-              welcome()
-                ? "min-w-0 flex-1 truncate text-sm font-medium text-muted-foreground"
-                : "min-w-0 flex-1 truncate text-base font-semibold text-foreground"
-            }
-          >
-            {c.info()?.title ||
-              c.list().find((s) => s.id === c.selected())?.title ||
-              (c.localText()
-                ? l(
-                    "新建本机快速对话",
-                    "New local quick chat",
-                    "新增本機快速對話",
-                    "ローカルのクイックチャットを開始",
-                    "Nouvelle discussion rapide locale",
-                    "नई स्थानीय त्वरित चैट",
-                  )
-                : tr("new_session_c57c30bc"))}
-          </Text>
+          <If when={!!personal.identity()} else={
+            <Text
+              testID="chat-title"
+              class={
+                welcome()
+                  ? "min-w-0 flex-1 truncate text-sm font-medium text-muted-foreground"
+                  : "min-w-0 flex-1 truncate text-base font-semibold text-foreground"
+              }
+            >
+              {c.info()?.title ||
+                c.list().find((s) => s.id === c.selected())?.title ||
+                (c.localText()
+                  ? l(
+                      "新建本机快速对话",
+                      "New local quick chat",
+                      "新增本機快速對話",
+                      "ローカルのクイックチャットを開始",
+                      "Nouvelle discussion rapide locale",
+                      "नई स्थानीय त्वरित चैट",
+                    )
+                  : tr("new_session_c57c30bc"))}
+            </Text>
+          }>
+            <PersonalTitle state={personal} split={split()} />
+          </If>
           <If when={!welcome() && desktop() && !!c.base() && !c.localText() && c.panel() !== "session" && !split()}>
             <WorkspaceHeader chat={c} />
           </If>
@@ -361,7 +376,7 @@ function Chat(props: {
           <If when={desktop() && !!c.selected() && !c.localText() && c.panel() !== "session" && !split()}>
             <IconButton id="actors" label={tr("org_child")} icon="cpu" onPress={() => c.inspect("actors")} />
           </If>
-          <Commands chat={c} goals={goals} secondaryGoals={secondGoals} split={split()} toggleSplit={toggleSplit} />
+          <Commands chat={c} goals={goals} secondaryGoals={secondGoals} reports={personal.reports} split={split()} toggleSplit={toggleSplit} />
           <IconButton
             id="inspector"
             disabled={c.localText()}
@@ -375,6 +390,7 @@ function Chat(props: {
           <UpdateNotice updates={props.updates!} review={() => c.openPanel("settings")} />
         </If>
         <SetupNotices chat={c} />
+        <LedgerReminder ledger={personal.ledger} />
         <If
           when={Boolean(c.selected())}
           else={
@@ -417,7 +433,7 @@ function Chat(props: {
             </View>
           }
         >
-          <Transcript chat={c} />
+          <Transcript chat={c} personal={personal} />
         </If>
         <If when={Boolean(c.notice() || c.streamNotice() || c.info()?.waiting)}>
           <Text testID="chat-notice" class="px-5 text-sm text-muted-foreground">
@@ -438,7 +454,7 @@ function Chat(props: {
             <WorkspaceHeader chat={c} welcome />
           </View>
         </If>
-        <Composer chat={c} compact={split() || c.panel() === "session"} welcome={welcome()} />
+        <Composer chat={c} personal={personal} compact={split() || c.panel() === "session"} welcome={welcome()} />
         <If when={welcome()}>
           <View class={windowSize().height >= 740 ? "min-h-0 flex-1 pt-[48px]" : "min-h-0 flex-1"} />
         </If>
@@ -501,7 +517,7 @@ function Chat(props: {
             onPress={closeNav}
             class="absolute inset-0 bg-black/25"
           />
-          <Navigation chat={c} close={closeNav} collapse={closeNav} />
+          <Navigation chat={c} ledger={personal.ledger} followups={personal.followups} close={closeNav} collapse={closeNav} />
         </View>
       </If>
       <If when={secondGoals.opened() && !!secondGoals.entry()}>

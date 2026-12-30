@@ -7,9 +7,13 @@ import type { Conversation } from "./conversation"
 import { projectClient } from "./ProjectService"
 import { loopback } from "./LocalChat"
 import { QuickTaskDialog } from "./QuickTaskDialog"
+import type { Followups } from "./followups/Controller"
+import { FollowupLink } from "./followups/Page"
+import type { Ledger } from "./ledger/Controller"
+import { LedgerLink } from "./ledger/Page"
 import { SessionList } from "./SessionList"
 
-export function Navigation(props: { chat: Conversation; width?: number; close: () => void; collapse: () => void }) {
+export function Navigation(props: { chat: Conversation; ledger: Ledger; followups: Followups; width?: number; close: () => void; collapse: () => void }) {
   const c = props.chat,
     query = signal(""),
     quick = signal(""),
@@ -167,6 +171,8 @@ export function Navigation(props: { chat: Conversation; width?: number; close: (
             }}
           />
         </View>
+        <LedgerLink ledger={props.ledger} close={props.close} />
+        <FollowupLink state={props.followups} close={props.close} />
         <View class="h-[38px] flex-row items-center rounded-2xl border border-border bg-background px-1 shadow-sm">
           <View
             testID="new-chat"

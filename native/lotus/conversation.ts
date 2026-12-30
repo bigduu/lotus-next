@@ -3,6 +3,7 @@ import type { SideIntent } from "./SideExchange"
 import type { ProjectTicketLink } from "./ProjectService"
 import { createGoalMemory } from "./ProjectGoalMemory"
 import { separateDraft, type DetachedDraft } from "./DetachedDraft"
+import { DEFAULT_SUPERVISOR_SESSION_ID, PERSONAL_ASSISTANT_FEATURE } from "../../src/lib/supervisor"
 import { drafts as recoveryRecords, forProfile } from "./LocalRecovery"
 import { discardDiscussionDrafts } from "./DiscussionRecovery"
 import { composerRecovery, type Recalled, type TextCheckpoint } from "./ComposerRecovery"
@@ -240,7 +241,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
   const draftUltra = signal(false),
     appearance = signal<Appearance>("system"),
     panel = signal<
-      "settings" | "connection" | "providers" | "session" | "projects" | "discussions" | "discussionGuest" | null
+      "settings" | "connection" | "providers" | "session" | "projects" | "ledger" | "followups" | "discussions" | "discussionGuest" | null
     >(null)
   const localRecovery = signal(false)
   const reviewRoom = signal<{ profile: string; resource: string; actor: string } | undefined>(undefined)
@@ -607,10 +608,13 @@ export function createConversation(primary: Primary | false = false, restoreBack
       if (!sameService(service) || seq !== listRead) return
       const unique = new Map((more ? list() : []).map((s) => [s.id, s]))
       for (const item of page.items) unique.set(item.id, item)
-      list.set([...unique.values()])
-      total.set(page.total)
-      features.set(page.features)
-      supportsStateFirst.set(page.supportsStateFirst)
+      // A missing row means deletion only when this same index is complete.
+      batch(() => {
+        list.set([...unique.values()])
+        total.set(page.total)
+        features.set(page.features)
+        supportsStateFirst.set(page.supportsStateFirst)
+      })
     } catch (e) {
       if (sameService(service) && seq === listRead) notice.set(messageOf(e))
     }
@@ -1622,6 +1626,28 @@ export function createConversation(primary: Primary | false = false, restoreBack
       !running() &&
       (!selected() || (online() && info()?.canSend)),
     )
+  function personalTarget() {
+    const seen = info()
+    if (destroyed || !base() || selected() !== DEFAULT_SUPERVISOR_SESSION_ID || !owner() || connecting() ||
+        !seen?.created || !Number.isFinite(Date.parse(seen.created)) || seen.assistantTitleVersion === undefined ||
+        localText() || panel()) return ""
+    return JSON.stringify([generation, fileTarget(), capabilities(), seen.assistantTitleVersion])
+  }
+  function personalBlock() {
+    if (!personalTarget() || !capabilities().includes(PERSONAL_ASSISTANT_FEATURE) || locked() || loading() ||
+        running() || executionBlocked() || !info()?.canSend || !info()?.expectedRootMode ||
+        retention.busy() || retention.blocksSend() || contextOpen()) return "busy"
+    if (hasDraftContent() || workReference() || detachedDraft() || sideQuestion() || recovery.canRestore() ||
+        retention.current()) return "draft"
+    return null
+  }
+  function fillPersonalDraft(target: string, value: string) {
+    if (!target || personalTarget() !== target || personalBlock() || !value.trim()) return false
+    // Reuse protected admission so a change in routing cannot turn this
+    // personal request into a ticket when the user later sends the draft.
+    applyDraft({ text: value, images: [], files: [] })
+    return true
+  }
   async function send() {
     if (pathReview.pending() || images.loading()) return
     if (busy() || connecting() || running() || executionBlocked() || files.pending() || retention.blocksSend() || firstBlocked()) return
@@ -2156,6 +2182,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     withdrawalWitness: () => interruptedWithdrawal,
     protectedDraft,
     editor,
+    personalTarget, personalBlock, fillPersonalDraft,
     textSaveFailed: recovery.saveFailed,
     priorText: recovery.priorText,
     waitingDrafts,
