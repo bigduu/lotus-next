@@ -15,6 +15,7 @@ export type ProjectSession = {
   title: string
   kind: string
   project_id?: string
+  root_mode_birth_token?: string
   worker_origin?: string | null
   parent_session_id?: string | null
   created_at: string
@@ -95,16 +96,18 @@ export function projectErrorKey(e: unknown, write = false) {
   if (write) return "unconfirmed"
   return code === "invalid" ? "invalid" : "loadFailed"
 }
-export function projectClient(base: string, alive: () => boolean) {
+export function projectClient(base: string, alive: () => boolean, capability?: string) {
   const valid = () => ensure(alive())
   let admitted = false
   let version = ""
   const owner = async () => {
     valid()
     let observed = ""
-    admitted = await checkOwner(base, undefined, (value) => {
+    let capabilities: string[] = []
+    const allowed = await checkOwner(base, (items) => { capabilities = items }, (value) => {
       observed = value
     })
+    admitted = allowed && (!capability || capabilities.includes(capability))
     valid()
     version = admitted ? observed : ""
     if (!admitted) throw Error("forbidden")

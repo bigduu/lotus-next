@@ -1,4 +1,6 @@
 import { product } from "./Product"
+import type { ManagerGoals } from "./ProjectGoalController"
+import { ProjectGoalPanel } from "./ProjectGoalPanel"
 import { runProjectDream, canDream, dreamRunning } from "./ProjectDream"
 import { DialogFrame, Icon, IconButton, Menu, TextField, type Choice } from "../lotus-kit"
 import { loopback } from "./LocalChat"
@@ -154,11 +156,12 @@ function Search(p: { chat: Conversation; close: () => void; commands: () => Choi
     </DialogFrame>
   )
 }
-export function Commands(p: { chat: Conversation; split: boolean; toggleSplit: () => void }) {
+export function Commands(p: { chat: Conversation; goals: ManagerGoals; split: boolean; toggleSplit: () => void }) {
   const c = p.chat,
     open = signal(false),
     search = c.palette,
     exporting = signal(false)
+  const goals = p.goals
   const active = () => !!c.selected(),
     locked = () => c.connecting() || c.busy()
   const options = (): Choice[] => [
@@ -167,6 +170,7 @@ export function Commands(p: { chat: Conversation; split: boolean; toggleSplit: (
     ...(loopback(c.base()) ? [{ id: "local", label: shell("newLocal"), disabled: locked() }] : []),
     { id: "context", label: shell("context"), disabled: c.localText() || !c.owner() || locked() },
     { id: "projects", label: shell("projects"), disabled: !c.base() || locked() },
+    ...(goals.entry() ? [{ id: "project-goals", label: text("goals_title"), disabled: locked() }] : []),
     ...(c.owner() && c.features().includes(roomFeature)
       ? [{ id: "discussions", label: text("discussion_title") }]
       : []),
@@ -228,9 +232,13 @@ export function Commands(p: { chat: Conversation; split: boolean; toggleSplit: (
     }
   }
   const run = (key: string) => {
+    if (goals.opened()) return
     if (!options().some((v) => v.id === key && !v.disabled)) return
     close()
     switch (key) {
+      case "project-goals":
+        goals.open()
+        break
       case "dream":
         void runProjectDream(c)
         break
@@ -281,7 +289,10 @@ export function Commands(p: { chat: Conversation; split: boolean; toggleSplit: (
     ),
   )
   return (
-    <View>
+    <View class="flex-row items-center">
+      <If when={!!goals.entry() && !p.split && windowSize().width >= 1160}>
+        <IconButton id="open-project-goals" icon="target" label={text("goals_title")} disabled={locked()} onPress={goals.open} />
+      </If>
       <Menu
         id="chat-menu"
         open={open()}
@@ -305,6 +316,9 @@ export function Commands(p: { chat: Conversation; split: boolean; toggleSplit: (
       />
       <If when={search()}>
         <Search chat={c} close={close} commands={() => options().filter((o) => o.id !== "search")} run={run} />
+      </If>
+      <If when={goals.opened() && !!goals.entry()}>
+        <ProjectGoalPanel scope={goals.entry()!} close={goals.close} />
       </If>
     </View>
   )

@@ -13,6 +13,7 @@ import {
 } from "./ProjectService"
 import { projectBoardReader, type BoardPage } from "./ProjectTickets"
 import { ProjectWork } from "./ProjectWork"
+import type { ManagerGoals } from "./ProjectGoalController"
 
 interface Host {
   base(): string
@@ -64,7 +65,8 @@ function binding(c: Host) {
   return { api, current, connect, base, id }
 }
 
-export function ProjectWorkbench(props: { chat: WorkHost }) {
+type WorkProps = { chat: WorkHost; goals?: ManagerGoals }
+export function ProjectWorkbench(props: WorkProps) {
   const c = props.chat
   return (
     <If when={c.owner() && !!c.base() && !c.connecting() && !!c.selected() && !!c.info()?.created}>
@@ -72,16 +74,24 @@ export function ProjectWorkbench(props: { chat: WorkHost }) {
         of={[JSON.stringify([c.base(), c.selected(), c.info()?.created, c.info()?.projectId, c.workFocus()])]}
         key={(k) => k}
       >
-        {() => <Work chat={c} />}
+        {() => <Work chat={c} goals={props.goals} />}
       </Each>
     </If>
   )
 }
 
-function Work(props: { chat: WorkHost }) {
+function Work(props: WorkProps) {
   const c = props.chat
   const { api, base, current, connect, id } = binding(c)
   const project = signal<ProjectManifest | undefined>(undefined)
+  // The chat header and the board share one draft. Check the board's own
+  // current manifest as well as the manager entry before opening it.
+  function manager() {
+    const view = props.goals, entry = view?.entry(), p = project()
+    if (entry && p && current() && entry.current() && entry.session === id && entry.base === base &&
+        p.status === "active" && p.project_manager_session_id === id && p.id === entry.project.id &&
+        p.created_at === entry.project.created_at && p.project_path === entry.project.project_path) return view
+  }
   const ready = signal(false),
     locked = signal(false),
     error = signal<ProjectMessage>("")
@@ -117,9 +127,20 @@ function Work(props: { chat: WorkHost }) {
         when={ready()}
         else={<Text class="text-sm text-muted-foreground">{locked() ? labels.checkingScope : ""}</Text>}
       >
-        <Text class="text-base font-medium text-foreground">
-          {project()?.name || "Supervisor · " + labels.allTickets}
-        </Text>
+        <View class="flex-row flex-wrap items-center gap-2">
+          <Text class="min-w-0 flex-1 text-base font-medium text-foreground">
+            {project()?.name || "Supervisor · " + labels.allTickets}
+          </Text>
+          <If when={!!manager()}>
+            <Button
+              id="project-board-goals"
+              compact
+              label={tr("goals_title")}
+              disabled={locked() || c.busy()}
+              onPress={() => { if (!locked() && !c.busy()) manager()?.open() }}
+            />
+          </If>
+        </View>
         <ProjectWork
           api={api}
           origin={base}

@@ -9,6 +9,7 @@ import { BrowserPanel } from "./BrowserPanel"
 import { ChangeReview } from "./ChangeReview"
 import { taskStatus } from "./WorkbenchLabels"
 import { TaskGraph } from "./TaskGraph"
+import type { ManagerGoals } from "./ProjectGoalController"
 import { ProjectWorkbench } from "./ProjectWorkbench"
 const panes = (): { value: InspectorTab; label: string }[] => [
   {
@@ -105,7 +106,7 @@ function WorkbenchMenu(p: { chat: Conversation; items: ReturnType<typeof panes>;
   )
 }
 
-export function SidePanel(props: { chat: Conversation; width: number }) {
+export function SidePanel(props: { chat: Conversation; goals: ManagerGoals; width: number }) {
   const c = props.chat
   const work = () =>
     c.owner() && !!c.selected() && (c.selected() === "bamboo-default-supervisor" || !!c.info()?.projectId)
@@ -277,7 +278,7 @@ export function SidePanel(props: { chat: Conversation; width: number }) {
                           </Text>
                         }
                       >
-                        <ProjectWorkbench chat={c} />
+                        <ProjectWorkbench chat={c} goals={props.goals} />
                       </If>
                     </If>
                     <If when={c.inspectorTab() === "actors"}>
