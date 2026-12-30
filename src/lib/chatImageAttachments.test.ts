@@ -1,5 +1,13 @@
 import { expect, it } from "vitest"
-import { localImageAttachment, splitImageDrop } from "./chatImageAttachments"
+import { imageFailureKey, localImageAttachment, splitImageDrop } from "./chatImageAttachments"
+
+it("distinguishes older desktop permission errors from file failures", () => {
+  expect(imageFailureKey("Command read_local_image not allowed by ACL")).toBe("image_attach_update")
+  expect(imageFailureKey("preview_large")).toBe("image_attach_too_large")
+  expect(imageFailureKey(new Error("preview_unsupported"))).toBe("image_attach_unsupported")
+  expect(imageFailureKey("preview_denied")).toBe("image_attach_failed")
+  expect(imageFailureKey(new Error("missing /Users/private/file.png"))).toBe("image_attach_failed")
+})
 
 it("separates supported desktop images without changing the order of references", () => {
   const images = ["C:\\img\\Photo.JPG", "/p.jpeg", "/图.PNG", "/animated.gif", "/x.WebP", "/img.jfif"]
