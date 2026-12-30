@@ -171,7 +171,7 @@ export function DraftRetention(props: { chat: Conversation; save?: typeof saveFi
           </If>
         </View>
       </If>
-      <If when={!!c.info()?.birth && !!w.items().length}>
+      <If when={!!c.info()?.birth && c.info()?.executionAllowed === true && !!w.items().length}>
         <View class="flex-row flex-wrap items-center gap-2 px-2 py-1">
           <Text class="min-w-0 flex-1 text-xs text-muted-foreground">
             {l("已撤回", "Withdrawn") + " · " + w.items().length + " · " + (w.items()[0]?.text.slice(0, 60) || tr("add_images_9f0d4e46"))}

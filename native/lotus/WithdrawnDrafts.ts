@@ -47,12 +47,16 @@ export function withdrawnDrafts(input: {
   async function restore(item: Guidance, textOnly = false) {
     const before = epoch, ref = input.target(), seen = input.snapshot()
     const active = () => before === epoch && items().includes(item) && sameDraftLifetime(seen, input.snapshot()) && input.free()
+    async function verified() {
+      const latest = await readSession(ref)
+      return latest.executionAllowed === true && sameDraftLifetime(seen, latest)
+    }
     if (!active() || reading()) return
     reading.set(true)
     try {
       const images: Attachment[] = []
       if (!textOnly && (item.incomplete || item.images.length > 8)) throw Error()
-      if (!sameDraftLifetime(seen, await readSession(ref)) || !active()) throw Error()
+      if (!await verified() || !active()) throw Error()
       if (!textOnly && item.images.length) {
         let remaining = 20 * 1024 * 1024
         for (const src of item.images) {
@@ -61,7 +65,7 @@ export function withdrawnDrafts(input: {
           remaining -= next.size
           images.push(next)
         }
-        if (!sameDraftLifetime(seen, await readSession(ref))) throw Error()
+        if (!await verified()) throw Error()
       }
       if (!active()) return
       input.apply({ text: item.text, images, files: [] })

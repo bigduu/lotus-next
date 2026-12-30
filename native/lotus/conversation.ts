@@ -198,6 +198,10 @@ export function createConversation(primary: Primary | false = false, restoreBack
   const rows = computed(() => messageTranscriptToUi(lines()))
   const detached = signal<DetachedDraft | undefined>(undefined)
   let activeLifetime: SessionLifetime | undefined
+  // A temporary detail outage can overlap an acknowledged queue deletion.
+  // Retain only the prior witness for that receipt. Live actions and recovery
+  // still require a successful read of the current session.
+  let interruptedWithdrawal: SessionSnapshot | undefined
   const draft = signal(""),
     draftModel = signal<PickerModelRef | undefined>(undefined),
     draftEffort = signal<OrdinaryEffort>("auto")
@@ -361,7 +365,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
   const withdrawals: ReturnType<typeof withdrawnDrafts> = withdrawnDrafts({
     target,
     snapshot: info,
-    free: () => !locked() && matchesContext() && !hasContent(content()) && !retention.current() && !retention.busy(),
+    free: () => info()?.executionAllowed === true && !locked() && matchesContext() && !hasContent(content()) && !retention.current() && !retention.busy(),
     apply: applyDraft,
     report: notice.set,
   })
@@ -603,6 +607,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
         return
       }
       activeLifetime = { birth: value.birth, created: value.created }
+      interruptedWithdrawal = undefined
       info.set(value)
       void recovery.attach()
       if (list().some((item) => item.id === ref.session && item.is_running !== value.running)) {
@@ -639,6 +644,10 @@ export function createConversation(primary: Primary | false = false, restoreBack
       }
     } catch (e) {
       if (valid(g) && seq === infoRead) {
+        const temporary = e instanceof BambooResponseError
+          ? e.status === 408 || e.status === 429 || e.status >= 500
+          : e instanceof TypeError || (e instanceof Error && e.name === "AbortError")
+        interruptedWithdrawal = temporary ? info() ?? interruptedWithdrawal : undefined
         info.set(null)
         notice.set(messageOf(e))
         if (isLocalTextChatId(ref.session) && running() && attempt < 3) {
@@ -729,6 +738,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     clearStream()
     const g = ++generation
     activeLifetime = undefined
+    interruptedWithdrawal = undefined
     batch(() => {
       editor.reset()
       // Invalidate the previous generation's admission and release its busy state together.
@@ -1878,6 +1888,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     discardFirstDelivery,
     withdrawals,
     captureVisit,
+    withdrawalWitness: () => interruptedWithdrawal,
     protectedDraft,
     editor,
     textSaveFailed: recovery.saveFailed,

@@ -78,3 +78,49 @@ for (const conflict of ["text", "different image", "timing", "none"]) {
     else expect(a.storage()[retentionKey]).toBe(JSON.stringify(shelf))
   })
 }
+
+for (const outcome of ["reconnected", "replaced", "revoked", "denied", "not found"]) {
+  test("a hidden withdrawal during detail refresh waits for its original actor · " + outcome, async () => {
+    let interrupted = false, resumed = false, removed = false
+    const app = await composerApp("two", {
+      [path]: () => interrupted ? {
+        status: outcome === "revoked" ? 403 : outcome === "not found" ? 404 : 503,
+      } : { headers: { etag: '"1"' }, body: { session: {
+        ...root,
+        created_at: resumed && outcome === "replaced" ? "2026-12-01T13:00:00Z" : root.created_at,
+        execution_compatibility: { execution_allowed: !resumed || outcome !== "denied" },
+      } } },
+      [queue]: () => ({ body: { messages: removed ? [] : [row] } }),
+      ["DELETE " + queue + "/first"]: () => {
+        removed = true
+        return { status: 204, delay: 1550 }
+      },
+    }, {}, "./WithdrawVisitFixture.tsx", "ab".repeat(16))
+    await app.waitUntil(() => app.enabled("id:open-peer"))
+    await app.press("id:open-peer")
+    await app.waitUntil(() => app.enabled(action))
+    await app.press(action)
+    await app.waitUntil(() => removed)
+    await app.press("id:toggle-peer")
+    interrupted = true
+    await app.press("id:refresh-peer")
+    await app.waitFor("text:not read")
+    expect(app.shows("text:saving")).toBe(true)
+    await app.waitFor("text:settled")
+    await app.press("id:toggle-peer")
+    await app.waitFor("id:message-input")
+    expect(app.shows("id:restore-withdrawn")).toBe(false)
+    interrupted = false
+    resumed = true
+    await app.press("id:refresh-peer")
+    await app.waitFor("text:read")
+    const restore = "id:restore-withdrawn"
+    expect(app.shows(restore)).toBe(outcome === "reconnected")
+    if (outcome === "reconnected") {
+      await app.press(restore)
+      await app.waitUntil(() => app.value("id:message-input") === row.text)
+    }
+    expect(app.requests().filter(row => row.method === "DELETE").length).toBe(1)
+    expect(app.requests().filter(row => row.method === "POST")).toEqual([])
+  })
+}

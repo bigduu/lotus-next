@@ -455,7 +455,7 @@ function GuidancePanel(props: { ctx: ActionContext }) {
       !saved.content.images.length && !item.images.length
   }
   function rememberRemoval(item: Guidance) {
-    if (info()?.birth) c.withdrawals?.hold(item)
+    c.withdrawals?.hold(item)
     if (cache.get(key)?.id === item.id) cache.delete(key)
     if (!active()) return
     queued.update(items => items.filter(m => m.id !== item.id))
@@ -473,9 +473,13 @@ function GuidancePanel(props: { ctx: ActionContext }) {
   function withdrawal() {
     const seen = info()
     const visit = c.captureVisit?.() ?? active
-    const receiving = () => visit() && !c.connecting() && c.base() === target.base && c.selected() === target.session &&
-      seen?.birth === info()?.birth && seen?.created === info()?.created && info()?.executionAllowed === true
-    return { seen, receiving, client: sessionActions(target, () => active() && receiving(), receiving) }
+    const witness = () => info() ?? c.withdrawalWitness?.()
+    const receiving = () => {
+      const latest = witness()
+      return visit() && !c.connecting() && c.base() === target.base && c.selected() === target.session &&
+        !!seen?.birth && seen.birth === latest?.birth && seen.created === latest?.created && latest?.executionAllowed === true
+    }
+    return { seen, receiving, client: sessionActions(target, () => active() && !!info() && receiving(), receiving) }
   }
   function withdraw(item: Guidance) {
     void write(async () => {

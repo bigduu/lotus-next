@@ -21,8 +21,10 @@ function Fixture() {
       <View class="flex-row gap-1">
         <Button id="open-peer" label="Open" disabled={!primary.base() || primary.connecting()}
           onPress={() => void peer.connect(primary.base(), "one")} />
+        <Button id="refresh-peer" label="Refresh peer" onPress={() => peer.refreshCurrent()} />
         <Button id="toggle-peer" label="Toggle" onPress={() => shown.set(!shown())} />
         <Button id="exit-host" label="Exit" onPress={() => { bindProfile(); revokeEngine() }} />
+        <Text>{peer.info() ? "read" : "not read"}</Text>
         <Text>{peer.busy() ? "saving" : "settled"}</Text>
         <Text>{peer.withdrawals.items().length + " copies"}</Text>
         <Text>{peer.base() ? "connected" : "disconnected"}</Text>
