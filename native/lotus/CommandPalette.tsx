@@ -1,7 +1,7 @@
 import { product } from "./Product"
 import type { ManagerGoals } from "./ProjectGoalController"
 import { ProjectGoalPanel } from "./ProjectGoalPanel"
-import { createPersonalReports } from "./ProjectReportsController"
+import { type createPersonalReports, showReportButton, reportTitle } from "./ProjectReportsController"
 import { ProjectReportsPanel } from "./ProjectReportsPanel"
 import { runProjectDream, canDream, dreamRunning } from "./ProjectDream"
 import { DialogFrame, hasOpenDialog, Icon, IconButton, Menu, TextField, type Choice } from "../lotus-kit"
@@ -158,15 +158,14 @@ function Search(p: { chat: Conversation; close: () => void; commands: () => Choi
     </DialogFrame>
   )
 }
-export function Commands(p: { chat: Conversation; goals: ManagerGoals; secondaryGoals: ManagerGoals; split: boolean; toggleSplit: () => void }) {
+export function Commands(p: { chat: Conversation; goals: ManagerGoals; secondaryGoals: ManagerGoals; reports: ReturnType<typeof createPersonalReports>; split: boolean; toggleSplit: () => void }) {
   const c = p.chat,
     open = signal(false),
     search = c.palette,
     exporting = signal(false)
   const goals = p.goals
-  const reports = createPersonalReports(c)
-  const reportLabel = () => text("goals_reports") + (reports.unread()
-    ? " · " + text("followups_unread").replace("{{count}}", String(reports.unread())) : "")
+  const reports = p.reports
+  const reportLabel = () => reportTitle(reports.unread())
   const active = () => !!c.selected(),
     locked = () => c.connecting() || c.busy()
   const options = (): Choice[] => [
@@ -306,7 +305,7 @@ export function Commands(p: { chat: Conversation; goals: ManagerGoals; secondary
       <If when={!!goals.entry() && !p.split && windowSize().width >= 1160}>
         <IconButton id="open-project-goals" icon="target" label={text("goals_title")} disabled={locked()} onPress={goals.open} />
       </If>
-      <If when={!!reports.entry() && !p.split && windowSize().width >= 1160}>
+      <If when={!!reports.entry() && showReportButton(p.split)}>
         <View class="items-center">
           <IconButton id="open-project-reports" icon="list" label={reportLabel()} disabled={locked()} onPress={reports.open} />
           <If when={!!reports.unread()}>

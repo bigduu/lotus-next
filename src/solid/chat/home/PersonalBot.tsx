@@ -5,14 +5,11 @@ import { createUiText } from "../../shell/uiText"
 import type { FollowupLauncher } from "../../followups/model"
 import type { ReportLauncher } from "../../project-goals/launcher"
 import { Popover, PopoverContent, PopoverTrigger } from "../../ui/popover"
+import { PERSONAL_STARTERS } from "@/lib/supervisor"
 import "./personal-bot.css"
 
-const starters = [
-  { id: "today", icon: CalendarDays },
-  { id: "reminder", icon: Bell },
-  { id: "follow_up", icon: MessagesSquare },
-  { id: "project", icon: FolderClosed },
-] as const
+const icons = { today: CalendarDays, reminder: Bell, follow_up: MessagesSquare, project: FolderClosed }
+const starters = PERSONAL_STARTERS.map(id => ({ id, icon: icons[id] }))
 
 export type PersonalBotActions = {
   blocked: "busy" | "draft" | null

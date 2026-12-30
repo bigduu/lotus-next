@@ -6,6 +6,7 @@ import { EngineNotice, managed, startDesktop } from "./DesktopEngine"
 import { ResizeHandle, Button, Icon, IconButton, SelectField } from "../lotus-kit"
 import { text as tr, localize as l } from "./preferences"
 import { Text, View, mount, signal, windowSize, effect, token } from "nsh"
+import { PersonalTitle, createPersonalAssistant } from "./PersonalAssistant"
 import { Commands } from "./CommandPalette"
 import { createManagerGoals, type ManagerGoals } from "./ProjectGoalController"
 import { ProjectGoalPanel } from "./ProjectGoalPanel"
@@ -232,6 +233,7 @@ function Chat(props: {
   preferences: ReturnType<typeof panelPreferences>
 }) {
   const c = props.chat,
+    personal = createPersonalAssistant(c, props.ledger, props.followups),
     goals = createManagerGoals(c),
     nav = signal(false),
     prefs = props.preferences,
@@ -322,27 +324,31 @@ function Chat(props: {
               onPress={toggle}
             />
           </If>
-          <Text
-            testID="chat-title"
-            class={
-              welcome()
-                ? "min-w-0 flex-1 truncate text-sm font-medium text-muted-foreground"
-                : "min-w-0 flex-1 truncate text-base font-semibold text-foreground"
-            }
-          >
-            {c.info()?.title ||
-              c.list().find((s) => s.id === c.selected())?.title ||
-              (c.localText()
-                ? l(
-                    "新建本机快速对话",
-                    "New local quick chat",
-                    "新增本機快速對話",
-                    "ローカルのクイックチャットを開始",
-                    "Nouvelle discussion rapide locale",
-                    "नई स्थानीय त्वरित चैट",
-                  )
-                : tr("new_session_c57c30bc"))}
-          </Text>
+          <If when={!!personal.identity()} else={
+            <Text
+              testID="chat-title"
+              class={
+                welcome()
+                  ? "min-w-0 flex-1 truncate text-sm font-medium text-muted-foreground"
+                  : "min-w-0 flex-1 truncate text-base font-semibold text-foreground"
+              }
+            >
+              {c.info()?.title ||
+                c.list().find((s) => s.id === c.selected())?.title ||
+                (c.localText()
+                  ? l(
+                      "新建本机快速对话",
+                      "New local quick chat",
+                      "新增本機快速對話",
+                      "ローカルのクイックチャットを開始",
+                      "Nouvelle discussion rapide locale",
+                      "नई स्थानीय त्वरित चैट",
+                    )
+                  : tr("new_session_c57c30bc"))}
+            </Text>
+          }>
+            <PersonalTitle state={personal} split={split()} />
+          </If>
           <If when={!welcome() && desktop() && !!c.base() && !c.localText() && c.panel() !== "session" && !split()}>
             <WorkspaceHeader chat={c} />
           </If>
@@ -373,7 +379,7 @@ function Chat(props: {
           <If when={desktop() && !!c.selected() && !c.localText() && c.panel() !== "session" && !split()}>
             <IconButton id="actors" label={tr("org_child")} icon="cpu" onPress={() => c.inspect("actors")} />
           </If>
-          <Commands chat={c} goals={goals} secondaryGoals={secondGoals} split={split()} toggleSplit={toggleSplit} />
+          <Commands chat={c} goals={goals} secondaryGoals={secondGoals} reports={personal.reports} split={split()} toggleSplit={toggleSplit} />
           <IconButton
             id="inspector"
             disabled={c.localText()}
@@ -430,7 +436,7 @@ function Chat(props: {
             </View>
           }
         >
-          <Transcript chat={c} />
+          <Transcript chat={c} personal={personal} />
         </If>
         <If when={Boolean(c.notice() || c.streamNotice() || c.info()?.waiting)}>
           <Text testID="chat-notice" class="px-5 text-sm text-muted-foreground">
@@ -451,7 +457,7 @@ function Chat(props: {
             <WorkspaceHeader chat={c} welcome />
           </View>
         </If>
-        <Composer chat={c} compact={split() || c.panel() === "session"} welcome={welcome()} />
+        <Composer chat={c} personal={personal} compact={split() || c.panel() === "session"} welcome={welcome()} />
         <If when={welcome()}>
           <View class={windowSize().height >= 740 ? "min-h-0 flex-1 pt-[48px]" : "min-h-0 flex-1"} />
         </If>

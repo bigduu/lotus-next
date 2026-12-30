@@ -1,4 +1,5 @@
-import { batch, cleanup, computed, effect, lifecycle, signal, untracked } from "nsh"
+import { batch, cleanup, computed, effect, lifecycle, signal, untracked, windowSize } from "nsh"
+import { text } from "./preferences"
 import { projectGoalsPath, type ProjectReports } from "../../src/services/project/goalProtocol"
 import { verifyVisit, type GoalHost, type GoalVisit } from "./ProjectGoalController"
 import { sameProject, type GoalCopies } from "./ProjectGoalMemory"
@@ -13,6 +14,11 @@ export type ReportVisit = GoalVisit & {
   drafts: GoalCopies
 }
 export type ReportInbox = ProjectReports & { projects: Map<string, ProjectSummary> }
+
+// Leave the count on the chat title when there is no separate report button.
+export const showReportButton = (split: boolean) => !split && windowSize().width >= 1160
+export const reportTitle = (count: number | undefined) => text("goals_reports") + (count
+  ? " · " + text("followups_unread").replace("{{count}}", String(count)) : "")
 
 export function createPersonalReports(chat: GoalHost & Pick<Conversation, "panel" | "openProjects">) {
   const key = computed(() => chat.selected() === supervisorId && !chat.info()?.projectId && !chat.panel()

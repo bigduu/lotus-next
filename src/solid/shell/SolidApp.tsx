@@ -31,7 +31,7 @@ import { navigateRecordedSession } from "@/lib/recordedSessionNavigation"
 import { setSessionSection } from "@/lib/projectSidebarPreferences"
 import { assignSessionToSection } from "@/lib/projectSidebarWrites"
 import { sessionHasLiveWork } from "@/lib/sessionBackgroundTasks"
-import { DEFAULT_SUPERVISOR_SESSION_ID, isDefaultSupervisor, sessionDisplayTitle } from "@/lib/supervisor"
+import { DEFAULT_SUPERVISOR_SESSION_ID, PERSONAL_ASSISTANT_FEATURE, isDefaultSupervisor, sessionDisplayTitle } from "@/lib/supervisor"
 import type { ChatItem } from "@shared/types/chatMessages"
 import type { ChatImageAttachment } from "@/lib/chatImageAttachments"
 import type { OpenWorkSession } from "../project-work/WorkDetails"
@@ -265,7 +265,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const [ledgerOpen, setLedgerOpen] = createSignal(false)
   const [ledgerPending, setLedgerPending] = createSignal(0)
   const ledgerEnabled = () => props.ownerAccess && capabilities.includes(LEDGER_FEATURE)
-  const personalBotEnabled = () => props.ownerAccess && capabilities.includes("supervisor.personal_ledger.v1")
+  const personalBotEnabled = () => props.ownerAccess && capabilities.includes(PERSONAL_ASSISTANT_FEATURE)
   const showLedger = () => {
     navigationVersion += 1
     setDiscussionId(null)
