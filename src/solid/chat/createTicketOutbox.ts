@@ -34,7 +34,9 @@ export function createTicketOutbox(send: Send, scope: TicketOutboxScope | undefi
   const [rows, setRows] = createSignal<Outgoing[]>([])
   const protect = createDraftUnloadGuard()
   // Unseen sessions and rows already in history can still need an exact retry.
-  createEffect(rows, entries => protect(entries.some(row => row.state === "sending" || row.state === "unconfirmed")))
+  // A rejected row can still hold the only copy of an image that could not be restored.
+  createEffect(rows, entries => protect(entries.some(row => row.state === "sending" || row.state === "unconfirmed" ||
+    (row.state === "rejected" && !!row.request.images?.length))))
   const activeOwner = createMemo(() => scope?.owner())
   const current = createMemo(() => rows().filter(row => row.owner === activeOwner()))
   const hydrated = createMemo(() => {

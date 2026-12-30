@@ -163,8 +163,9 @@ it("does not overwrite an edited-then-emptied draft after a definite rejection",
   expect(f.outbox.recovery()?.state).toBe("rejected")
   expect(f.onRestore).not.toHaveBeenCalled()
   expect(draft()).toBe(newer)
+  expectUnloadProtection(true)
   f.outbox.dismissRejected()
-  flush()
+  expectUnloadProtection(false)
   expect(f.outbox.visible()).toEqual([])
   expect(sessionStorage.getItem(receipt)).toBeNull()
 })
@@ -267,6 +268,31 @@ it.each(["accepted", "rejected"] as const)("shares one warning with editor draft
   await sending
   expectUnloadProtection(true)
   state().setAttachments(id, [])
+  if (outcome === "rejected") {
+    expectUnloadProtection(true)
+    f.outbox.dismissRejected()
+  }
+  expectUnloadProtection(false)
+})
+
+it("keeps a rejected image protected after navigation until the retry succeeds", async () => {
+  const f = fixture()
+  const sending = f.submit()
+  await f.posted()
+  f.select("origin/B/1")
+  flush()
+  f.reject(new ApiError("Invalid request", 400, "Bad Request"))
+  await sending
+  expectUnloadProtection(true)
+  f.select(owner)
+  flush()
+  expect(f.outbox.recovery()?.state).toBe("rejected")
+  const retry = f.outbox.retry(() => true)
+  await f.posted(2)
+  expect(f.sent().images).toEqual(request.images)
+  expectUnloadProtection(true)
+  f.accept()
+  await retry
   expectUnloadProtection(false)
 })
 
