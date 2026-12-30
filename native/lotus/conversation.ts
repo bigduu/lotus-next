@@ -1047,6 +1047,15 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
           return
         }
         const question = input.slice(5).trim()
+        if (question && (sideQuestion() || sideIntent() || sideQuote())) {
+          notice.set(l(
+            "侧聊中有未发送的内容，已保留两个草稿。", "Both drafts are intact. Review the pending side question first.",
+            "側聊有未傳送的內容，已保留兩份草稿。", "サイドチャットに下書きがあります。両方の下書きを残しました。",
+            "L’aparté a un brouillon. Les deux textes sont conservés.", "साइड चैट में ड्राफ़्ट है। दोनों ड्राफ़्ट सुरक्षित हैं।",
+          ))
+          inspect("side")
+          return
+        }
         if (question) sideQuestion.set(question)
         draft.set("")
         inspect("side")

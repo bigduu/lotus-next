@@ -153,6 +153,24 @@ for (const away of [false, true]) {
   })
 }
 
+test("a slash command must not replace a side draft edited after a lost receipt", async () => {
+  const app = await launch("side")
+  await app.waitUntil(() => app.enabled("id:side-question"))
+  await app.type("id:side-question", "first question")
+  await app.waitUntil(() => app.enabled("id:side-send"))
+  await app.press("id:side-send")
+  await app.waitFor("id:side-acknowledge")
+  await app.clear("id:side-question")
+  await app.type("id:side-question", "unfinished follow-up")
+  await app.type("id:message-input", "/side second")
+  await app.waitUntil(() => app.enabled("id:send"))
+  await app.press("id:send")
+  expect(app.shows("id:side-acknowledge")).toBe(true)
+  expect(app.value("id:side-question")).toBe("unfinished follow-up")
+  expect(app.value("id:message-input")).toBe("/side second")
+  expect(app.requests().filter(r => r.method === "POST" && r.url === endpoint + "/side-chat/turns").length).toBe(1)
+})
+
 test("an imported conversation without a provider leads to setup and never submits on Enter", async () => {
   const app = await imported("empty")
   await app.press("id:imported-model-setup")
