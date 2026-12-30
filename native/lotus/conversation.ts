@@ -23,6 +23,7 @@ import { fileDraft, fileMessage, unverifiedFiles, type ReviewedFile } from "./fi
 import { readConfirmedSession, changeRootMode } from "./RootMode"
 import { readProtectedSession } from "./ProtectedIngress"
 import { checkOwner } from "./settingsCatalog"
+import { createPathReview } from "./FileReferences"
 import { photoDestination, photoSource, verifyPhotoSource, type PhotoOrigin } from "./PhotoSource"
 import { loadSnapshot, type Snapshot as ProviderSnapshot } from "./ProviderAPI"
 import { modelPending, readVerification } from "./ModelVerification"
@@ -796,6 +797,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     }
   }
   function enter(sid: string, project = "", path = "", quick = false) {
+    pathReview.cancel()
     const review = sid ? drafts.get(draftKey(sid))?.photo : undefined
     if (review) sid = ""
     recovery.leave()
@@ -1477,9 +1479,31 @@ export function createConversation(primary: Primary | false = false, restoreBack
     firstDelivery.set(undefined)
     notice.set("")
   }
+  const pathReview = createPathReview({
+    text: draft,
+    workspace: () => selected() ? info()?.workspace ?? "" : workspacePath(),
+    target() {
+      if (!owner() || !loopback(base()) || !admittedHere() || locked() || executionBlocked() ||
+        loading() || running() || localText() || photoReview() || photoOffer() || workReference() ||
+        recovery.canRestore() || firstDelivery() || retention.current() || retention.busy() || contextOpen() || panel() ||
+        (selected() && (!info()?.canSend || !info()?.expectedRootMode)) ||
+        (selected() === "bamboo-default-supervisor" && info()?.mode === "ultra")) return ""
+      return JSON.stringify([generation, serviceGeneration, editor.visit(), fileTarget()])
+    },
+    async verify() {
+      const g = generation, destination = fileTarget(), same = sameAuthorization(base())
+      if (!await checkOwner(base()) || !valid(g) || !same()) return false
+      const latest = selected() ? await readSession(target()) : undefined
+      return valid(g) && same() && (!latest || (latest.canSend && destination === fileTarget(latest)))
+    },
+    protect() {
+      protectedScope.set(authority())
+    },
+    report: notice.set,
+  })
   const canSend = () =>
     Boolean(
-      base() &&
+      base() && !pathReview.pending() &&
       !firstBlocked() &&
       !retention.blocksSend() &&
       !photoOffer() &&
@@ -1506,6 +1530,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       (!selected() || (online() && info()?.canSend)),
     )
   async function send() {
+    if (pathReview.pending()) return
     if (busy() || connecting() || running() || executionBlocked() || files.pending() || retention.blocksSend() || firstBlocked()) return
     const input = draft().trim()
     if (photoOffer() || (photoReview() && !canSend())) return
@@ -2082,6 +2107,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     checkImages,
     files,
     pickFile,
+    pathReview,
     skillIds,
     prompt,
     reloadSession,

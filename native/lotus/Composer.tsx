@@ -14,6 +14,7 @@ import { createDraftCompletion } from "./draftCompletion"
 import { text as tr, localize as l } from "./preferences"
 import { Text, View, cleanup, effect, signal, windowSize } from "nsh"
 import { permissionScope } from "./ComposerPermission"
+import { PathReview } from "./PathReview"
 import { PhotoMove, QuickPhotoPicker } from "./PhotoMove"
 import { permissionModes } from "../../src/shared/i18n/permissionModes"
 import type { Conversation } from "./conversation"
@@ -132,11 +133,18 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
   const readOnly = () => mode() && !loopback(c.base())
   const completion = createDraftCompletion(c)
   const suggestions = createComposerSuggestions(c, completion)
+  const hoveringPaths = signal(false)
   const locked = () =>
     !c.base() || c.busy() || c.connecting() || c.running() || Boolean(c.selected() && !c.info()?.editable)
   const waitingCommand = () => !!c.monitoredCommand?.()
   return (
     <View
+      onFileDragEnter={e => hoveringPaths.set(!!e.uris.length && !completion.composing() && !mode() && !!c.owner?.() && loopback(c.base()))}
+      onFileDragLeave={() => hoveringPaths.set(false)}
+      onFileDrop={e => {
+        hoveringPaths.set(false)
+        if (!completion.composing()) c.pathReview?.drop(e.uris, suggestions.selectionEnd())
+      }}
       class={
         props.welcome ? "mx-auto w-full max-w-[664px] px-3 pb-3 pt-1.5" : "mx-auto w-full max-w-[856px] px-3 pb-3 pt-2"
       }
@@ -245,6 +253,13 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
         <If when={c.contextOpen()}>
           <DraftOptions chat={c} close={() => c.contextOpen.set(false)} />
         </If>
+        <If when={hoveringPaths()}>
+          <Text class="px-2 text-xs text-muted-foreground">{l(
+            "松开以引用文件", "Drop to reference files", "放開以引用檔案", "ドロップしてファイルを参照",
+            "Déposez pour référencer les fichiers", "फ़ाइलों का संदर्भ देने के लिए छोड़ें",
+          )}</Text>
+        </If>
+        <PathReview chat={c} editor={suggestions} />
         <ComposerSuggestions model={suggestions} />
         <Each of={[c.editor?.visit() ?? 0]} key={value => value}>
           {() => {

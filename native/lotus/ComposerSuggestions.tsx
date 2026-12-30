@@ -52,12 +52,13 @@ export function createComposerSuggestions(c: Host, completion: ReturnType<typeof
     remote = signal<Candidate[]>([]),
     loading = signal(false),
     failed = signal(false)
-  let input: InputRef | undefined
+  let input: InputRef | undefined, selectionEnd = -1
   const refs = new Map<string, ViewRef>()
   const key = (item: Candidate) => item.kind + "-" + item.id
   const workspace = () => (c.selected() ? (c.info()?.workspace ?? "") : (c.workspacePath?.() ?? ""))
   const owner = () => c.owner?.() === true
   const scope = computed(() => JSON.stringify([c.base(), c.selected(), c.projectId?.(), workspace(), owner(), c.editor?.visit()]))
+  effect(() => { scope(); selectionEnd = -1 })
   const signature = computed(() => JSON.stringify([scope(), c.draft(), cursor()]))
   const trigger = computed(() => {
     if (
@@ -190,7 +191,10 @@ export function createComposerSuggestions(c: Host, completion: ReturnType<typeof
       ),
     )
   })
-  cleanup(() => completion.paused.set(false))
+  cleanup(() => {
+    input = undefined
+    completion.paused.set(false)
+  })
   return {
     startEditor() {
       input = undefined
@@ -210,6 +214,18 @@ export function createComposerSuggestions(c: Host, completion: ReturnType<typeof
     dismiss,
     key,
     refs,
+    selectionEnd: () => selectionEnd,
+    canInsert: () => !!input && !completion.composing(),
+    insertPaths: (value: { at: number; caret: number; insert: string; text: string }) => {
+      input?.focus()
+      input?.setSelection(value.at)
+      input?.insertText(value.insert)
+      input?.setSelection(value.caret)
+      selectionEnd = value.caret
+      cursor.set(value.caret)
+      completion.selection({ start: value.caret, end: value.caret })
+      dismissed.set(JSON.stringify([scope(), value.text, value.caret]))
+    },
     focus: () => {
       input?.focus()
       input?.setSelection(c.draft().length)
@@ -219,6 +235,7 @@ export function createComposerSuggestions(c: Host, completion: ReturnType<typeof
       completion.ref(value)
     },
     selection: (e: { start: number; end: number }) => {
+      selectionEnd = Math.max(e.start, e.end)
       cursor.set(e.start === e.end ? e.start : -1)
       completion.selection(e)
     },
