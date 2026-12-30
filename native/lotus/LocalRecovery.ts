@@ -5,10 +5,17 @@ export interface Saved<T> {
   origin: string
   resource: string
   actor: string
+  created?: string
   value: T
   at: number
 }
 export type RecoveryScope = Omit<Saved<never>, "at" | "value">
+// Older records have no creation time. Keep them available for review without
+// treating them as proof of a dated session, or the reverse.
+export function sameRecoveryScope(a: RecoveryScope, b: RecoveryScope) {
+  return a.origin === b.origin && a.resource === b.resource && a.actor === b.actor && a.created === b.created
+}
+
 const queues = new Map<string, Promise<void>>()
 
 export function forProfile(profile?: string) {
@@ -25,8 +32,6 @@ export function localRecords<T>(
   valid: (value: unknown) => value is T,
   maximumBytes = 256 * 1024,
 ) {
-  const same = (a: RecoveryScope, b: RecoveryScope) =>
-    a.origin === b.origin && a.resource === b.resource && a.actor === b.actor
   function accepted(entry: Saved<T>, now: number) {
     return (
       !!entry &&
@@ -39,6 +44,7 @@ export function localRecords<T>(
       typeof entry.actor === "string" &&
       entry.actor.length > 0 &&
       entry.actor.length <= 256 &&
+      (entry.created === undefined || (typeof entry.created === "string" && entry.created.length > 0 && entry.created.length <= 128)) &&
       Number.isSafeInteger(entry.at) &&
       entry.at <= now &&
       entry.at > now - ttl &&
@@ -95,7 +101,7 @@ export function localRecords<T>(
     return next
   }
   return {
-    get: (scope: RecoveryScope) => transact((rows) => rows.find((row) => same(scope, row))?.value, true),
+    get: (scope: RecoveryScope) => transact((rows) => rows.find((row) => sameRecoveryScope(scope, row))?.value, true),
     list: (origin: string) => transact((rows) => rows.filter((row) => row.origin === origin), true),
     inspect: (origin: string, include: (actor: string) => boolean = () => true) =>
       transact((rows) => rows, true, (row) => row.origin === origin && include(row.actor)),
@@ -103,11 +109,11 @@ export function localRecords<T>(
     retain(changes: { scope: RecoveryScope; value?: T }[], allow?: (rows: readonly Saved<T>[]) => boolean) {
       return transact((rows, now) => {
         if (allow && !allow(rows)) return "stale" as const
-        const next = rows.filter((row) => !changes.some(({ scope }) => same(scope, row)))
+        const next = rows.filter((row) => !changes.some(({ scope }) => sameRecoveryScope(scope, row)))
         for (const { scope, value } of changes) {
           if (value === undefined) continue
-          const { origin, resource, actor } = scope
-          const entry = { origin, resource, actor, value, at: now }
+          const { origin, resource, actor, created } = scope
+          const entry = { origin, resource, actor, created, value, at: now }
           if (!accepted(entry, now)) return "invalid" as const
           next.unshift(entry)
         }
@@ -120,7 +126,7 @@ export function localRecords<T>(
     async put(scope: RecoveryScope, value: T | undefined) {
       const at = Date.now()
       await transact((rows, now) => {
-        const index = rows.findIndex((row) => same(scope, row))
+        const index = rows.findIndex((row) => sameRecoveryScope(scope, row))
         if (index >= 0) rows.splice(index, 1)
         if (value !== undefined) {
           const entry = { ...scope, value, at }

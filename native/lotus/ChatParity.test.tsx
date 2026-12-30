@@ -267,6 +267,52 @@ test("sent history omits inherited, delivered, failed and scheduled rows unless 
   expect(sentMessages(rows, created_at, true).map((m) => m.id)).toEqual(["verified"])
 })
 
+test("same session and birth cannot recover or overwrite text from another creation time", async () => {
+  const key = "lotus.composer.recovery.v1"
+  const grant = { [api + "bootstrap"]: bootstrap }
+  const first = await start(grant)
+  await first.waitUntil(() => first.enabled("id:permission"))
+  await first.type("id:message-input", "earlier private text")
+  await first.waitUntil(() => !!first.storage()[key])
+  const nextTime = "2026-04-19T12:00:00.000000001Z"
+  const alternate = { ...grant, [endpoint]: detail({ created_at: nextTime }) }
+  const next = await start(alternate, first.storage())
+  await next.waitUntil(() => next.enabled("id:permission"))
+  expect(next.value("id:message-input")).toBe("")
+  await next.type("id:message-input", "independent note")
+  await next.waitUntil(() => (next.storage()[key] ?? "").includes("independent note"))
+  expect(next.storage()[key].includes("earlier private text")).toBe(true)
+  const original = await start(grant, next.storage())
+  await original.waitUntil(() => original.value("id:message-input") === "earlier private text")
+  const replacement = await start(alternate, next.storage())
+  await replacement.waitUntil(() => replacement.value("id:message-input") === "independent note")
+  for (const app of [first, next, original, replacement])
+    expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+})
+
+test("a missing creation time is not a wildcard for local text recovery", async () => {
+  const key = "lotus.composer.recovery.v1"
+  const grant = { [api + "bootstrap"]: bootstrap }
+  const legacy = { ...grant, [endpoint]: detail({ created_at: undefined }) }
+  const earlier = await start(legacy)
+  await earlier.waitUntil(() => earlier.enabled("id:permission"))
+  await earlier.type("id:message-input", "older undated draft")
+  await earlier.waitUntil(() => !!earlier.storage()[key])
+  const dated = await start(grant, earlier.storage())
+  await dated.waitUntil(() => dated.enabled("id:permission"))
+  expect(dated.value("id:message-input")).toBe("")
+  await dated.type("id:message-input", "dated draft only")
+  await dated.waitUntil(() => (dated.storage()[key] ?? "").includes("dated draft only"))
+  const old = await start(legacy, dated.storage())
+  await old.waitUntil(() => old.value("id:message-input") === "older undated draft")
+  const onlyDated = JSON.parse(dated.storage()[key]).filter((row: { created?: string }) => row.created === created_at)
+  expect(onlyDated.length).toBe(1)
+  const unbound = await start(legacy, { [key]: JSON.stringify(onlyDated) })
+  await unbound.waitUntil(() => unbound.enabled("id:permission"))
+  expect(unbound.value("id:message-input")).toBe("")
+  expect(unbound.storage()[key]).toBe(JSON.stringify(onlyDated))
+})
+
 test("an unverified owner cannot read or overwrite a saved draft for the same local actor", async () => {
   const key = "lotus.composer.recovery.v1"
   const owner = await start({ [api + "bootstrap"]: bootstrap })

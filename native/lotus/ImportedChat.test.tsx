@@ -26,13 +26,16 @@ const session = {
 }
 const replacement = { provider: "replacement", model: "sample" }
 
-function launch(mode: "empty" | "same-name" | "conflict" | "side", birth = () => session.root_mode_birth_token) {
+function launch(
+  mode: "empty" | "same-name" | "conflict" | "side", birth = () => session.root_mode_birth_token,
+  storage: Record<string, string> = {},
+) {
   let changed = mode === "side"
   const catalog = mode !== "empty"
   return open("./ImportedChatFixture.tsx", {
     width: 900, height: 720, platform: "macos",
     clipboard: "untouched",
-    storage: { "lotus.preferences.v1": JSON.stringify({ completion: true }) },
+    storage: { "lotus.preferences.v1": JSON.stringify({ completion: true }), ...storage },
     network: {
       [base + "chat/draft-completion"]: { body: { suffix: " not expected" } },
       [base + "bootstrap"]: { body: {
@@ -330,6 +333,50 @@ for (const change of ["lose-owner", "other-profile"]) {
     expect(app.clipboard()).toBe("untouched")
   })
 }
+
+test("an old visit cannot read another profile's text before its owner reconnects", async () => {
+  const key = "lotus.composer.recovery.v1"
+  const record = JSON.stringify([{
+    origin: managedOrigin, resource: "one", actor: "b".repeat(32) + ":" + session.root_mode_birth_token,
+    created: session.created_at, value: "second owner's local note", at: Date.now() - 1000,
+  }])
+  const app = await launch("side", undefined, { [key]: record })
+  await app.waitFor("text:birth-1b1b")
+  expect(app.value("id:message-input")).toBe("")
+  await app.press("id:other-profile")
+  await app.press("id:switch-imported")
+  await app.press("id:switch-imported")
+  if (app.shows("text:Leave chat")) await app.waitFor("text:birth-1b1b")
+  expect(app.value("id:message-input")).toBe("")
+  expect(app.storage()[key]).toBe(record)
+  await app.press("id:reconnect")
+  await app.waitUntil(() => app.value("id:message-input") === "second owner's local note")
+  expect(app.requests().some(request => request.method === "POST")).toBe(false)
+})
+
+test("visiting another chat during profile loss cannot erase a detached receipt", async () => {
+  const { app, replace } = await replaceable()
+  await app.type("id:side-question", "do not repeat")
+  await app.waitUntil(() => app.enabled("id:side-send"))
+  await app.press("id:side-send")
+  await app.waitFor("id:side-acknowledge")
+  await app.clear("id:side-question")
+  await replace()
+  await app.waitFor("id:detached-delivery-unknown")
+  await app.press("id:other-profile")
+  await app.press("id:switch-imported")
+  await app.press("id:switch-imported")
+  expect(app.shows("id:copy-detached")).toBe(false)
+  expect(app.clipboard()).toBe("untouched")
+  await app.press("id:other-profile")
+  await app.press("id:reconnect")
+  await app.waitFor("text:birth-acac")
+  await app.waitFor("id:detached-delivery-unknown")
+  expect(app.shows("text:Return blocked")).toBe(true)
+  await app.press("id:copy-detached")
+  await app.waitUntil(() => app.clipboard() === "do not repeat")
+  expect(app.requests().filter(request => request.method === "POST").length).toBe(1)
+})
 
 test("a slash command must not replace a side draft edited after a lost receipt", async () => {
   const app = await launch("side")

@@ -70,6 +70,22 @@ test("a changed recovery set between review and shutdown requires a new review w
   expect(app.shows("text:stops-0")).toBe(true)
 })
 
+test("an older text backup and its dated replacement need separate review before return", async () => {
+  const raw = JSON.stringify([row, { ...row, created: "2026-04-19T12:00:00Z", value: "另一个会话的草稿" }])
+  const app = await launch({ [chat]: raw })
+  await app.waitFor("id:return-draft-view-1")
+  expect(app.enabled("id:transfer-return")).toBe(false)
+  await app.press("id:return-draft-view-0")
+  await app.waitFor("text:草稿甲")
+  await app.press("id:return-draft-accept-0")
+  expect(app.enabled("id:transfer-return")).toBe(false)
+  await app.press("id:return-draft-view-1")
+  await app.waitFor("text:另一个会话的草稿")
+  await app.press("id:return-draft-accept-1")
+  await app.waitUntil(() => app.enabled("id:transfer-return"))
+  expect(app.storage()[chat]).toBe(raw)
+})
+
 test("legacy, expired and unrelated drafts stay private, intact and do not block this return", async () => {
   const storage = {
     [chat]: JSON.stringify([

@@ -1062,10 +1062,14 @@ for (const [change, apply] of Object.entries(duringConfirmation))
     const checks = app.requests().slice(cursor)
     expect(checks.some((r) => r.url === orchestration)).toBe(true)
     expect(goalWrites(app)).toEqual([])
-    if (change === "new birth") {
+    // The editor unlocks before the session refresh completes. Both a new
+    // creation time and a new birth token identify a replacement session.
+    if (change === "new birth" || change === "recreated") {
       await app.waitFor("id:copy-detached")
       expect(app.value("id:message-input")).toBe("")
       expect(app.enabled("id:send")).toBe(false)
+      await app.press("id:copy-detached")
+      await app.waitUntil(() => app.clipboard() === "/goal resume")
       await app.press("id:drop-detached")
       await app.waitUntil(() => !app.shows("id:copy-detached"))
       expect(goalWrites(app)).toEqual([])

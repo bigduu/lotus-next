@@ -150,13 +150,6 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
   const rows = computed(() => messageTranscriptToUi(lines()))
   const detached = signal<DetachedDraft | undefined>(undefined)
   const connectedProfile = signal<{ id: string; owner: boolean } | undefined>(undefined)
-  const detachedScope = () => {
-    const profile = connectedProfile()
-    if (profile?.id !== nativeProfileScope(base()) || (profile && (!profile.owner || !owner()))) return
-    return JSON.stringify([base(), profile?.id, owner()])
-  }
-  const ownedDraft = (value?: DetachedDraft) => value && value.scope === detachedScope() ? value : undefined
-  const detachedDraft = () => ownedDraft(detached())
   let activeLifetime: Pick<SessionSnapshot, "birth" | "created"> | undefined
   const draft = signal(""),
     draftModel = signal<PickerModelRef | undefined>(undefined),
@@ -223,6 +216,13 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
   // Save the departing editor under the connection that populated it, even
   // if a different profile has already been admitted on the same port.
   const draftPrefix = () => JSON.stringify([base(), connectedProfile()?.id, connectedProfile()?.owner]) + "\0"
+  const admittedHere = () => {
+    const profile = connectedProfile()
+    return profile?.id === nativeProfileScope(base()) && (!profile || profile.owner === owner())
+  }
+  const detachedScope = () => admittedHere() && (!connectedProfile() || owner()) ? draftPrefix() : undefined
+  const ownedDraft = (value?: DetachedDraft) => value && value.scope === detachedScope() ? value : undefined
+  const detachedDraft = () => ownedDraft(detached())
   const draftKey = (sid = selected()) =>
     draftPrefix() + (sid || "\0" + JSON.stringify([projectId(), workspacePath(), quickDraft()]))
   function discardDetached(expected: DetachedDraft) {
@@ -234,7 +234,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
   const observedLifetime = (sid: string) =>
     (sid === selected() ? activeLifetime : undefined) ?? drafts.get(draftKey(sid))
   const images = imageDraft(draftKey, () => !base() || busy() || connecting() || destroyed, notice.set)
-  const storeAllowed = () => localRecovery() && owner() && !destroyed &&
+  const storeAllowed = () => localRecovery() && owner() && !destroyed && admittedHere() &&
     (!isBundledEngine(base()) || !!nativeProfileScope(base()))
   const recovery = composerRecovery({
     enabled: storeAllowed,
@@ -554,7 +554,9 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       projectId.set(sid ? "" : project)
       workspacePath.set(sid ? "" : path)
       const saved = drafts.get(draftKey(sid))
-      detached.set(ownedDraft(saved?.detached))
+      // Lookups use the connection that owns this editor. Admission can be
+      // temporarily absent. Keep its record private until the owner returns.
+      detached.set(saved?.detached)
       command.set(null)
       workReference.set(saved?.reference)
       sideQuestion.set(saved?.sideQuestion ?? "")
@@ -805,7 +807,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
           })
           .catch(() => undefined),
       ])
-      if (destroyed) {
+      if (destroyed || profile !== nativeProfileScope(origin)) {
         undo?.()
         return
       }

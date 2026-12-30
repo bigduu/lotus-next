@@ -1,5 +1,5 @@
 import { batch, cleanup, effect, signal, untracked } from "nsh"
-import { drafts, forProfile, type RecoveryScope } from "./LocalRecovery"
+import { drafts, forProfile, sameRecoveryScope, type RecoveryScope } from "./LocalRecovery"
 import type { SessionSnapshot } from "./BambooSession"
 
 type TextSignal = { (): string; set: (s: string) => void }
@@ -113,8 +113,11 @@ export function composerRecovery(input: RecoveryInput) {
     if (!input.enabled() || !input.session() || !info?.birth || info.localText || !/^[a-f0-9]{64}$/i.test(info.birth))
       return
     const profile = input.profile()
-    const next = { origin: input.base(), resource: input.session(), actor: profile ? profile + ":" + info.birth : info.birth }
-    if (scope?.origin === next.origin && scope.resource === next.resource && scope.actor === next.actor) return
+    const next = {
+      origin: input.base(), resource: input.session(),
+      actor: profile ? profile + ":" + info.birth : info.birth, created: info.created,
+    }
+    if (scope && sameRecoveryScope(scope, next)) return
     const epoch = ++visit,
       before = revision
     scope = next
