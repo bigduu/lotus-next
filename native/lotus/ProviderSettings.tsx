@@ -17,7 +17,9 @@ import { ProviderMagpie } from "./ProviderMagpie"
 import { localMagpieOrigin, magpieBindingChanged, type MagpieHandoff } from "../../src/services/config/magpieProtocol"
 import { ProviderForm } from "./ProviderForm"
 import { text } from "./preferences"
-import { removeProvider, verifyModel } from "./ProviderOperations"
+import { removeProvider } from "./ProviderOperations"
+import { saveFirstModel } from "./FirstModel"
+import { modelPending, readVerification } from "./ModelVerification"
 import { cleanup, effect, signal, Text, View, type JSX } from "nsh"
 import { effortLabels, ORDINARY_EFFORTS, type OrdinaryEffort } from "./modelEffort"
 import {
@@ -287,17 +289,19 @@ function Providers(props: Props) {
     return item.protocol === "legacy" ? "" : " · " + text("provider_protocol_unknown")
   }
   const supportsSetup = signal(false)
-  const firstSetup = (snapshot: Snapshot) => supportsSetup() && !snapshot.routes.chat.model
+  const firstSetup = (snapshot: Snapshot) =>
+    modelPending(props.base) || (supportsSetup() && !snapshot.routes.chat.model)
   const form = editor(
     props,
     async (base) => {
       const snapshot = await loadSnapshot(base)
+      await readVerification(base)
       supportsSetup.set(!snapshot.routes.chat.model && (await supportsModelSetup(base)))
       return snapshot
     },
     (state: Snapshot): Defaults => {
       const { routes, ultra } = state
-      if (!firstSetup(state)) return { routes, ultra }
+      if (!firstSetup(state) || routes.chat.model) return { routes, ultra }
       const choices = state.instances
         .filter((item) => item.enabled)
         .flatMap((item) => item.models.map((model) => ({ ...emptyRoute(), provider: item.id, model })))
@@ -305,7 +309,7 @@ function Providers(props: Props) {
       return { routes: choices.length === 1 ? { ...routes, chat: choices[0] } : routes, ultra }
     },
     (base, state, draft, active) =>
-      saveDefaults(base, state, draft, active, firstSetup(state) ? verifyModel : undefined),
+      firstSetup(state) ? saveFirstModel(base, state, draft, active) : saveDefaults(base, state, draft, active),
     (snapshot) => snapshot,
   )
   const verifying = () => form.ready() && firstSetup(form.current())
@@ -433,7 +437,7 @@ function Providers(props: Props) {
           </View>
           <If when={verifying()}>
             <Text testID="first-model-hint" class="text-sm text-muted-foreground">
-              {text("model_probe_description")}
+              {text(modelPending(props.base) ? "model_probe_unconfirmed" : "model_probe_description")}
             </Text>
           </If>
           <Each of={names()} key={(key) => key}>

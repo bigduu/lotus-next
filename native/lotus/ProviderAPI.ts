@@ -240,7 +240,7 @@ export async function loadSnapshot(base: string) {
   return parseSnapshot(await api(base, path))
 }
 
-const sameRoute = (a: Route, b?: Route) => a.provider === b?.provider && a.model === b.model && a.effort === b.effort
+export const sameRoute = (a: Route, b?: Route) => a.provider === b?.provider && a.model === b.model && a.effort === b.effort
 
 export function buildDefaultsEdit(original: Snapshot, draft: Defaults) {
   const roles: Record<string, unknown> = {}
@@ -282,8 +282,20 @@ export function buildDefaultsEdit(original: Snapshot, draft: Defaults) {
 }
 
 export async function supportsModelSetup(base: string) {
-  const setup = await api(base, "bamboo/setup/status").catch(() => null)
-  return object(setup) && setup.model_setup_in_app === true
+  // A failed status read is not evidence that a host predates model probes.
+  // Only an absent endpoint, an explicit flag or a legacy status is conclusive.
+  const response = await sendRequest(base + "/api/v1/bamboo/setup/status", {
+    headers: { "Cache-Control": "no-cache" },
+  })
+  if ([404, 405, 501].includes(response.status)) return false
+  ensure(response.ok, bambooStatus(response.status))
+  const setup: unknown = await response.json()
+  const unavailable = text("provider_settings_are_currently_unavailable_b04506b2")
+  ensure(object(setup), unavailable)
+  if (typeof setup.model_setup_in_app === "boolean") return setup.model_setup_in_app
+  ensure(!("model_setup_in_app" in setup) && typeof setup.is_complete === "boolean" &&
+    typeof setup.has_proxy_config === "boolean" && typeof setup.has_proxy_env === "boolean", unavailable)
+  return false
 }
 
 export async function saveDefaults(
@@ -291,7 +303,6 @@ export async function saveDefaults(
   original: Snapshot,
   draft: Defaults,
   active: () => boolean,
-  probe?: (base: string, item: Instance, model: string) => Promise<void>,
 ) {
   // The root settings API has no revision parameter. Preflight the projection,
   // write only edited fields and verify the canonical readback after the write.
@@ -300,7 +311,7 @@ export async function saveDefaults(
   const changed = Object.entries(draft.routes).filter(([key, value]) => !sameRoute(value, original.routes[key]))
   const ultraChanged = original.ultra !== draft.ultra
   const moved = !sameRoute(original.routes.chat, current.routes.chat)
-  if (!probe && moved && sameRoute(draft.routes.chat, original.routes.chat)) {
+  if (moved && sameRoute(draft.routes.chat, original.routes.chat)) {
     // Following may add a provider and move both defaults. Preserve that new
     // binding, but keep the precondition on the user's edited settings.
     for (const [key] of changed) ensure(sameRoute(original.routes[key], current.routes[key]), conflict)
@@ -312,21 +323,15 @@ export async function saveDefaults(
     routes: { ...current.routes, ...Object.fromEntries(changed) },
     ultra: ultraChanged ? draft.ultra : current.ultra,
   })
-  if (probe) {
-    const chat = draft.routes.chat
-    const provider = current.instances.find((item) => item.id === chat.provider)
-    ensure(provider && !current.routes.chat.model, conflict)
-    await probe(base, provider, chat.model)
-    // A probe can take long enough for a different operator to edit defaults.
-    ensure(active(), conflict)
-    const afterProbe = await loadSnapshot(base)
-    ensure(active() && JSON.stringify(original) === JSON.stringify(afterProbe), conflict)
+  if (!current.routes.chat.model && changed.some(([key, route]) => key === "chat" && route.model)) {
+    // A provider edit or a host upgrade can invalidate an earlier legacy read.
+    ensure(!(await supportsModelSetup(base)) && active(), conflict)
   }
   if (Object.keys(edit).length) await api(base, "bamboo/config", "POST", edit)
   ensure(active(), unconfirmed)
   const fresh = await loadSnapshot(base)
   ensure(
-    (!ultraChanged || fresh.ultra === draft.ultra) &&
+    active() && (!ultraChanged || fresh.ultra === draft.ultra) &&
       changed.every(([key, v]) => sameRoute(v, fresh.routes[key]) && (key !== "chat" || fresh.primary === v.provider)),
     unconfirmed,
   )
