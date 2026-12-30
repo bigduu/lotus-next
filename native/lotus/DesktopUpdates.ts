@@ -9,6 +9,7 @@ import {
   type AppUpdate,
 } from "nsh/updater"
 import { isBamboo } from "./Product"
+import { activeBundledEngine } from "./Transport"
 import type { startDesktop } from "./DesktopEngine"
 import type { Conversation } from "./conversation"
 
@@ -129,6 +130,22 @@ export function acceptQuit(quitting: boolean, phase: UpdatePhase, cancel: () => 
   return false
 }
 
+// Give an already-authorized, debounced text save a chance to finish
+// before stop() revokes the editor. A stalled store must not trap Quit.
+export async function flushBeforeQuit(flush: Conversation["flushForReturn"], limit = 1000) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const pending = flush()
+    if (pending) await Promise.race([pending, new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, limit)
+    })])
+  } catch {
+    // Closing does not acknowledge a save. The composer owns write errors.
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 // A close press on the implicit window does not deliver quitRequest.
 // Keep the process bridge alive for the same drain as a system quit.
 export function listenForDesktopQuit(request: (system: boolean) => void) {
@@ -186,6 +203,12 @@ export function startUpdates(host: ReturnType<typeof startDesktop>, chat: Conver
     }
     if (!acceptQuit(quitting, updates.phase(), cancel)) return
     quitting = true
+    if (activeBundledEngine(chat.base())) await flushBeforeQuit(chat.flushForReturn)
+    if (host.handoff.page() === "copying") {
+      quitting = false
+      cancel()
+      return
+    }
     if (host.control()) await host.stop()
     Application.quit()
   })

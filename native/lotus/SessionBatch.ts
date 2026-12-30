@@ -1,13 +1,15 @@
 import { isLocalTextChatId, loopback } from "./LocalChat"
 import type { SessionItem } from "./BambooChat"
-import { clearMessages, request, sendRequest, sessionURL, validRevision } from "./BambooSession"
+import { clearMessages, request, sendRequest, sessionURL, validRevision, type SessionLifetime } from "./BambooSession"
 import { originOf, type Origin } from "./SessionPlacement"
 import { isRecord } from "./messageProjection"
 import { checkOwner } from "./settingsCatalog"
 import { sessionActions } from "./SessionActions"
+import { profileVisit } from "./ProfileIdentity"
+import { sameAuthorization } from "./Transport"
 export type BatchKind = "pin" | "unpin" | "delete"
 export type BatchItem = Origin & { pinned: boolean; title: string; birth?: string }
-export type BatchResult = "saved" | "changed" | "uncertain"
+export type BatchResult = "saved" | "changed" | "uncertain" | { deleted: SessionLifetime }
 export type Group = {
   id: string
   name: string
@@ -22,16 +24,32 @@ export type Listed = SessionItem & {
   root_mode_birth_token?: string
 }
 
-export function member(base: string, item: Listed): BatchItem | null {
-  if (item.chat_transport === "local-jsonl" || isLocalTextChatId(item.id)) return null
-  return historyTarget(base, item)
+export function historyOwner(base: string) {
+  const visit = profileVisit(base), account = sameAuthorization(base)
+  return () => account() && (!visit || visit.current())
 }
 
-export function historyTarget(base: string, item: Listed, birth?: string): BatchItem | null {
+export function member(base: string, item: Listed, known?: SessionLifetime[]): BatchItem | null {
+  if (item.chat_transport === "local-jsonl" || isLocalTextChatId(item.id)) return null
+  return historyTarget(base, item, undefined, known)
+}
+
+const validBirth = (value: unknown): value is string =>
+  typeof value === "string" && /^[0-9a-f]{64}$/i.test(value)
+
+export function historyTarget(base: string, item: Listed, birth?: string, known: SessionLifetime[] = []): BatchItem | null {
   const origin = originOf(base, item)
   const local = isLocalTextChatId(item.id)
   if (local !== (item.chat_transport === "local-jsonl") || (local && (!loopback(base) || item.project_id !== null)))
     return null
+  // An ordinary list may omit the token. An already opened Root cannot
+  // borrow one from the index, a later detail or the other pane.
+  for (const seen of known) {
+    if (seen.created !== item.created_at || (birth !== undefined && birth !== seen.birth)) return null
+    if (local ? seen.birth !== undefined : !validBirth(seen.birth)) return null
+    birth = seen.birth
+  }
+  if (local && (birth !== undefined || item.root_mode_birth_token != null)) return null
   if (birth && item.root_mode_birth_token !== undefined && item.root_mode_birth_token !== birth) return null
   if (!origin || item.parent_session_id || typeof item.pinned !== "boolean" || typeof item.title !== "string")
     return null
@@ -93,6 +111,10 @@ export async function readGroups(base: string, active: () => boolean): Promise<G
 function same(before: BatchItem, s: unknown) {
   return (
     isRecord(s) &&
+    (isLocalTextChatId(before.session)
+      ? s.chat_transport === "local-jsonl" && s.root_mode_birth_token == null && before.birth === undefined
+      : s.chat_transport !== "local-jsonl" && validBirth(s.root_mode_birth_token) &&
+        (before.birth === undefined || before.birth === s.root_mode_birth_token)) &&
     s.id === before.session &&
     s.id !== "bamboo-default-supervisor" &&
     s.created_at === before.created &&
@@ -125,17 +147,11 @@ function idleRoot(item: BatchItem, session: unknown) {
     return (
       loopback(item.base) &&
       item.project === null &&
-      session.chat_transport === "local-jsonl" &&
       session.live_model_selection === false &&
       session.permission_mode === "default" &&
-      session.root_mode_birth_token == null &&
       session.execution_compatibility == null
     )
   return (
-    session.chat_transport !== "local-jsonl" &&
-    typeof session.root_mode_birth_token === "string" &&
-    /^[0-9a-f]{64}$/i.test(session.root_mode_birth_token) &&
-    (item.birth === undefined || item.birth === session.root_mode_birth_token) &&
     isRecord(session.execution_compatibility) &&
     session.execution_compatibility.execution_allowed === true
   )
@@ -172,7 +188,10 @@ export async function changeHistory(
   const response = await request(url, { method: "DELETE", headers: !local && etag ? { "If-Match": etag } : undefined })
   if (response.status !== 200 || !active()) return "uncertain"
   const check = await sendRequest(url, { headers })
-  return active() && check.status === 404 ? "saved" : "uncertain"
+  if (!active() || check.status !== 404) return "uncertain"
+  // The index often omits the birth. Hand the verified, deleted identity
+  // back to the caller instead of consulting a possibly recycled row.
+  return { deleted: { birth: local ? undefined : session.root_mode_birth_token, created: item.created } }
 }
 
 export async function mutateOne(item: BatchItem, method: BatchKind, active: () => boolean): Promise<BatchResult> {
@@ -205,7 +224,7 @@ export async function mutateOne(item: BatchItem, method: BatchKind, active: () =
     const value = await fresh.json()
     return active() &&
       fresh.headers.get("etag") === next &&
-      same(item, value?.session) &&
+      same({ ...item, birth: session.root_mode_birth_token }, value?.session) &&
       value.session.pinned === pinned
       ? "saved"
       : "uncertain"

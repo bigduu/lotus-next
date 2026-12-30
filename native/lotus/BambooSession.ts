@@ -38,6 +38,7 @@ export interface SessionSnapshot {
   executionAllowed?: boolean
   birth?: string
   rootMode?: { birth: string; epoch: number }
+  expectedRootMode?: { birth_token: string; epoch: number; tool_authority_revision: number }
   usage?: {
     total: number
     limit: number
@@ -213,6 +214,10 @@ export async function readSession(connection: Connection): Promise<SessionSnapsh
     localText,
     mode,
     rootMode,
+    expectedRootMode:
+      rootMode && Number.isSafeInteger(session.root_tool_authority_revision) && session.root_tool_authority_revision >= 0
+        ? { birth_token: rootMode.birth, epoch: rootMode.epoch, tool_authority_revision: session.root_tool_authority_revision }
+        : undefined,
     planStatus: session.plan_mode?.status,
     executionAllowed: session.execution_compatibility?.execution_allowed === true,
     birth: rootMode?.birth,
