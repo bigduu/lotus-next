@@ -18,6 +18,8 @@ import { Transcript } from "./ChatView"
 import { Composer } from "./Composer"
 import { EnvironmentMenu } from "./DraftContext"
 import { WorkspaceHeader } from "./WorkspaceHeader"
+import { createFollowups, type Followups } from "./followups/Controller"
+import { FollowupPage } from "./followups/Page"
 import { createLedger, type Ledger } from "./ledger/Controller"
 import { LedgerPage, LedgerReminder } from "./ledger/Page"
 import { Navigation } from "./Navigation"
@@ -32,6 +34,7 @@ function App() {
   const c = createConversation(false, !managed())
   const service = startDesktop(c)
   const ledger = createLedger(c)
+  const followups = createFollowups(c)
   const preferences = panelPreferences(),
     split = signal(false)
   const secondary = createConversation(c)
@@ -48,7 +51,7 @@ function App() {
   })
   const workspace = () => (
     <If
-      when={c.panel() === "projects" || ledger.opened()}
+      when={c.panel() === "projects" || ledger.opened() || followups.opened()}
       else={
         <If
           when={c.panel() === "discussions" || c.panel() === "discussionGuest"}
@@ -59,6 +62,7 @@ function App() {
                 <Chat
                   chat={c}
                   ledger={ledger}
+                  followups={followups}
                   secondary={secondary}
                   split={split}
                   preferences={preferences}
@@ -83,9 +87,9 @@ function App() {
         </If>
       }
     >
-      <If when={ledger.opened()} else={<Projects chat={c} />}>
-        <LedgerPage ledger={ledger} />
-      </If>
+      <If when={ledger.opened()}><LedgerPage ledger={ledger} /></If>
+      <If when={followups.opened()}><FollowupPage state={followups} /></If>
+      <If when={c.panel() === "projects"}><Projects chat={c} /></If>
     </If>
   )
   return (
@@ -220,6 +224,7 @@ function SecondPane(p: { primary: Conversation; chat: Conversation; goals: Manag
 function Chat(props: {
   chat: Conversation
   ledger: Ledger
+  followups: Followups
   secondary: Conversation
   split: ReturnType<typeof signal<boolean>>
   service: ReturnType<typeof startDesktop>
@@ -276,7 +281,7 @@ function Chat(props: {
   return (
     <View class="relative flex-1 flex-row bg-background">
       <If when={docked()}>
-        <Navigation chat={c} ledger={props.ledger} close={closeNav} collapse={toggle} width={left()} />
+        <Navigation chat={c} ledger={props.ledger} followups={props.followups} close={closeNav} collapse={toggle} width={left()} />
         <ResizeHandle
           id="nav-resize"
           label={l(
@@ -509,7 +514,7 @@ function Chat(props: {
             onPress={closeNav}
             class="absolute inset-0 bg-black/25"
           />
-          <Navigation chat={c} ledger={props.ledger} close={closeNav} collapse={closeNav} />
+          <Navigation chat={c} ledger={props.ledger} followups={props.followups} close={closeNav} collapse={closeNav} />
         </View>
       </If>
       <If when={secondGoals.opened() && !!secondGoals.entry()}>

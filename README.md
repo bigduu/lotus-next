@@ -314,6 +314,8 @@ When connected to a browser-enabled Bamboo server, the standalone client can use
 
 On a server offering `ledger.todos.v1`, owners can open **Ledger** from the sidebar. Review suggested items, schedule reminders in local time or follow a suggestion back to the source chat. If the service cannot confirm a change, copy any edits you need before refreshing. Refresh reads the current record without resending the change.
 
+After opening the default Supervisor on a compatible server, owners can use **Briefs & follow-ups** from the sidebar. Choose one source for each watch. An inbox watch waits for the progress updates you supply. Configure daily briefings and quiet hours separately. The server runs these checks until it stops. Resume them explicitly after a restart.
+
 The sidebar, command palette, project work, workbench and Lotus Kit controls support Simplified and Traditional Chinese, English, Japanese, French and Hindi. Some settings and older error messages still appear in Chinese or English.
 
 ### Native component gallery

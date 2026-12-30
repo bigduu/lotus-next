@@ -3,9 +3,8 @@ import {
   type Alert, type Edit, type Item, type Snapshot, type Version,
 } from "../../../src/lib/ledger/protocol"
 import { keyOf, tabOf } from "../../../src/lib/ledger/model"
-import { BambooResponseError } from "../BambooSession"
+import { ownerFeature } from "../OwnerFeature"
 import { safeId } from "../ProjectService"
-import { checkOwner } from "../settingsCatalog"
 import { sendRequest } from "../Transport"
 
 export class LedgerFailure extends Error {
@@ -109,15 +108,7 @@ export function ledgerService(base: string, current: () => boolean) {
   }
   async function write(original: Version | undefined, fields: Edit, scope = ""): Promise<Item> {
     check(original ? validVersion(original) : !scope || project(scope))
-    let offered = false
-    try {
-      const owner = current() && await checkOwner(base, (caps) => { offered = caps.includes(LEDGER_FEATURE) })
-      if (!owner || !offered) throw new LedgerFailure("access")
-    } catch (error) {
-      if (error instanceof BambooResponseError && [401, 403].includes(error.status))
-        throw new LedgerFailure("access")
-      throw error
-    }
+    if (!current() || !await ownerFeature(base, LEDGER_FEATURE)) throw new LedgerFailure("access")
     const { path, body } = original
       ? editRecord(original, fields)
       : { path: "ledger/records", body: createRecord(scope, fields) }

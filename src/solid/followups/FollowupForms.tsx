@@ -3,7 +3,7 @@ import { createSignal, For, Show } from "solid-js"
 import type { BriefSettings, FollowupAction, FollowupSnapshot, FollowupSource, Watch } from "@services/personalFollowups"
 import { APP_LOCALE_NATIVE_NAMES, isSupportedAppLocale, SUPPORTED_APP_LOCALES } from "@shared/i18n/localeOptions"
 import { createUiText } from "../shell/uiText"
-import { browserLocale, defaultBriefs, fits, ongoing, settingsError, watchLimit } from "./model"
+import { browserLocale, defaultBriefs, fits, ongoing, settingsError, watchLimit, watchRank } from "./model"
 
 type FormProps = { data: FollowupSnapshot; apply: (action: FollowupAction) => void }
 type WatchProps = FormProps & { date: (at: string) => string }
@@ -191,7 +191,6 @@ export function WatchList(props: WatchProps) {
   const watches = props.data.watches
   const full = watches.filter(ongoing).length >= watchLimit
   const [adding, setAdding] = createSignal(!watches.length)
-  const rank = (w: Watch) => w.status === "proposed" ? 0 : ongoing(w) ? 1 : 2
   return <>
     <Show when={!full} fallback={<small>{text("followups_limit", { count: watchLimit })}</small>}>
       <Show when={adding()} fallback={
@@ -200,7 +199,7 @@ export function WatchList(props: WatchProps) {
         <NewWatch {...props} cancel={watches.length ? () => setAdding(false) : undefined} />
       </Show>
     </Show>
-    <For each={[...watches].sort((a, b) => rank(a) - rank(b))}>{item =>
+    <For each={[...watches].sort((a, b) => watchRank(a) - watchRank(b))}>{item =>
       <WatchCard {...props} item={item} full={full} />
     }</For>
   </>
