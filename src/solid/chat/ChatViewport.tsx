@@ -29,6 +29,7 @@ import { createSideChatSources } from "./history/SideChatSourceActions"
 import { createHistoryReveal, type HistoryRevealRequest } from "./history/createHistoryReveal"
 import { createStickyHistoryFollow } from "./history/createStickyHistoryFollow"
 import { buildDisplayItems, buildHistoryEntries, buildLiveItems, buildRenderItems, collectSideChatSourceKeys, liveInterjectionMessage, renderItemKey } from "./history/historyProjection"
+import type { createTicketOutbox } from "./createTicketOutbox"
 import type { createChat } from "./createChat"
 import type { createGuidanceQueue } from "./guidance/createGuidanceQueue"
 import { createMessageActions, type MessageNotice } from "./message-actions/createMessageActions"
@@ -49,6 +50,7 @@ const savedHistoryContentReady = (viewport: HTMLDivElement) =>
 
 export function ChatViewport(props: {
   chat: Chat
+  outgoing?: ReturnType<ReturnType<typeof createTicketOutbox>["visible"]>
   emptyContent?: JSX.Element
   activityUnconfirmed?: boolean
   activityMount?: HTMLDivElement
@@ -189,12 +191,20 @@ export function ChatViewport(props: {
       props.onAnswerRetryFocus?.()
     },
   })
-  const pending = createMemo(() => props.chat.pendingUserMessages.map((entry) => ({
-    operationId: entry.operationId,
-    message: {
-      id: `pending-${entry.operationId}`, role: "user", content: entry.text, createdAt: "", images: [...entry.images],
-    } satisfies UserMessage,
-  })))
+  const pending = createMemo(() => [
+    ...props.chat.pendingUserMessages.map((entry) => ({
+      status: undefined,
+      operationId: entry.operationId,
+      message: {
+        id: `pending-${entry.operationId}`, role: "user", content: entry.text, createdAt: "", images: [...entry.images],
+      } satisfies UserMessage,
+    })),
+    ...(props.outgoing ?? []).map(row => ({
+      operationId: row.message.id, message: row.message,
+      status: text(row.state === "sending" ? "sending_364970d8" : row.state === "saved" ? "saved_1bd91a7d"
+        : row.state === "rejected" ? "desktop_not_admitted" : "sending_is_unconfirmed_your_content_is_preserved_4f66238c"),
+    })),
+  ])
   const emptyTranscript = () => Boolean(props.chat.currentChat?.config.syncCursor)
     && !props.chat.messages.some((message) => message.role !== "system")
     && !pending().length && !visibleQueue()?.length && !props.chat.streaming && !live().length && !providerConnection() && !wait().yielded
@@ -369,6 +379,9 @@ export function ChatViewport(props: {
                 <div class="min-w-0">
                   <MessageBody message={entry().message} theme={props.theme}
                     onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} />
+                  <Show when={entry().status}>
+                    <p role="status" class="mt-1 text-right text-xs text-muted-foreground">{entry().status}</p>
+                  </Show>
                 </div>
               </div>
             )}</For>

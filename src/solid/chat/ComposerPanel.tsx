@@ -402,7 +402,7 @@ export function ComposerPanel(props: {
   const imageUnavailable = () => imageReview.busy() || imageReview.large() || imageRoute() === "unsupported"
   const submissionUnavailable = () => props.setupNeedsModel || interactionBlocked() || models.busy ||
     (!props.semantic && running() && !queue.sessionId) ||
-    (props.semantic && (!props.canSendIngress || props.ingress.busy || props.ingress.activationPending))
+    (props.semantic && (!props.canSendIngress || props.ingress.busy || props.ingress.activationPending || !!props.ingress.outbox.recovery()))
   const blocked = () => submissionUnavailable() || models.rootAdmissionBlocked
   const inputId = untrack(() => props.inputId) ?? createUniqueId()
   const mentionWorkspace = () => worktree.preparedPath ?? props.workspacePath
@@ -723,6 +723,17 @@ export function ComposerPanel(props: {
     return () => register(null)
   })
 
+  const canRetryIngress = () => props.semantic && props.canSendIngress && !props.setupNeedsModel &&
+    !interactionBlocked() && !models.busy && !models.rootAdmissionBlocked &&
+    !(props.ingress.outbox.recovery()?.request.images?.length && textOnly())
+  const retryIngress = async () => {
+    if (!canRetryIngress() || props.ingress.busy || active) return
+    const origin = worktree.capture()
+    const reference = props.reference
+    const result = await props.ingress.outbox.retry(() => origin.isCurrent() && canRetryIngress())
+    if (result?.kind === "accepted" && reference && origin.isCurrent() && props.reference?.id === reference.id)
+      props.onClearReference()
+  }
   const send = async () => {
     const key = draftKey()
     const draft = appStore.getState().getInputState(key)
@@ -858,14 +869,15 @@ export function ComposerPanel(props: {
       if (origin.isCurrent()) props.onSubmitMessage?.()
       const finishDraftSubmission = suppressDraftSubmission(draft.contentRevision)
       const result = semantic && key
-        ? await props.ingress.send({
+        ? await props.ingress.outbox.submit({
             session_id: key,
             message: draft.content.trim(),
             model: props.chat.currentChat?.config?.model ?? "",
             model_ref: props.chat.currentChat?.config?.model_ref ?? undefined,
             images: payload,
             ...(reference ? { thread_id: reference.work_id, in_reply_to: reference.id } : {}),
-          }, () => origin.isCurrent() && props.semantic && props.canSendIngress)
+          }, draft, () => origin.isCurrent() && props.semantic && props.canSendIngress &&
+            !interactionBlocked() && !models.busy && !models.rootAdmissionBlocked)
         : useQueue ? await queue.send(draft.content, payload) : await props.chat.send(draft.content, {
         ...submission,
         prepareFirstImage: firstImage,
@@ -900,6 +912,7 @@ export function ComposerPanel(props: {
       if (!quick && origin.prepare && (!origin.viewerIsCurrent() || (!result.navigated && !origin.isCurrent()))) return
       if (reference && origin.isCurrent() && props.reference?.id === reference.id) props.onClearReference()
       if (selectedSkill) commands.clearSkill(selectedSkill)
+      if (semantic && key) return
       const latest = appStore.getState()
       const current = latest.getInputState(key)
       if (saved && images.length && (current.contentRevision !== draft.contentRevision || current.attachments !== submittedAttachments)) return
@@ -1082,9 +1095,19 @@ export function ComposerPanel(props: {
       <Show when={props.semantic && props.ingress.starting}>
         <p role="status" class="mx-2 mb-2 text-xs text-muted-foreground">{text("ticket_starting")}</p>
       </Show>
-      <Show when={props.semantic && !props.ingress.starting && (props.ingress.error || props.ingress.pending && !props.ingress.busy)}>
+      <Show when={props.semantic && !props.ingress.starting &&
+        (props.ingress.error || (props.ingress.pending || props.ingress.outbox.recovery()) && !props.ingress.busy)}>
         <div role="alert" class="mx-2 mb-2 text-xs text-destructive">
           {props.ingress.error ?? text("ticket_the_previous_message_is_not_confirmed_retry_w_7369504e")}
+          <Show when={props.ingress.outbox.recovery()}>{row => <>
+            <button type="button" class="ml-2 underline" disabled={!canRetryIngress() || props.ingress.busy}
+              onClick={() => void retryIngress()}>{text("discussion_retry_send")}</button>
+            <Show when={row().state === "rejected"}>
+              <button type="button" class="ml-2 underline" onClick={props.ingress.outbox.dismissRejected}>
+                {text("remove_6135d415")}
+              </button>
+            </Show>
+          </>}</Show>
           <Show when={props.ingress.canRetryStart}>
             <button type="button" class="ml-2 underline" onClick={() => void props.ingress.retryExecute()}>
               {text("ticket_retry_start_47d5cd3e")}

@@ -49,6 +49,7 @@ export interface InputStateSliceActions {
     content: string,
     options?: { protect: DraftContext } | { undoProtection: DraftContext },
   ) => boolean;
+  takeSubmittedDraft: (sessionId: string, expected: InputState) => InputState | undefined;
   fillEmptyDraft: (
     sessionId: string,
     expected: Pick<InputState, "contentRevision" | "attachments">,
@@ -224,6 +225,20 @@ export const createInputStateSlice: StateCreator<AppState, [], [], InputStateSli
       };
     });
     return replaced;
+  },
+
+  // Clear one submitted revision atomically. A later failure can only restore
+  // into this exact empty draft, even if the next writer types and erases.
+  takeSubmittedDraft: (sessionId, expected) => {
+    let released: InputState | undefined;
+    set((state) => {
+      const current = state.inputStates[sessionId];
+      if (!current || current.contentRevision !== expected.contentRevision ||
+          current.attachments !== expected.attachments || current.referenceText !== expected.referenceText) return state;
+      released = editDraft(current, { content: "", attachments: [], contentRevision: nextInputContentRevision() });
+      return { inputStates: { ...state.inputStates, [sessionId]: released } };
+    });
+    return released;
   },
 
   // An exchange must not expose a text-only intermediate draft to subscribers.

@@ -93,7 +93,7 @@ for (const requestState of ["unauthenticated", "local_bypass", "authenticated"] 
   })
 }
 
-test("clears the saved message before startup settles and preserves the next draft through activation recovery", async ({ page }, testInfo) => {
+test("shows the outgoing Supervisor message immediately and preserves the next draft through activation recovery", async ({ page }, testInfo) => {
   const sessionId = "bamboo-default-supervisor"
   await page.addInitScript((sessionId) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
@@ -136,14 +136,19 @@ test("clears the saved message before startup settles and preserves the next dra
     await composer.fill("Prepare a report")
     await page.getByRole("button", { name: "发送消息", exact: true }).click()
     await expect.poll(() => saves).toBe(1)
-    await expectComposerText(composer, "Prepare a report")
+    const pending = page.locator("[data-pending-user-message]")
+    await expect(pending).toContainText("Prepare a report")
+    await expect(pending.getByRole("status")).toHaveText("发送中…")
+    await expectComposerText(composer, "")
     await expect(composer).toHaveAttribute("aria-busy", "true")
+    await composer.fill("Keep this next instruction")
+    await composer.press("Enter")
+    expect(saves).toBe(1)
     expect(starts).toBe(0)
     acknowledge()
-    await expectComposerText(composer, "")
     await expect(error).toBeVisible()
+    await expect(pending).toContainText("已保存")
     await testInfo.attach("saved-message-after-start-failure", { body: await page.screenshot(), contentType: "image/png" })
-    await composer.fill("Keep this next instruction")
     await expect(progress).toHaveCount(0)
     await expect(error).toBeVisible()
     await expectComposerText(composer, "Keep this next instruction")
