@@ -361,7 +361,7 @@ function Chat(props: {
           <If when={desktop() && !!c.selected() && !c.localText() && c.panel() !== "session" && !split()}>
             <IconButton id="actors" label={tr("org_child")} icon="cpu" onPress={() => c.inspect("actors")} />
           </If>
-          <Commands chat={c} goals={goals} split={split()} toggleSplit={toggleSplit} />
+          <Commands chat={c} goals={goals} secondaryGoals={secondGoals} split={split()} toggleSplit={toggleSplit} />
           <IconButton
             id="inspector"
             disabled={c.localText()}

@@ -27,8 +27,9 @@ function Consent(p: Controls & { proposed?: ProjectGoal }) {
   const fields = () => goalFields(draft())
   const update = (key: keyof ReturnType<typeof draft>, value: string) => {
     if (p.disabled || !p.scope.current() || !p.scope.authorized()) return
-    p.scope.draft = { ...draft(), [key]: value }
-    draft.set(p.scope.draft)
+    const next = { ...draft(), [key]: value }
+    p.scope.draft = next.objective || next.acceptance || next.tickets ? next : undefined
+    draft.set(next)
   }
   function submit() {
     const mode = manage() && dispatch ? "manage" : "observe"
@@ -198,7 +199,7 @@ export function ProjectGoalBody(p: {
   const scope = p.scope
   const focus = createReportFocus(false)
   const c = createGoalController(scope, focus.replacing)
-  const close = () => { if (!c.writing()) p.close(c.denied()) }
+  const close = () => { if (!c.writing()) p.close(c.visitLost()) }
   p.register(close)
   let scroll: ScrollRef | undefined
   return (

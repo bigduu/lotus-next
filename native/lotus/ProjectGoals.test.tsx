@@ -336,7 +336,7 @@ for (const scenario of ["unsupported", "worker", "moved", "archived"]) {
 }
 
 const goalPosts = (app: App) => app.requests().filter(r => r.method + " " + r.url === write)
-async function secondBoard() {
+async function secondBoard(hold?: Promise<void>) {
   const primary = goalSession("primary"), second = goalSession("manager")
   const app = await preview({
     [api + "sessions?kind=root&limit=60&offset=0"]: { body: { sessions: [primary, second], total: 2 } },
@@ -344,21 +344,55 @@ async function secondBoard() {
     [api + "history/manager"]: { body: {
       session_id: "manager", messages: [], total_message_count: 0, truncated: false, is_delta: false,
     } },
-    [write]: { body: started(), delay: 1250 },
+    [write]: hold ? async () => { await hold; return { body: started() } } : { body: started(), delay: 1250 },
   }, 1280, "primary")
   await app.waitFor("text:项目会话")
   await app.press("id:more-chat")
+  await app.waitFor("id:chat-menu-split")
   await app.press("id:chat-menu-split")
   await app.waitUntil(() => app.enabled("id:second-inspector"))
   await app.press("id:second-inspector")
   await app.waitFor("id:workbench-tab")
   await app.press("id:workbench-tab")
+  await app.waitFor("role:option[工单]")
   await app.press("role:option[工单]")
   await app.waitUntil(() => app.enabled(boardTrigger))
   await app.press(boardTrigger)
   await draft(app)
   return app
 }
+
+test("the split goal editor keeps global commands out of the primary pane", async () => {
+  const app = await secondBoard()
+  for (const key of ["mod+n", "mod+k"]) {
+    await app.keyboard.press(key)
+    expect(app.count("text:项目会话")).toBe(1)
+    expect(app.count("id:command-palette")).toBe(0)
+    expect(app.value("id:goal-input")).toBe("准备发布")
+  }
+  await app.press("id:goal-close")
+  await app.waitUntil(() => !app.shows(entered))
+  await app.keyboard.press("mod+,")
+  await app.waitFor("id:settings-back")
+  expect(goalPosts(app)).toEqual([])
+})
+
+test("the split goal editor keeps the receipt visible during a settings shortcut", async () => {
+  let release!: () => void
+  const response = new Promise<void>(resolve => { release = resolve })
+  const app = await secondBoard(response)
+  await app.press(send)
+  await app.waitUntil(() => goalPosts(app).length === 1)
+  try {
+    await app.keyboard.press("mod+,")
+    expect(app.count(entered)).toBe(1)
+    expect(app.count("id:settings-back")).toBe(0)
+  } finally {
+    release()
+  }
+  await app.waitFor(saved)
+  expect(goalPosts(app).length).toBe(1)
+})
 
 test("split goals stay visible with their draft as the second pane is hidden by resizing", async () => {
   const app = await secondBoard()

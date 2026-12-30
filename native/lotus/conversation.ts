@@ -1,6 +1,7 @@
 import { createEditorBinding } from "./EditorBinding"
 import type { SideIntent } from "./SideExchange"
 import type { ProjectTicketLink } from "./ProjectService"
+import { createGoalMemory } from "./ProjectGoalMemory"
 import { separateDraft, type DetachedDraft } from "./DetachedDraft"
 import { drafts as recoveryRecords, forProfile } from "./LocalRecovery"
 import { discardDiscussionDrafts } from "./DiscussionRecovery"
@@ -252,6 +253,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
   // Menu, batch and maintenance operations may intentionally reload a session.
   // Only the operation that owns their lock can end it, even after enter().
   const busy = Object.assign(() => sessionBusy() || actionBusy(), { set: actionBusy.set })
+  const { current: goalMemory, forget: forgetGoals } = createGoalMemory({ base, selected, owner, connecting, capabilities, info })
   const running = signal(false),
     runId = signal<string | null>(null)
   const monitoredCommand = computed(() => (running() ? null : commandWait(info(), rows())))
@@ -760,6 +762,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
         interruptedWithdrawal = temporary ? info() ?? interruptedWithdrawal : undefined
         // A failure of the later active-run lookup says nothing about the session.
         const status = readingSession && e instanceof BambooResponseError ? e.status : undefined
+        if (readingSession && !temporary) forgetGoals()
         inaccessible.set(status === 403 || status === 404)
         if ((inaccessible() || status === 401) && files.pending()) files.cancel()
         info.set(null)
@@ -1004,7 +1007,10 @@ export function createConversation(primary: Primary | false = false, restoreBack
     if (sid === selected()) remember()
     const previous = drafts.get(key)
     if (cleared && previous) drafts.set(key, { ...previous, id: undefined, signature: undefined })
-    if (sid === selected()) enter(sid)
+    if (sid === selected()) {
+      if (cleared) forgetGoals()
+      enter(sid)
+    }
   }
   function forgetSession(sid: string, deleted: SessionLifetime) {
     peer()?.forgetSession(sid, deleted)
@@ -2129,6 +2135,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       .catch(() => {})
   return {
     preferences,
+    goalMemory,
     resumeProfile,
     reviewCredentials,
     recoverableProfile,

@@ -227,12 +227,106 @@ async function personal(extra: Network = {}, ready = card) {
     [endpoint]: { body: approved }, ...extra,
   }, 1180, supervisorId)
   await app.waitFor("id:project-reports-unread")
+  await reopenReport(app, ready)
+  return app
+}
+
+for (const page of ["projects", "settings"]) {
+  for (const pending of [false, true]) {
+    test("manager goal survives visiting " + page + ", uncertain approval=" + pending, async () => {
+      const app = await preview({
+        [endpoint]: { body: pending ? offered : snapshot() },
+        [write]: { status: 503 },
+      }, 1180, manager)
+      const open = async () => {
+        await app.waitFor("id:open-project-goals")
+        await app.press("id:open-project-goals")
+        await app.waitFor(pending ? "id:goal-objective" : "id:goal-input")
+      }
+      await open()
+      if (pending) {
+        await choose(app)
+        await app.press(confirm)
+        await app.waitFor(uncertain)
+      } else {
+        await app.type("id:goal-input", "manager draft")
+        await app.press("id:goal-manage")
+      }
+      await app.press("id:goal-close")
+      await app.waitUntil(() => !app.shows("id:goal-dialog"))
+      await app.press("id:more-chat")
+      await app.waitFor("id:chat-menu-" + page)
+      await app.press("id:chat-menu-" + page)
+      await app.waitFor("id:" + page + "-back")
+      await app.waitUntil(() => app.enabled("id:" + page + "-back"))
+      await app.press("id:" + page + "-back")
+      await open()
+      if (pending) {
+        expect(app.count(approve) + app.count(reject) + app.count(confirm)).toBe(0)
+        expect(app.shows(uncertain)).toBe(true)
+      } else {
+        expect(app.value("id:goal-input")).toBe("manager draft")
+        await app.waitFor("text:仅跟进进度")
+      }
+      expect(posts(app)).toEqual(pending ? [{ action: "approve_plan", id: "objective", expected_revision: "rev-A" }] : [])
+    })
+  }
+}
+
+async function reopenReport(app: App, ready: string) {
+  await app.waitFor("id:open-project-reports")
   await app.press("id:open-project-reports")
   await app.waitFor("id:report-open-first")
   await app.press("id:report-open-first")
   await app.waitFor(ready)
-  return app
 }
+
+async function visitInspector(app: App) {
+  await app.press("id:goal-close")
+  await app.waitUntil(() => !app.shows("id:goal-dialog") && !app.shows("id:reports-dialog"))
+  await app.waitFor("id:inspector")
+  await app.press("id:inspector")
+  await app.waitUntil(() => !app.shows("id:open-project-reports"))
+  await app.press("id:inspector")
+}
+
+test("a personal report keeps goal fields but no dispatch consent after visiting the inspector", async () => {
+  const app = await personal({ [endpoint]: { body: snapshot() } }, "id:goal-input")
+  await app.type("id:goal-input", "draft before inspection")
+  await app.press("id:goal-manage")
+  await visitInspector(app)
+  await reopenReport(app, "id:goal-input")
+  expect(app.value("id:goal-input")).toBe("draft before inspection")
+  await app.waitFor("text:仅跟进进度")
+  expect(posts(app)).toEqual([])
+})
+
+test("a personal report cannot repeat an uncertain approval after visiting the inspector", async () => {
+  const app = await personal({ [endpoint]: { body: offered }, [write]: { status: 503 } }, approve)
+  await choose(app)
+  await app.press(confirm)
+  await app.waitFor(uncertain)
+  await visitInspector(app)
+  await reopenReport(app, "id:goal-objective")
+  expect(app.count(approve) + app.count(reject) + app.count(confirm)).toBe(0)
+  expect(app.shows(uncertain)).toBe(true)
+  expect(posts(app)).toEqual([{ action: "approve_plan", id: "objective", expected_revision: "rev-A" }])
+})
+
+test("a personal report keeps a new goal when following a ticket link and returning", async () => {
+  const app = await personal({ [endpoint]: { body: snapshot({ ...created, status: "completed" }) } }, "id:goal-new")
+  await app.press("id:goal-new")
+  await app.waitFor("id:goal-input")
+  await app.type("id:goal-input", "draft before ticket")
+  await app.press(card)
+  await app.waitFor("id:work-back")
+  await app.waitFor("id:projects-back")
+  await app.press("id:projects-back")
+  await reopenReport(app, "id:goal-objective")
+  await app.waitFor("id:goal-input")
+  expect(app.value("id:goal-input")).toBe("draft before ticket")
+  expect(app.requests().filter(r => r.method === "POST" && r.url === write.slice(5))).toEqual([])
+})
 
 for (const from of ["manager", "personal"]) {
   test(from + " opens only the verified card on its project board", async () => {
@@ -856,5 +950,38 @@ for (const status of [401, 403, 200, 503]) {
     expect(app.value("id:work-answer")).toBe("")
     expect(writes()).toBe(0)
     expect(checks).toBe(2)
+  })
+}
+
+for (const change of ["same", "recreated", "moved"]) {
+  test("linked ticket reply rechecks the selected project · " + change, async () => {
+    let editing = false, checks = 0
+    const fresh = change === "recreated" ? { ...project, created_at: "2026-12-27T00:00:00Z" }
+      : change === "moved" ? { ...project, project_path: "/replacement" } : project
+    const app = await personal({
+      [api + "projects/alpha"]: () => {
+        if (editing) checks++
+        return { body: editing ? fresh : project }
+      },
+      [ticketApi + "scope"]: { body: {
+        ...board[ticketApi + "scope"].body, overview: state, health: "writable", mutation_enabled: true,
+        capabilities: { ticket_scope_v1: true, multi_pending_v1: true, precise_request_response_v1: true },
+      } },
+      ["POST " + ticketApi + "inspect"]: { body: { ...state, data: [{ ticket, assignments: [], submissions: [], requests: [ask] }] } },
+      ["POST " + ticketApi + "requests/respond"]: (r) => ({
+        body: { operation_id: JSON.parse(r.body!).operation_id, principal: "user:owner", committed_seq: 5 },
+      }),
+    })
+    await app.press(card)
+    await app.waitFor("id:work-answer-q")
+    await app.press("id:work-answer-q")
+    await app.waitFor("id:work-answer")
+    await app.type("id:work-answer", "Use this project only")
+    editing = true
+    await app.press("id:confirm")
+    const writes = () => app.requests().filter((r) => r.url === ticketApi + "requests/respond").length
+    await app.waitUntil(() => !!(app.count("id:work-error") || writes()))
+    expect(checks).toBe(1)
+    expect(writes()).toBe(change === "same" ? 1 : 0)
   })
 }

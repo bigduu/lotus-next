@@ -26,6 +26,7 @@ import {
   safeId,
   hostPath,
   supervisorId,
+  verifyTicketProject,
   type ProjectClient,
   type ProjectManifest,
   type ProjectSession,
@@ -481,9 +482,9 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
   async function authority(page: Board, t: Ticket) {
     await api.owner()
     const fresh = await api.manifest(p.id)
+    verifyTicketProject(p, fresh)
     ensure(
-      fresh.status === "active" &&
-        fresh.revision === p.revision &&
+      fresh.revision === p.revision &&
         page.data.project_id === p.id &&
         page.data.rows.some((row) => row.ticket === t),
     )

@@ -27,16 +27,19 @@ async function start(extra: Network = {}, width = 1180, unread = 2) {
     [inbox]: { body: initial },
     ...extra,
   }, width, supervisorId)
+  const label = "项目报告 · " + unread + " 份未读报告"
   if (width < 1160) {
     await app.waitFor("text:项目会话")
-    await app.waitUntil(() => get(app, status) > 0)
+    // A status request starts before the count reaches the header and menu.
+    await app.waitUntil(() => get(app, status) > 0 &&
+      (!app.shows("id:personal-actions") || app.shows("id:personal-unread")))
     await app.press("id:more-chat")
-    await app.waitFor(compact)
+    await app.waitUntil(() => app.shows(compact) && app.accessibility(compact)?.label === label)
   } else await app.waitFor("id:project-reports-unread")
   expect(get(app, inbox)).toBe(0)
   expect(get(app, endpoint)).toBe(0)
   expect(get(app, status)).toBe(1)
-  expect(app.accessibility(width < 1160 ? compact : trigger)?.label).toBe("项目报告 · " + unread + " 份未读报告")
+  expect(app.accessibility(width < 1160 ? compact : trigger)?.label).toBe(label)
   await app.press(width < 1160 ? compact : trigger)
   await app.waitFor(dialog)
   return app
@@ -170,6 +173,156 @@ test("the personal inbox can inspect a project and back, never transferring dele
   await app.waitFor("id:goal-input")
   expect(app.value("id:goal-input")).toBe("保留范围中的草稿")
   await app.waitFor("text:仅跟进进度")
+  expect(posts(app)).toEqual([])
+})
+
+const input = "id:goal-input", acceptance = "id:goal-acceptance", tickets = "id:goal-tickets"
+async function openEditor(app: App, report = "first") {
+  const control = "id:report-open-" + report
+  await app.waitFor(control)
+  await app.press(control)
+  await app.waitUntil(() => !!(app.count(input) || app.count("id:goal-new")))
+  if (app.count("id:goal-new")) await app.press("id:goal-new")
+  await app.waitFor(input)
+}
+async function fillEditor(app: App) {
+  await app.type(input, "准备发布")
+  await app.type(acceptance, "安装与升级")
+  await app.type(tickets, "desktop")
+  await app.waitUntil(() => app.enabled("id:goal-start"))
+}
+async function reopen(app: App, close = "id:goal-close") {
+  if (close === "escape") await app.keyboard.press("escape")
+  else if (close === "backdrop") await app.press("id:reports-backdrop", { position: { x: 4, y: 4 } })
+  else await app.press(close)
+  await app.waitUntil(() => !app.count("id:goal-dialog") && !app.count(dialog))
+  await app.waitFor(trigger)
+  await app.press(trigger)
+}
+function checkDraft(app: App, retained: boolean) {
+  expect(app.value(input)).toBe(retained ? "准备发布" : "")
+  expect(app.value(acceptance)).toBe(retained ? "安装与升级" : "")
+  expect(app.value(tickets)).toBe(retained ? "desktop" : "")
+  expect(app.count("text:仅跟进进度")).toBe(1)
+  expect(JSON.stringify(app.storage()).includes("安装与升级")).toBe(false)
+}
+
+for (const ended of [false, true]) {
+  for (const failure of [false, true]) {
+    test("personal goal draft survives Escape without delegation · ended " + ended + " · owner 503 " + failure, async () => {
+      let fail = false, failures = 0
+      const app = await start({
+        [endpoint]: { body: { ...snapshot(ended ? goal("completed") : null), reports: [first] } },
+        [api + "bootstrap"]: () => {
+          if (!fail) return { body: bootstrap }
+          fail = false
+          failures++
+          return { status: 503 }
+        },
+      })
+      await openEditor(app)
+      await fillEditor(app)
+      await app.press("id:goal-manage")
+      if (failure) {
+        fail = true
+        await app.press("id:goal-start")
+        await app.waitFor("id:goal-notice")
+        expect(failures).toBe(1)
+      }
+      await reopen(app, "escape")
+      await openEditor(app, "second")
+      checkDraft(app, true)
+      expect(posts(app)).toEqual([])
+    })
+  }
+}
+
+for (const receipt of ["verified", "unavailable", "different"]) {
+  test("personal goal draft is consumed only by a verified start · " + receipt, async () => {
+    const app = await start({
+      [write]: receipt === "unavailable" ? { status: 503 } : { body: {
+        ...snapshot(receipt === "verified" ? goal() : { ...goal(), ticket_ids: ["other"] }), revision: "rev-B",
+      } },
+    })
+    await openEditor(app)
+    await fillEditor(app)
+    await app.press("id:goal-back")
+    await reopen(app, "id:reports-close")
+    await openEditor(app)
+    checkDraft(app, true)
+    await app.press("id:goal-start")
+    await app.waitFor(receipt === "verified" ? "text:已保存" :
+      "text:无法确认是否已保存。请先刷新核对，避免重复操作。没有自动重新提交。")
+    await reopen(app)
+    await openEditor(app)
+    checkDraft(app, receipt !== "verified")
+    expect(bodies(app)).toEqual([{ action: "start", objective: "准备发布", acceptance: "安装与升级",
+      ticket_ids: ["desktop"], mode: "observe", language: "zh-CN", expected_revision: "rev-A" }])
+  })
+}
+
+test("clearing a personal goal draft does not restore the previous edit when closing via the backdrop", async () => {
+  const app = await start()
+  await openEditor(app)
+  await fillEditor(app)
+  await reopen(app, "backdrop")
+  await openEditor(app)
+  checkDraft(app, true)
+  for (const id of [input, acceptance, tickets]) await app.clear(id)
+  await reopen(app, "backdrop")
+  await openEditor(app)
+  checkDraft(app, false)
+  expect(posts(app)).toEqual([])
+})
+
+for (const moved of [false, true]) {
+  test("personal goal draft follows verified membership even if reports fail · moved " + moved, async () => {
+    let failed = false
+    const app = await start({
+      [api + "projects"]: () => ({ body: { projects: [
+        failed && moved ? { ...project, project_path: "/elsewhere" } : project,
+      ] } }),
+      [inbox]: () => failed ? { status: 503 } : { body: initial },
+    })
+    await openEditor(app)
+    await fillEditor(app)
+    failed = true
+    await reopen(app)
+    await app.waitFor(notice)
+    expect(app.count("id:report-open-first")).toBe(0)
+    failed = false
+    await app.press("id:reports-reload")
+    await openEditor(app)
+    checkDraft(app, !moved)
+    expect(posts(app)).toEqual([])
+  })
+}
+
+test("personal goal drafts cannot cross projects or reappear when an inaccessible project returns", async () => {
+  const beta = { ...project, id: "beta", name: "另一个项目" }
+  let visible = true
+  const app = await start({
+    [api + "projects"]: () => ({ body: { projects: visible ? [project, beta] : [beta] } }),
+    [api + "projects/beta"]: { body: beta },
+    [api + "projects/beta/goals"]: { body: { ...snapshot(), project_id: beta.id } },
+    [inbox]: { body: { ...initial, reports: [first, { ...second, project_id: beta.id }] } },
+  })
+  await openEditor(app)
+  await fillEditor(app)
+  await reopen(app)
+  await openEditor(app, "second")
+  checkDraft(app, false)
+  await app.press("id:goal-back")
+  await openEditor(app)
+  checkDraft(app, true)
+  visible = false
+  await reopen(app)
+  await app.waitFor("id:report-open-second")
+  expect(app.count("id:report-open-first")).toBe(0)
+  visible = true
+  await app.press("id:reports-reload")
+  await openEditor(app)
+  checkDraft(app, false)
   expect(posts(app)).toEqual([])
 })
 

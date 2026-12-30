@@ -1,21 +1,27 @@
 import { batch, cleanup, computed, effect, lifecycle, signal, untracked } from "nsh"
 import { projectGoalsPath, type ProjectReports } from "../../src/services/project/goalProtocol"
-import { goalConnection, goalVisitKey, verifyVisit, type GoalHost, type GoalVisit } from "./ProjectGoalController"
+import { verifyVisit, type GoalHost, type GoalVisit } from "./ProjectGoalController"
+import { sameProject, type GoalCopies } from "./ProjectGoalMemory"
 import { confirmedAck, createGoalExchange } from "./ProjectGoalExchange"
 import type { Conversation } from "./conversation"
 import { supervisorId, type ProjectSummary } from "./ProjectService"
 import { sendRequest } from "./Transport"
 
+// Only the text fields survive closing this dialog. Access, delegation and
+// confirmation are always established again by the current project view.
+export type ReportVisit = GoalVisit & {
+  drafts: GoalCopies
+}
 export type ReportInbox = ProjectReports & { projects: Map<string, ProjectSummary> }
 
 export function createPersonalReports(chat: GoalHost & Pick<Conversation, "panel" | "openProjects">) {
-  const connection = goalConnection(chat)
   const key = computed(() => chat.selected() === supervisorId && !chat.info()?.projectId && !chat.panel()
-    ? goalVisitKey(chat) : undefined)
-  const entry = signal<GoalVisit | undefined>(undefined)
+    ? chat.goalMemory() : undefined)
+  const entry = signal<ReportVisit | undefined>(undefined)
   const opened = signal(false)
   const unread = signal<number | undefined>(undefined)
-  function clear() {
+  function clear(lost = true) {
+    if (lost) untracked(entry)?.drafts.clear()
     batch(() => {
       entry.set(undefined)
       opened.set(false)
@@ -23,9 +29,9 @@ export function createPersonalReports(chat: GoalHost & Pick<Conversation, "panel
     })
   }
   effect(() => {
-    const visit = key(), authorized = connection()
-    clear()
-    if (!visit || !authorized || !untracked(authorized)) return
+    const visit = key()
+    clear(false)
+    if (!visit || !untracked(visit.authorized)) return
     let alive = true
     cleanup(() => { alive = false })
     const { created, birth } = untracked(() => chat.info()!)
@@ -34,7 +40,7 @@ export function createPersonalReports(chat: GoalHost & Pick<Conversation, "panel
       base, session: supervisorId, created: created!, birth, personal: true,
       language: () => chat.preferences.prefs().locale,
       current: () => alive && key() === visit,
-      authorized, pendingPlans: new Map(),
+      authorized: visit.authorized, pendingPlans: visit.pendingPlans, drafts: visit.drafts,
       openTicket: (link) => chat.openProjects("work", link),
     })
   })
@@ -42,6 +48,7 @@ export function createPersonalReports(chat: GoalHost & Pick<Conversation, "panel
     const visit = entry()
     if (!visit) return
     if (!visit.authorized()) {
+      visit.drafts.clear()
       unread.set(undefined)
       if (!opened()) clear()
       return
@@ -82,11 +89,7 @@ export function createPersonalReports(chat: GoalHost & Pick<Conversation, "panel
   }
 }
 
-export function sameProject(a?: ProjectSummary, b?: ProjectSummary) {
-  return !!a && !!b && a.id === b.id && a.created_at === b.created_at && a.project_path === b.project_path
-}
-
-export function createInbox(scope: GoalVisit, replacing: (before: ReportInbox, after: ReportInbox) => void) {
+export function createInbox(scope: ReportVisit, replacing: (before: ReportInbox, after: ReportInbox) => void) {
   return createGoalExchange<ReportInbox>({
     base: scope.base, projectId: null, current: scope.current, authorized: scope.authorized,
     async authorize(current, edit) {
@@ -95,6 +98,13 @@ export function createInbox(scope: GoalVisit, replacing: (before: ReportInbox, a
       const projects = new Map((await api.verifiedProjects())
         .filter((p) => p.status === "active" && Number.isFinite(Date.parse(p.created_at)))
         .map((p) => [p.id, p]))
+      // Even if reading reports subsequently fails, a verified project
+      // removal or replacement already ended the old workspace's lifetime.
+      if (current()) {
+        for (const [id, entry] of scope.drafts) {
+          if (!sameProject(entry.project, projects.get(id))) scope.drafts.delete(id)
+        }
+      }
       if (edit) {
         const action = edit.action
         if (action.action !== "ack") throw Error("invalid")
@@ -118,6 +128,7 @@ export function createInbox(scope: GoalVisit, replacing: (before: ReportInbox, a
     committed(data, action, source) {
       return action.action === "ack" && confirmedAck(source, data, action.ids)
     },
+    revoke: () => scope.drafts.clear(),
     replacing,
   })
 }

@@ -1,33 +1,24 @@
-import { effect, Scroll, signal, Text, View, windowSize } from "nsh"
+import { Scroll, signal, Text, View, windowSize } from "nsh"
 import { DialogFrame, getKitLabels, Icon, IconButton } from "../lotus-kit"
-import { type GoalDraft, type GoalScope, type GoalVisit } from "./ProjectGoalController"
+import { goalEditor, type GoalScope } from "./ProjectGoalController"
 import { ProjectGoalBody } from "./ProjectGoalPanel"
 import { createReportFocus, type Filter } from "./ProjectReportFocus"
 import { ProjectReportList } from "./ProjectReportList"
-import { createInbox, sameProject } from "./ProjectReportsController"
+import { createInbox, type ReportVisit } from "./ProjectReportsController"
 import type { ProjectSummary } from "./ProjectService"
 import { text as t } from "./preferences"
 
-type Props = { scope: GoalVisit; close: (lost: boolean) => void }
-type Drafts = Map<string, { project: ProjectSummary; draft: GoalDraft }>
+type Props = { scope: ReportVisit; close: (lost: boolean) => void }
 
 function Inbox(p: Props & {
   register: (dismiss: () => void) => void
   navigate: (project: ProjectSummary, filter: Filter) => void
   filter: Filter
-  drafts: Drafts
 }) {
   const focus = createReportFocus(true, p.filter)
   const c = createInbox(p.scope, focus.replacing)
   const close = () => { if (!c.writing()) p.close(c.denied()) }
   p.register(close)
-  effect(() => {
-    const data = c.view()?.data
-    if (!data) return
-    for (const [id, entry] of p.drafts) {
-      if (!sameProject(entry.project, data.projects.get(id))) p.drafts.delete(id)
-    }
-  })
   const muted = "text-sm text-muted-foreground"
   return (
     <View testID="reports-dialog" class="shrink rounded-2xl border border-border bg-background shadow-xl">
@@ -77,37 +68,28 @@ function Inbox(p: Props & {
 export function ProjectReportsPanel(p: Props) {
   const scope = p.scope
   const selected = signal<GoalScope | undefined>(undefined)
-  const drafts: Drafts = new Map()
+  const drafts = scope.drafts
   let filter: Filter = "all"
   let dismiss: (() => void) | undefined
   const register = (fn: () => void) => { dismiss = fn }
-  effect(() => {
-    if (!scope.authorized()) drafts.clear()
-  })
   function navigate(project: ProjectSummary, selectedFilter: Filter) {
     if (!scope.current() || !scope.authorized()) return
     filter = selectedFilter
-    const entry = drafts.get(project.id)
-    selected.set({
-      ...scope, project, draft: sameProject(project, entry?.project) ? entry?.draft : undefined,
-      current: () => scope.current() && selected()?.project === project,
-    })
+    const current = () => scope.current() && selected()?.project === project
+    selected.set(goalEditor({ ...scope, current }, project, drafts))
   }
-  function back() {
-    const visit = selected()
-    if (!visit?.current() || !visit.authorized()) return
-    const { project, draft } = visit
-    if (draft) drafts.set(project.id, { project, draft })
-    else drafts.delete(project.id)
-    selected.set(undefined)
+  function leave(destination: "inbox" | "close", lost = false) {
+    if (destination === "inbox" && selected()?.current() && scope.authorized()) selected.set(undefined)
+    if (destination === "close") p.close(lost)
   }
   return (
     <DialogFrame guardDismiss title={t(selected() ? "goals_title" : "goals_reports")} onDismiss={() => dismiss?.()}
       width={832} backdropId="reports-backdrop">
       <If when={!!selected()} else={
-        <Inbox scope={scope} close={p.close} navigate={navigate} register={register} filter={filter} drafts={drafts} />
+        <Inbox scope={scope} close={p.close} navigate={navigate} register={register} filter={filter} />
       }>
-        <ProjectGoalBody scope={selected()!} close={p.close} register={register} back={back} />
+        <ProjectGoalBody scope={selected()!} register={register} back={() => leave("inbox")}
+          close={(lost) => leave("close", lost)} />
       </If>
     </DialogFrame>
   )

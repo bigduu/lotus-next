@@ -24,7 +24,7 @@ type Authority<T extends ProjectReports> = {
   authorize: (current: () => boolean, edit?: { source: T; action: GoalAction }) =>
     Promise<(response: ProjectReports) => T | Promise<T>>
   committed: (result: T, action: GoalAction, source: T) => boolean
-  uncertain?: (source: T, action: GoalAction) => void
+  dispatched?: (source: T, action: GoalAction) => (() => void) | undefined
   revoke?: () => void
   saved?: (action: GoalAction) => void
   same?: (before: T, after: T) => boolean
@@ -44,7 +44,10 @@ export function createGoalExchange<T extends ProjectReports>(scope: Authority<T>
   function publish(data?: T) {
     view.set(data && { key: ++serial, data })
   }
-  function deny() {
+  // An authenticated owner may lose one project without losing the inbox.
+  let projectChanged = false
+  function deny(onlyThisProject = false) {
+    projectChanged = onlyThisProject
     pending?.abort()
     pending = undefined
     scope.revoke?.()
@@ -76,6 +79,7 @@ export function createGoalExchange<T extends ProjectReports>(scope: Authority<T>
     else if (!background) loading.set(true)
     let recover: LabelKey | undefined
     let sent = false
+    let settle: (() => void) | undefined
     try {
       const authorized = await scope.authorize(current, edit)
       if (!current()) return
@@ -88,12 +92,16 @@ export function createGoalExchange<T extends ProjectReports>(scope: Authority<T>
         init.method = "POST"
         init.headers = { "Content-Type": "application/json" }
         init.body = JSON.stringify({ ...edit.action, expected_revision: edit.source.revision })
+        // The view can disappear while waiting for the receipt. Keep the
+        // decision pending until a matching result or an explicit refusal.
+        settle = scope.dispatched?.(edit.source, edit.action)
         sent = true
       }
       const response = await sendRequest(scope.base + "/api/v1/" + path + (edit ? "/actions" : ""), init)
       if (!current()) return
       if (edit && ([400, 409, 412].includes(response.status) ||
           (response.status === 403 && scope.projectId !== null && edit.action.action !== "ack"))) {
+        settle?.()
         publish()
         recover = response.status === 400 ? "goals_invalid" :
           response.status === 403 ? "goals_rejected" : "followups_conflict"
@@ -108,6 +116,7 @@ export function createGoalExchange<T extends ProjectReports>(scope: Authority<T>
       const prior = view()?.data
       if (background && prior?.revision === data.revision && (!scope.same || scope.same(prior, data))) return
       if (edit && (data.revision === edit.source.revision || !scope.committed(data, edit.action, edit.source))) throw Error("receipt")
+      settle?.()
       if (edit) scope.saved?.(edit.action)
       if (prior) scope.replacing?.(prior, data)
       batch(() => {
@@ -116,13 +125,13 @@ export function createGoalExchange<T extends ProjectReports>(scope: Authority<T>
       })
     } catch (e) {
       if (!current()) return
+      if (e instanceof Error && e.message === "project-changed") return deny(true)
       if ((e instanceof Error && e.message === "forbidden") ||
           (e instanceof BambooResponseError && [401, 403].includes(e.status))) return deny()
       publish()
       if (edit && !sent && e instanceof Error && e.message === "conflict") {
         recover = "followups_conflict"
       } else {
-        if (edit && sent) scope.uncertain?.(edit.source, edit.action)
         notice.set(sent ? "followups_uncertain" : "goals_unavailable")
       }
     } finally {
@@ -155,6 +164,7 @@ export function createGoalExchange<T extends ProjectReports>(scope: Authority<T>
   })
   return {
     view, busy, loading, writing, notice, denied,
+    visitLost: () => denied() && !projectChanged,
     reload: () => void exchange(),
     apply: (source: T, action: GoalAction) => void exchange({ source, action }),
   }

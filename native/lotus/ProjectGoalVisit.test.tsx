@@ -163,6 +163,45 @@ test("a new login inside a report's project clears the goal draft, title, count 
   expect(posts(app)).toEqual([])
 })
 
+for (const reason of ["login", "revoked"]) {
+  test("a hidden personal goal draft retires with its visit · " + reason, async () => {
+    let revoked = false
+    const app = await start(supervisorId, {
+      [api + "bootstrap"]: () => revoked ? { status: 403 } : { body: bootstrap },
+    })
+    const edit = async () => {
+      await openInbox(app)
+      await app.waitFor("id:report-open-one")
+      await app.press("id:report-open-one")
+      await app.waitFor("id:goal-input")
+    }
+    await edit()
+    await app.type("id:goal-input", "只属于原账号")
+    await app.press("id:goal-close")
+    await app.waitFor("id:unread-count")
+    await app.press("id:sign-in-elsewhere")
+    await app.waitFor("id:other-login")
+    await edit()
+    expect(app.value("id:goal-input")).toBe("只属于原账号")
+    await app.press("id:goal-close")
+    await app.waitFor("id:unread-count")
+    if (reason === "login") await replace(app)
+    else {
+      revoked = true
+      await openInbox(app)
+      await app.waitFor(denied)
+      await app.press("id:reports-close")
+      revoked = false
+    }
+    expect(app.count("id:open-inbox")).toBe(0)
+    await app.press("id:reconnect")
+    await app.waitFor("id:connect-finished")
+    await edit()
+    expect(app.value("id:goal-input")).toBe("")
+    expect(posts(app)).toEqual([])
+  })
+}
+
 test("goal drafts ignore an unrelated login but cannot move to a new account after reconnect", async () => {
   const app = await start(manager)
   await openGoals(app)

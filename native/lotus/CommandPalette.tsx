@@ -158,7 +158,7 @@ function Search(p: { chat: Conversation; close: () => void; commands: () => Choi
     </DialogFrame>
   )
 }
-export function Commands(p: { chat: Conversation; goals: ManagerGoals; split: boolean; toggleSplit: () => void }) {
+export function Commands(p: { chat: Conversation; goals: ManagerGoals; secondaryGoals: ManagerGoals; split: boolean; toggleSplit: () => void }) {
   const c = p.chat,
     open = signal(false),
     search = c.palette,
@@ -238,6 +238,7 @@ export function Commands(p: { chat: Conversation; goals: ManagerGoals; split: bo
     }
   }
   const run = (key: string) => {
+    if (p.secondaryGoals.opened()) return
     if (goals.opened() || reports.opened()) return
     if (!options().some((v) => v.id === key && !v.disabled)) return
     close()
