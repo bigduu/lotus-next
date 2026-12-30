@@ -7,7 +7,7 @@ export type ChatImageAttachment = {
   url: string
 }
 
-// The desktop reader verifies the bytes and only returns these raster formats.
+// Extensions determine the drop affordance. Verify the bytes before creating a preview.
 export function splitImageDrop(paths: readonly string[]) {
   const images: string[] = []
   const references: string[] = []
@@ -18,14 +18,17 @@ export function splitImageDrop(paths: readonly string[]) {
   return { images, references }
 }
 
-export function localImageAttachment(name: string, url: string): ChatImageAttachment {
-  const header = /^data:(image\/(?:png|jpeg|gif|webp));base64,/.exec(url)
-  if (!header) throw new Error("Unsupported image format")
-  const base64 = url.slice(header[0].length)
-  if (!base64 || base64.length % 4) throw new Error("Invalid image data")
-  // Bodhi uses padded standard base64. Avoid decoding a second copy for the size.
-  const size = base64.length / 4 * 3 - (base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0)
-  return { id: `${name}-${size}-${url.length}`, name, type: header[1], size, base64, url }
+// Match Bodhi's raster formats and reject large files before base64 conversion.
+export function droppedImageFile(name: string, bytes: Uint8Array<ArrayBuffer>) {
+  if (bytes.length > 10 * 1024 * 1024) return "tooLarge"
+  const header = String.fromCharCode(...bytes.subarray(0, 12))
+  let type: string
+  if (header.startsWith("\x89PNG\r\n\x1a\n")) type = "image/png"
+  else if (header.startsWith("\xff\xd8\xff")) type = "image/jpeg"
+  else if (header.startsWith("GIF87a") || header.startsWith("GIF89a")) type = "image/gif"
+  else if (header.startsWith("RIFF") && header.slice(8) === "WEBP") type = "image/webp"
+  else return "unsupported"
+  return new File([bytes], name, { type })
 }
 
 export function fileToAttachment(file: File): Promise<ChatImageAttachment> {
