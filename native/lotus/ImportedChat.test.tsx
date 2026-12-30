@@ -27,7 +27,7 @@ const session = {
 const replacement = { provider: "replacement", model: "sample" }
 
 function launch(mode: "empty" | "same-name" | "conflict" | "side", birth = () => session.root_mode_birth_token) {
-  let changed = false
+  let changed = mode === "side"
   const catalog = mode !== "empty"
   return open("./ImportedChatFixture.tsx", {
     width: 900, height: 720, platform: "macos",
@@ -43,6 +43,7 @@ function launch(mode: "empty" | "same-name" | "conflict" | "side", birth = () =>
         sessions: [session], total: 1, features: mode === "side" ? ["session_side_chat"] : [],
       } },
       [endpoint + "/side-chat"]: { body: { source_generation: "one", side_chat: null } },
+      ["POST " + endpoint + "/side-chat/turns"]: { error: "lost" },
       [base + "execute/defaults"]: { body: catalog ? replacement : {} },
       [managedOrigin + "/v1/bamboo/provider-catalog"]: { body: {
         providers: catalog ? [{ id: "replacement", display_name: "Local", enabled: true }] : [],
@@ -106,6 +107,29 @@ for (const away of [false, true]) {
     await app.press("id:drop-detached")
     await app.waitFor("text:Return ready")
     expect(app.requests().some(r => r.method === "POST")).toBe(false)
+  })
+
+  test("return protects a lost side receipt even with an empty question, switched away=" + away, async () => {
+    const app = await launch("side")
+    await app.waitUntil(() => app.enabled("id:side-question"))
+    await app.waitFor("text:Return ready")
+    await app.type("id:side-question", "receipt outstanding")
+    await app.waitUntil(() => app.enabled("id:side-send"))
+    await app.press("id:side-send")
+    await app.waitFor("id:side-acknowledge")
+    await app.clear("id:side-question")
+    expect(app.value("id:side-question")).toBe("")
+    if (away) {
+      await app.press("id:switch-imported")
+      await app.waitFor("text:Reopen chat")
+    }
+    expect(app.shows("text:Return blocked")).toBe(true)
+    if (away) await app.press("id:switch-imported")
+    await app.waitFor("id:side-acknowledge")
+    await app.press("id:side-acknowledge")
+    await app.press("id:confirm")
+    await app.waitFor("text:Return ready")
+    expect(app.requests().filter(r => r.method === "POST" && r.url === endpoint + "/side-chat/turns").length).toBe(1)
   })
 
   test("return protects an unsent side quote until it is removed, switched away=" + away, async () => {

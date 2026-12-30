@@ -1388,11 +1388,11 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     reviewRoom,
     flushForReturn: recovery.flush,
     unsavedForHandoff: () =>
-      hasDraftContent() || !!detachedDraft() || !!sideQuestion() || !!sideQuote() || !!workReference() ||
+      hasDraftContent() || !!detachedDraft() || !!sideQuestion() || !!sideIntent() || !!sideQuote() || !!workReference() ||
       Array.from(drafts.entries()).some(([key, item]) =>
         key.startsWith(base() + "\0") && key !== draftKey() && !!(
           item.text || item.detached || item.images?.length || item.skillIds?.length ||
-          item.sideQuestion || item.sideQuote || item.prompt || item.reference
+          item.sideQuestion || item.sideIntent || item.sideQuote || item.prompt || item.reference
         ),
       ),
     recall: recovery.choose,
