@@ -535,6 +535,35 @@ it.each([true, false])("blocks a new binding and the saved retry while a control
 })
 
 const codingBox = () => [...document.querySelectorAll("label")].find(label => label.textContent?.includes("Allow edits and host commands"))?.querySelector("input")
+async function selectCoding() {
+  vi.mocked(runOptions).mockImplementation(async target => ({ target, project_revision: 3, sections: [], coding_available: true,
+    worktrees: [{ worktree: "/repo/linked", head: "a".repeat(40), branch: "topic" }] }))
+  await open()
+  await click("Run in Bamboo")
+  await settle(() => codingBox()!.click())
+  expect(codingBox()?.checked).toBe(true)
+}
+
+it("drops coding consent when the project revision changes without a ticket change", async () => {
+  await selectCoding()
+  await view.update({ ownerAccess: true, project: { ...project, revision: 4 } })
+  expect(codingBox()).toBeUndefined()
+  expect(button("Start coding run")).toBeUndefined()
+  expect(runInBamboo).not.toHaveBeenCalled()
+})
+
+it.each([409, 403])("distinguishes a refused coding run (%s) from uncertain delivery", async status => {
+  await selectCoding()
+  vi.mocked(runInBamboo).mockRejectedValueOnce(new ApiError("refused", status, "refused"))
+  await click("Start coding run")
+  await settle()
+  expect(document.body.textContent).toContain(status === 409 ? "scope changed" : "backend denied")
+  expect(document.body.textContent).not.toContain("Dispatch is unconfirmed")
+  expect(codingBox()).toBeUndefined()
+  await click("Run in Bamboo")
+  expect(codingBox()?.checked).toBe(false)
+})
+
 it("requires renewed coding consent after changing checkouts and after uncertain delivery", async () => {
   vi.mocked(runOptions).mockImplementation(async target => ({ target, project_revision: 3, sections: [], coding_available: true,
     worktrees: ["one", "two"].map(branch => ({ worktree: "/repo/" + branch, head: "a".repeat(40), branch })) }))
@@ -554,6 +583,7 @@ it("requires renewed coding consent after changing checkouts and after uncertain
   vi.mocked(runInBamboo).mockRejectedValueOnce(new Error("offline"))
   await click("Start coding run")
   await settle()
+  expect(document.body.textContent).toContain("Dispatch is unconfirmed")
   const first = vi.mocked(runInBamboo).mock.calls[0]
   expect(first).toEqual([expect.anything(), "/repo/two", "", expect.any(String), "allow_host_commands"])
   await click("Run in Bamboo")

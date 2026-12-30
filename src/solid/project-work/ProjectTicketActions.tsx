@@ -1,6 +1,6 @@
 import { createSignal, For, onCleanup, Show } from "solid-js"
 
-import { getBackendStorageScope, getErrorMessage } from "@services/api"
+import { getBackendStorageScope, getErrorMessage, isApiError } from "@services/api"
 import type { Maintenance } from "@services/tickets/ownerControlReceipts"
 import { projectBoardClient, type ProjectBoardTicket } from "@services/tickets/projectBoard"
 import { codingOperation, runInBamboo, runOptions, type RunOptions, updateTicket, validOutputs } from "@services/tickets/projectRun"
@@ -101,12 +101,18 @@ export function ProjectTicketActions(props: {
       }
     } catch (failure) {
       if (!controller.signal.aborted) {
-        setError(getErrorMessage(failure))
         if (sent && useCoding) {
           setPlan(null)
           setCoding(false)
-          setError(text("project_coding_uncertain") + " " + getErrorMessage(failure))
-        } else if (sent) setMessage(text("project_work_controls_outcome_unknown"))
+          const status = isApiError(failure) ? failure.status : null
+          if (status === 409) setError(text("project_work_controls_conflict"))
+          else if (status === 401 || status === 403) setError(text("project_work_controls_denied"))
+          else if (status && status >= 400 && status < 500 && status !== 408) setError(getErrorMessage(failure))
+          else setError(text("project_coding_uncertain") + " " + getErrorMessage(failure))
+        } else {
+          setError(getErrorMessage(failure))
+          if (sent) setMessage(text("project_work_controls_outcome_unknown"))
+        }
       }
     } finally {
       if (!controller.signal.aborted) setBusy(false)
