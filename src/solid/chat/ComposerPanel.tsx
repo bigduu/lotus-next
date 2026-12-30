@@ -314,8 +314,7 @@ export function ComposerPanel(props: {
     return desktop?.scopeFor(handoff()?.source ?? session ?? "", handoff()?.birth ?? birth)
   }
   const desktopEntry = () => desktop?.get(desktopScope() ?? "")
-  // An in-place retry can reuse its request id. After navigating away and
-  // back the transport creates a new id, so require the same review as on reload.
+  // Retained copies still require review on return, just as on reload.
   createEffect(createMemo(desktopScope), scope => {
     if (scope) untrack(() => desktop?.revisit(scope))
   })
@@ -324,7 +323,7 @@ export function ComposerPanel(props: {
     return desktop?.needsReview(desktopScope() ?? "") ||
       entry && (entry.row.attempt || (!entry.input && !props.chat.currentSessionId && attachments().length))
   }
-  createEffect(() => props.reference || props.draftRecoveryMode === "work" || props.quick ? draftKey() : null,
+  createEffect(() => props.reference || props.draftRecoveryMode === "work" ? draftKey() : null,
     key => { if (key !== null) desktop?.detach(key) })
   const temporary = () => !props.chat.currentSessionId || textOnly() || attachments().length || inputs()[draftKey()]?.protectedDraft
     || ownedRecall(draftKey(), inputs()[draftKey()]?.contentRevision ?? 0)?.protectedDraft
@@ -510,7 +509,19 @@ export function ComposerPanel(props: {
   const [exchange, setExchange] = createSignal<ExchangeTarget>()
   async function startFresh(scope: string) {
     const failure = props.chat.sendFailure
-    if (await desktop?.startFresh(scope) && failure) desktop?.acknowledge(failure)
+    if (desktop && await desktop.startFresh(scope) && failure) {
+      desktop.acknowledge(failure)
+      // Releasing the review can immediately restore the Quick composer,
+      // which no longer supplies desktopScope(). Check the owner directly.
+      if (scope === desktop.scopeFor("")) props.chat.discardFirstAttempt?.(failure)
+    }
+  }
+  // The web and secondary windows have no local receipt controls. Only
+  // offer the in-memory decision for the original input, never a saved copy.
+  const firstDecision = () => {
+    const entry = desktopEntry()
+    if (draftKey() || props.quick || handoff() || desktopBlocked() || entry?.input && entry.row.unconfirmed) return
+    return props.chat.unconfirmedFirstDraft?.(value().trim(), imageDraft())
   }
   function forgetDesktop(scope: string) {
     const failure = props.chat.sendFailure
@@ -812,19 +823,26 @@ export function ComposerPanel(props: {
         }
       }
       if (readingImages() || imageUnavailable() || (images.length && textOnly())) return
-      const scope = desktopScope()
-      const saved = scope && desktop?.submission(scope, key, draft, Boolean(ownedRecall(key, draft.contentRevision)))
-      const firstImage = newSession && images.length && saved ? saved.prepare : undefined
+      // Only ordinary first images have a recoverable first-image request.
+      // Quick creates its session separately and owns its retry key.
+      const submissionScope = () => quick ? desktop?.scopeFor("") : desktopScope()
+      if (quick !== (!key && props.quick)) return
+      const scope = submissionScope()
+      const saved = scope && desktop?.submission(scope, key, draft, Boolean(ownedRecall(key, draft.contentRevision)), Boolean(quick))
+      const firstImage = newSession && !quick && images.length && saved ? saved.prepare : undefined
       const marking = saved && !firstImage && saved.markSaved()
       if (marking) {
         const visit = pickerScope()
         if (!await marking) {
+          if (quick && origin.isCurrent() && scope && desktop?.get(scope)?.state === "failed")
+            setCommandNotice({ key, message: text("desktop_save_failed") })
           saved.finish("rejected")
           return
         }
         const latest = appStore.getState().getInputState(key)
-        if (!origin.isCurrent() || pickerScope() !== visit || desktopScope() !== scope || draftKey() !== key || blocked() ||
-          semantic !== props.semantic || useQueue !== queuedSend() || readingImages() || imageUnavailable() ||
+        if (!origin.isCurrent() || pickerScope() !== visit || submissionScope() !== scope || draftKey() !== key ||
+          quick !== (!key && props.quick) || blocked() || semantic !== props.semantic || useQueue !== queuedSend() ||
+          readingImages() || imageUnavailable() ||
           imageBlocked() || latest.contentRevision !== draft.contentRevision || latest.attachments !== submittedAttachments) {
           saved.finish("rejected")
           return
@@ -856,6 +874,8 @@ export function ComposerPanel(props: {
         if (ambiguous && !saved.ownsFailure() && failure?.kind === "submission-unconfirmed" && failure.operationId === result.operationId)
           desktop?.acknowledge(failure)
         saved.finish(result.kind === "accepted" ? "accepted" : ambiguous ? "unknown" : "rejected")
+        if (scope && result.kind === "blocked" && "reason" in result && result.reason === "unconfirmed-request-changed")
+          desktop?.revisit(scope)
       }
       finishDraftSubmission(result.kind !== "accepted" && result.kind !== "unconfirmed")
       if (result.kind === "blocked" && "reason" in result && result.reason === "local_chat_unsupported_input") {
@@ -1134,6 +1154,14 @@ export function ComposerPanel(props: {
         onForget={() => forgetDesktop(scope())}
         busy={submissionPending()} canSave={canSave() && !desktop?.unavailable()} occupied={hasDraft()} onRestore={restoreDesktop}
         onCheck={() => { void checkDesktop() }} />}</Show>
+      <Show when={firstDecision()} keyed>{failure =>
+        <div class="mx-2 mb-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+          <span role="status">{text("desktop_uncertain")}</span>
+          <Button type="button" size="sm" variant="outline" disabled={submissionPending()} onClick={() => {
+            if (!submissionPending() && firstDecision() === failure) props.chat.discardFirstAttempt(failure)
+          }}>{text("desktop_new_draft")}</Button>
+        </div>
+      }</Show>
       <Show when={desktop?.unavailable() && canSave()}><p role="alert" class="mx-2 text-xs">{text("desktop_save_failed")}</p></Show>
       <Show when={props.onOpenFeature && featureSessionId() && /^\/loop\s+$/i.test(value())}>
         <Button type="button" size="sm" variant="ghost" class="mb-1 text-xs text-muted-foreground"

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { apiClient } from "@services/api"
 import { ApiError } from "@services/api/errors"
-import { agentClient, type ChatResponse, type TruncateSessionMessagesResponse } from "@services/chat/AgentService"
+import { agentClient, type ChatResponse, type SessionSummary, type TruncateSessionMessagesResponse } from "@services/chat/AgentService"
 import { appStore } from "@shared/store/appStore/state"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
 import { setInteractiveAnswersEnabled } from "@shared/utils/interactiveAnswers"
@@ -119,6 +119,62 @@ describe("Solid send admission and Root mode", () => {
     expect(replay.kind).toBe("unconfirmed")
     expect(submit()).toHaveBeenCalledTimes(2)
     expect(submit().mock.calls[1][0]).toEqual(original)
+  })
+
+  it("keeps a first key in the original pane and accepts only its current delivery decision", async () => {
+    const pane = await mount(null)
+    const text = "Confirm before starting another session"
+    const send = () => pane.chat.send(text, { projectId: "p" })
+    expect((await send()).kind).toBe("unconfirmed")
+    const first = pane.chat.unconfirmedFirstDraft(text, undefined)!
+    expect(first).toBe(pane.chat.sendFailure)
+    const original = submit().mock.calls[0][0]
+    const moved = vi.spyOn(apiClient, "resolveUrl").mockReturnValue("https://other.invalid/api/v1")
+    expect(pane.chat.unconfirmedFirstDraft(text, undefined)).toBeUndefined()
+    pane.chat.discardFirstAttempt(first)
+    expect((await send()).kind).toBe("blocked")
+    moved.mockRestore()
+    expect((await send()).kind).toBe("unconfirmed")
+    expect(submit().mock.calls[1][0]).toEqual(original)
+    const retry = pane.chat.sendFailure
+    expect(retry).not.toBe(first)
+    pane.chat.discardFirstAttempt(first)
+    expect(pane.chat.unconfirmedFirstDraft(text, undefined)).toBe(retry)
+    pane.unmount()
+    await settleChat()
+    expect((await send()).kind).toBe("blocked")
+    const replacement = await mount(null)
+    expect(replacement.chat.unconfirmedFirstDraft(text, undefined)).toBeUndefined()
+    expect(submit()).toHaveBeenCalledTimes(2)
+  })
+
+  it("opening a different Quick root before its first POST keeps the original delivery decision", async () => {
+    const pane = await mount(null)
+    const text = "First message"
+    expect((await pane.chat.send(text)).kind).toBe("unconfirmed")
+    await settleChat()
+    const first = pane.chat.sendFailure
+    expect(first?.kind).toBe("submission-unconfirmed")
+    const root = { id: "quick", kind: "root", root_session_id: "quick", project_id: "p", category: null } as SessionSummary
+    vi.spyOn(agentClient, "createSession").mockResolvedValueOnce({ session: root })
+    vi.mocked(agentClient.getSession).mockRejectedValueOnce(new Error("mode unavailable"))
+    const result = await pane.chat.send("Another task", { projectId: "p", quickTask: { kind: "fixed", category: null } })
+    expect(result.kind).toBe("blocked")
+    expect(pane.chat.takeCreatedTask()).toEqual({ id: "quick", project: "p" })
+    await pane.rebind("quick")
+    await pane.rebind(null)
+    expect(pane.chat.unconfirmedFirstDraft(text, undefined)).toBe(first)
+    expect(submit()).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not classify a new attachment as the failed text-only message", async () => {
+    const pane = await mount(null)
+    const text = "Review this draft"
+    expect((await pane.chat.send(text)).kind).toBe("unconfirmed")
+    const images = [{ name: "new.png", type: "image/png", size: 3, base64: "AAAA" }]
+    expect(pane.chat.unconfirmedFirstDraft(text, images)).toBeUndefined()
+    expect((await pane.chat.send(text, { images })).kind).toBe("unconfirmed")
+    expect(submit().mock.calls[1][0].idempotencyKey).not.toBe(submit().mock.calls[0][0].idempotencyKey)
   })
 
   it("submits and executes a non-default provider's custom model before catalog metadata loads", async () => {

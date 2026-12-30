@@ -1902,7 +1902,7 @@ async function pendingTask(page: Page, host: "desktop" | "other window" | "web" 
     posts.push({ key: route.request().headers()["idempotency-key"], message, image: images?.[0]?.name, id: session_id, project: project_id })
     if (posts.length === 1) return route.abort("failed")
     if (!session_id) fixtureSessions.push(session)
-    return route.fulfill({ json: { status: "started", session_id: id } })
+    return route.fulfill({ json: { status: "started", session_id: session_id ?? id } })
   })
   await page.route("**/api/v1/chat/recover", route => route.fulfill({ json: { status: "not_admitted" } }))
   const open = async () => {
@@ -1919,6 +1919,101 @@ async function pendingTask(page: Page, host: "desktop" | "other window" | "web" 
   const field = entry.getByRole("textbox", { name: "快速任务" })
   const start = entry.getByRole("button", { name: "创建并开始" })
   return { task, editor, entry, toggle, field, start, open, posts, id, writes, observation }
+}
+
+async function editAndRestoreTask(editor: Locator, field: Locator, start: Locator, original: string) {
+  // Exercise a real edit and its reversal. Replacing a rich editor's entire
+  // selection with fill() can instead insert at its restored caret.
+  await editor.press("End")
+  await editor.press("x")
+  await expect(field).toHaveValue(original + "x")
+  await expect(start).toBeEnabled()
+  await editor.press("Backspace")
+  await expect(field).toHaveValue(original)
+  await expect(field).toBeDisabled()
+  await expect(start).toBeDisabled()
+}
+
+for (const from of ["web", "other window"] as const) {
+  test(`New Session retry survives another visit (${from})`, async ({ page }, info) => {
+    test.skip(info.project.name !== "desktop-chromium", "desktop parallel sidebar and composer")
+    const { task, editor, toggle, field, start, posts, writes, open, observation } = await pendingTask(page, from)
+    if (from === "other window") await addTaskImage(page)
+    const failure = page.getByText("发送状态未确认，内容已保留")
+    await editor.press("Enter")
+    await expect(failure).toBeVisible()
+    await row(project(page, alphaId), "all-surface-session").getByText("Alpha current", { exact: true }).click()
+    await expect(page.locator("header h1")).toContainText("Alpha current")
+    if (from === "other window") {
+      await editor.fill("Separate existing conversation")
+      await editor.press("Enter")
+      await expect.poll(() => posts.length).toBe(2)
+      expect(posts[1].id).toBe("all-surface-session")
+    }
+    await open()
+    await expect(editor).toHaveText(task)
+    await expect(failure).toBeVisible()
+    await toggle.click()
+    await expect(field).toHaveValue(task)
+    const count = from === "web" ? 1 : 2
+    expect(posts).toHaveLength(count)
+    // An intervening send must not displace the first request, even after
+    // changing and restoring the shared draft in the sidebar.
+    await editAndRestoreTask(editor, field, start, task)
+    await field.dispatchEvent("keydown", { key: "Enter" })
+    await editor.press("Enter")
+    await expect.poll(() => posts.length).toBe(count + 1)
+    expect(writes).toEqual([])
+    expect(posts[0].key).toBeTruthy()
+    expect(posts.at(-1)).toEqual(posts[0])
+    expect(observation.pageErrors).toEqual([])
+  })
+}
+
+for (const change of ["project", "file name", "saved copy", "saved project"] as const) {
+  test(`New Session keeps the original delivery until explicitly started fresh (${change})`, async ({ page }, info) => {
+    test.skip(info.project.name !== "desktop-chromium", "shared desktop input")
+    const saved = change === "saved copy" || change === "saved project"
+    const { task, editor, toggle, field, posts, writes, observation } = await pendingTask(page, saved ? "desktop" : "web")
+    if (change === "file name") await addTaskImage(page)
+    if (saved) {
+      await page.getByRole("button", { name: "在本机保存此草稿 24 小时" }).click()
+      await expect(page.getByText("已在本机保存 24 小时。")).toBeVisible()
+    }
+    await editor.press("Enter")
+    const failure = page.getByText("发送状态未确认，内容已保留")
+    await expect(failure).toBeVisible()
+    if (change === "saved copy") {
+      await page.getByRole("button", { name: "删除本机副本" }).click()
+    } else {
+      if (change === "file name") {
+        await page.getByRole("button", { name: "移除图片" }).click()
+        await addTaskImage(page, "renamed.png")
+      } else {
+        await page.getByRole("button", { name: "在 Project Beta 中新建会话", exact: true }).click()
+        await expect(page.locator("[data-new-chat-destination]")).toContainText("Project Beta")
+      }
+      await editor.press("Enter")
+    }
+    const decide = page.getByRole("button", { name: "作为新草稿继续编辑" })
+    await expect(decide).toBeEnabled()
+    await toggle.click()
+    await expect(field).toBeDisabled()
+    await decide.click()
+    await expect(failure).not.toBeVisible()
+    await expect(field).toBeEnabled()
+    await expect(editor).toHaveText(task)
+    expect(posts).toHaveLength(1)
+    expect(posts[0].key).toBeTruthy()
+    await editor.press("Enter")
+    await expect.poll(() => posts.length).toBe(2)
+    expect(posts[1]).toEqual({ ...posts[0], key: expect.any(String),
+      project: change === "project" || change === "saved project" ? betaId : alphaId,
+      image: change === "file name" ? "renamed.png" : undefined })
+    expect(posts[1].key).not.toBe(posts[0].key)
+    expect(writes).toEqual([])
+    expect(observation.pageErrors).toEqual([])
+  })
 }
 
 async function addTaskImage(page: Page, name = "held.png", white = false) {
@@ -1962,9 +2057,7 @@ for (const host of ["other window", "web", "no caption"] as const) {
       await remove.click()
       await addTaskImage(page)
     } else {
-      await editor.fill("A new caption")
-      await expect(start).toBeEnabled()
-      await editor.fill(message)
+      await editAndRestoreTask(editor, field, start, message)
     }
     await expect(field).toBeDisabled()
     expect(posts).toHaveLength(1)
@@ -1985,8 +2078,7 @@ for (const source of ["New Session", "Quick", "Quick image"]) {
     if (source === "Quick image") await addTaskImage(page)
     if (source === "Quick") {
       // A saved draft without any attempted delivery can start a Quick task.
-      await page.getByRole("button", { name: "在本机保存此草稿 24 小时" }).click()
-      await expect(page.getByText("已在本机保存 24 小时。")).toBeVisible()
+      await saveQuickSource(page)
     }
     await toggle.click()
     const first = source === "New Session" ? editor : field
@@ -1997,10 +2089,7 @@ for (const source of ["New Session", "Quick", "Quick image"]) {
       await expect(start).toBeDisabled()
       await expect(field).toBeDisabled()
       await field.dispatchEvent("keydown", { key: "Enter" })
-      await editor.fill("An unrelated task")
-      await expect(start).toBeEnabled()
-      await editor.fill(task)
-      await expect(start).toBeDisabled()
+      await editAndRestoreTask(editor, field, start, task)
       expect(writes).toEqual([])
     } else {
       await expect(start).toBeEnabled()
@@ -2035,13 +2124,195 @@ test("Quick task accepts a different message after an unconfirmed first send", a
   expect(observation.pageErrors).toEqual([])
 })
 
+async function saveQuickSource(page: Page) {
+  await page.getByRole("button", { name: "在本机保存此草稿 24 小时" }).click()
+  await expect(page.getByText("已在本机保存 24 小时。")).toBeVisible()
+}
+
+test("Quick task saves the delivery marker before creating a task", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "shared local desktop draft")
+  const { editor, task, toggle, field, open, posts, writes, observation } = await pendingTask(page)
+  await saveQuickSource(page)
+  await toggle.click()
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === "drafts") {
+        IDBObjectStore.prototype.put = put
+        throw new DOMException("Full", "QuotaExceededError")
+      }
+      return put.apply(this, args)
+    }
+  })
+  await field.press("Enter")
+  await expect(page.getByText("本机保存失败，最新编辑仅保留在当前窗口。")).toBeVisible()
+  await expect(field).toHaveValue(task)
+  expect(posts).toEqual([])
+  expect(writes).toEqual([])
+  await page.reload()
+  await open()
+  await page.getByRole("button", { name: "恢复已保存的草稿" }).click()
+  await expect(editor).toContainText(task)
+  await expect(page.getByRole("button", { name: "发送消息", exact: true })).toBeEnabled()
+  expect(observation.pageErrors).toEqual([])
+})
+
+for (const outcome of ["reload", "retry", "different text", "original text", "renamed image", "different image"]) {
+  test(`Quick task keeps the saved source tied to its own delivery (${outcome})`, async ({ page }, info) => {
+    test.skip(info.project.name !== "desktop-chromium", "shared local desktop draft")
+    const { task, editor, toggle, field, start, open, posts, writes, observation } = await pendingTask(page)
+    const changeImage = outcome.endsWith("image")
+    const pending = outcome === "reload" || outcome === "original text" || outcome === "renamed image"
+    if (outcome === "reload" || changeImage) await addTaskImage(page)
+    await saveQuickSource(page)
+    await toggle.click()
+    if (outcome === "different text") await field.fill("Keep the original separate")
+    if (changeImage || outcome === "original text") {
+      await field.fill("Temporary edit")
+      await expect(editor).toContainText("Temporary edit")
+      if (changeImage) {
+        await page.getByRole("button", { name: "移除图片" }).click()
+        await addTaskImage(page, "renamed.png", outcome === "different image")
+      }
+      await field.fill(task)
+      await expect(editor).toContainText(task)
+    }
+    await field.press("Enter")
+    const failure = page.getByText("发送状态未确认，内容已保留")
+    await expect(failure).toBeVisible()
+    await expect(start).toBeEnabled()
+    expect(posts).toHaveLength(1)
+    expect(posts[0].key).toBeTruthy()
+    if (outcome === "reload") expect(posts[0].image).toBe("held.png")
+    if (changeImage) expect(posts[0].image).toBe("renamed.png")
+    if (!pending) {
+      await field.press("Enter")
+      await expect.poll(() => posts.length).toBe(2)
+      expect(posts[1]).toEqual(posts[0])
+      await expect(failure).toHaveCount(0)
+      await expect(field).toHaveValue("")
+    }
+    await page.reload()
+    await open()
+    const restore = page.getByRole("button", { name: "恢复已保存的草稿" })
+    const decision = page.getByRole("button", { name: "作为新草稿继续编辑" })
+    if (outcome === "retry") {
+      await editor.fill("Independent draft")
+      await expect(page.getByRole("button", { name: "在本机保存此草稿 24 小时" })).toBeVisible()
+      await expect(restore).toHaveCount(0)
+    } else {
+      await restore.click()
+      await expect(editor).toContainText(task)
+      if (changeImage) await expect(page.getByAltText("held.png")).toBeVisible()
+      if (pending) {
+        await expect(decision).toBeVisible()
+        await editor.press("Enter")
+        await expect(page.getByRole("button", { name: "发送消息", exact: true })).toBeDisabled()
+        await toggle.click()
+        await expect(start).toBeDisabled()
+      } else {
+        await expect(decision).toHaveCount(0)
+        await expect(page.getByRole("button", { name: "发送消息", exact: true })).toBeEnabled()
+      }
+    }
+    expect(posts).toHaveLength(pending ? 1 : 2)
+    expect(writes).toEqual(["suggest", "create"])
+    expect(observation.pageErrors).toEqual([])
+  })
+}
+
+for (const phase of ["frame", "storage", "storage then reattach"]) {
+  test(`Quick task cancels a changed photo before dispatch (${phase})`, async ({ page }, info) => {
+    test.skip(info.project.name !== "desktop-chromium", "shared local desktop draft")
+    const { editor, task, field, toggle, start, posts, open, writes, observation } = await pendingTask(page)
+    await addTaskImage(page)
+    await saveQuickSource(page)
+    await toggle.click()
+    await expect(start).toBeEnabled()
+    await field.evaluate((input, when) => {
+      const remove = () => {
+        const control = document.querySelector<HTMLButtonElement>('button[aria-label="移除图片"]')
+        if (!control) throw new Error("missing photo control")
+        control.click()
+      }
+      if (when !== "frame") {
+        const put = IDBObjectStore.prototype.put
+        IDBObjectStore.prototype.put = function (...args) {
+          const request = put.apply(this, args)
+          if (this.name === "drafts") {
+            IDBObjectStore.prototype.put = put
+            remove()
+          }
+          return request
+        }
+      }
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))
+      if (when === "frame") remove()
+    }, phase)
+    await expect(page.getByAltText("held.png")).toHaveCount(0)
+    await expect(start).toBeEnabled()
+    await expect(field).toHaveValue(task)
+    expect(posts).toEqual([])
+    expect(writes).toEqual([])
+    const retry = phase === "storage then reattach"
+    if (retry) {
+      await addTaskImage(page)
+      await field.press("Enter")
+      await expect(page.getByText("发送状态未确认，内容已保留")).toBeVisible()
+    }
+    await page.reload()
+    await open()
+    await page.getByRole("button", { name: "恢复已保存的草稿" }).click()
+    await expect(editor).toContainText(task)
+    await expect(page.getByAltText("held.png")).toBeVisible()
+    const send = page.getByRole("button", { name: "发送消息", exact: true })
+    if (retry) {
+      await expect(page.getByRole("button", { name: "作为新草稿继续编辑" })).toBeVisible()
+      await expect(send).toBeDisabled()
+      expect(posts).toHaveLength(1)
+      expect(writes).toEqual(["suggest", "create"])
+    } else {
+      await expect(send).toBeEnabled()
+      expect(posts).toEqual([])
+      expect(writes).toEqual([])
+    }
+    expect(observation.pageErrors).toEqual([])
+  })
+}
+
+test("Quick task typing cannot release an existing chat's pending delivery", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "two separate desktop editors")
+  const { editor, toggle, field, posts, writes, observation } = await pendingTask(page)
+  await row(project(page, alphaId), "all-surface-session").getByRole("button", { name: "Alpha current", exact: true }).click()
+  await expect(page.locator("header h1")).toContainText("Alpha current")
+  await editor.fill("Only for this Root")
+  await addTaskImage(page)
+  await saveQuickSource(page)
+  await editor.press("Enter")
+  await expect(page.getByText("尚未确认是否送达，请先核对。", { exact: true })).toBeVisible()
+  await page.reload()
+  await page.getByRole("button", { name: "恢复已保存的草稿" }).click()
+  const fresh = page.getByRole("button", { name: "作为新草稿继续编辑" })
+  await expect(fresh).toBeVisible()
+  await toggle.click()
+  await field.fill("Independent task")
+  await expect(field).toHaveValue("Independent task")
+  await expect(fresh).toBeVisible()
+  await editor.press("Enter")
+  await expect(editor).toContainText("Only for this Root")
+  await expect(page.getByRole("button", { name: "发送消息", exact: true })).toBeDisabled()
+  expect(posts).toHaveLength(1)
+  expect(posts[0].id).toBe("all-surface-session")
+  expect(writes).toEqual([])
+  expect(observation.pageErrors).toEqual([])
+})
+
 for (const pending of ["first image", "restored text", "deleted text"]) {
   test(`Quick task respects pending delivery in New Session (${pending})`, async ({ page }, info) => {
     test.skip(info.project.name !== "desktop-chromium", "local desktop owner with a shared New Session input")
     const { task, editor, entry, toggle, field, start, open, posts, id, writes, observation } = await pendingTask(page)
     if (pending === "first image") await addTaskImage(page)
-    await page.getByRole("button", { name: "在本机保存此草稿 24 小时" }).click()
-    await expect(page.getByText("已在本机保存 24 小时。")).toBeVisible()
+    await saveQuickSource(page)
     await editor.press("Enter")
     const warning = "尚未确认是否送达，请先核对。"
     await expect(page.locator("[data-composer-region]").getByText(warning)).toBeVisible()
@@ -2075,9 +2346,15 @@ for (const pending of ["first image", "restored text", "deleted text"]) {
     await expect(start).toHaveAccessibleDescription("新会话 · " + warning)
     await expect(entry.getByRole("button", { name: "任务项目" })).toBeDisabled()
     await field.dispatchEvent("keydown", { key: "Enter" })
-    // Clearing the input does not resolve the previous delivery.
-    await editor.fill("")
-    if (pending === "first image") await page.getByRole("button", { name: "移除图片" }).click()
+    // Use the actual editor commands. Clearing the input does not resolve
+    // the previous delivery, with or without a retained local copy.
+    await editor.press("ControlOrMeta+a")
+    await editor.press("Backspace")
+    await expect(editor).toHaveText("")
+    if (pending === "first image") {
+      await expect(field).toHaveValue("")
+      await page.getByRole("button", { name: "移除图片" }).click()
+    }
     await expect(field).toHaveValue("")
     await expect(field).toBeDisabled()
     if (pending === "deleted text") {
@@ -2094,6 +2371,7 @@ for (const pending of ["first image", "restored text", "deleted text"]) {
     await expect(decision).toBeVisible()
     await decision.click()
     await expect(start).toBeEnabled()
+    if (pending === "deleted text") await expect(page.getByText("发送状态未确认，内容已保留")).not.toBeVisible()
     await expect(entry).not.toContainText(warning)
     expect(writes).toEqual([])
     expect(posts).toHaveLength(1)

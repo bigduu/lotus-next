@@ -11,11 +11,14 @@ import { createStoreSelector } from "../state/createStoreSelector"
 type Input = Pick<InputState, "contentRevision" | "attachments" | "content">
 // Reference identity distinguishes two requests with the same text. Never
 // serialize this object or keep attachments in it.
-type Delivery = { readonly text: string }
+type Delivery = { readonly text: string; readonly quick?: boolean }
 type Review = "expired" | "retained" | { key: string; delivery: Delivery }
 type Entry = {
   row: DesktopDraft
   input?: Input
+  // Only a copy actually bound to this Quick editor can be reclaimed on Undo.
+  // Never infer ownership from a saved row loaded from another window.
+  quickSource?: true
   // In-memory ownership follows edits to this retained copy. Deletion,
   // replacement or another submission severs an earlier receipt's authority.
   delivery?: Delivery
@@ -24,6 +27,10 @@ type Entry = {
 
 const same = (a: Input | undefined, b: Input) =>
   a?.contentRevision === b.contentRevision && a.attachments === b.attachments
+
+const sameQuickContent = (row: DesktopDraft, input: Input) =>
+  row.content === input.content && row.attachments.length === input.attachments.length &&
+  row.attachments.every((image, i) => image.base64 === input.attachments[i]?.base64)
 
 export function createDesktopDrafts(origin: Accessor<string | null>, forgetRequest: (id: string) => void) {
   const [owner, setOwner] = createSignal<string>()
@@ -84,6 +91,10 @@ export function createDesktopDrafts(origin: Accessor<string | null>, forgetReque
       return true
     }
     const pending: Entry = { row, input, delivery, state: memory ? "memory" : "saving" }
+    // Rolling back an interrupted preflight can leave the Quick editor on
+    // different content. Keep its original binding only for this same row.
+    const previous = get(scope)
+    if (!input && previous?.quickSource && previous.row.revision === row.revision) pending.quickSource = true
     publish(scope, pending)
     if (memory) return true
     try {
@@ -211,6 +222,25 @@ export function createDesktopDrafts(origin: Accessor<string | null>, forgetReque
       keepReview(scope)
       return discard(scope, true)
     },
+    blocksQuick() {
+      const scope = scopeFor("")
+      if (!scope) return false
+      const entry = get(scope)
+      // A Quick task can retry its own key in this window. A restored copy
+      // has no in-memory delivery owner and always needs review first.
+      return needsReview(scope) || !!(entry?.input &&
+        (entry.row.attempt || entry.row.unconfirmed && !entry.delivery?.quick))
+    },
+    // Quick can submit the exact saved New Session revision, including its
+    // images. Editing it as a separate task leaves that saved copy alone.
+    separateQuick(input: Input) {
+      const scope = scopeFor("")
+      if (!scope) return
+      const entry = get(scope)
+      if (!entry?.input || entry.row.key || same(entry.input, input)) return
+      keepReview(scope)
+      publish(scope, { ...entry, input: undefined, quickSource: true })
+    },
     detach(key: string) {
       for (const [scope, entry] of entries()) {
         if (entry.input && entry.row.key === key) publish(scope, { ...entry, input: undefined })
@@ -233,7 +263,7 @@ export function createDesktopDrafts(origin: Accessor<string | null>, forgetReque
       if (!store.fillEmptyDraft(key, target, entry.row)) return false
       const delivery = entry.row.unconfirmed ? { text: entry.row.content.trim() } : undefined
       if (delivery) requireReview(scope)
-      publish(scope, { ...entry, delivery, input: store.getInputState(key), row: { ...entry.row, key } })
+      publish(scope, { ...entry, delivery, quickSource: undefined, input: store.getInputState(key), row: { ...entry.row, key } })
       return true
     },
     track(scope: string, key: string, input: Input) {
@@ -248,13 +278,16 @@ export function createDesktopDrafts(origin: Accessor<string | null>, forgetReque
         }
       }
     },
-    submission(scope: string, key: string, input: Input, recalled: boolean) {
+    submission(scope: string, key: string, input: Input, recalled: boolean, quick = false) {
       let requestId: string | undefined
       const original = get(scope)
       const previousReview = reviewRequired().get(scope)
-      const delivery = { text: input.content.trim() }
+      const delivery = { text: input.content.trim(), quick }
       let marked: DesktopDraft | undefined
       const matches = (entry?: Entry) => entry?.row.key === key && same(entry.input, input)
+      const returned = quick && original?.quickSource && !original.row.key && sameQuickContent(original.row, input)
+      const retained = !recalled && original?.row.content === input.content && (matches(original) || returned)
+      if (quick && (key || !retained)) return
       const current = () => {
         const entry = get(scope)
         return matches(entry) && entry?.row === marked && owner() === getBackendStorageScope() && !!origin()
@@ -273,8 +306,7 @@ export function createDesktopDrafts(origin: Accessor<string | null>, forgetReque
       return {
         // Mark only the exact copy the user chose to keep, before dispatch.
         // Unrelated or unsaved inputs must not create records.
-        markSaved: () => !recalled && matches(original) && original?.row.content === input.content
-          && original.state !== "memory" ? mark() : undefined,
+        markSaved: () => retained && original.state !== "memory" ? mark() : undefined,
         ownsFailure: () => !recalled && (!marked || get(scope)?.delivery === delivery),
         async prepare(request: FirstImageRequest) {
           const entry = get(scope)
@@ -318,8 +350,12 @@ export function createDesktopDrafts(origin: Accessor<string | null>, forgetReque
           }
           if (requestId) void settle(scope, requestId, result === "accepted")
           else if (marked) {
-            if (!original || !entry?.input || entry.delivery !== delivery || owner() !== getBackendStorageScope() || !origin()) return
-            if (result === "accepted" && current()) {
+            if (!original || !entry || entry.delivery !== delivery || owner() !== getBackendStorageScope() || !origin()) return
+            // Editing a Quick photo may detach the exact row during the preflight
+            // write or while waiting for the server. Settle that row only.
+            const detached = quick && entry.quickSource && entry.row === marked
+            if (!entry.input && !detached) return
+            if (result === "accepted" && (current() || detached)) {
               releaseReview(scope)
               void discard(scope)
             } else if (!original.row.unconfirmed) {
