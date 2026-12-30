@@ -28,7 +28,6 @@ interface PlatformFileOperations {
 
 const loadCore = () => import("@tauri-apps/api/core");
 const loadTauriDialog = () => import("@tauri-apps/plugin-dialog");
-const loadTauriFs = () => import("@tauri-apps/plugin-fs");
 
 export async function pickLocalFiles(): Promise<string[]> {
   if (!isTauriEnvironment()) return [];
@@ -105,18 +104,6 @@ export function watchFileDrops(handle: (event: FileDrag | null) => void) {
   };
 }
 
-/** Only for native drops. The filesystem plugin grants the dropped path on Drop. */
-export async function readDroppedImage(path: string) {
-  const drive = /^[a-z]:[\\/]/i.test(path);
-  if (!isTauriEnvironment() || (!drive && !/^\/[^/\\]/.test(path))
-      || /[\r\n]/.test(path) || path.includes("\0") || path.split(/[\\/]/).includes("..")
-      || (drive && (path.slice(2).includes(":") || /[\\/](?:con|prn|aux|nul|com\d|lpt\d)(?:[.\\/]|$)/i.test(path)))) {
-    throw new Error("Expected a local image path");
-  }
-  const { readFile } = await loadTauriFs();
-  return readFile(path);
-}
-
 /** Bodhi validates the calling webview and returns only bounded raster image data. */
 export async function readLocalImage(path: string): Promise<string> {
   if (!isTauriEnvironment()) throw new Error("Local image preview requires Bodhi");
@@ -129,7 +116,7 @@ class TauriFileOperations implements PlatformFileOperations {
     const { content, filters, defaultPath } = options;
 
     const { save } = await loadTauriDialog();
-    const { writeFile, writeTextFile } = await loadTauriFs();
+    const { writeFile, writeTextFile } = await import("@tauri-apps/plugin-fs");
 
     const filePath = await save({
       filters: filters.map((f) => ({ name: f.name, extensions: [...f.extensions] })),

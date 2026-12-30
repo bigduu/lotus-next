@@ -1223,7 +1223,7 @@ for (const home of [true, false]) {
   })
 }
 
-async function installBodhiDrops(page: Page, read: (path: string) => Promise<number[]>) {
+async function installBodhiDrops(page: Page, read: (path: string) => Promise<string>) {
   await page.exposeFunction("readDroppedImage", read)
   await page.addInitScript((port) => {
     const callbacks = new Map<number, (event: unknown) => void>()
@@ -1238,12 +1238,8 @@ async function installBodhiDrops(page: Page, read: (path: string) => Promise<num
           return id
         },
         async invoke(command: string, args: { event: string; handler: number; path: string }) {
-          // The managed loopback page has filesystem grants for drops. It does
-          // not have the app command used by the local Markdown preview.
-          if (command === "read_local_image") throw new Error("Command read_local_image not allowed by ACL")
-          if (command === "plugin:fs|read_file") {
-            const bytes = await (window as typeof window & { readDroppedImage: typeof read }).readDroppedImage(args.path)
-            return Uint8Array.from(bytes).buffer
+          if (command === "read_local_image") {
+            return (window as typeof window & { readDroppedImage: typeof read }).readDroppedImage(args.path)
           }
           if (command === "plugin:window|scale_factor") return devicePixelRatio
           if (command === "plugin:window|inner_size") return { width: innerWidth * 1.2 * devicePixelRatio, height: innerHeight * 1.2 * devicePixelRatio }
@@ -1275,7 +1271,7 @@ function dragFiles(editor: Locator, paths: string[]) {
 
 test("Bodhi drops file references only inside the composer and sends the exact paths", async ({ page }) => {
   const reads: string[] = []
-  await installBodhiDrops(page, async path => { reads.push(path); return [] })
+  await installBodhiDrops(page, async path => { reads.push(path); return "" })
   const { editor, chats, observation } = await openComposer(page, [], { selectRoot: true })
   const paths = [workspace + "/docs/设计 文档@v2.md", workspace + "-other/a.txt", "https://example.org/", "/tmp/line\nbreak"]
   const drag = dragFiles(editor, paths)
@@ -1323,8 +1319,8 @@ test("Bodhi drops images as attachments, keeps other references and never sends 
   const url = "data:image/png;base64," + pixel
   await installBodhiDrops(page, async path => {
     reads.push(path)
-    if (path.endsWith("missing.jpg")) throw new Error("forbidden path")
-    return Array.from(Buffer.from(pixel, "base64"))
+    if (path.endsWith("missing.jpg")) throw new Error("Image could not be opened")
+    return url
   })
   const { editor, chats, observation } = await openComposer(page, [], { selectRoot: true })
   await editor.fill("Check")
@@ -1356,9 +1352,7 @@ test("Bodhi drops images as attachments, keeps other references and never sends 
   await mixed("enter")
   await expect(page.getByText("Drop to attach images and reference files")).toBeVisible()
   await mixed("drop")
-  const failure = page.getByRole("alert").filter({ hasText: "missing.jpg" })
-  await expect(failure).toContainText("Could not read missing.jpg")
-  await expect(failure).not.toContainText("/tmp/")
+  await expect(page.getByRole("alert").filter({ hasText: "missing.jpg" })).toBeVisible()
   await expect(previews).toHaveCount(2)
   await expect(editor.locator('[data-type="mention"]')).toHaveText(["@README.md"])
   expect(reads).toEqual([path, ...paths.slice(1)])
@@ -1378,9 +1372,30 @@ test("Bodhi drops images as attachments, keeps other references and never sends 
   expect(observation.pageErrors).toEqual([])
 })
 
+test("Bodhi drops explain desktop access, size and format errors without exposing paths", async ({ page }) => {
+  await installBodhiDrops(page, async path => {
+    if (path.endsWith("frame_85s_menu.png")) throw new Error("Command read_local_image not allowed by ACL")
+    if (path.endsWith("large.jpg")) throw new Error("preview_large")
+    if (path.endsWith("invalid.webp")) throw new Error("preview_unsupported")
+    throw new Error("Could not open " + path)
+  })
+  const { editor, chats } = await openComposer(page, [], { selectRoot: true })
+  await editor.fill("Keep this draft")
+  await dragFiles(editor, ["C:\\private\\frame_85s_menu.png", "/private/large.jpg", "/private/invalid.webp", "/private/missing.png"])("drop")
+  const alert = page.getByRole("alert").filter({ hasText: "frame_85s_menu.png" })
+  await expect(alert).toContainText("Update the desktop app")
+  await expect(alert).toContainText("large.jpg exceeds 10 MiB")
+  await expect(alert).toContainText("Could not recognize invalid.webp")
+  await expect(alert).toContainText("Could not read missing.png")
+  await expect(alert).not.toContainText("private")
+  await expectComposerText(editor, "Keep this draft")
+  await expect(page.locator("[data-composer-attachments] img")).toHaveCount(0)
+  expect(chats).toHaveLength(0)
+})
+
 test("Bodhi holds submission while reading and discards late images after a draft switch", async ({ page }) => {
-  let finish!: (bytes: number[]) => void
-  const pending = new Promise<number[]>(resolve => { finish = resolve })
+  let finish!: (url: string) => void
+  const pending = new Promise<string>(resolve => { finish = resolve })
   const reads: string[] = []
   await installBodhiDrops(page, async path => { reads.push(path); return pending })
   const { editor, chats } = await openComposer(page, [], { selectRoot: true })
@@ -1390,7 +1405,7 @@ test("Bodhi holds submission while reading and discards late images after a draf
   await expect(editor).toHaveAttribute("aria-busy", "true")
   await editor.press("Enter")
   await selectSession(page, "Other composer draft")
-  finish(Array.from(Buffer.from(pixel, "base64")))
+  finish("data:image/png;base64," + pixel)
   await page.locator('input[type="file"]').setInputFiles({ name: "other.png", mimeType: "image/png", buffer: Buffer.from(pixel, "base64") })
   await expect(page.locator("[data-composer-attachments] img")).toHaveAttribute("alt", "other.png")
   await selectSession(page, "Composer editor acceptance")

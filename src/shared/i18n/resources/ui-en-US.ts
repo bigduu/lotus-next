@@ -2732,6 +2732,7 @@ export const uiEnUs = {
   "drop_to_reference_files": "Drop to reference files",
   "drop_images_and_files": "Drop to attach images and reference files",
   "image_attach_failed": "Could not read {{names}}. Check file access or choose the image with the attachment button.",
+  "image_attach_update": "This version of Bodhi cannot attach {{names}} by drag and drop. Update the desktop app or use the attachment button.",
   "image_attach_too_large": "{{names}} exceeds 10 MiB. Compress the image and try again.",
   "image_attach_unsupported": "Could not recognize {{names}}. Use PNG, JPEG, GIF or WebP.",
   "drop_to_open_session": "Drop to open session here",

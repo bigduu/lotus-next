@@ -2730,6 +2730,7 @@ export const uiZhCn = {
   "drop_to_reference_files": "松开以引用文件",
   "drop_images_and_files": "松开以添加图片并引用文件",
   "image_attach_failed": "无法读取图片 {{names}}。请检查文件访问权限，或用附件按钮选择图片。",
+  "image_attach_update": "当前版本的 Bodhi 无法拖入 {{names}}。请更新桌面应用，或用附件按钮选择图片。",
   "image_attach_too_large": "图片 {{names}} 超过 10 MiB。请压缩后重试。",
   "image_attach_unsupported": "无法识别图片 {{names}}。请使用 PNG、JPEG、GIF 或 WebP 格式。",
   "drop_to_open_session": "松开以在此处打开会话",
