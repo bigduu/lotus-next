@@ -1,5 +1,6 @@
 import { expect, test, type App } from "nsh/test"
-import { api, chooseContext, composerApp, contextRoutes } from "./composerHarness"
+import { api, chooseContext, composerApp, contextRoutes, root } from "./composerHarness"
+import { managedOrigin } from "./Transport"
 import { exchangeLimit, exportDraft } from "../../src/shared/utils/draftExchange"
 
 const image = {
@@ -15,6 +16,120 @@ async function show(app: App) {
   await app.press("id:draft-exchange")
   await app.waitFor("id:exchange-dialog")
 }
+
+const recoveryKey = "lotus.composer.recovery.v1"
+const previous = "Unsent before restarting"
+async function delayedRecovery(saved = true) {
+  const profile = "a7".repeat(16)
+  const record = {
+    origin: managedOrigin, resource: root.id, actor: profile + ":" + root.root_mode_birth_token,
+    created: root.created_at, value: previous, at: Date.now(),
+  }
+  const app = await composerApp("", {}, saved ? { [recoveryKey]: JSON.stringify([record]) } : {}, undefined, profile, true)
+  await app.waitUntil(() => app.enabled("id:draft-exchange"))
+  await app.press("id:defer-recovery")
+  await app.press("id:session-one")
+  await app.waitFor("text:Release recovery")
+  expect(app.value("id:message-input")).toBe("")
+  return app
+}
+
+async function fill(app: App) {
+  await show(app)
+  app.onPick(() => [file({ ...web, images: [] })])
+  await app.press("id:exchange-choose")
+  await app.waitFor("id:exchange-fill")
+  await app.press("id:exchange-fill")
+}
+
+test("draft exchange cannot erase a delayed automatic recovery", async () => {
+  const app = await delayedRecovery()
+  const early = app.enabled("id:draft-exchange")
+  if (early) await fill(app)
+  await app.press("id:defer-recovery")
+  await app.waitUntil(() => app.value("id:message-input") === previous || !app.storage()[recoveryKey])
+  expect([app.value("id:message-input"), !!app.storage()[recoveryKey], early]).toEqual([previous, true, false])
+  await show(app)
+  expect(app.shows("id:exchange-export")).toBe(true)
+  expect(app.shows("id:exchange-choose")).toBe(false)
+  expect(writes(app)).toEqual([])
+})
+
+test("draft exchange enables import once delayed recovery proves the draft is empty", async () => {
+  const app = await delayedRecovery(false)
+  expect(app.enabled("id:draft-exchange")).toBe(false)
+  await app.press("id:capture")
+  expect(app.shows("text:unavailable")).toBe(true)
+  await app.press("id:defer-recovery")
+  await fill(app)
+  expect(app.value("id:message-input")).toBe(web.text)
+  expect(app.storage()[recoveryKey]).toBe(undefined)
+  expect(writes(app)).toEqual([])
+})
+
+test("draft exchange waits for a new recovery after switching during the old read", async () => {
+  const app = await delayedRecovery()
+  await app.press("id:session-two")
+  await app.waitFor("text:Second session")
+  expect(app.enabled("id:draft-exchange")).toBe(false)
+  await app.press("id:defer-recovery")
+  await fill(app)
+  expect(app.value("id:message-input")).toBe(web.text)
+  await app.press("id:session-one")
+  await app.waitUntil(() => app.value("id:message-input") === previous)
+  expect(writes(app)).toEqual([])
+})
+
+test("draft exchange treats a failed automatic read as unknown until retry", async () => {
+  const app = await delayedRecovery()
+  await app.press("id:fail-recovery")
+  await app.waitFor("id:reload-drafts")
+  expect(app.shows("id:draft-exchange")).toBe(false)
+  expect(app.storage()[recoveryKey]?.includes(previous)).toBe(true)
+  await app.press("id:defer-recovery")
+  await app.press("id:reload-drafts")
+  await app.waitFor("text:Release recovery")
+  expect(app.enabled("id:draft-exchange")).toBe(false)
+  await app.press("id:defer-recovery")
+  await app.waitUntil(() => app.value("id:message-input") === previous)
+  await show(app)
+  expect(app.shows("id:exchange-choose")).toBe(false)
+  expect(writes(app)).toEqual([])
+})
+
+test("draft exchange cannot reuse a ready editor or confirmation for a new profile on the same chat", async () => {
+  const app = await composerApp("one", {}, {}, undefined, "a7".repeat(16), true)
+  await app.waitUntil(() => app.enabled("id:draft-exchange"))
+  await app.press("id:capture")
+  await app.waitFor("text:transferable")
+  await app.press("id:host-exit")
+  await app.press("id:defer-recovery")
+  await app.press("id:host-other")
+  await app.waitFor("text:Release recovery")
+  expect(app.enabled("id:draft-exchange")).toBe(false)
+  await app.press("id:defer-recovery")
+  await app.waitUntil(() => app.enabled("id:draft-exchange"))
+  await app.press("id:import")
+  expect(app.value("id:message-input")).toBe("")
+  await fill(app)
+  expect(app.value("id:message-input")).toBe(web.text)
+  expect(writes(app)).toEqual([])
+})
+
+test("draft exchange keeps transferred profiles eligible and text-only chats private", async () => {
+  const imported = await composerApp("one", {}, {}, "./ImportedChatFixture.tsx", "a".repeat(32))
+  await fill(imported)
+  expect(imported.value("id:message-input")).toBe(web.text)
+  expect(writes(imported)).toEqual([])
+  const quick = await composerApp("one", {
+    [api + "sessions/one"]: { body: { session: { ...root, chat_transport: "local-jsonl" } } },
+  }, {}, undefined, "a7".repeat(16))
+  await quick.waitFor("text:First session")
+  expect(quick.shows("id:draft-exchange")).toBe(false)
+  await quick.press("id:new-chat")
+  await quick.waitUntil(() => quick.enabled("id:draft-exchange"))
+  expect(writes(quick)).toEqual([])
+})
 
 test("a Web draft previews decoded bytes, requires confirmation and grants no destination or send", async () => {
   const app = await composerApp("one")
