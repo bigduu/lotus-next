@@ -319,7 +319,9 @@ export function sessionActions(target: Connection, active: () => boolean, accept
     created?: string,
   ) {
     const { session: current } = await verify(birth)
-    if (created !== undefined) check(current.created_at === created)
+    // A re-read can confirm a legacy session, but cannot upgrade a missing
+    // lifetime field on behalf of the editor that submitted the request.
+    check((current.root_mode_birth_token ?? undefined) === birth && (current.created_at ?? undefined) === created)
     check(
       current.is_running === true && current.has_pending_question === false && current.has_pending_approval !== true,
     )

@@ -128,3 +128,41 @@ for (const state of ["unreadable", "denied", "replaced"] as const) {
     expect(writes(app).length).toBe(1)
   })
 }
+
+for (const [label, initial, current, allowed] of [
+  ["birth newly supplied", { root_mode_birth_token: undefined }, {}, false],
+  ["created newly supplied", { created_at: undefined }, {}, false],
+  ["created removed", {}, { created_at: undefined }, false],
+  ["birth removed", {}, { root_mode_birth_token: undefined }, false],
+  ["original actor", {}, {}, true],
+  ["legacy on both reads", { root_mode_birth_token: undefined, created_at: undefined },
+    { root_mode_birth_token: undefined, created_at: undefined }, true],
+] as const) {
+  test("guidance retains both session lifetime fields including their absence · " + label, async () => {
+    let check = false, checked = false
+    const app = await composerApp("two", {
+      [api + "runs/active"]: { body: { sessions: [{ session_id: "one", run_id: "r" }] } },
+      [detail]: () => {
+        if (check) checked = true
+        return { headers: { etag: '"1"' }, body: {
+          session: { ...root, is_running: true, activity: "running", ...(check ? current : initial) },
+        } }
+      },
+      [queue]: { body: { messages: [] } },
+      ["POST " + queue]: req => ({ body: { id: JSON.parse(req.body!).id, activation_pending: false } }),
+    }, {}, "./WithdrawVisitFixture.tsx", "ab".repeat(16))
+    await app.waitUntil(() => app.enabled("id:open-peer"))
+    await app.press("id:open-peer")
+    await app.waitFor(send)
+    await app.type(input, text)
+    await app.waitUntil(() => app.enabled(send))
+    check = true
+    await app.press(send)
+    await app.waitUntil(() => checked && app.shows("text:settled"))
+    expect(writes(app).length).toBe(allowed ? 1 : 0)
+    if (!allowed) {
+      await app.waitFor("id:copy-detached")
+      expect(app.value(input)).toBe("")
+    }
+  })
+}
