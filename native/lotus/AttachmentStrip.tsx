@@ -1,7 +1,16 @@
 import { ImageDialog, IconButton } from "../lotus-kit"
 import { Image, Scroll, Text, View, signal } from "nsh"
-import { attachmentSource } from "./attachments"
+import { attachmentSource, imageTypeForName, type Attachment } from "./attachments"
 import type { Conversation } from "./conversation"
+import { localize as l } from "./preferences"
+
+function mismatch(file: Attachment) {
+  const expected = imageTypeForName(file.name)
+  return expected && expected !== file.type.toLowerCase().replace(/^image\/jpg$/, "image/jpeg")
+}
+function label(file: Attachment) {
+  return mismatch(file) ? file.name + " (" + file.type + ")" : file.name
+}
 
 export function AttachmentStrip(props: { chat: Conversation }) {
   const c = props.chat,
@@ -24,7 +33,10 @@ export function AttachmentStrip(props: { chat: Conversation }) {
         </View>
       </If>
       <If when={c.images.loading()}>
-        <Text class="p-2 text-xs text-muted-foreground">正在读取图片…</Text>
+        <Text class="p-2 text-xs text-muted-foreground">{l(
+          "正在读取图片…", "Reading images…", "正在讀取圖片…", "画像を読み込んでいます…",
+          "Lecture des images…", "चित्र पढ़े जा रहे हैं…",
+        )}</Text>
       </If>
       <If when={c.images.items().length > 0}>
         <Scroll horizontal class="h-[80px]">
@@ -36,17 +48,20 @@ export function AttachmentStrip(props: { chat: Conversation }) {
                     role="button"
                     accessible
                     focusable
-                    accessibilityLabel={file().name}
+                    accessibilityLabel={label(file())}
                     testID={"photo-" + index()}
                     onPress={() => preview.set(file().id)}
                   >
-                    <Image src={attachmentSource(file())} class="size-16 rounded-lg" style={{ objectFit: "cover" }} />
+                    <Image src={attachmentSource(file())} class="size-16 rounded-lg" style={{ objectFit: "contain" }} />
+                    <If when={!!mismatch(file())}>
+                      <Text class="absolute bottom-0 left-0 rounded bg-background px-1 text-[10px] text-foreground">{file().type}</Text>
+                    </If>
                   </View>
                   <View
                     role="button"
                     accessible
                     focusable
-                    accessibilityLabel={"移除 " + file().name}
+                    accessibilityLabel={l("移除", "Remove", "移除", "削除", "Retirer", "हटाएँ") + " " + label(file())}
                     testID={"remove-photo-" + index()}
                     class="absolute -right-1 -top-1 size-5 items-center justify-center rounded-full bg-foreground"
                     disabled={c.busy() || c.connecting()}
@@ -67,7 +82,7 @@ export function AttachmentStrip(props: { chat: Conversation }) {
       </If>
       <If when={!!active()}>
         <ImageDialog
-          title={active()?.name ?? "图片预览"}
+          title={active() ? label(active()!) : "图片预览"}
           src={active() ? attachmentSource(active()!) : ""}
           close={() => preview.set("")}
         />

@@ -10,6 +10,7 @@ import { FileStrip } from "./FileReview"
 import { DraftRetention } from "./DraftRetention"
 import { DraftExchange } from "./DraftExchange"
 import { fileLimit } from "./attachments"
+import { dropHint } from "./DropImages"
 import { createDraftCompletion } from "./draftCompletion"
 import { text as tr, localize as l } from "./preferences"
 import { Text, View, cleanup, effect, signal, windowSize } from "nsh"
@@ -127,23 +128,48 @@ function Permission(props: { chat: Conversation; locked: boolean }) {
   )
 }
 
-export function Composer(props: { chat: Conversation; secondary?: boolean; compact?: boolean; welcome?: boolean }) {
+type ComposerProps = { chat: Conversation; secondary?: boolean; compact?: boolean; welcome?: boolean }
+
+export function Composer(props: ComposerProps) {
+  const c = props.chat
+  const completion = createDraftCompletion(c)
+  const suggestions = createComposerSuggestions(c, completion)
+  // AppKit delivers promised files to the original drop node, sometimes
+  // well after drag leave. Retire that node with the native undo stack.
+  return (
+    <Each of={[c.editor?.visit() ?? 0]} key={value => value}>
+      {() => editorSurface(props, completion, suggestions)}
+    </Each>
+  )
+}
+
+function editorSurface(
+  props: ComposerProps,
+  completion: ReturnType<typeof createDraftCompletion>,
+  suggestions: ReturnType<typeof createComposerSuggestions>,
+) {
   const c = props.chat
   const mode = () => !!c.localText?.()
   const readOnly = () => mode() && !loopback(c.base())
-  const completion = createDraftCompletion(c)
-  const suggestions = createComposerSuggestions(c, completion)
-  const hoveringPaths = signal(false)
+  const visit = c.editor?.visit()
+  let live = true
+  const current = () => live && visit === c.editor?.visit()
+  cleanup(() => { live = false })
+  suggestions.startEditor()
+  const field = { focus: suggestions.focus, composing: completion.composing }
+  c.editor?.bind(field)
+  const hovering = signal("")
   const locked = () =>
     !c.base() || c.busy() || c.connecting() || c.running() || Boolean(c.selected() && !c.info()?.editable)
   const waitingCommand = () => !!c.monitoredCommand?.()
   return (
     <View
-      onFileDragEnter={e => hoveringPaths.set(!!e.uris.length && !completion.composing() && !mode() && !!c.owner?.() && loopback(c.base()))}
-      onFileDragLeave={() => hoveringPaths.set(false)}
+      onFileDragEnter={e => hovering.set(!completion.composing() && !mode() && c.owner?.() &&
+        loopback(c.base()) && !c.images.loading() ? dropHint(e) : "")}
+      onFileDragLeave={() => hovering.set("")}
       onFileDrop={e => {
-        hoveringPaths.set(false)
-        if (!completion.composing()) c.pathReview?.drop(e.uris, suggestions.selectionEnd())
+        hovering.set("")
+        if (current() && !completion.composing()) void c.dropFiles?.(e, suggestions.selectionEnd(), field)
       }}
       class={
         props.welcome ? "mx-auto w-full max-w-[664px] px-3 pb-3 pt-1.5" : "mx-auto w-full max-w-[856px] px-3 pb-3 pt-2"
@@ -253,84 +279,69 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
         <If when={c.contextOpen()}>
           <DraftOptions chat={c} close={() => c.contextOpen.set(false)} />
         </If>
-        <If when={hoveringPaths()}>
-          <Text class="px-2 text-xs text-muted-foreground">{l(
-            "松开以引用文件", "Drop to reference files", "放開以引用檔案", "ドロップしてファイルを参照",
-            "Déposez pour référencer les fichiers", "फ़ाइलों का संदर्भ देने के लिए छोड़ें",
-          )}</Text>
+        <If when={!!hovering()}>
+          <Text class="px-2 text-xs text-muted-foreground">{hovering()}</Text>
         </If>
         <PathReview chat={c} editor={suggestions} />
         <ComposerSuggestions model={suggestions} />
-        <Each of={[c.editor?.visit() ?? 0]} key={value => value}>
-          {() => {
-            const visit = c.editor?.visit()
-            let live = true
-            const current = () => live && visit === c.editor?.visit()
-            cleanup(() => { live = false })
-            suggestions.startEditor()
-            c.editor?.bind({ focus: suggestions.focus, composing: completion.composing })
-            return (
-                <TextField
-                  testID="message-input"
-                  pasteMaxSize={fileLimit}
-                  onPaste={(e) => {
-                    if (!current()) return
-                    if (mode() && !c.canStagePhotos?.() && (e.tooLarge.length || e.files.length))
-                      c.notice.set(
-                        l(
-                          "快速对话仅支持纯文字",
-                          "Quick chat supports text only",
-                          "快速對話僅限純文字",
-                          "クイックチャットではテキストのみ使用できます",
-                          "La discussion rapide accepte uniquement du texte",
-                          "त्वरित चैट में केवल टेक्स्ट भेज सकते हैं",
-                        ),
-                      )
-                    else if (e.tooLarge.length)
-                      c.notice.set(
-                        l(
-                          "图片不能超过 10 MB",
-                          "Images must be 10 MB or smaller",
-                          "圖片不得超過 10 MB",
-                          "画像は 10 MB 以下にしてください",
-                          "Taille maximale des images : 10 Mo",
-                          "इमेज 10 MB से बड़ी नहीं हो सकती",
-                        ),
-                      )
-                    else if (e.files.length) void c.images.add(e.files)
-                  }}
-                  ref={node => { if (current()) suggestions.ref(node) }}
-                  onFocus={() => { if (current()) completion.focused.set(true) }}
-                  onBlur={() => { if (current()) completion.focused.set(false) }}
-                  onCompositionChange={e => { if (current()) completion.composing.set(e.composing) }}
-                  onSelectionChange={e => { if (current()) suggestions.selection(e) }}
-                  accessibilityLabel={tr("discussion_guest_message")}
-                  multiline
-                  submitBehavior="submit"
-                  value={c.draft()}
-                  placeholder={
-                    props.welcome
-                      ? tr("home_draft_hint")
-                      : c.base()
-                        ? tr("send_a_message_ae2f86f0")
-                        : l(
-                            "连接 Bamboo 后开始对话",
-                            "Connect to Bamboo to start chatting",
-                            "連線至 Bamboo 後開始對話",
-                            "Bamboo に接続して会話を開始",
-                            "Connectez-vous à Bamboo pour discuter",
-                            "चैट शुरू करने के लिए Bamboo से जुड़ें",
-                          )
-                  }
-                  disabled={readOnly() || !c.base() || c.busy() || c.connecting()}
-                  onChange={(e) => { if (current()) c.draft.set(e.value) }}
-                  onSubmit={() => { if (current()) suggestions.submit() }}
-                  variant="plain"
-                  class={props.welcome ? "h-[59px] w-full px-2 pt-2 text-base" : "h-11 w-full px-2 pt-2 text-base"}
-                />
-            )
+        <TextField
+          testID="message-input"
+          pasteMaxSize={fileLimit}
+          onPaste={(e) => {
+            if (!current()) return
+            if (mode() && !c.canStagePhotos?.() && (e.tooLarge.length || e.files.length))
+              c.notice.set(
+                l(
+                  "快速对话仅支持纯文字",
+                  "Quick chat supports text only",
+                  "快速對話僅限純文字",
+                  "クイックチャットではテキストのみ使用できます",
+                  "La discussion rapide accepte uniquement du texte",
+                  "त्वरित चैट में केवल टेक्स्ट भेज सकते हैं",
+                ),
+              )
+            else if (e.tooLarge.length)
+              c.notice.set(
+                l(
+                  "图片不能超过 10 MB",
+                  "Images must be 10 MB or smaller",
+                  "圖片不得超過 10 MB",
+                  "画像は 10 MB 以下にしてください",
+                  "Taille maximale des images : 10 Mo",
+                  "इमेज 10 MB से बड़ी नहीं हो सकती",
+                ),
+              )
+            else if (e.files.length) void c.images.add(e.files)
           }}
-        </Each>
+          ref={node => { if (current()) suggestions.ref(node) }}
+          onFocus={() => { if (current()) completion.focused.set(true) }}
+          onBlur={() => { if (current()) completion.focused.set(false) }}
+          onCompositionChange={e => { if (current()) completion.composing.set(e.composing) }}
+          onSelectionChange={e => { if (current()) suggestions.selection(e) }}
+          accessibilityLabel={tr("discussion_guest_message")}
+          multiline
+          submitBehavior="submit"
+          value={c.draft()}
+          placeholder={
+            props.welcome
+              ? tr("home_draft_hint")
+              : c.base()
+                ? tr("send_a_message_ae2f86f0")
+                : l(
+                    "连接 Bamboo 后开始对话",
+                    "Connect to Bamboo to start chatting",
+                    "連線至 Bamboo 後開始對話",
+                    "Bamboo に接続して会話を開始",
+                    "Connectez-vous à Bamboo pour discuter",
+                    "चैट शुरू करने के लिए Bamboo से जुड़ें",
+                  )
+          }
+          disabled={readOnly() || !c.base() || c.busy() || c.connecting()}
+          onChange={(e) => { if (current()) c.draft.set(e.value) }}
+          onSubmit={() => { if (current()) suggestions.submit() }}
+          variant="plain"
+          class={props.welcome ? "h-[59px] w-full px-2 pt-2 text-base" : "h-11 w-full px-2 pt-2 text-base"}
+        />
         <If when={!!completion.suffix() && !suggestions.open()}>
           <View
             testID="draft-suggestion"

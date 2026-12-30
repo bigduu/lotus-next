@@ -1,7 +1,7 @@
 import { batch, effect, signal } from "nsh"
 import { localize as l } from "./preferences"
 
-function filePath(uri: string) {
+export function filePath(uri: string) {
   // Inspect the original spelling before URL parsers can resolve dot segments.
   const raw = /^file:\/\/(?:localhost)?(\/[^?#]+)$/i.exec(uri)?.[1]
   if (!raw || /%2f|%5c/i.test(raw)) return

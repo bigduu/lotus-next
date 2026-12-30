@@ -24,6 +24,7 @@ import { readConfirmedSession, changeRootMode } from "./RootMode"
 import { readProtectedSession } from "./ProtectedIngress"
 import { checkOwner } from "./settingsCatalog"
 import { createPathReview } from "./FileReferences"
+import { readPictures, splitDrop, type FileDrop } from "./DropImages"
 import { photoDestination, photoSource, verifyPhotoSource, type PhotoOrigin } from "./PhotoSource"
 import { loadSnapshot, type Snapshot as ProviderSnapshot } from "./ProviderAPI"
 import { modelPending, readVerification } from "./ModelVerification"
@@ -1479,28 +1480,61 @@ export function createConversation(primary: Primary | false = false, restoreBack
     firstDelivery.set(undefined)
     notice.set("")
   }
+  function dropTarget() {
+    if (!owner() || !loopback(base()) || executionBlocked() || attachmentsLocked() || files.pending() ||
+      loading() || running() || localText() || photoReview() || photoOffer() || workReference() ||
+      recovery.canRestore() || firstDelivery() || retention.current() || contextOpen() || panel() ||
+      (selected() && (!info()?.canSend || !info()?.expectedRootMode)) ||
+      (selected() === "bamboo-default-supervisor" && info()?.mode === "ultra")) return ""
+    return JSON.stringify([generation, serviceGeneration, editor.visit(), fileTarget()])
+  }
+  async function verifyDrop(current = () => true) {
+    const g = generation, destination = fileTarget(), same = sameAuthorization(base())
+    if (!current() || !await checkOwner(base()) || !valid(g) || !same() || !current()) return false
+    const latest = selected() ? await readSession(target()) : undefined
+    return valid(g) && same() && current() && (!latest || (latest.canSend && destination === fileTarget(latest)))
+  }
   const pathReview = createPathReview({
     text: draft,
     workspace: () => selected() ? info()?.workspace ?? "" : workspacePath(),
-    target() {
-      if (!owner() || !loopback(base()) || !admittedHere() || locked() || executionBlocked() ||
-        loading() || running() || localText() || photoReview() || photoOffer() || workReference() ||
-        recovery.canRestore() || firstDelivery() || retention.current() || retention.busy() || contextOpen() || panel() ||
-        (selected() && (!info()?.canSend || !info()?.expectedRootMode)) ||
-        (selected() === "bamboo-default-supervisor" && info()?.mode === "ultra")) return ""
-      return JSON.stringify([generation, serviceGeneration, editor.visit(), fileTarget()])
-    },
-    async verify() {
-      const g = generation, destination = fileTarget(), same = sameAuthorization(base())
-      if (!await checkOwner(base()) || !valid(g) || !same()) return false
-      const latest = selected() ? await readSession(target()) : undefined
-      return valid(g) && same() && (!latest || (latest.canSend && destination === fileTarget(latest)))
-    },
+    // busy() includes the full attachment lock, including another image
+    // reader. The active reader itself must be able to recheck dropTarget.
+    target: () => retention.busy() ? "" : dropTarget(),
+    verify: verifyDrop,
     protect() {
       protectedScope.set(authority())
     },
     report: notice.set,
   })
+  async function dropFiles(event: FileDrop, end: number, receiver: Parameters<typeof editor.bind>[0]) {
+    const visit = dropTarget(), field = editor.ready()
+    if (!visit || !field || field !== receiver || retention.busy() || pathReview.saving()) return
+    const { references, pictures } = splitDrop(event)
+    if (!references.length && !pictures.length) return
+    if (pictures.length) {
+      const same = sameAuthorization(base()), before = draft()
+      const active = () => same() && visit === dropTarget() && field === editor.ready() && before === draft() &&
+        (!selected() || online()) && !retention.blocksSend()
+      if (!active()) return
+      pathReview.cancel()
+      let confirmed = false
+      const current = await images.load(async (existing, valid) => {
+        if (!await verifyDrop(valid).catch(() => false)) throw Error(reviewImages())
+        let warning = ""
+        const result = await readPictures(existing, pictures, valid, message => { warning = message })
+          .then(items => ({ items }), error => ({ error }))
+        confirmed = await verifyDrop(valid).catch(() => false)
+        if (!confirmed) throw Error(reviewImages())
+        if ("error" in result) throw result.error
+        if (warning) notice.set(warning)
+        return result.items
+      }, active)
+      if (!current || !confirmed || !active()) return
+    }
+    // Opening a path review while the reader owns the draft would cancel it.
+    // A rejected picture still leaves independent file references reviewable.
+    pathReview.drop(references, end)
+  }
   const canSend = () =>
     Boolean(
       base() && !pathReview.pending() &&
@@ -1530,7 +1564,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       (!selected() || (online() && info()?.canSend)),
     )
   async function send() {
-    if (pathReview.pending()) return
+    if (pathReview.pending() || images.loading()) return
     if (busy() || connecting() || running() || executionBlocked() || files.pending() || retention.blocksSend() || firstBlocked()) return
     const input = draft().trim()
     if (photoOffer() || (photoReview() && !canSend())) return
@@ -2108,6 +2142,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     files,
     pickFile,
     pathReview,
+    dropFiles,
     skillIds,
     prompt,
     reloadSession,
