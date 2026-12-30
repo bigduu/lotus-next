@@ -647,6 +647,87 @@ it.each(["before", "after"])("keeps a manual desktop copy marked through edits a
   expect(await target.exportedDraft()).toMatchObject({ status: "unconfirmed", text: "Private import" })
 })
 
+it("retires the saved notice between a native deletion and persistence of its editor transaction", async () => {
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 14) Chrome/130.0 Mobile")
+  const device = desktopWindow()
+  const source = await device.open()
+  source.fill()
+  await source.save()
+  await source.submit()
+  await source.finish({ kind: "unconfirmed", operationId: 2 })
+  const editor = source.editor
+  editor.commands.setTextSelection(editor.state.doc.content.size - 1)
+  editor.commands.insertContent("x")
+  flush()
+  const saved = () => source.host.textContent?.includes("已在本机保存 24 小时。")
+  const guarded = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }))
+  await vi.waitFor(() => expect(saved()).toBe(true))
+  expect([...device.rows.values()][0]).toMatchObject({ content: "Private importx", unconfirmed: true })
+  expect(guarded()).toBe(false)
+
+  let release!: () => void
+  const commit = new Promise<void>(resolve => { release = resolve })
+  device.write.mockImplementationOnce(async row => {
+    await commit
+    device.rows.set(row.scope, structuredClone(row))
+  })
+  try {
+    // Inspect the real gap synchronously, before MutationObserver can deliver
+    // the DOM edit. Android defers that transaction for backward deletion.
+    const dom = editor.view.dom
+    const textNode = dom.querySelector("p")!.firstChild!
+    const deletion = { bubbles: true, inputType: "deleteContentBackward" }
+    dom.dispatchEvent(new InputEvent("beforeinput", deletion))
+    textNode.textContent = "Private import"
+    dom.dispatchEvent(new InputEvent("input", deletion))
+    flush()
+    expect(saved()).toBe(false)
+    expect(guarded()).toBe(true)
+    expect(appStore.getState().getInputState(scope.sessionId).content).toBe("Private importx")
+    await vi.waitFor(() => {
+      flush()
+      expect(appStore.getState().getInputState(scope.sessionId).content).toBe("Private import")
+    })
+    expect([...device.rows.values()][0].content).toBe("Private importx")
+    expect(saved()).toBe(false)
+    expect(guarded()).toBe(true)
+  } finally { release() }
+  await vi.waitFor(() => expect(saved()).toBe(true))
+  expect(guarded()).toBe(false)
+  expect(source.send).toHaveBeenCalledOnce()
+  const target = await device.open()
+  target.restore()
+  expect(await target.exportedDraft()).toMatchObject({ status: "unconfirmed", text: "Private import" })
+})
+
+it("releases the pending notice when the DOM edit is reversed without a document transaction", async () => {
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 14) Chrome/130.0 Mobile")
+  const device = desktopWindow()
+  const source = await device.open()
+  source.fill()
+  await source.save()
+  const dom = source.editor.view.dom
+  const textNode = dom.querySelector("p")!.firstChild!
+  const before = device.write.mock.calls.length
+  const edit = (inputType: string, content: string) => {
+    dom.dispatchEvent(new InputEvent("beforeinput", { inputType, bubbles: true }))
+    textNode.textContent = content
+    dom.dispatchEvent(new InputEvent("input", { inputType, bubbles: true }))
+    flush()
+  }
+  const saved = () => source.host.textContent?.includes("已在本机保存 24 小时。")
+  const send = () => source.host.querySelector<HTMLButtonElement>('[aria-label="发送消息"]')!.disabled
+  edit("deleteContentBackward", "Private impor")
+  edit("deleteContentBackward", "Private impo")
+  expect(saved()).toBe(false)
+  expect(send()).toBe(true)
+  edit("insertText", "Private import")
+  expect(saved()).toBe(true)
+  expect(send()).toBe(false)
+  expect(device.write).toHaveBeenCalledTimes(before)
+  expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true)
+})
+
 it("does not clear older uncertainty on a subsequent refusal of a manual desktop copy", async () => {
   const device = desktopWindow()
   const source = await device.open()

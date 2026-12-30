@@ -10,6 +10,7 @@ export function DesktopDraftNotice(props: {
   scope: string
   draftKey: string
   canSave: boolean
+  unsaved: boolean
   unconfirmed: boolean
   occupied: boolean
   busy: boolean
@@ -51,7 +52,7 @@ export function DesktopDraftNotice(props: {
             {text("desktop_copy")}
           </Button>
         </Show>
-        <Show when={entry()?.state === "saving"}><span role="status">{text("desktop_saving")}</span></Show>
+        <Show when={entry()?.state === "saving" || (entry()?.state === "saved" && entry()?.input && props.unsaved)}><span role="status">{text("desktop_saving")}</span></Show>
         <Show when={entry()?.state === "delete-failed"}><span role="alert">{text("desktop_delete_failed")}</span></Show>
         <Show when={!entry()?.input && !attempt() && props.occupied}><span>{text("desktop_occupied")}</span></Show>
         <Show when={!entry()?.input && (!attempt() || attempt()?.revision !== row()?.revision)}>
@@ -59,7 +60,7 @@ export function DesktopDraftNotice(props: {
           <Button type="button" size="sm" variant="outline" disabled={busy() || props.occupied}
             onClick={() => props.onRestore(row()!.key)}>{text("desktop_restore")}</Button>
         </Show>
-        <Show when={entry()?.input && !attempt() && entry()?.state === "saved"}>
+        <Show when={entry()?.input && !attempt() && !props.unsaved && entry()?.state === "saved"}>
           <span role="status">{text("desktop_saved")}</span>
         </Show>
         <Show when={entry()?.state !== "memory"}>
