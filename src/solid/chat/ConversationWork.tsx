@@ -5,10 +5,9 @@ import type { ActorSubtreeSnapshot } from "@services/chat/actorSnapshot"
 import type { TaskItem } from "@services/chat/AgentService"
 import type { SessionFileChangeSummary } from "@/lib/sessionFileChanges"
 import type { RightWorkbenchTab } from "@/lib/workbenchTabTypes"
-import { ticketWorkStatusLabel } from "@services/tickets/ticketWorkLabels"
 import type { WorkView } from "@services/tickets/types"
 import type { sessionGoal } from "./status/goalStatusLabel"
-import { createUiLocale, createUiText } from "../shell/uiText"
+import { createUiText } from "../shell/uiText"
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover"
 import { createStatusMotion } from "../ui/statusMotion"
 import { revealPanel } from "../ui/panelMotion"
@@ -139,11 +138,6 @@ export function ConversationWork(props: ConversationActivityProps & {
   onOpen: OpenDestination
 }) {
   const text = createUiText()
-  const locale = createUiLocale()
-  const status = (view: WorkView) => {
-    locale()
-    return ticketWorkStatusLabel(view)
-  }
   const tasks = createMemo(() => taskProgress(props.tasks))
   const agents = createMemo(() => agentProgress(props.snapshot, props.agents))
   const action = (tab: Destination) => ({
@@ -189,7 +183,7 @@ export function ConversationWork(props: ConversationActivityProps & {
             <CircleDot aria-hidden="true" />
             <span class="truncate text-foreground">{view().ticket.contract.title}</span>
             <span class="flex-1" />
-            <span class="work-state">{status(view())}</span>
+            <span class="work-state">{text("supervisor_work_decision_needed")}</span>
             <ChevronRight />
           </button>}
         </Show>

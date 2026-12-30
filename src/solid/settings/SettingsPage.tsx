@@ -147,6 +147,7 @@ export function SettingsPage(props: {
       text("chat_draft_completion"), text("experience_mode_94057abe"))
     if (tab.id === "providers" || tab.id === "model-limits") names.push(text("provider_flow_catalog"))
     if (tab.id === "providers") names.push(text("default_model_1e2933c6"))
+    if (tab.id === "clusters") names.push(text("pairing_title"), text("pairing_link"), text("pairing_search"), text("pairing_advertise"))
     return names.some((name) => normalize(name).includes(term))
       || settingsSearchTerms[tab.id].some((word) => normalize(word).includes(term))
   }

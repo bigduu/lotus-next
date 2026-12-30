@@ -137,6 +137,14 @@ describe("accountFeed cursor and reset lifecycle", () => {
     expect(mockState.loadProviderInstances).toHaveBeenCalledOnce();
   });
 
+  it("ignores pin evidence for a different session than the envelope", () => {
+    startAccountFeed();
+    const event = { type: "session_pinned_updated" as const, pinned: true, updated_at: "2026-10-01T00:00:00Z" };
+    capturedHandlers().onChange(change(8, event));
+    capturedHandlers().onChange(change(9, { ...event, session_id: "another" }));
+    expect(store.applyServerPinned).toHaveBeenCalledExactlyOnceWith("session-1", true, event.updated_at);
+  });
+
   it("routes explicit category clears only to the identified session", () => {
     startAccountFeed();
     const event = { type: "session_category_updated" as const, project_id: "p", category: null, metadata_version: 2 };

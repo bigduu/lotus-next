@@ -693,8 +693,10 @@ export const enUsTranslation = {
           manage: "Manage current project memory",
           manageDescription: "Creating, searching and archiving Project memory requires the current session's project authority. Auto Dream remains a separate system setting.",
           back: "Back to memory overview",
+          missing: "To view the memory overview, add the Jiandu integration in Apps. Jiandu.app is optional.",
+          installing: "Jiandu setup is incomplete. Refresh the overview later or check its status in Apps.",
           errors: {
-            unavailable: "Memory overview is temporarily unavailable. Check that the backend supports memory statistics, then retry.",
+            unavailable: "Memory overview is temporarily unavailable. Try again later.",
             malformed: "Memory statistics could not be verified. Update the service or try again later.",
             denied: "You do not have permission to read the memory overview. Check service access.",
           },

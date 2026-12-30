@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { createTicketWork, type TicketWorkController } from "./createTicketWork"
 import { TicketWorkAvailability } from "./TicketWorkAvailability"
 import { TicketWorkPanel } from "./TicketWorkPanel"
+import { conversationTicket } from "./conversationTicket"
 import { flushWorkTest, settleWorkTest } from "./workTestHarness"
 import { scopeAvailability, TicketScopeUnavailableError } from "@services/tickets/availability"
 import { ticketClient } from "@services/tickets/client"
@@ -171,6 +172,38 @@ it("requires the objective capability and clears the view when owner access is l
   }
 })
 
+it("keeps board message review outside either accepted report and leaves the queue untouched", async () => {
+  await changeLocale("zh-CN")
+  snapshot.views = snapshot.views.slice(0, 2)
+  for (const [index, view] of snapshot.views.entries()) {
+    const id = view.ticket.id
+    view.ticket.contract.title = index ? "黄色报告" : "红色报告"
+    Object.assign(view.ticket, { state: "accepted", blocked: null, active_assignment: null,
+      accepted_submission: "result-" + id, updated_seq: 7 + index })
+    view.requests = []
+    view.submissions = [{ id: "result-" + id, work_id: id, generation: 1, contract_revision: 1,
+      stale: false, updated_seq: 7 + index, artifacts: [{ uri: "managed:report", sha256: id.repeat(64) }], evidence: [] }]
+  }
+  Object.assign(snapshot.scope.overview.data, { ticket_count: 2, work_count: 2, states: { accepted: 2 }, open_questions: 0,
+    pending_ingress: { count: 3, oldest: { message_id: "old-chat", proposal_saved: false } } })
+  await mount()
+  expect(conversationTicket(controller)?.ticket.contract.title).toBeUndefined()
+  const button = (text: string) => [...container.querySelectorAll("button")].find(node => node.textContent === text)
+  for (const { ticket } of snapshot.views) {
+    const row = container.querySelector(`[data-testid="ticket-work-${ticket.id}"]`)!
+    await settleWorkTest(() => row.querySelector<HTMLButtonElement>(".work-focus")!.click())
+    expect(button("查看最早的消息")).toBeUndefined()
+    expect(container.textContent).not.toContain("3 条")
+    expect(row.textContent).toContain("这张工单无需你做决定")
+    expect(button("读取成果 1 · " + ticket.contract.title)).toBeDefined()
+    await settleWorkTest(() => button("所有工单")!.click())
+    expect(container.textContent).toContain("整个看板有 3 条消息待分类")
+    expect(button("查看最早的消息")).toBeDefined()
+  }
+  expect(ticketClient.inspectIngress).not.toHaveBeenCalled()
+  expect(ticketClient.dismissIngress).not.toHaveBeenCalled()
+})
+
 it.each(["read-only", "saved proposal"])("allows reviewing the oldest pending message with a %s but keeps it intact", async (reason) => {
   await changeLocale("zh-CN")
   const oldest = { message_id: "old-chat", proposal_saved: reason === "saved proposal" }
@@ -179,7 +212,7 @@ it.each(["read-only", "saved proposal"])("allows reviewing the oldest pending me
   vi.mocked(ticketClient.inspectIngress).mockResolvedValue({ ...oldest, text: "Hello there" })
   await mount()
   const button = (text: string) => [...container.querySelectorAll("button")].find((node) => node.textContent === text)
-  expect(container.textContent).toContain("2 条工单消息待处理")
+  expect(container.textContent).toContain("整个看板有 2 条消息待分类")
   expect(ticketClient.inspectIngress).not.toHaveBeenCalled()
   await settleWorkTest(async () => button("查看最早的消息")!.click())
   expect(ticketClient.inspectIngress).toHaveBeenCalledExactlyOnceWith("old-chat")
