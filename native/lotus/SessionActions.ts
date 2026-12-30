@@ -164,7 +164,7 @@ export function pendingQuestion(sid: string, data: unknown, workspace?: string):
   }
 }
 
-export function sessionActions(target: Connection, active: () => boolean) {
+export function sessionActions(target: Connection, active: () => boolean, acceptWithdrawal = active) {
   const sid = target.session,
     path = sessionURL(target),
     api = target.base + "/api/v1/"
@@ -180,7 +180,7 @@ export function sessionActions(target: Connection, active: () => boolean) {
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
-    check(active())
+    check(method === "DELETE" ? acceptWithdrawal() : active())
     return response
   }
   async function call(url: string, method = "GET", body?: unknown, etag?: string, nonce?: string): Promise<unknown> {

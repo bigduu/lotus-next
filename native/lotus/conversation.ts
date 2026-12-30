@@ -423,6 +423,12 @@ export function createConversation(primary: Primary | false = false, restoreBack
   })
   const valid = (g: number) => !destroyed && g === generation
   const sameService = (g: number) => !destroyed && g === serviceGeneration
+  function captureVisit() {
+    const g = generation, service = serviceGeneration, visit = connected(), admitted = owner()
+    const account = sameAuthorization(base())
+    return () => valid(g) && sameService(service) && visit === connected() && admitted === owner() &&
+      account() && admittedHere() && (!primary || primary.base() === base())
+  }
   let closeLocal: (() => void) | undefined
   const clearStream = () => {
     closeLocal?.()
@@ -1871,6 +1877,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     firstBlocked,
     discardFirstDelivery,
     withdrawals,
+    captureVisit,
     protectedDraft,
     editor,
     textSaveFailed: recovery.saveFailed,

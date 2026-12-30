@@ -365,8 +365,12 @@ function GuidancePanel(props: { ctx: ActionContext }) {
   })
   const canGuide = () => c.running() && !info()?.waiting
   let epoch = 0
+  // On remount wait for a previous panel's write before reading the queue.
+  let pendingOnMount = untracked(() => c.busy())
   effect(() => {
     changed()
+    if (pendingOnMount && c.busy()) return
+    pendingOnMount = false
     const version = ++epoch
     untracked(() => {
       if (!active()) return
@@ -442,20 +446,29 @@ function GuidancePanel(props: { ctx: ActionContext }) {
       }
     })
   }
+  // A DELETE sent from a split pane can finish after its transcript unmounts.
+  // New requests require the visible panel. Only the terminal acknowledgement
+  // belongs to the surviving conversation and its original login.
+  function withdrawal() {
+    const seen = info()
+    const visit = c.captureVisit?.() ?? active
+    const receiving = () => visit() && !c.connecting() && c.base() === target.base && c.selected() === target.session &&
+      seen?.birth === info()?.birth && seen?.created === info()?.created && info()?.executionAllowed === true
+    return { seen, receiving, client: sessionActions(target, () => active() && receiving(), receiving) }
+  }
   function withdraw(item: Guidance) {
     void write(async () => {
-      const id = item.id
-      const seen = info()
-      const removed = await api.withdraw(item, seen?.birth, seen?.created)
-      if (active() && seen?.created === info()?.created) {
-        const held = c.retention?.current()
-        if (held?.value.delivery?.guidance && held.value.delivery.id === id) await c.retention.accepted(held)
-        if (!active()) return
-        if (removed && seen?.birth && seen.birth === info()?.birth) c.withdrawals?.hold(removed)
-        if (cache.get(key)?.id === id) cache.delete(key)
-        queued.update((items) => items.filter((m) => m.id !== id))
-        accepted.update((items) => items.filter((m) => m.id !== id))
+      const { seen, receiving, client } = withdrawal()
+      const removed = await client.withdraw(item, seen?.birth, seen?.created)
+      if (!receiving()) return
+      if (seen?.birth) c.withdrawals?.hold(removed)
+      if (cache.get(key)?.id === item.id) cache.delete(key)
+      if (active()) {
+        queued.update((items) => items.filter((m) => m.id !== item.id))
+        accepted.update((items) => items.filter((m) => m.id !== item.id))
       }
+      const held = c.retention?.current()
+      if (held?.value.delivery?.guidance && held.value.delivery.id === item.id) await c.retention.accepted(held)
     })
   }
   return (
