@@ -12,6 +12,68 @@ import {
 } from "./messageProjection"
 import { validRevision } from "./BambooSession"
 import { createReplyReveal, nextPrefix } from "./replyReveal"
+import { committedPosition, scrollIntent } from "./transcriptScroll"
+import { isPlainReply } from "./transcriptWindow"
+
+test("only saved assistant prose and ordinary code can be parked", () => {
+  const row = { id: "a", role: "assistant" as const, created_at: "", historyIndex: 0, content: "已完成" }
+  expect(isPlainReply(row)).toBe(true)
+  expect(isPlainReply({ ...row, content: "~~~ts\nconst ids = [0, 1]\n~~~" })).toBe(true)
+  expect(isPlainReply({ ...row, role: "user" })).toBe(false)
+  expect(isPlainReply({ ...row, historyIndex: undefined })).toBe(false)
+  expect(isPlainReply({ ...row, tools: [{ id: "q", name: "calc" }] })).toBe(false)
+  expect(isPlainReply({ ...row, images: ["history.gif"] })).toBe(false)
+  expect(isPlainReply({ ...row, reasoningRef: "one" })).toBe(false)
+  expect(isPlainReply({ ...row, reasoning: "note" })).toBe(false)
+  for (const content of [
+    "~~~lotus-ui\n{}\n~~~", "~~~lotus-jsx\n{}\n~~~", "~~~mermaid\nflowchart LR\n~~~",
+    "![image](local)", "[review](file)", "[ref]: target", "https://example.org",
+  ]) expect(isPlainReply({ ...row, content })).toBe(false)
+})
+
+test("only a unique new assistant occurrence in the same lifetime can take a live reading position", () => {
+  const lifetime = { birth: "one", created: "original" }
+  const mark = { row: '["live","response"]', liveId: "response", offset: 340, height: 520, lifetime, index: 92 }
+  const saved = { id: "response", role: "assistant" as const, content: "ok", created_at: "", historyIndex: 93 }
+  expect(committedPosition(mark, { ...lifetime }, [saved])).toEqual({
+    row: '[93,"response"]', offset: 340, height: 520, lifetime, index: 93,
+  })
+  expect(committedPosition(mark, lifetime, [saved, { ...saved, historyIndex: 94 }])).toBe(mark)
+  expect(committedPosition(mark, lifetime, [saved], [saved.id, saved.id])).toBe(mark)
+  expect(committedPosition(mark, lifetime, [{ ...saved, historyIndex: 20 }])).toBe(mark)
+  expect(committedPosition(mark, lifetime, [{ ...saved, role: "user" }])).toBe(mark)
+  for (const other of [{ ...lifetime, birth: "two" }, { ...lifetime, created: "later" }, { birth: "one" },
+    { created: "original" }, undefined]) expect(committedPosition(mark, other, [saved])).toBe(mark)
+})
+
+test("successive AppKit offsets from one reflow keep following unless the user scrolls", () => {
+  const bottom = { y: 14678, content: 15872, viewport: 1194 }
+  const measured = { y: 13428, content: 16090, viewport: 1194 }
+  expect(scrollIntent(bottom, measured, false, false)).toBe("layout")
+  expect(scrollIntent(bottom, measured, true, false)).toBe("reading")
+  const first = { y: 14896, content: 16445, viewport: 1194 }
+  const second = { ...first, y: 14207 }
+  expect(scrollIntent(first, second, false, true)).toBe("layout")
+  expect(scrollIntent(first, second, true, true)).toBe("reading")
+  expect(scrollIntent(first, second, false, false)).toBe("reading")
+})
+test("the last reflow of a reopened transcript can rebound from beyond the scroll range", () => {
+  // AppKit may keep an older offset for a frame after the visible rows shrink.
+  const stale = { content: 17004, viewport: 1194, y: 15947 }
+  const rebound = { ...stale, y: 15319 }
+  expect(scrollIntent(stale, rebound, false, true)).toBe("layout")
+  expect(scrollIntent(stale, rebound, true, true)).toBe("reading")
+  const end = { ...stale, y: 15810 }
+  expect(scrollIntent(end, stale, false, true)).toBe("layout")
+  expect(scrollIntent(end, { ...end, y: end.y - 30 }, false, true)).toBe("reading")
+})
+test("a small upward step leaves the end and a viewport resize cannot resume following", () => {
+  const bottom = { y: 14678, content: 15872, viewport: 1194 }
+  const reading = { ...bottom, y: 14648 }
+  expect(scrollIntent(bottom, reading, false, true)).toBe("reading")
+  expect(scrollIntent(reading, { ...reading, viewport: 1224 }, false, false)).toBe("layout")
+  expect(scrollIntent(reading, bottom, false, false)).toBe("latest")
+})
 
 const created_at = "2026-12-19T03:00:00Z"
 const delta = (version: number, offset: number, content: string) => ({

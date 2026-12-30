@@ -1,8 +1,14 @@
 import { Button, TextField } from "../lotus-kit"
-import { computed, mount, signal, Text, View } from "nsh"
+import { computed, host, mount, signal, Text, View } from "nsh"
 import { Transcript, type InteractiveConversation } from "./ChatView"
 import { readHistory } from "./ConversationHistory"
-import { applyMessageHistory, emptyMessageTranscript, messageTranscriptToUi, prependHistory } from "./messageProjection"
+import {
+  applyMessageChannelEvent,
+  applyMessageHistory,
+  emptyMessageTranscript,
+  messageTranscriptToUi,
+  prependHistory,
+} from "./messageProjection"
 import { blankActivity, projectActivity } from "./ChatActivity"
 import { readSession } from "./BambooSession"
 
@@ -31,7 +37,7 @@ function Fixture() {
     rows: computed(() => messageTranscriptToUi(state())),
     busy: signal(false),
     connecting: () => false,
-    loading: () => false,
+    loading: signal(false),
     truncated: () => false,
     refreshList: () => {},
     select: selected.set,
@@ -49,6 +55,21 @@ function Fixture() {
     state.set(applyMessageHistory(state(), page, 0))
     running.set(snapshot.running)
     info.set({ ...snapshot, birth: "original", executionAllowed: true })
+  }
+  function append() {
+    const version = (state().liveVersion ?? 0) + 1
+    const text = state().live[0]?.content ?? ""
+    state.update((old) =>
+      applyMessageChannelEvent(old, {
+        type: "delta",
+        version,
+        message_id: "live",
+        created_at: "2026-12-18T21:00:01Z",
+        offset: new TextEncoder().encode(text).length,
+        content: typeof host.params.delta === "string" ? host.params.delta
+          : "第 " + version + " 段\n\n~~~ts\nconst n = " + version + "\n~~~\n\n已完成 " + version + "\n\n",
+      }),
+    )
   }
   function event(type: string) {
     state.update((old) => ({
@@ -97,13 +118,28 @@ function Fixture() {
       <Text>{"images " + images().length}</Text>
       <View class="flex-row">
         <Button id="child-request" label="子任务请求" onPress={() => event("child_approval_requested")} />
+        <Button id="next-delta" label="追加片段" onPress={append} />
         <Button
           id="child-change"
           label="子任务变化"
           onPress={() => setTimeout(() => event("child_approval_changed"), 900)}
         />
       </View>
-      <Button id="leave" label="离开" onPress={() => selected.set("")} />
+      <View class="flex-row">
+        <Button id="leave" label="离开" onPress={() => selected.set("")} />
+        <Button id="replace-actor" label="换代" onPress={() => info.set({
+          ...(info() as object), created: "2026-12-19T21:00:00Z",
+        })} />
+        <Button id="long-delta" label="长回复" onPress={() => {
+          for (let i = 0; i < 12; i++) append()
+        }} />
+        <Button id="committed" label="重读历史" onPress={() => {
+          c.loading.set(true)
+          state.set(emptyMessageTranscript())
+          selected.set("one")
+          void init().finally(() => c.loading.set(false))
+        }} />
+      </View>
       <If when={selected() === "one"} else={<Text>{"selected " + selected()}</Text>}>
         <Transcript chat={c} />
       </If>
