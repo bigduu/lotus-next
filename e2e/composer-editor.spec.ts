@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test"
 import { actorSnapshotFixture } from "../src/test/fixtures/actorSnapshot.js"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 import { clearComposerDraft, composerText, expectComposerText } from "./support/composer.js"
+import { omitColorMixAndHas } from "./support/legacyWebview.js"
 
 const mainId = "all-surface-session"
 const sideId = "composer-other-session"
@@ -1222,7 +1223,8 @@ for (const home of [true, false]) {
   })
 }
 
-test("Bodhi drops file references only inside the composer and sends the exact paths", async ({ page }) => {
+async function installBodhiDrops(page: Page, read: (path: string) => Promise<string>) {
+  await page.exposeFunction("readDroppedImage", read)
   await page.addInitScript((port) => {
     const callbacks = new Map<number, (event: unknown) => void>()
     const listeners = new Map<string, number>()
@@ -1235,7 +1237,10 @@ test("Bodhi drops file references only inside the composer and sends the exact p
           callbacks.set(id, callback)
           return id
         },
-        async invoke(command: string, args: { event: string; handler: number }) {
+        async invoke(command: string, args: { event: string; handler: number; path: string }) {
+          if (command === "read_local_image") {
+            return (window as typeof window & { readDroppedImage: typeof read }).readDroppedImage(args.path)
+          }
           if (command === "plugin:window|scale_factor") return devicePixelRatio
           if (command === "plugin:window|inner_size") return { width: innerWidth * 1.2 * devicePixelRatio, height: innerHeight * 1.2 * devicePixelRatio }
           if (command === "plugin:event|listen") {
@@ -1253,20 +1258,32 @@ test("Bodhi drops file references only inside the composer and sends the exact p
       if (id) callbacks.get(id)?.({ payload })
     })
   }, Number(new URL(standaloneScenario.origin).port))
-  const { editor, chats, observation } = await openComposer(page, [], { selectRoot: true })
-  await editor.fill("Check")
-  const paths = [workspace + "/docs/设计 文档@v2.md", workspace + "-other/a.txt", "https://example.org/", "/tmp/line\nbreak"]
-  const drag = (type: string, inside = true) => editor.evaluate((element, data) => {
+}
+
+function dragFiles(editor: Locator, paths: string[]) {
+  return (type: string, inside = true) => editor.evaluate((element, data) => {
     const box = element.getBoundingClientRect()
     const scale = navigator.userAgent.includes("Windows") ? devicePixelRatio : 1.2
     const position = data.inside ? { x: (box.right - 16) * scale, y: (box.top + 16) * scale } : { x: 1, y: 1 }
     window.dispatchEvent(new CustomEvent("fixture-drag", { detail: { ...data, position } }))
   }, { type, paths, inside })
+}
+
+test("Bodhi drops file references only inside the composer and sends the exact paths", async ({ page }) => {
+  const reads: string[] = []
+  await installBodhiDrops(page, async path => { reads.push(path); return "" })
+  const { editor, chats, observation } = await openComposer(page, [], { selectRoot: true })
+  const paths = [workspace + "/docs/设计 文档@v2.md", workspace + "-other/a.txt", "https://example.org/", "/tmp/line\nbreak"]
+  const drag = dragFiles(editor, paths)
+  await omitColorMixAndHas(page)
+  expect(await editor.locator("p").first().evaluate(node => getComputedStyle(node, "::before").content)).not.toBe("none")
+  await editor.fill("Check")
   const hint = page.getByText("Drop to reference files", { exact: true })
   await expect(async () => {
     await drag("enter")
     await expect(hint).toBeVisible({ timeout: 300 })
   }).toPass({ timeout: 4000 })
+  await expect(hint.locator("..")).toHaveCSS("background-color", /^rgba\(.*, 0\.\d+\)$/)
   await drag("over", false)
   await expect(hint).toHaveCount(0)
   await drag("drop", false)
@@ -1279,7 +1296,9 @@ test("Bodhi drops file references only inside the composer and sends the exact p
   await expect(hint).toHaveCount(0)
   const mentions = editor.locator('[data-type="mention"][contenteditable="false"]')
   await expect(mentions).toHaveText(["@docs/设计 文档@v2.md", "@" + paths[1]])
+  expect(await mentions.first().evaluate(node => getComputedStyle(node).backgroundColor !== getComputedStyle(node).color)).toBe(true)
   await expect(editor).toBeFocused()
+  await expect(editor).toHaveCSS("box-shadow", "none")
   await page.keyboard.insertText("please")
   const message = "Check @docs/设计 文档@v2.md @" + paths[1] + " please"
   await expectComposerText(editor, message)
@@ -1291,7 +1310,87 @@ test("Bodhi drops file references only inside the composer and sends the exact p
   await editor.press("Enter")
   await expect.poll(() => chats.map((request) => request.message)).toEqual([message])
   expect(chats[0].images ?? []).toHaveLength(0)
+  expect(reads).toEqual([])
   expect(observation.pageErrors).toEqual([])
+})
+
+test("Bodhi drops images as attachments, keeps other references and never sends a local image path", async ({ page }) => {
+  const reads: string[] = []
+  const url = "data:image/png;base64," + pixel
+  await installBodhiDrops(page, async path => {
+    reads.push(path)
+    if (path.endsWith("missing.jpg")) throw new Error("Image could not be opened")
+    return url
+  })
+  const { editor, chats, observation } = await openComposer(page, [], { selectRoot: true })
+  await editor.fill("Check")
+  const path = "/tmp/private/截图 1.PNG"
+  const drag = dragFiles(editor, [path])
+  const hint = page.getByText("Drop to add images", { exact: true })
+  await expect(async () => {
+    await drag("enter")
+    await expect(hint).toBeVisible({ timeout: 300 })
+  }).toPass({ timeout: 4000 })
+  const surface = page.locator("[data-composer-surface]")
+  await expect(surface).toHaveCSS("box-shadow", "none")
+  await drag("leave")
+  await expect(hint).toHaveCount(0)
+  await expect(surface).not.toHaveCSS("box-shadow", "none")
+  await drag("drop", false)
+  expect(reads).toEqual([])
+  await drag("drop")
+  const previews = page.locator("[data-composer-attachments] img")
+  await expect(previews).toHaveAttribute("src", url)
+  await expect(previews).toHaveAttribute("alt", "截图 1.PNG")
+  await expect(previews).toHaveCSS("object-fit", "contain")
+  await expectComposerText(editor, "Check")
+  await page.getByRole("button", { name: "Remove image" }).click()
+  await expect(previews).toHaveCount(0)
+
+  const paths = [workspace + "/README.md", "C:\\private\\image.jpg", "/tmp/missing.jpg", path]
+  const mixed = dragFiles(editor, paths)
+  await mixed("enter")
+  await expect(page.getByText("Drop to attach images and reference files")).toBeVisible()
+  await mixed("drop")
+  await expect(page.getByRole("alert").filter({ hasText: "missing.jpg" })).toBeVisible()
+  await expect(previews).toHaveCount(2)
+  await expect(editor.locator('[data-type="mention"]')).toHaveText(["@README.md"])
+  expect(reads).toEqual([path, ...paths.slice(1)])
+  await drag("drop")
+  await expect(previews).toHaveCount(3)
+  await expect(page.getByRole("alert").filter({ hasText: "missing.jpg" })).toHaveCount(0)
+  await page.getByRole("button", { name: "Remove image" }).last().click()
+  await expect(previews).toHaveCount(2)
+  expect(chats).toHaveLength(0)
+  await editor.press("Enter")
+  await expect.poll(() => chats.length).toBe(1)
+  expect(chats[0].message.trim()).toBe("Check @README.md")
+  expect(chats[0].images).toEqual(["image.jpg", "截图 1.PNG"].map(name => expect.objectContaining({
+    name, type: "image/png", base64: pixel, size: Buffer.from(pixel, "base64").length,
+  })))
+  expect(JSON.stringify(chats)).not.toContain("private")
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("Bodhi holds submission while reading and discards late images after a draft switch", async ({ page }) => {
+  let finish!: (url: string) => void
+  const pending = new Promise<string>(resolve => { finish = resolve })
+  const reads: string[] = []
+  await installBodhiDrops(page, async path => { reads.push(path); return pending })
+  const { editor, chats } = await openComposer(page, [], { selectRoot: true })
+  await editor.fill("Keep")
+  await dragFiles(editor, ["/tmp/late.png"])("drop")
+  await expect.poll(() => reads).toEqual(["/tmp/late.png"])
+  await expect(editor).toHaveAttribute("aria-busy", "true")
+  await editor.press("Enter")
+  await selectSession(page, "Other composer draft")
+  finish("data:image/png;base64," + pixel)
+  await page.locator('input[type="file"]').setInputFiles({ name: "other.png", mimeType: "image/png", buffer: Buffer.from(pixel, "base64") })
+  await expect(page.locator("[data-composer-attachments] img")).toHaveAttribute("alt", "other.png")
+  await selectSession(page, "Composer editor acceptance")
+  await expectComposerText(editor, "Keep")
+  await expect(page.locator("[data-composer-attachments] img")).toHaveCount(0)
+  expect(chats).toHaveLength(0)
 })
 
 test("a rejected image request keeps the draft and compresses only on request", async ({ page }) => {

@@ -78,6 +78,10 @@ export const ComposerDraftCompletion = Extension.create<{
         },
       },
       props: {
+        attributes(state) {
+          const suggestion = key.getState(state)
+          return { class: suggestion && suggestion.completion === getCompletion() ? "has-draft-completion" : "" }
+        },
         decorations(state) {
           const suggestion = key.getState(state)
           if (!suggestion || suggestion.completion !== getCompletion()) return null

@@ -8,6 +8,7 @@ export function SessionDeletionDialog(props: { deletion: SessionDeletion }) {
   return (
     <Show when={props.deletion.confirmation()}>{(request) => (
       <ConfirmActionDialog open title={text(request().batch ? "session_delete_selected_title" : "delete_session_d51250d1")}
+        class="sm:pb-4"
         description={request().batch ? text("session_delete_selected_description")
           : text("delete_session_description", { title: request().targets[0].title })}
         details={request().batch && <>
