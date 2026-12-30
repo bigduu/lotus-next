@@ -65,6 +65,21 @@ describe("streaming prose", () => {
     }
   })
 
+  it("keeps completed rows of a single growing table and reparses its unfinished row", () => {
+    const stream = createStreamingProse()
+    const row = "|[项目](https://example.test)|含 `a\\|b` 的说明|\n"
+    let text = "进度\n\n|项目|状态|\n|:---|---:|\n" + row.repeat(45)
+    stream(text, true, parse)
+    for (const fragment of ["|未完成|", "补全|\n", row.repeat(9), "\n后文\n\n```js\nstart()\n```"]) {
+      text += fragment
+      const current = stream(text, true, tail => {
+        expect(tail.length).toBeLessThan(1_000)
+        return parse(tail)
+      })
+      expect(current).toEqual(parse(text))
+    }
+  })
+
   it("leaves references, open fences and list continuations with the full parser", () => {
     const text = report.repeat(24)
     const stream = createStreamingProse()
