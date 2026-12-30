@@ -6,6 +6,7 @@ import type { Conversation } from "./conversation"
 import { createSessionActivity, ActivityFilters } from "./SessionActivity"
 import { SessionRow } from "./SessionMenu"
 import {
+  historyOwner,
   member,
   mutateOne,
   readGroups,
@@ -18,7 +19,7 @@ import {
 type Tab = "recent" | "pin" | "project"
 type Entry =
   { type: "row"; item: Listed } | { type: "heading"; id: string; title: string; count: number; nested: boolean }
-type Selection = { base: string; targets: BatchItem[] }
+type Selection = { base: string; targets: BatchItem[]; sameOwner(): boolean }
 
 const untitled = () => shell("untitled")
 
@@ -241,12 +242,13 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
     else closed.add(id)
     folds.set(closed)
   }
+  const candidate = (item: Listed) => member(c.base(), item, c.historyLifetimes?.(item.id))
   const protectedItem = (item: Listed) =>
-    !member(c.base(), item) || c.list().filter((s) => s.id === item.id).length !== 1
-  const picked = (item: Listed) => selection()?.targets.some((t) => sameTarget(member(c.base(), item), t)) ?? false
+    !candidate(item) || c.list().filter((s) => s.id === item.id).length !== 1
+  const picked = (item: Listed) => selection()?.targets.some((t) => sameTarget(candidate(item), t)) ?? false
   function toggle(item: Listed) {
     const current = selection(),
-      entry = member(c.base(), item)
+      entry = candidate(item)
     if (!entry || !current || current.base !== c.base() || busy() || review() || protectedItem(item)) return
     const targets = current.targets.filter((t) => t.session !== item.id)
     selection.set({ ...current, targets: picked(item) ? targets : [...targets, entry] })
@@ -278,13 +280,17 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
         progress.set(saved + errors.length + 1 + " / " + current.targets.length)
         const same = () => {
           const list = c.list().filter((s) => s.id === item.session)
-          return active() && list.length === 1 && sameTarget(member(c.base(), list[0]), item)
+          return active() && current.sameOwner() && !c.connecting() && !c.peerLocked?.() &&
+            !(action === "delete" && c.hasDetachedDraft?.(item.session)) &&
+            list.length === 1 && sameTarget(candidate(list[0]), item)
         }
         const status = await mutateOne(item, action, same)
         if (!active()) break
-        if (status === "saved") {
+        if (typeof status === "object" && same()) {
           saved++
-          if (action === "delete") c.forgetSession(item.session)
+          c.forgetSession(item.session, status.deleted)
+        } else if (status === "saved") {
+          saved++
         } else {
           if (status === "changed") changed++
           errors.push({
@@ -400,7 +406,7 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
             </Each>
           </View>
           <If
-            when={c.list().some((item) => !!member(c.base(), item))}
+            when={c.list().some((item) => !!candidate(item))}
             else={
               <IconButton
                 id="toggle-list"
@@ -432,7 +438,7 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
               onPress={() => {
                 expanded.set(true)
                 result.set(null)
-                selection.set({ base: c.base(), targets: [] })
+                selection.set({ base: c.base(), targets: [], sameOwner: historyOwner(c.base()) })
               }}
             />
           </If>

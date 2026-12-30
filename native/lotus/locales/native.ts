@@ -3,6 +3,24 @@ import { localize } from "../preferences"
 // Native-only strings in the same order as localize(). Use the shared
 // Lotus dictionary directly for strings that also exist in the web client.
 const strings = {
+  credentialReviewRequired: [
+    "请先在连接设置中确认本机草稿的清除范围。", "Review which local drafts will be cleared in connection settings first.",
+    "請先在連線設定中確認本機草稿的清除範圍。", "接続設定で消去されるローカル下書きを先に確認してください。",
+    "Vérifiez d’abord quels brouillons locaux seront effacés dans les paramètres de connexion.",
+    "पहले कनेक्शन सेटिंग में देखें कि कौन से स्थानीय ड्राफ़्ट हटाए जाएँगे।",
+  ],
+  credentialReviewWarning: [
+    "验证成功后，将清除本档案在两栏中的草稿、附件、侧聊提问、讨论草稿和待核对的发送记录。清除记录不会撤回已发送的消息。",
+    "After sign-in, both panes will lose this profile’s local drafts, attachments, side questions, discussion drafts and unconfirmed delivery records. Sent messages will remain on the server.",
+    "驗證成功後，將清除此檔案在兩欄中的草稿、附件、側聊提問、討論草稿和待核對的傳送記錄。清除記錄不會撤回已傳送的訊息。",
+    "認証に成功すると、このプロファイルの両ペインの下書き、添付ファイル、サイドチャットの質問、ディスカッションの下書き、送信未確認の記録が消去されます。送信済みのメッセージはサーバーに残ります。",
+    "Après connexion, les brouillons, pièces jointes, questions annexes, brouillons de discussion et envois à vérifier de ce profil seront effacés des deux volets. Les messages envoyés resteront sur le serveur.",
+    "साइन इन होने पर दोनों पैनल से इस प्रोफ़ाइल के ड्राफ़्ट, अटैचमेंट, साइड चैट के सवाल, चर्चा के ड्राफ़्ट और अपुष्ट डिलीवरी के रिकॉर्ड हट जाएँगे। भेजे गए संदेश सर्वर पर रहेंगे।",
+  ],
+  credentialReviewAction: [
+    "验证并清除本机草稿", "Sign in and clear local drafts", "驗證並清除本機草稿", "認証して下書きを消去",
+    "Se connecter et effacer les brouillons", "साइन इन करें और ड्राफ़्ट हटाएँ",
+  ],
   serverConnection: ["后端连接", "Server connection", "後端連線", "サーバー接続", "Connexion au serveur", "सर्वर कनेक्शन"],
   connectionType: ["连接方式", "Connection type", "連線方式", "接続方法", "Type de connexion", "कनेक्शन का प्रकार"],
   localBamboo: ["本机 Bamboo", "Local Bamboo", "本機 Bamboo", "ローカル Bamboo", "Bamboo local", "स्थानीय Bamboo"],

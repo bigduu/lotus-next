@@ -71,14 +71,19 @@ export function composerRecovery(input: RecoveryInput) {
     scope = undefined
   }
   cleanup(leave)
-  function forget(origin: string, sid?: string) {
-    if (scope?.origin === origin && (!sid || scope.resource === sid)) {
+  function forget(origin: string, sid?: string, exact?: RecoveryScope) {
+    if (scope?.origin === origin && (!sid || scope.resource === sid) && (!exact || sameRecoveryScope(scope, exact))) {
       dirty = false
       leave()
     }
-    const current = sid ? sessionKey(origin, sid) : prefix(origin)
-    for (const entry of blocked) if (entry.startsWith(current)) blocked.delete(entry)
-    if (input.enabled()) void drafts.remove(origin, sid, forProfile(input.profile()))
+    if (sid && exact) blocked.delete(sessionKey(origin, sid) + JSON.stringify([exact.actor, exact.created]))
+    else {
+      const current = sid ? sessionKey(origin, sid) : prefix(origin)
+      for (const entry of blocked) if (entry.startsWith(current)) blocked.delete(entry)
+    }
+    if (!input.enabled()) return
+    if (exact) void drafts.retain([{ scope: exact }], input.writeGuard?.())
+    else void drafts.remove(origin, sid, forProfile(input.profile()))
   }
   function submit() {
     suppressed = true

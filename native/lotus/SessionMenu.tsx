@@ -8,13 +8,13 @@ import { text } from "./preferences"
 import { shell } from "./locales/shell"
 import { Clipboard, Text, View, signal, token } from "nsh"
 import type { SessionItem } from "./BambooChat"
-import { changeHistory, historyTarget, sameTarget, type BatchItem } from "./SessionBatch"
+import { changeHistory, historyOwner, historyTarget, sameTarget, type BatchItem } from "./SessionBatch"
 import { request, sessionURL } from "./BambooSession"
 import type { Conversation } from "./conversation"
 
 type Operation = "clear" | "delete" | "generate"
 
-type Pending = { target: BatchItem | null; kind: Operation; base: string; sid: string; title: string }
+type Pending = { target: BatchItem | null; kind: Operation; base: string; sid: string; title: string; current(): boolean }
 
 async function apply(c: Conversation, task: Pending) {
   const { base, sid: id, kind: action, target } = task
@@ -25,20 +25,23 @@ async function apply(c: Conversation, task: Pending) {
   try {
     if (action !== "generate") {
       const stillCurrent = () => {
-        if (!target || c.base() !== base || c.connecting() || c.peerLocked?.()) return false
+        if (!target || !task.current() || c.base() !== base || c.connecting() || c.peerLocked?.()) return false
+        if (action === "delete" && c.hasDetachedDraft?.(id)) return false
         const rows = c.list().filter((s) => s.id === id)
         if (rows.length !== 1 || rows[0].is_running || rows[0].thinking_mode === "ultra") return false
         const selected = c.selected() === id
+        if (selected && c.info()?.created && c.info()?.created !== target.created) return false
         if (selected && (c.running() || c.info()?.mode === "ultra")) return false
-        const latest = historyTarget(base, rows[0], selected ? c.info()?.birth : undefined)
+        const latest = historyTarget(base, rows[0], selected ? c.info()?.birth : undefined, c.historyLifetimes?.(id))
         return sameTarget(latest, target)
       }
       const result = target ? await changeHistory(target, action, stillCurrent) : "changed"
       if (base !== c.base()) return
       if (result === "changed") throw Error(shell("sessionChanged"))
-      if (result !== "saved" || !stillCurrent()) throw Error(shell("unconfirmed"))
-      if (action === "delete") c.forgetSession(id)
-      else c.reloadSession(id, true)
+      if (!stillCurrent()) throw Error(shell("unconfirmed"))
+      if (action === "delete" && typeof result === "object") c.forgetSession(id, result.deleted)
+      else if (action === "clear" && result === "saved") c.reloadSession(id, true)
+      else throw Error(shell("unconfirmed"))
     } else {
       const receipt = await (await request(url + "/regenerate-title?wait=true", { method: "POST" }, 35000)).json()
       c.reloadSession(id)
@@ -69,7 +72,7 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
     !!origin() &&
     (c as Conversation & { features?: () => string[] }).features?.().includes("sessions.project_category_list.v1")
   const local = () => props.session.chat_transport === "local-jsonl" || isLocalTextChatId(id())
-  const history = () => historyTarget(c.base(), props.session, active() ? c.info()?.birth : undefined)
+  const history = () => historyTarget(c.base(), props.session, active() ? c.info()?.birth : undefined, c.historyLifetimes?.(id()))
   const pending = signal<Pending | null>(null)
   const remove = () => pending()?.kind === "delete"
   const generate = () => pending()?.kind === "generate"
@@ -77,21 +80,23 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
   const ongoing = () => props.session.is_running || (active() && c.running())
   const restricted = () =>
     !history() || ongoing() || props.session.thinking_mode === "ultra" || (active() && c.info()?.mode === "ultra")
+  const blocked = (key: string) => restricted() || (key === "delete" && c.hasDetachedDraft?.(id()))
   function canConfirm(task: Pending | null) {
     return (
       !!task &&
+      task.current() &&
       !locked() &&
       task.base === c.base() &&
       task.sid === id() &&
       task.title === title() &&
-      (task.kind === "generate" || (!restricted() && sameTarget(task.target, history())))
+      (task.kind === "generate" || (!blocked(task.kind) && sameTarget(task.target, history())))
     )
   }
   const action = (key: string, label: string, icon: Glyph, danger = false) => ({
     id: key,
     label,
     danger,
-    disabled: danger && restricted(),
+    disabled: danger && blocked(key),
     glyph: <Icon name={icon} color={token(danger ? "destructive" : "muted-foreground")} />,
   })
   function choose(key: string) {
@@ -114,14 +119,16 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
           if (status === "failed") c.notice.set(shell("copyFailed"))
         })
         .catch(() => c.notice.set(shell("copyFailed")))
-    if (key === "clear" || key === "delete" || key === "generate")
+    if (key === "clear" || key === "delete" || key === "generate") {
       pending.set({
         kind: key,
         base: c.base(),
         sid: id(),
         title: title(),
         target: history(),
+        current: historyOwner(c.base()),
       })
+    }
   }
   return (
     <View
