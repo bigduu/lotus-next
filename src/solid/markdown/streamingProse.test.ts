@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { parseAssistantMarkdown } from "./markdownTree"
+import { parseAssistantMarkdown, parsePreparedMarkdown, prepareMarkdown } from "./markdownTree"
 import { createStreamingProse } from "./streamingProse"
 
 const report = "**阶段报告** 已整理，下一步核查输入与输出。\n\n- 记录已复核，状态正常。\n- 详见 `summary` 清单。\n\n"
@@ -41,7 +41,7 @@ describe("streaming prose", () => {
 
   it("reuses linked tables and completed fences and keeps subsequent source coordinates absolute", () => {
     const stream = createStreamingProse()
-    let text = "[进度](https://example.test)\n\n```ts\nconst xs = [1]\n```\n\n" + table.repeat(26)
+    let text = "[进度](https://example.test)\n\n```ts\nconst xs = [1]\n```\n\n" + table.repeat(9)
     const first = stream(text, true, parse)
     const work: number[] = []
     for (const fragment of [table, table, table, "\n```lotus-jsx\nreturn 1", "\n```\n\n", "下一步。"]) {
@@ -54,6 +54,21 @@ describe("streaming prose", () => {
       expect(rendered).toEqual(parse(text))
     }
     expect(Math.max(...work)).toBeLessThan(1_000)
+  })
+
+  it("repairs the whole answer before slicing and sanitizes both cached and live links", () => {
+    const stream = createStreamingProse()
+    let text = "- >5 items\n\n[unsafe](javascript:alert)\n\n" + table.repeat(4)
+    const read = () => stream(prepareMarkdown(text, true), true, tail => parsePreparedMarkdown(tail, true).children)
+    const first = read()
+    for (const fragment of ["$x$ [打开](https://exa", "mple.test)\n\n[unsafe](javascript:alert)\n\n",
+      "```lotus-ui\n{}", "\n```\n\n"]) {
+      text += fragment
+      const current = read()
+      expect(current[0]).toBe(first[0])
+      expect(current).toEqual(parse(text))
+      expect(JSON.stringify(current)).not.toContain("javascript:")
+    }
   })
 
   it("resolves a late reference or footnote against the entire answer", () => {

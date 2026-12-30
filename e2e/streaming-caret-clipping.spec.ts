@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+import { expectComposerText } from "./support/composer.js"
 import { installResizeDiagnostics } from "./support/resizeDiagnostics.js"
 
 const SESSION_ID = "all-surface-session"
@@ -90,6 +91,50 @@ async function startCaretFixture(page: Page, history: readonly unknown[] = []) {
   }
   return { observation, input, emit, terminal }
 }
+
+test("draft focus and reading position survive a linked table stream and completion", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium" && info.project.name !== "desktop-webkit")
+  const { input, emit, terminal, observation } = await startCaretFixture(page)
+  const live = page.locator(".assistant-streamdown-streaming")
+  const area = page.locator("[data-chat-body] [data-history-viewport]")
+  const gap = () => area.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)
+  const start = "[进度](https://example.test)\n\n```text\nsummary\n```\n\n|项目|说明|\n|---|---|\n" +
+    "|已完成|正在复核输入与输出。|\n".repeat(80)
+  emit("token", start)
+  await expect(live.locator("tbody tr")).toHaveCount(80)
+  await input.focus()
+  await input.dispatchEvent("compositionstart", { data: "草稿" })
+  await page.keyboard.insertText("草稿")
+  emit("token", "|新增|")
+  await expect(live.locator("tbody tr")).toHaveCount(81)
+  await input.dispatchEvent("compositionend", { data: "草稿" })
+  await expectComposerText(input, "草稿")
+  await expect(input).toBeFocused()
+  await expect.poll(gap).toBeLessThanOrEqual(2)
+  await area.hover({ position: { x: 24, y: 80 } })
+  await page.mouse.wheel(0, -320)
+  await expect.poll(gap).toBeGreaterThan(100)
+  const paused = await area.evaluate(el => el.scrollTop)
+  const end = "已验证|\n\n检查结束。"
+  emit("token", end)
+  await expect(live.locator("tbody tr").last()).toContainText("已验证")
+  await expect(live.locator("[data-assistant-streaming-caret]")).toHaveCount(1)
+  expect(await area.evaluate(el => el.scrollTop)).toBeCloseTo(paused, 0)
+  await page.route(`**/api/v1/history/${SESSION_ID}`, route => route.fulfill({ json: {
+    session_id: SESSION_ID,
+    messages: [{ id: "completed", role: "assistant", content: start + "|新增|" + end, created_at: "2026-10-09T00:00:00Z" }],
+  } }))
+  emit("complete")
+  terminal()
+  const saved = page.locator('[data-message-row="completed"] .assistant-streamdown')
+  await expect(saved.locator("tbody tr")).toHaveCount(81)
+  await expect(saved.getByRole("link", { name: "进度" })).toHaveCount(1)
+  await expect(saved.locator("pre")).toContainText("summary")
+  await expectComposerText(input, "草稿")
+  await expect(input).toBeFocused()
+  await expect.poll(gap).toBeGreaterThan(100)
+  expect(observation.pageErrors).toEqual([])
+})
 
 test("assistant Markdown keeps its width when message actions appear after streaming", async ({ page }, testInfo) => {
   if (testInfo.project.name === "desktop-chromium") await page.setViewportSize({ width: 1856, height: 960 })
