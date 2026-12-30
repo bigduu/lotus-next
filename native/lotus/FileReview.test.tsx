@@ -25,6 +25,173 @@ async function attach(a: App) {
   await a.waitFor("id:file-0")
 }
 
+const discardFiles = "id:forget-disabled-files"
+
+async function stagedFile(options: { imported?: boolean; guest?: boolean; lostReceipt?: boolean } = {}) {
+  let detail: number | "run" = 200
+  const a = await composerApp("one", {
+    [api + "sessions/one"]: () => typeof detail === "number" && detail !== 200 ? { status: detail } :
+      { headers: { etag: '"1"' }, body: { session: { ...root, is_running: detail === "run" } } },
+    [api + "runs/active"]: { status: 403 },
+    [api + "bootstrap"]: options.guest ? { status: 403 } : bootstrap,
+    ...options.lostReceipt ? { ["POST " + api + "chat"]: { error: "lost" } } : {},
+  }, {}, options.imported ? "./ImportedChatFixture.tsx" : undefined, "ab".repeat(16), true)
+  const blocked = options.imported ? "text:Return blocked" : "text:blocked"
+  await a.waitFor("text:First session")
+  await attach(a)
+  await a.waitFor(blocked)
+  function hidden() {
+    expect(a.shows("id:file-0")).toBe(false)
+    expect(a.shows("id:remove-file-0")).toBe(false)
+    expect(a.shows("id:preview-content")).toBe(false)
+    expect(a.texts().some(t => t.includes(file.name) || t.includes("const secret"))).toBe(false)
+  }
+  async function refresh(status: typeof detail, ready = "id:file-0") {
+    detail = status
+    await a.press(options.imported ? "id:refresh-imported" : "id:refresh-current")
+    if (status === 200) return a.waitFor(ready)
+    await a.waitFor("text:Bamboo 返回 HTTP " + (status === "run" ? 403 : status))
+    expect(a.shows(blocked)).toBe(true)
+    hidden()
+  }
+  return { a, refresh, hidden }
+}
+
+for (const status of [403, 404]) {
+  test("inaccessible files · only explicit local removal unblocks return · " + status, async () => {
+    const { a, refresh, hidden } = await stagedFile({ imported: true })
+    const caption = status === 404 ? "Keep my caption" : ""
+    if (caption) await a.type("id:message-input", caption)
+    await refresh(status)
+    const requests = a.requests().length
+    expect(a.shows(discardFiles)).toBe(true)
+    await a.press(discardFiles)
+    await a.waitFor("id:cancel")
+    hidden()
+    await a.press("id:cancel")
+    expect(a.shows("text:Return blocked")).toBe(true)
+    await a.press(discardFiles)
+    await a.waitFor("id:confirm")
+    await a.press("id:confirm")
+    await a.waitUntil(() => !a.shows(discardFiles))
+    expect(a.value("id:message-input")).toBe(caption)
+    if (caption) {
+      expect(a.shows("text:Return blocked")).toBe(true)
+      await a.clear("id:message-input")
+    }
+    await a.waitFor("text:Return ready")
+    hidden()
+    expect(a.requests().length).toBe(requests)
+    expect(a.requests().some(r => r.method !== "GET")).toBe(false)
+    expect(a.storage()[retentionKey]).toBe(undefined)
+  })
+}
+
+test("inaccessible files · same login needs a fresh denial on return, another login cannot discard", async () => {
+  const { a, refresh, hidden } = await stagedFile()
+  await refresh(403)
+  await a.press("id:session-two")
+  await a.waitFor("text:Second session")
+  expect(a.shows(discardFiles)).toBe(false)
+  await a.press("id:session-one")
+  await a.waitFor("text:Bamboo 返回 HTTP 403")
+  expect(a.shows(discardFiles)).toBe(true)
+  await a.press("id:host-exit")
+  await a.press("id:host-return")
+  await a.waitFor("text:handshakes-1")
+  await a.waitFor("text:Bamboo 返回 HTTP 403")
+  expect(a.shows(discardFiles)).toBe(false)
+  hidden()
+  await refresh(200)
+})
+
+test("inaccessible files · an outage, unauthenticated response or failed run lookup cannot authorize removal", async () => {
+  const { a, refresh } = await stagedFile()
+  for (const status of [401, 503, "run"] as const) {
+    await refresh(status)
+    expect(a.shows(discardFiles)).toBe(false)
+    await refresh(200)
+  }
+})
+
+for (const status of [401, 403]) test("inaccessible files · losing access during preview closes it without consuming the local file · " + status, async () => {
+  let deny = false, release: (() => void) | undefined
+  const a = await composerApp("one", {
+    [api + "sessions/one"]: async () => {
+      if (!deny) return { headers: { etag: '"1"' }, body: { session: root } }
+      await new Promise<void>(resolve => { release = resolve })
+      return { status }
+    },
+  })
+  await a.waitFor("text:First session")
+  await attach(a)
+  deny = true
+  await a.press("id:refresh-current")
+  await a.waitUntil(() => !!release)
+  try {
+    await a.press("id:file-0")
+    await a.waitFor("id:preview-content")
+  } finally {
+    release!()
+  }
+  await a.waitFor("text:Bamboo 返回 HTTP " + status)
+  expect(a.shows("id:preview-content")).toBe(false)
+  expect(a.shows(discardFiles)).toBe(status === 403)
+  deny = false
+  await a.press("id:refresh-current")
+  await a.waitFor("id:file-0")
+  expect(a.shows(discardFiles)).toBe(false)
+  expect(a.requests().some(r => r.method !== "GET")).toBe(false)
+})
+
+test("inaccessible files · a guest cannot discard without a verified session", async () => {
+  const { a, refresh } = await stagedFile({ guest: true })
+  await refresh(404)
+  expect(a.shows(discardFiles)).toBe(false)
+  await refresh(200)
+})
+
+test("inaccessible files · a pending receipt stays separate from an unsent file", async () => {
+  const { a, refresh } = await stagedFile({ lostReceipt: true })
+  await a.waitUntil(() => a.enabled("id:send"))
+  await a.press("id:send")
+  await a.waitFor("id:check-delivery")
+  await refresh(403)
+  expect(a.shows(discardFiles)).toBe(false)
+  await refresh(200)
+  await a.waitFor("id:check-delivery")
+  expect(a.requests().filter(r => r.method === "POST").length).toBe(1)
+})
+
+test("inaccessible files · local removal leaves the explicit saved copy and image intact", async () => {
+  const { a, refresh } = await stagedFile()
+  await a.paste("id:message-input", { files: ["./fixtures/icon.png"] })
+  await a.waitFor("id:photo-0")
+  await a.waitUntil(() => a.enabled("id:save-draft"))
+  await a.press("id:save-draft")
+  await a.waitFor("id:forget-draft")
+  const saved = a.storage()[retentionKey]
+  expect(saved.includes(file.name)).toBe(true)
+  await refresh(404)
+  await a.press(discardFiles)
+  await a.waitFor("id:confirm")
+  await a.press("id:confirm")
+  await a.waitUntil(() => !a.shows(discardFiles))
+  expect(a.shows("id:photo-0")).toBe(true)
+  expect(a.shows("text:blocked")).toBe(true)
+  expect(a.storage()[retentionKey]).toBe(saved)
+  await refresh(200, "id:forget-draft")
+  expect(a.shows("id:file-0")).toBe(false)
+  await a.press("id:remove-photo-0")
+  await a.waitUntil(() => a.enabled("id:restore-draft"))
+  await a.press("id:restore-draft")
+  await a.waitFor("id:file-0")
+  await refresh(403)
+  expect(a.shows(discardFiles)).toBe(true)
+  expect(a.storage()[retentionKey]).toBe(saved)
+  expect(a.requests().some(r => r.method !== "GET")).toBe(false)
+})
+
 test("the welcome composer cancels, previews, reopens and removes a local file without a grant or a send", async () => {
   const a = await composerApp("", {}, {}, "./App.tsx")
   await a.waitUntil(() => a.enabled("id:attach-file"))

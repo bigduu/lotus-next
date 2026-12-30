@@ -38,13 +38,13 @@ async function image(ref: Connection, source: string, remaining: number): Promis
 export function withdrawnDrafts(input: {
   target(): Connection
   snapshot(): SessionSnapshot | null
+  inaccessible(): boolean
   captureAccount(): () => boolean
   free(): boolean
   apply(content: DraftContent): void
   report(message: string): void
 }) {
   const items = signal<Guidance[]>([]), reading = signal(false)
-  const inaccessible = signal(false)
   // A 403/404 supplies no Actor identity. Only the login that received every
   // DELETE may discard these copies without seeing their contents.
   const accounts = new WeakMap<Guidance, () => boolean>()
@@ -52,7 +52,7 @@ export function withdrawnDrafts(input: {
     const seen = input.snapshot(), copies = items()
     if (!copies.length) return false
     if (seen) return !!seen.birth && seen.executionAllowed === false
-    return inaccessible() && copies.every(item => accounts.get(item)?.())
+    return input.inaccessible() && copies.every(item => accounts.get(item)?.())
   }
   let epoch = 0
   const drop = (item: Guidance) => items.update((previous) => previous.filter((row) => row !== item))
@@ -89,14 +89,13 @@ export function withdrawnDrafts(input: {
     }
   }
   return {
-    items, reading, restore, drop, inaccessible, discardOnly,
+    items, reading, restore, drop, discardOnly,
     hold(item: Guidance) {
       accounts.set(item, input.captureAccount())
       items.update((previous) => [item, ...previous.filter((row) => !sameGuidance(row, item))])
     },
     replace(next: Guidance[]) {
       epoch++
-      inaccessible.set(false)
       reading.set(false)
       items.set(next)
     },

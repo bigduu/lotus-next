@@ -367,10 +367,28 @@ export function createConversation(primary: Primary | false = false, restoreBack
       if (valid(g)) notice.set(reviewImages())
     }
   }
+  const inaccessible = signal(false)
+  // Reviewing a changed destination replaces the wrapper but not the local
+  // parts. Never renew their login witness on re-entry or after a submission.
+  const unsentFiles = new WeakMap<ReviewedFile["parts"], () => boolean>()
+  function attachedFile(file: ReviewedFile) {
+    const sid = selected(), seen = info()
+    if (!owner() || !admittedHere() || !sid || !seen?.birth || seen.localText) return
+    const account = captureAccount(), lifetime = { birth: seen.birth, created: seen.created }
+    unsentFiles.set(file.parts, () => {
+      const current = observedLifetime(sid)
+      return account() && sid === selected() && !!current && matchesLifetime(lifetime, current)
+    })
+  }
+  function canDiscardFiles() {
+    return inaccessible() && !info() && !retention.busy() && !!files.items().length &&
+      files.items().every(file => unsentFiles.get(file.parts)?.())
+  }
   const files = fileDraft(
     fileTarget,
     () => cannotAttach() || localText() || !!photoReview() || images.loading() || Boolean(selected() && !info()),
     notice.set,
+    attachedFile,
   )
   function pickFile() {
     if (workReference() || photoReview()) return
@@ -403,11 +421,13 @@ export function createConversation(primary: Primary | false = false, restoreBack
     protectedScope.set(hasContent(next) ? authority() : undefined)
     draft.set(next.text)
     images.replace(next.images)
+    next.files.forEach(attachedFile)
     files.replace(next.files)
   })
   const withdrawals: ReturnType<typeof withdrawnDrafts> = withdrawnDrafts({
     target,
     snapshot: info,
+    inaccessible,
     captureAccount,
     free: () => info()?.executionAllowed === true && !locked() && matchesContext() && !hasContent(content()) && !retention.current() && !retention.busy(),
     apply: applyDraft,
@@ -664,7 +684,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       ref = target(),
       liveAtRead = lines().liveVersion
     let readingSession = true
-    withdrawals.inaccessible.set(false)
+    inaccessible.set(false)
     try {
       const value = await readConfirmedSession(ref)
       readingSession = false
@@ -729,7 +749,9 @@ export function createConversation(primary: Primary | false = false, restoreBack
           : e instanceof TypeError || (e instanceof Error && e.name === "AbortError")
         interruptedWithdrawal = temporary ? info() ?? interruptedWithdrawal : undefined
         // A failure of the later active-run lookup says nothing about the session.
-        withdrawals.inaccessible.set(readingSession && e instanceof BambooResponseError && (e.status === 403 || e.status === 404))
+        const status = readingSession && e instanceof BambooResponseError ? e.status : undefined
+        inaccessible.set(status === 403 || status === 404)
+        if ((inaccessible() || status === 401) && files.pending()) files.cancel()
         info.set(null)
         notice.set(messageOf(e))
         if (isLocalTextChatId(ref.session) && running() && attempt < 3) {
@@ -852,6 +874,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       sideQuote.set(saved?.sideQuote ?? "")
       images.replace(saved?.images ?? [])
       files.replace(saved?.files ?? [])
+      inaccessible.set(false)
       withdrawals.replace(saved?.withdrawn ?? [])
       protectedScope.set(saved?.protectedScope)
       skillIds.set(saved?.skillIds ?? [])
@@ -1811,6 +1834,8 @@ export function createConversation(primary: Primary | false = false, restoreBack
         // Leave a manual-only marker for remember() without changing the live UI.
         sending.firstDelivery = { id, current: () => false }
       }
+      // Once submitted, even a missing receipt must go through delivery review.
+      for (const file of reviewed) unsentFiles.delete(file.parts)
       const receipt = await api.submit(base(), oldSid || undefined, text, id, options).catch(async error => {
         if (valid(sendingGeneration) && !unconfirmed && error instanceof api.TextOnlyPhotoError) {
           refusedPhotos.set(true)
@@ -2160,6 +2185,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     imageStatus: vision.status,
     checkImages,
     files,
+    canDiscardFiles,
     pickFile,
     pathReview,
     dropFiles,
