@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { createRevealPlugin } from "@/lib/markdown/proseReveal"
 import { parseAssistantMarkdown, parsePreparedMarkdown, prepareMarkdown } from "./markdownTree"
 import { createStreamingProse } from "./streamingProse"
 
@@ -78,6 +79,23 @@ describe("streaming prose", () => {
     for (const suffix of ["[report]: https://example.test", "[^note]: details"]) {
       expect(stream(initial + suffix, true, parse)).toEqual(parse(initial + suffix))
     }
+  })
+
+  it("keeps the previous caret live when an image is the only trailing block", () => {
+    const stream = createStreamingProse()
+    const reveal = createRevealPlugin("image")
+    const read = (text: string) => {
+      const nodes = stream(prepareMarkdown(text, true), true, tail => {
+        const tree = parsePreparedMarkdown(tail, true)
+        reveal.plugin()(tree)
+        return tree.children
+      })
+      reveal.commit()
+      return JSON.stringify(nodes).match(/"data-assistant-reveal-tail":"true"/g)
+    }
+    const text = "上文。\n\n![插图](https://example.test/" + "a".repeat(700) + ".jpg)"
+    expect(read(text)).toHaveLength(1)
+    expect(read(text + "\n\n下文。")).toHaveLength(1)
   })
 
   it("keeps completed rows of a single growing table and reparses its unfinished row", () => {

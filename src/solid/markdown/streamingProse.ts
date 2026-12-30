@@ -34,6 +34,10 @@ function bodyOf(table: Element) {
   return table.children.find((node): node is Element => node.type === "element" && node.tagName === "tbody")
 }
 
+function hasText(node: RootContent): boolean {
+  return node.type === "text" ? !!node.value.trim() : node.type === "element" && node.children.some(hasText)
+}
+
 // A GFM table can itself be a long stream. Repeat the real header and
 // alignment row so the parser still owns cell counts, escaping and links.
 // Reuse only rows before a confirmed body row, keeping the live row intact.
@@ -99,8 +103,13 @@ export function createStreamingProse() {
     // Only a real top-level block after a blank line may start the next
     // parse. Blank lines inside lists, fenced code and blockquotes do not
     // qualify. Retain the start of the block in the validity check too.
+    // An image-only tail leaves the streaming caret on earlier prose.
+    // Keep that last non-empty text in the live render as well.
+    let liveText = false
     for (let i = changed.length - 1; i >= 0; i--) {
       const block = changed[i]
+      liveText ||= hasText(block)
+      if (!liveText) continue
       if (block.type !== "element" || !block.position || !BOUNDARIES.has(block.tagName)) continue
       const { offset, line } = block.position.start
       if (offset === undefined || offset > source.length - MIN_TAIL) continue
