@@ -32,10 +32,10 @@ test("only saved assistant prose and ordinary code can be parked", () => {
 })
 
 test("only a unique new assistant occurrence in the same lifetime can take a live reading position", () => {
-  const mark = { row: '["live","response"]', liveId: "response", offset: 340, lifetime: "one", index: 92 }
+  const mark = { row: '["live","response"]', liveId: "response", offset: 340, height: 520, lifetime: "one", index: 92 }
   const saved = { id: "response", role: "assistant" as const, content: "ok", created_at: "", historyIndex: 93 }
   expect(committedPosition(mark, "one", [saved])).toEqual({
-    row: '[93,"response"]', offset: 340, lifetime: "one", index: 93,
+    row: '[93,"response"]', offset: 340, height: 520, lifetime: "one", index: 93,
   })
   expect(committedPosition(mark, "one", [saved, { ...saved, historyIndex: 94 }])).toBe(mark)
   expect(committedPosition(mark, "one", [saved], [saved.id, saved.id])).toBe(mark)

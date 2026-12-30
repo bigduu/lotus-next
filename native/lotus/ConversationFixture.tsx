@@ -1,5 +1,5 @@
 import { Button, TextField } from "../lotus-kit"
-import { computed, mount, signal, Text, View } from "nsh"
+import { computed, host, mount, signal, Text, View } from "nsh"
 import { Transcript, type InteractiveConversation } from "./ChatView"
 import { readHistory } from "./ConversationHistory"
 import {
@@ -66,7 +66,8 @@ function Fixture() {
         message_id: "live",
         created_at: "2026-12-18T21:00:01Z",
         offset: new TextEncoder().encode(text).length,
-        content: "第 " + version + " 段\n\n~~~ts\nconst n = " + version + "\n~~~\n\n已完成 " + version + "\n\n",
+        content: typeof host.params.delta === "string" ? host.params.delta
+          : "第 " + version + " 段\n\n~~~ts\nconst n = " + version + "\n~~~\n\n已完成 " + version + "\n\n",
       }),
     )
   }

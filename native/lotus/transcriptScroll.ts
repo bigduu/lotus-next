@@ -27,7 +27,9 @@ export function committedPosition(mark: ReadingPosition, lifetime: string | unde
     candidate = row
   }
   if (candidate?.historyIndex === undefined || candidate.historyIndex < mark.index) return mark
-  return { row: rowKey(candidate), offset: mark.offset, lifetime, index: candidate.historyIndex }
+  // Keep the original geometry if the reply committed and reflowed while
+  // the reader was away.
+  return { row: rowKey(candidate), offset: mark.offset, height: mark.height, lifetime, index: candidate.historyIndex }
 }
 
 // AppKit can emit multiple backwards offsets during one Markdown reflow, even
@@ -183,7 +185,7 @@ export function createTranscriptScroll(c: Conversation) {
       context: context === undefined ? undefined : c.rows()[context]?.historyIndex,
       row: rowKey(row),
       offset,
-      height: offset > 0 && row.historyIndex !== undefined ? bounds.get(rowKey(row))?.height : undefined,
+      height: offset > 0 ? bounds.get(rowKey(row))?.height : undefined,
       lifetime: lifetime(),
       index: row.historyIndex ?? (window ? window.start + window.ids.length : 0),
       liveId: row.historyIndex === undefined ? row.id : undefined,

@@ -75,8 +75,9 @@ const preview = {
   files: [{ action: "restore_modified", path: "test.txt" }],
 }
 type Network = Exclude<NonNullable<OpenOptions["network"]>, string>
-function run(routes: Network = {}, session = {}) {
+function run(routes: Network = {}, session = {}, delta?: string) {
   return open("./ConversationFixture.tsx", {
+    host: delta ? { params: { delta } } : undefined,
     width: 880,
     height: 830,
     platform: "macos",
@@ -565,6 +566,39 @@ test("a reader inside a streaming reply returns to the same offset after history
   await app.wait(160)
   expect(app.shows(latest)).toBe(true)
   expect(Math.abs(app.layout(reply)!.y - y) < 2).toBe(true)
+}, 20000)
+test("a live reading position stays inside the committed reply after widening the window", async () => {
+  let committed = false
+  const content = "The words in this reply wrap across a narrow window. ".repeat(110) + "\n\n已完成长段"
+  const saved = { ...assistant, id: "live", content, created_at: "2026-12-18T21:00:01Z" }
+  // Later messages keep an overshoot from being clamped back into this reply.
+  const later = Array.from({ length: 44 }, (_, i) => ({ ...assistant, id: "later" + i }))
+  const app = await run({
+    [history]: () => ({ body: page(committed ? [...historyRows, saved, ...later] : historyRows) }),
+  }, {}, content)
+  const reply = "id:assistant-live"
+  await app.waitFor("id:assistant-h23")
+  await app.setViewport(420, 830)
+  await app.press("id:next-delta")
+  await app.waitFor("text:已完成长段")
+  await app.waitUntil(() => endVisible(app, reply))
+  await app.scroll(area, -300)
+  await app.waitFor(latest)
+  const before = app.layout(reply)!
+  const offset = app.layout(area)!.y - before.y
+  expect(offset > 0 && offset < before.height).toBe(true)
+  await app.press("id:leave")
+  await app.setViewport(1100, 830)
+  committed = true
+  await app.press("id:committed")
+  await app.waitUntil(() => !!app.layout("id:assistant-later43") && !!app.layout(reply))
+  await app.wait(240)
+  const restored = app.layout(reply)!, top = app.layout(area)!.y
+  expect(restored.height < offset).toBe(true)
+  expect(restored.y + restored.height - top).toBeGreaterThan(20)
+  expect(restored.y < top && app.shows(latest)).toBe(true)
+  // The measured row also includes its action menu, just below the text.
+  expect(Math.abs((top - restored.y) / restored.height - offset / before.height) < 0.05).toBe(true)
 }, 20000)
 test("a switched conversation cannot confirm an old checkpoint", async () => {
   const app = await run({ ["POST " + path + "/checkpoint/preview"]: { body: preview } })
