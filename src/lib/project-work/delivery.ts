@@ -1,0 +1,182 @@
+import type { Orchestration, Receipt } from "@services/chat/orchestration"
+import type { BoardWorkView, ProjectBoardRow, ProjectBoardTicket } from "@services/tickets/projectBoard"
+import type { Submission, Work } from "@services/tickets/types"
+import type { ProjectWorktrees } from "@services/workspace/WorktreeService"
+
+const finished = (t: ProjectBoardTicket) => t.state === "accepted" || t.state === "cancelled"
+
+// Compute waves from outstanding prerequisites. Missing rows (including later
+// pages), cancelled prerequisites and cycles leave their descendants unranked.
+export function deliveryOrder(rows: ProjectBoardRow[]) {
+  const tickets = new Map(rows.map(({ ticket }) => [ticket.id, ticket]))
+  const children = new Map<string, string[]>()
+  const remaining = new Map<string, number>()
+  const rank = new Map<string, number>()
+  const ready: string[] = []
+  for (const { ticket: t } of rows) {
+    if (finished(t) || !Array.isArray(t.depends_on)) continue
+    let count = 0
+    for (const id of new Set(t.depends_on)) {
+      const dependency = tickets.get(id)
+      const sameScope = dependency && !dependency.archived && dependency.scope_id === t.scope_id
+      if (sameScope && dependency.state === "accepted") continue
+      count++
+      if (!sameScope) continue
+      const next = children.get(id) ?? []
+      next.push(t.id)
+      children.set(id, next)
+    }
+    remaining.set(t.id, count)
+    if (!count) { ready.push(t.id); rank.set(t.id, 1) }
+  }
+  for (const id of ready) {
+    for (const next of children.get(id) ?? []) {
+      const left = remaining.get(next)! - 1
+      remaining.set(next, left)
+      if (!left) { ready.push(next); rank.set(next, rank.get(id)! + 1) }
+    }
+  }
+  const order = rows.map(({ ticket }) => ({
+    ticket, step: finished(ticket) ? "closed" as const : rank.get(ticket.id) ?? "unknown" as const,
+  }))
+  const score = (step: typeof order[number]["step"]) =>
+    step === "closed" ? Infinity : step === "unknown" ? Number.MAX_SAFE_INTEGER : step
+  return order.sort((a, b) => score(a.step) - score(b.step))
+}
+
+export const needsInspection = (t: ProjectBoardTicket) =>
+  t.kind === "work" && (t.state === "blocked" || !!(t.active_assignment || t.current_submission || t.accepted_submission))
+
+// A Worker can yield a question, stop and release its active assignment.
+// Use the same request identity in the overview and the Ticket inspector.
+export function openWorkRequests(ticket: Work, view: BoardWorkView) {
+  return view.requests.filter(item => item.status === "open" && item.work_id === ticket.id
+    && item.generation === ticket.generation && item.contract_revision === ticket.contract_revision
+    && (!item.assignment_id || item.assignment_id === ticket.active_assignment
+      || (!ticket.active_assignment && view.assignments.some(attempt =>
+        attempt.id === item.assignment_id && attempt.work_id === item.work_id && attempt.generation === item.generation
+        && attempt.contract_revision === item.contract_revision && attempt.awaiting_request === item.id))))
+}
+
+export function deliveryFacts(t: ProjectBoardTicket, view: BoardWorkView, epoch: number) {
+  const v = view.ticket
+  if (!v || v.id !== t.id || !t.scope_id || v.scope_id !== t.scope_id || t.kind !== "work" || v.kind !== "work"
+    || t.archived !== false || v.archived !== false
+    || ![t.generation, t.record_revision, t.contract_revision, epoch].every(n => Number.isSafeInteger(n) && n > 0)
+    || v.generation !== t.generation || v.contract_revision !== t.contract_revision || v.state !== t.state
+    || v.record_revision !== t.record_revision || v.active_assignment !== t.active_assignment
+    || v.current_submission !== t.current_submission || v.accepted_submission !== t.accepted_submission
+    || !Array.isArray(view.sections) || !view.sections.includes("assignments") || !Array.isArray(view.assignments)) return
+  const same = (item: { work_id?: string; generation?: number; contract_revision?: number }) =>
+    item.work_id === t.id && item.generation === t.generation && item.contract_revision === t.contract_revision
+  const id = t.state === "accepted" ? t.accepted_submission : t.current_submission
+  let submission: Submission | undefined
+  if (id) {
+    if (!view.sections.includes("submissions") || !Array.isArray(view.submissions)) return
+    const matches = view.submissions.filter(s => s.id === id)
+    if (matches.length !== 1 || !same(matches[0]) || matches[0].stale !== false || !matches[0].assignment_id
+      || !Array.isArray(matches[0].artifacts)) return
+    submission = matches[0]
+  }
+  const requests = view.sections.includes("requests") && Array.isArray(view.requests) ? openWorkRequests(t, view) : []
+  const waiting = !finished(t) && requests.length > 0
+  const assignmentId = t.active_assignment ?? submission?.assignment_id
+  if (!assignmentId && t.state === "blocked" && !submission) {
+    return { waiting, attempt: undefined, submission: undefined, session: undefined }
+  }
+  if (!assignmentId || (submission && assignmentId !== submission.assignment_id)) return
+  const matches = view.assignments.filter(a => a.id === assignmentId)
+  const attempt = matches[0]
+  if (matches.length !== 1 || !same(attempt) || attempt.authority_epoch !== epoch) return
+  const admission = view.managed_admissions?.[assignmentId]
+  const runtime = attempt.runtime
+  if (runtime && (typeof runtime.session_id !== "string" || !runtime.session_id.trim()
+    || typeof runtime.run_id !== "string" || !runtime.run_id.trim())) return
+  if (submission?.runtime !== undefined && (!runtime || submission.runtime?.session_id !== runtime.session_id
+    || submission.runtime.run_id !== runtime.run_id)) return
+  if (admission && (!runtime || admission.target_session_id !== runtime.session_id
+    || admission.run_id !== runtime.run_id || !Number.isFinite(Date.parse(admission.target_created_at)))) return
+  const session = admission && runtime ? { session_id: runtime.session_id, run_id: runtime.run_id,
+    assignment_id: assignmentId, createdAt: admission.target_created_at } : undefined
+  return { attempt, session, submission, waiting }
+}
+
+export function repositoryFor(trees: ProjectWorktrees | undefined, project: string, checkout: string, branch: string) {
+  if (!trees || trees.project_id !== project || !checkout || !branch) return
+  const repos = trees.repositories.flatMap(repo => repo.error || !repo.path ? [] : repo.worktrees.filter(w =>
+    w && !w.error && !w.prunable && w.path_encoding !== "escaped" && w.path === checkout && w.branch === branch)
+    .map(() => repo.path))
+  return repos.length === 1 ? repos[0] : undefined
+}
+
+export type CheckResult = "satisfied" | "failed" | "pending" | "unknown"
+const headPattern = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/
+const freshFor = 15 * 60_000
+
+export function nextExpiry(data: Orchestration, elapsed: number) {
+  const now = Date.parse(data.observed_at ?? "") + elapsed
+  const delays = (data.delivery_targets ?? []).map(r => Date.parse(r.observed_at ?? "") + freshFor - now)
+  return Math.min(...delays.filter(ms => ms > 0 && ms <= freshFor))
+}
+
+function current(r: Receipt, now: number) {
+  const at = Date.parse(r.observed_at ?? "")
+  return r.timed_out === false && at <= now && now - at < freshFor && r.observations.length === r.request.conditions.length
+    && r.observations.every(v => v === "satisfied" || v === "failed" || v === "pending")
+    && r.satisfied === r.observations.every(v => v === "satisfied")
+}
+
+// Use the Host's proof URL only when provider, repository and change number
+// agree. Worker-supplied links are shown separately in SubmissionReport.
+function proofLink(receipt: Receipt, number: string, repository: string) {
+  const source = receipt.request.delivery_v3?.source
+  if (source && source.provider !== "github" && source.provider !== "gitlab") return
+  const gitlab = source?.provider === "gitlab"
+  const instance = gitlab ? source.instance : "github.com"
+  const path = gitlab ? "/-/merge_requests/" : "/pull/"
+  if (!/^[a-zA-Z0-9.-]+(?::\d+)?(?:\/[\w.-]+)*$/.test(instance)
+    || !/^[\w.-]+(?:\/[\w.-]+)+$/.test(repository)
+    || (!gitlab && repository.split("/").length !== 2)) return
+  const url = "https://" + instance + "/" + repository + path + number
+  try {
+    if (new URL(url).href === url) return url
+  } catch { /* An invalid forge address grants no navigation. */ }
+}
+
+export function projectChanges(data: Orchestration, tickets: ProjectBoardTicket[], elapsed: number) {
+  const targets = data.delivery_targets ?? []
+  // Anchor age to the Host clock so local timezone and clock skew do not
+  // extend the lifetime of a receipt after the page has opened.
+  const now = Date.parse(data.observed_at ?? "") + elapsed
+  return targets.flatMap(receipt => {
+    const plan = receipt.request
+    const { repository, head, base, delivery_task: task, conditions } = plan
+    const number = conditions[0]?.target
+    if (plan.delivery !== true || !task || !repository || !head || !headPattern.test(head) || !base
+      || !/^[1-9]\d*$/.test(number) || !conditions.every(c => c.target === number &&
+        ["pr_created", "change_created", "ci_passed", "checks_passed", "review_passed", "pr_merged", "change_merged"].includes(c.kind))) return []
+    const expected = proofLink(receipt, number, repository)
+    if (!expected) return []
+    const fresh = current(receipt, now) && conditions.every((_, i) => receipt.evidence?.[i]?.url === expected)
+    const result = (...kinds: string[]): CheckResult => {
+      const values = receipt.observations.filter((_, i) => kinds.includes(conditions[i]?.kind))
+      const value = values[0]
+      return fresh && values.length === 1 && (value === "satisfied" || value === "failed" || value === "pending")
+        ? value : "unknown"
+    }
+    // A delivery_task identifies a session task. Link a Ticket only through
+    // an unambiguous report for its exact submission and the same Git head.
+    const linked = fresh ? targets.flatMap(row => {
+      const source = row.request.delivery_v3?.source
+      if (source?.provider !== "ticket" || !current(row, now) || source.report?.head !== head
+        || row.request.delivery_task !== task) return []
+      const reports = row.request.conditions.filter((c, i) => c.kind === "report_passed" && row.observations[i] === "satisfied")
+      if (reports.length !== 1) return []
+      return tickets.filter(t => t.kind === "work" && !t.archived && t.id === reports[0].target
+        && (t.state === "accepted" ? t.accepted_submission : t.current_submission) === source.submission)
+    }) : []
+    return [{ repository, number, base, head, task, at: receipt.observed_at, gitlab: plan.delivery_v3?.source.provider === "gitlab",
+      url: fresh ? expected : undefined, tests: result("ci_passed", "checks_passed"), review: result("review_passed"),
+      merged: result("pr_merged", "change_merged") === "satisfied", ticket: linked.length === 1 ? linked[0] : undefined }]
+  })
+}

@@ -1,4 +1,4 @@
-import { ChevronRight, Circle, CircleCheck, CircleDashed, CircleDot, FileText, Kanban, List, RefreshCw } from "@lucide/solid"
+import { ChevronRight, Circle, CircleCheck, CircleDashed, CircleDot, FileText, GitPullRequest, Kanban, List, RefreshCw } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
 import { Dynamic } from "@solidjs/web"
 
@@ -21,6 +21,7 @@ import { createProjectWorkBoard } from "./createProjectWorkBoard"
 import { createWorkPlanning } from "./createWorkPlanning"
 import { bindingBlockedByControl, pendingOwnerControl, type ControlResult } from "./ownerControlState"
 import { ProjectScanSummary } from "./ProjectScanSummary"
+import { ProjectDelivery } from "./ProjectDelivery"
 import { ProjectSprintPanel } from "./ProjectSprintPanel"
 import { ProjectWorkOwnerControls, ProjectWorkPlanningControls, ProjectWorkQueryFields, WorkRequestFeedback, type ProjectWorkOwnerControlsProps, type ProjectWorkPlanningControlsProps } from "./ProjectWorkControls"
 import { ProjectWorkPlanningRead } from "./ProjectWorkPlanningRead"
@@ -74,7 +75,9 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
   const text = createUiText()
   const locale = createUiLocale()
   const localTime = createMemo(() => new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeStyle: "short" }))
-  const [mode, setMode] = createSignal<"list" | "board">("board")
+  const [mode, setMode] = createSignal<"list" | "board" | "delivery">("board")
+  const canViewDelivery = () => props.ownerAccess && props.project.status === "active" && !props.executionSession
+  const delivery = () => mode() === "delivery" && canViewDelivery()
   const [cancelled, setCancelled] = createSignal(false)
   const [selectedId, setSelectedId] = createSignal<string | null>(null)
   const [filter, setFilter] = createSignal<SprintFilter | null>(null)
@@ -139,6 +142,15 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
   }
   const ownerAction = (row: ProjectBoardRow) => scoped(row)
     .filter(item => item.allowed && !item.reason && item.responsible === "user").map(item => item.action)
+  const deliveryScope = createMemo(() => {
+    const data = page()
+    if (!data || !delivery() || board.error() || data.data.project_id !== props.project.id) return
+    const decisions = new Set(data.data.rows.filter(row => data.scoped_actions_v2 !== undefined
+      ? ownerAction(row).some(action => action === "accept" || action === "resolve_draft_questions")
+      : row.ticket.state === "submitted" && row.ticket.current_submission && row.ticket.contract.user_acceptance_required)
+      .map(row => row.ticket.id))
+    return { page: data, decisions, manager: props.project.project_manager_session_id, revision: props.project.revision }
+  })
   const actions = () => {
     const row = selected()
     if (!row) return []
@@ -420,7 +432,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
     <div ref={(element) => { root = element }} class="project-work-board min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 pt-3 pb-4"
       data-testid="project-work-board">
       <div class="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div class="inline-flex shrink-0 rounded-lg bg-muted/70 p-0.5">
+        <div class="inline-flex max-w-full flex-wrap rounded-lg bg-muted/70 p-0.5">
           <For each={["board", "list"] as const}>{(choice) => (
             <Button type="button" size="sm" variant="ghost" aria-pressed={mode() === choice ? "true" : "false"}
               class="h-7 px-2 text-xs text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground"
@@ -429,6 +441,13 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
               {text(choice === "list" ? "project_work_list" : "project_work_board")}
             </Button>
           )}</For>
+          <Show when={canViewDelivery()}>
+            <Button type="button" size="sm" variant="ghost" aria-pressed={delivery() ? "true" : "false"}
+              class="h-7 px-2 text-xs text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground"
+              onClick={() => { setSelectedId(null); setMode("delivery") }}>
+              <GitPullRequest class="size-3.5" aria-hidden="true" />{text("delivery_tab")}
+            </Button>
+          </Show>
         </div>
         <label class="flex items-center gap-1.5 text-xs text-muted-foreground">
           <input type="checkbox" checked={cancelled()} onChange={(event) => { setSelectedId(null); setCancelled(event.currentTarget.checked) }} />
@@ -505,7 +524,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
           )}</Show>
         </div>
       </Show>
-      <Show when={board.supportsPlanning() === false}>
+      <Show when={board.supportsPlanning() === false && !delivery()}>
         <p role="status" class="mb-3 text-xs text-muted-foreground" data-testid="project-work-planning-unsupported">
           {text("project_work_planning_unsupported")}
         </p>
@@ -526,7 +545,12 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
       )}</Show>
       <div hidden={Boolean(detailKey())}>
         <Show when={page()}>
-          <Show when={mode() === "board"} fallback={cards(rows)}>
+          <Show when={deliveryScope()} keyed>{scope =>
+            <ProjectDelivery page={scope.page} decisions={scope.decisions} manager={scope.manager} onOpenSession={props.onOpenSession}
+              current={() => deliveryScope() === scope} open={openDetails} />
+          }</Show>
+          <Show when={mode() === "list"}>{cards(rows)}</Show>
+          <Show when={!delivery() && mode() !== "list"}>
             <div class="project-work-stages grid gap-2" data-empty={!rows().length ? "" : undefined} role="group" aria-label={text("project_work_board")} tabindex={0}>
               <For each={stageNames}>{(stage) => {
                 const items = createMemo(() => rows().filter((row) => row.stage === stage))
