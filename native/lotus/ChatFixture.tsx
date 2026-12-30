@@ -10,7 +10,9 @@ function Fixture() {
       <Text>{c.base() || "正在连接"}</Text>
       <Text>{c.permission() ?? "只读"}</Text>
       <Text>{c.notice()}</Text>
-      <Text>{c.info()?.title}</Text>
+      <View testID="look-up-history" onPress={() => c.searchJump.set({ session: c.selected(), message: "a17" })}>
+        <Text>{c.info()?.title}</Text>
+      </View>
       <View
         testID="submit"
         onPress={() => {

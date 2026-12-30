@@ -37,7 +37,7 @@ export interface Goal {
   updatedAt?: string
   last?: string
 }
-interface HistoryWindow {
+export interface HistoryWindow {
   start: number
   ids: string[]
   before: string | null
@@ -180,9 +180,8 @@ export function applyMessageHistory(
   return { ...state, history, window, goal: page.goal, replay: current ? [] : state.replay, needsReconcile: !current }
 }
 
-export function prependHistory(state: MessageTranscriptState, page: History, cursor: string): MessageTranscriptState {
-  const newer = state.window,
-    previous = page.window
+function previousWindow(newer: HistoryWindow | undefined, page: History, cursor: string) {
+  const previous = page.window
   if (
     !newer ||
     !previous ||
@@ -192,9 +191,44 @@ export function prependHistory(state: MessageTranscriptState, page: History, cur
     previous.start + previous.ids.length !== newer.start
   )
     throw Error("历史已变化，请刷新后重新加载")
+  return previous
+}
+
+// A lookup can span several pages. Publishing each intermediate prefix causes
+// AppKit to scroll while laying out the new rows, cancelling the lookup itself.
+// Validate each boundary before requesting the next page and publish once.
+export async function readHistoryPrefix(
+  newest: HistoryWindow,
+  read: (cursor: string) => Promise<History>,
+  more?: (window: HistoryWindow) => boolean,
+): Promise<History> {
+  let edge = newest
+  const pages: History[] = []
+  const seen = new Set<string>()
+  while (edge.before) {
+    const cursor = edge.before
+    seen.add(cursor)
+    const page = await read(cursor)
+    edge = previousWindow(edge, page, cursor)
+    if (edge.before && seen.has(edge.before)) throw Error("历史已变化，请刷新后重新加载")
+    pages.push(page)
+    if (!more?.(edge)) break
+  }
+  if (!pages.length) throw Error("历史已变化，请刷新后重新加载")
+  if (pages.length === 1) return pages[0]
+  pages.reverse()
+  return {
+    truncated: !!edge.before,
+    window: { ...edge, ids: pages.flatMap(page => page.window!.ids) },
+    messages: pages.flatMap(page => page.messages),
+  }
+}
+
+export function prependHistory(state: MessageTranscriptState, page: History, cursor: string): MessageTranscriptState {
+  const previous = previousWindow(state.window, page, cursor)
   return {
     ...state,
-    window: { ...previous, ids: [...previous.ids, ...newer.ids] },
+    window: { ...previous, ids: [...previous.ids, ...state.window!.ids] },
     history: [...page.messages, ...state.history],
   }
 }

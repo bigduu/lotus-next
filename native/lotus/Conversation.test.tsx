@@ -1,9 +1,10 @@
-import { expect, test, open, type OpenOptions } from "nsh/test"
+import { expect, test, open, type App, type OpenOptions } from "nsh/test"
 import { parseConversationHistory } from "./ConversationHistory"
 import {
   emptyMessageTranscript,
   applyMessageHistory,
   prependHistory,
+  readHistoryPrefix,
   applyMessageChannelEvent,
   messageTranscriptToUi,
 } from "./messageProjection"
@@ -74,8 +75,9 @@ const preview = {
   files: [{ action: "restore_modified", path: "test.txt" }],
 }
 type Network = Exclude<NonNullable<OpenOptions["network"]>, string>
-function run(routes: Network = {}, session = {}) {
+function run(routes: Network = {}, session = {}, delta?: string) {
   return open("./ConversationFixture.tsx", {
+    host: delta ? { params: { delta } } : undefined,
     width: 880,
     height: 830,
     platform: "macos",
@@ -155,6 +157,45 @@ test("preserve expanded windows, merged live evidence and reject stale cursors",
   fails(() => prependHistory(combined, older, "a"))
   fails(() => prependHistory(state, older, "no"))
 })
+function previousPage(index: number, before: string | null = index ? "p" + index : null) {
+  return parseConversationHistory(target, {
+    ...page([{ ...user, id: "u" + index }]), history_start_index: index,
+    total_message_count: 6, next_before_message_id: before,
+  })
+}
+
+test("a search prefix stops reading immediately and preserves live content at publication", async () => {
+  const newest = previousPage(5)
+  const requested: string[] = []
+  const prefix = await readHistoryPrefix(newest.window!, async cursor => {
+    requested.push(cursor)
+    return previousPage(5 - requested.length)
+  }, edge => !edge.ids.includes("u3"))
+  expect(requested).toEqual(["p5", "p4"])
+  expect(prefix.window).toEqual({ start: 3, before: "p3", ids: ["u3", "u4"] })
+  const current = applyMessageChannelEvent(applyMessageHistory(emptyMessageTranscript(), newest, 0), {
+    type: "snapshot", version: 1, history_committed: false, messages: [assistant],
+  })
+  const full = prependHistory(current, prefix, "p5")
+  expect(messageTranscriptToUi(full).map(m => m.id)).toEqual(["u3", "u4", "u5", "a"])
+  fails(() => prependHistory(full, prefix, "p5"))
+})
+
+for (const defect of ["gap", "cycle", "missing"]) {
+  test("a search prefix rejects invalid history before reading another page · " + defect, async () => {
+    const requested: string[] = []
+    const prefix = await readHistoryPrefix(previousPage(5).window!, async cursor => {
+      requested.push(cursor)
+      if (cursor === "p5") return previousPage(4)
+      if (defect === "cycle") return previousPage(3, "p5")
+      if (defect === "gap") return previousPage(2)
+      return { messages: [], truncated: false }
+    }, () => true).catch(() => null)
+    expect(prefix).toBe(null)
+    expect(requested).toEqual(["p5", "p4"])
+  })
+}
+
 test("stream tools require a linked start, deny private payloads and drop stale runs", () => {
   let state = blankActivity()
   function receive(event: Record<string, unknown>) {
@@ -449,6 +490,165 @@ test("scoped pagination issues one cursor query and prepends earlier messages", 
   await app.waitFor("id:user-u")
   expect(app.count("id:load-earlier")).toBe(0)
   expect(app.requests().filter((r) => r.url === older).length).toBe(1)
+})
+const area = "id:transcript",
+  latest = "id:transcript-latest"
+const historyRows = Array.from({ length: 24 }, (_, i) => ({ ...assistant, id: "h" + i }))
+function endVisible(app: App, selector: string) {
+  const viewport = app.layout(area),
+    row = app.layout(selector)
+  return !!(viewport && row && row.y + row.height >= viewport.y && row.y + row.height <= viewport.y + viewport.height + 1)
+}
+async function readEarlier(app: App) {
+  await app.scroll(area, -620)
+  await app.waitFor(latest)
+  const row = historyRows.map((r) => "id:assistant-" + r.id).find((id) => endVisible(app, id))!
+  const y = app.layout(row)!.y
+  return () => Math.abs(app.layout(row)!.y - y) < 2
+}
+test("tool expansion and viewport resize preserve the bottom or the reader's chosen row", async () => {
+  const app = await run({
+    [history]: { body: page([...historyRows, { ...assistant, tool_calls: [call] }, result, { ...user, id: "last" }]) },
+  })
+  const atEnd = () => endVisible(app, "id:user-last")
+  await app.waitUntil(atEnd)
+  await app.press("id:tool-c")
+  await app.waitFor("text:tool output")
+  await app.waitUntil(atEnd)
+  const samePosition = await readEarlier(app)
+  await app.setViewport(856, 850)
+  await app.wait(180)
+  expect(samePosition()).toBe(true)
+  expect(atEnd()).toBe(false)
+  await app.press(latest)
+  await app.waitUntil(atEnd)
+}, 20000)
+test("a streaming Markdown reply follows the end, holds the reading position, then follows again", async () => {
+  const app = await run({ [history]: { body: page(historyRows) } })
+  const atEnd = () => endVisible(app, "id:assistant-live")
+  await app.waitFor("id:assistant-h23")
+  await app.press("id:next-delta")
+  await app.waitFor("text:已完成 1")
+  await app.waitUntil(atEnd)
+  const samePosition = await readEarlier(app)
+  await app.press("id:next-delta")
+  await app.waitFor("text:已完成 2")
+  expect(samePosition()).toBe(true)
+  expect(atEnd()).toBe(false)
+  await app.press(latest)
+  await app.waitUntil(atEnd)
+  await app.press("id:next-delta")
+  await app.waitFor("text:已完成 3")
+  await app.waitUntil(atEnd)
+  expect(app.count(latest)).toBe(0)
+}, 20000)
+const longReply = Array.from({ length: 12 }, (_, i) =>
+  "第 " + (i + 1) + " 段\n\n~~~ts\nconst n = " + (i + 1) + "\n~~~\n\n已完成 " + (i + 1) + "\n\n",
+).join("")
+test("a reader inside a streaming reply returns to the same offset after history commits", async () => {
+  let committed = false
+  const saved = { ...assistant, id: "live", content: longReply }
+  const app = await run({ [history]: () => ({ body: page(committed ? [...historyRows, saved] : historyRows) }) })
+  const reply = "id:assistant-live"
+  await app.waitFor("id:assistant-h23")
+  await app.press("id:long-delta")
+  await app.waitFor("text:已完成 12")
+  await app.waitUntil(() => endVisible(app, reply))
+  await app.scroll(area, -330)
+  await app.waitFor(latest)
+  const y = app.layout(reply)!.y
+  expect(y < app.layout(area)!.y).toBe(true)
+  await app.press("id:leave")
+  committed = true
+  await app.press("id:committed")
+  await app.waitFor("text:已完成 12")
+  await app.waitUntil(() => Math.abs(app.layout(reply)!.y - y) < 2)
+  await app.wait(160)
+  expect(app.shows(latest)).toBe(true)
+  expect(Math.abs(app.layout(reply)!.y - y) < 2).toBe(true)
+}, 20000)
+test("a live reading position stays inside the committed reply after widening the window", async () => {
+  let committed = false
+  const content = "The words in this reply wrap across a narrow window. ".repeat(110) + "\n\n已完成长段"
+  const saved = { ...assistant, id: "live", content, created_at: "2026-12-18T21:00:01Z" }
+  // Later messages keep an overshoot from being clamped back into this reply.
+  const later = Array.from({ length: 44 }, (_, i) => ({ ...assistant, id: "later" + i }))
+  const app = await run({
+    [history]: () => ({ body: page(committed ? [...historyRows, saved, ...later] : historyRows) }),
+  }, {}, content)
+  const reply = "id:assistant-live"
+  await app.waitFor("id:assistant-h23")
+  await app.setViewport(420, 830)
+  await app.press("id:next-delta")
+  await app.waitFor("text:已完成长段")
+  await app.waitUntil(() => endVisible(app, reply))
+  await app.scroll(area, -300)
+  await app.waitFor(latest)
+  const before = app.layout(reply)!
+  const offset = app.layout(area)!.y - before.y
+  expect(offset > 0 && offset < before.height).toBe(true)
+  await app.press("id:leave")
+  await app.setViewport(1100, 830)
+  committed = true
+  await app.press("id:committed")
+  await app.waitUntil(() => !!app.layout("id:assistant-later43") && !!app.layout(reply))
+  await app.wait(240)
+  const restored = app.layout(reply)!, top = app.layout(area)!.y
+  expect(restored.height < offset).toBe(true)
+  expect(restored.y + restored.height - top).toBeGreaterThan(20)
+  expect(restored.y < top && app.shows(latest)).toBe(true)
+  // The measured row also includes its action menu, just below the text.
+  expect(Math.abs((top - restored.y) / restored.height - offset / before.height) < 0.05).toBe(true)
+}, 20000)
+for (const [source, change] of [
+  ["live", "changed"], ["live", "removed"], ["live", "added"],
+  ["saved", "changed"], ["saved", "older"], ["saved", "same"],
+]) {
+  test("a transcript reading mark checks both lifetime fields · " + source + " " + change, async () => {
+    let returned = false
+    const before = change === "added" ? undefined : created_at
+    const after = change === "removed" ? undefined : change === "same" ? before : "2026-12-19T21:00:00Z"
+    const reply = { ...assistant, id: "live", content: longReply }
+    const messages = source === "live" ? [...historyRows, reply] : historyRows
+    const refreshed = page([...messages, { ...user, id: "newest" }])
+    const otherPage = { ...refreshed, history_start_index: 50, next_before_message_id: "earlier",
+      total_message_count: 50 + refreshed.messages.length, truncated: true }
+    const app = await run({
+      [path]: () => ({ body: { session: { ...root, created_at: returned ? after : before } } }),
+      [history]: () => ({ body: !returned ? page(historyRows) : change === "older" ? otherPage : refreshed }),
+      [history + "?limit=100&before_message_id=earlier"]: { status: 409 },
+    })
+    await app.waitUntil(() => endVisible(app, "id:assistant-h23"))
+    if (source === "live") {
+      await app.press("id:long-delta")
+      await app.waitFor("text:已完成 12")
+      await app.waitUntil(() => endVisible(app, "id:assistant-live"))
+      await app.scroll(area, -330)
+      await app.waitFor(latest)
+      expect(app.layout("id:assistant-live")!.y < app.layout(area)!.y).toBe(true)
+    }
+    const held = source === "saved" ? await readEarlier(app) : undefined
+    await app.press("id:leave")
+    returned = true
+    await app.press("id:committed")
+    await app.waitUntil(() => !!app.layout("id:user-newest"))
+    await app.wait(240)
+    expect(app.requests().filter(r => r.url === path).length).toBe(2)
+    expect(app.requests().filter(r => r.url.includes("before_message_id=")).length).toBe(0)
+    expect(app.shows(latest)).toBe(change === "same")
+    expect(endVisible(app, "id:user-newest")).toBe(change !== "same")
+    if (change === "same") expect(held?.()).toBe(true)
+  }, 20000)
+}
+test("a mounted transcript drops a reading mark when only the creation time changes", async () => {
+  const app = await run({ [history]: { body: page(historyRows) } }, { created_at })
+  const last = "id:assistant-h23"
+  await app.waitUntil(() => endVisible(app, last))
+  await readEarlier(app)
+  await app.press("id:replace-actor")
+  await app.wait(180)
+  expect(app.count(latest)).toBe(0)
+  expect(endVisible(app, last)).toBe(true)
 })
 test("a switched conversation cannot confirm an old checkpoint", async () => {
   const app = await run({ ["POST " + path + "/checkpoint/preview"]: { body: preview } })
