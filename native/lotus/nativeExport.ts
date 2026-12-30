@@ -15,7 +15,7 @@ export function exportName(title: string, format: string) {
 }
 export async function saveFile(
   name: string,
-  ext: "pdf" | "md" | "jpg",
+  ext: "pdf" | "md" | "jpg" | "json",
   data: string | Uint8Array,
   valid: () => boolean | Promise<boolean>,
 ) {
@@ -24,7 +24,7 @@ export async function saveFile(
     data,
     valid,
     title: "保存到下载文件夹",
-    format: { name: ext === "md" ? "Markdown" : ext === "jpg" ? "JPEG" : "PDF", extension: ext },
+    format: { name: ext === "md" ? "Markdown" : ext === "jpg" ? "JPEG" : ext === "json" ? "JSON" : "PDF", extension: ext },
   })
 }
 export function exportMessages(rows: TranscriptRow[]) {

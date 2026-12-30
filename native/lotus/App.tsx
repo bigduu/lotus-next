@@ -29,7 +29,7 @@ function App() {
   const service = startDesktop(c)
   const preferences = panelPreferences(),
     split = signal(false)
-  const secondary = createConversation(true)
+  const secondary = createConversation(c)
   const updates = startUpdates(service, c, secondary)
   c.mirror(secondary)
   c.shareList(secondary)
