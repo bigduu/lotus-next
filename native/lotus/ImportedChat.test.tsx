@@ -26,10 +26,10 @@ const session = {
 }
 const replacement = { provider: "replacement", model: "sample" }
 
-async function imported(mode: "empty" | "same-name" | "conflict") {
+function launch(mode: "empty" | "same-name" | "conflict" | "side", birth = () => session.root_mode_birth_token) {
   let changed = false
   const catalog = mode !== "empty"
-  const app = await open("./ImportedChatFixture.tsx", {
+  return open("./ImportedChatFixture.tsx", {
     width: 900, height: 720, platform: "macos",
     storage: { "lotus.preferences.v1": JSON.stringify({ completion: true }) },
     network: {
@@ -39,7 +39,10 @@ async function imported(mode: "empty" | "same-name" | "conflict") {
         auth: { policy: "open", password_enabled: false, device_auth_enabled: false, request_state: "local_bypass" },
         capabilities: [],
       } },
-      [base + "sessions?kind=root&limit=60&offset=0"]: { body: { sessions: [session], total: 1 } },
+      [base + "sessions?kind=root&limit=60&offset=0"]: { body: {
+        sessions: [session], total: 1, features: mode === "side" ? ["session_side_chat"] : [],
+      } },
+      [endpoint + "/side-chat"]: { body: { source_generation: "one", side_chat: null } },
       [base + "execute/defaults"]: { body: catalog ? replacement : {} },
       [managedOrigin + "/v1/bamboo/provider-catalog"]: { body: {
         providers: catalog ? [{ id: "replacement", display_name: "Local", enabled: true }] : [],
@@ -47,10 +50,11 @@ async function imported(mode: "empty" | "same-name" | "conflict") {
       } },
       [endpoint]: () => ({
         headers: { etag: changed ? '"3"' : '"2"' },
-        body: { session: { ...session, model_ref: changed ? replacement : session.model_ref } },
+        body: { session: { ...session, root_mode_birth_token: birth(), model_ref: changed ? replacement : session.model_ref } },
       }),
       [base + "history/one"]: { body: {
         session_id: "one", projection: "messages", is_delta: false, truncated: false, total_message_count: 1,
+        history_start_index: 0, next_before_message_id: null,
         messages: [{ id: "old", role: "assistant", content: "History", created_at: session.created_at }],
       } },
       [base + "respond/one/pending"]: { body: { has_pending_question: false } },
@@ -63,6 +67,10 @@ async function imported(mode: "empty" | "same-name" | "conflict") {
       },
     },
   })
+}
+
+async function imported(mode: "empty" | "same-name" | "conflict") {
+  const app = await launch(mode)
   await app.waitFor("id:imported-model-hint")
   await app.waitFor("text:Predictions on")
   await app.waitFor("text:Online")
@@ -73,6 +81,52 @@ async function imported(mode: "empty" | "same-name" | "conflict") {
   await app.press("id:send-from-keyboard")
   expect(app.requests().some((r) => r.method === "POST" || r.method === "PATCH")).toBe(false)
   return app
+}
+
+for (const away of [false, true]) {
+  test("return protects a detached draft until explicitly discarded, switched away=" + away, async () => {
+    let birth = session.root_mode_birth_token
+    const app = await launch("empty", () => birth)
+    await app.waitFor("text:Online")
+    await app.waitFor("text:Return ready")
+    await app.type("id:message-input", "Keep my old text")
+    birth = "ac".repeat(32)
+    await app.press("id:refresh-imported")
+    await app.waitFor("id:copy-detached")
+    await app.waitFor("text:Online")
+    expect(app.value("id:message-input")).toBe("")
+    if (away) {
+      await app.press("id:switch-imported")
+      await app.waitFor("text:Reopen chat")
+      expect(app.shows("id:copy-detached")).toBe(false)
+    }
+    expect(app.shows("text:Return blocked")).toBe(true)
+    if (away) await app.press("id:switch-imported")
+    await app.waitFor("id:drop-detached")
+    await app.press("id:drop-detached")
+    await app.waitFor("text:Return ready")
+    expect(app.requests().some(r => r.method === "POST")).toBe(false)
+  })
+
+  test("return protects an unsent side quote until it is removed, switched away=" + away, async () => {
+    const app = await launch("side")
+    await app.waitUntil(() => app.enabled("id:side-question"))
+    await app.waitFor("text:Return ready")
+    await app.press("id:quote-message")
+    await app.waitFor("text:History")
+    await app.press("text:History")
+    if (away) {
+      await app.press("id:switch-imported")
+      await app.waitFor("text:Reopen chat")
+    }
+    expect(app.shows("text:Return blocked")).toBe(true)
+    if (away) await app.press("id:switch-imported")
+    await app.waitUntil(() => app.enabled("id:side-question"))
+    await app.press("id:quote-message")
+    await app.press("text:不引用消息")
+    await app.waitFor("text:Return ready")
+    expect(app.requests().some(r => r.method === "POST")).toBe(false)
+  })
 }
 
 test("an imported conversation without a provider leads to setup and never submits on Enter", async () => {
