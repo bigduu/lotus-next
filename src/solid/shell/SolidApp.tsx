@@ -214,8 +214,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   const [projectManager, setProjectManager] = createSignal<"unopened" | "open" | "closed">("unopened")
   const projectsOpen = () => projectManager() === "open"
-  const hasDraftImages = createStoreSelector(appStore, (state) => Boolean(state.inputStates[""]?.attachments.length))
-  const hasNewChatText = createStoreSelector(appStore, (state) => Boolean(state.inputStates[""]?.content.trim()))
+  const newChatImages = createStoreSelector(appStore, (state) => state.inputStates[""]?.attachments)
+  const newChatText = createStoreSelector(appStore, (state) => state.inputStates[""]?.content.trim() ?? "")
+  const hasDraftImages = createMemo(() => Boolean(newChatImages()?.length))
+  const hasNewChatText = createMemo(() => Boolean(newChatText()))
   const [discussionBindings, setDiscussionBindings] = createSignal<DiscussionBinding[]>([])
   const [discussionId, setDiscussionId] = createSignal<string | null>(null)
   const [discussionSetup, setDiscussionSetup] = createSignal<{ binding?: DiscussionBinding; member?: DiscussionMember } | null>(null)
@@ -1908,8 +1910,19 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     return JSON.stringify(chat.chats.filter((item) => item.kind === "root" && item.config.projectId === id)
       .map((item) => [item.id, item.category]))
   })
+  // Quick shares the New Session input, including images the sidebar does
+  // not display. Choosing a Quick project detaches that input from its receipt.
+  const quickDeliveryPending = createMemo(() => {
+    const scope = desktopDrafts.scopeFor("")
+    if (scope) {
+      const saved = desktopDrafts.get(scope)
+      if (desktopDrafts.needsReview(scope) || saved?.input && (saved.row.attempt || saved.row.unconfirmed)) return true
+    }
+    const pending = chat.unconfirmedFirstDraft(newChatText(), newChatImages())
+    return !!pending && !desktopDrafts.reviewed(pending)
+  })
   const chooseQuick = (id: string, choice: TaskChoice) => {
-    if (chat.submissionPending || startingQuick() || quickBusy()) return
+    if (quick.disabled) return
     const previous = newSession()
     if (previous?.projectId === id && previous.quick === choice) return
     if (previous?.projectId !== id) {
@@ -1924,7 +1937,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     get projects() { return projects() },
     get projectId() { return quickProject() },
     get choice() { return newSession()?.quick ?? { kind: "automatic" as const } },
-    get disabled() { return Boolean(reviewingImages()) || !chat.booted || chat.submissionPending || startingQuick() || quickBusy() },
+    get deliveryPending() { return quickDeliveryPending() },
+    get disabled() {
+      return quickDeliveryPending() || Boolean(reviewingImages()) || !chat.booted || chat.submissionPending || startingQuick() || quickBusy()
+    },
     get membership() { return quickMembership() },
     onOpen: (id, project) => { void select(id, undefined, project).catch(openError) },
     onChange: chooseQuick,
@@ -1946,7 +1962,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       const revision = appStore.getState().getInputState("").contentRevision
       requestAnimationFrame(() => {
         setStartingQuick(false)
-        if (version === navigationVersion && !currentSession() && chatPageVisible()
+        if (!quickDeliveryPending() && version === navigationVersion && !currentSession() && chatPageVisible()
           && appStore.getState().getInputState("").contentRevision === revision) submitQuick?.()
       })
     },
@@ -2749,7 +2765,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             inputId="lotus-message-input" workspacePath={displayWorkspace()} worktreeRootRevision={worktreeRootRevision()}
             setupNeedsModel={!currentSession() && Boolean(needsFirstModel())}
             projectId={!currentSession() && !imageHandoff() ? newSession()?.projectId ?? null : null} onSelectProject={selectDraftProject}
-            quick={!imageHandoff() && quickSupported && newSession()?.quick ? quick : undefined}
+            quick={!imageHandoff() && quickSupported && newSession()?.quick && !quick.deliveryPending ? quick : undefined}
             onQuickBusy={setQuickBusy} registerQuick={(send) => { submitQuick = send }}
             onOpenWorkspacePicker={openWorkspacePicker}
             pageVisible={chatPageVisible()}

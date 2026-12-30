@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, Show } from "solid-js"
 import { ArrowUp } from "@lucide/solid"
 import { appStore } from "@shared/store/appStore/state"
 import { projectService, type ProjectManifest } from "@services/project"
@@ -18,6 +18,7 @@ export type QuickEntry = {
   choice: TaskChoice
   projects: Record<string, ProjectManifest>
   disabled: boolean
+  deliveryPending: boolean
   onChange: (project: string, choice: TaskChoice) => void
   onSubmit: () => void
   onOpen: (id: string, project: string | null) => void
@@ -98,16 +99,20 @@ export function QuickPath(props: { entry: QuickEntry }) {
 
 export function QuickTaskEntry(props: { entry: QuickEntry }) {
   const text = createUiText()
+  const notice = createUniqueId()
+  const describedBy = () => props.entry.deliveryPending || !props.entry.projectId ? notice : undefined
   const content = createStoreSelector(appStore, (state) => state.inputStates[""]?.content ?? "")
   const enabled = () => !props.entry.disabled && !!content().trim() && !!props.entry.projectId && !!classification(props.entry.choice)
   let composing = false
   return <div data-quick-task="" class="mx-2 mb-2 min-w-0 rounded-xl border bg-background p-2">
     <QuickPath entry={props.entry} />
     <div class="flex items-center gap-1">
-      <textarea aria-label={text("quick_task")} placeholder={text("quick_task")} rows={2} style={{ "max-height": "7rem", "field-sizing": "content" }} disabled={props.entry.disabled}
+      <textarea aria-label={text("quick_task")} aria-describedby={describedBy()} placeholder={text("quick_task")}
+        rows={2} style={{ "max-height": "7rem", "field-sizing": "content" }} disabled={props.entry.disabled}
         class="min-w-0 flex-1 resize-none rounded-md bg-transparent px-2 py-1 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
         value={content()} onInput={(event) => {
           const entry = props.entry
+          if (entry.disabled) return
           if (entry.projectId) entry.onChange(entry.projectId, entry.choice)
           appStore.getState().setInputContent("", event.currentTarget.value)
         }}
@@ -117,9 +122,13 @@ export function QuickTaskEntry(props: { entry: QuickEntry }) {
           event.preventDefault()
           if (enabled()) props.entry.onSubmit()
         }} />
-      <Button size="icon" aria-label={text("quick_start")} title={text("quick_start")}
+      <Button size="icon" aria-label={text("quick_start")} aria-describedby={describedBy()} title={text("quick_start")}
         disabled={!enabled()} onClick={() => props.entry.onSubmit()}><ArrowUp class="size-4" /></Button>
     </div>
-    <Show when={!props.entry.projectId}><p class="px-2 text-xs text-muted-foreground">{text("quick_choose_project")}</p></Show>
+    <Show when={describedBy()}>
+      <p id={notice} role="status" class="px-2 text-xs text-muted-foreground">
+        {props.entry.deliveryPending ? text("new_session_c57c30bc") + " · " + text("desktop_uncertain") : text("quick_choose_project")}
+      </p>
+    </Show>
   </div>
 }

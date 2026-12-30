@@ -1870,6 +1870,244 @@ test("an ordinary draft accepts an explicit Project even with Quick enabled", as
   expect(requests).toEqual([])
 })
 
+async function pendingTask(page: Page, host: "desktop" | "other window" | "web" = "desktop") {
+  if (host === "other window") await page.addInitScript(() => {
+    void navigator.locks.request("lotus-next.desktop-drafts", () => new Promise<void>(() => {}))
+  })
+  if (host !== "web") await page.addInitScript(port => {
+    Object.assign(window, { __TAURI_INTERNALS__: { invoke: async () => null }, __BAMBOO_BACKEND_PORT__: port })
+  }, Number(new URL(standaloneScenario.origin).port))
+  const { fixtureSessions, observation } = await installSectionFixture(page, { bootstrapCapabilities: taskCapabilities })
+  const posts: Array<{ key?: string; message: string; image?: string; id?: string; project?: string }> = []
+  const task = "Check before creating another task"
+  const id = "quick-retry"
+  const session = { ...fixtureSessions[0]!, id, root_session_id: id, category: "Support" }
+  const writes: string[] = []
+  await page.route("**/api/v1/projects/project-alpha/session-categories", route =>
+    route.fulfill({ json: { categories: [{ name: "Support", session_count: 1 }] } }))
+  await page.route("**/api/v1/projects/project-alpha/session-category-suggestion", route => {
+    writes.push("suggest")
+    return route.fulfill({ json: { project_id: alphaId, category: "Support", outcome: "selected" } })
+  })
+  await page.route("**/api/v1/sessions", route => {
+    if (route.request().method() !== "POST") return route.fallback()
+    writes.push("create")
+    fixtureSessions.push(session)
+    return route.fulfill({ status: 201, json: { session } })
+  })
+  await page.route("**/api/v1/session-create-operations/*", route =>
+    route.fulfill({ json: { status: "succeeded", session } }))
+  await page.route("**/api/v1/chat", route => {
+    const { message, images, session_id, project_id } = route.request().postDataJSON() as ChatRequest
+    posts.push({ key: route.request().headers()["idempotency-key"], message, image: images?.[0]?.name, id: session_id, project: project_id })
+    if (posts.length === 1) return route.abort("failed")
+    if (!session_id) fixtureSessions.push(session)
+    return route.fulfill({ json: { status: "started", session_id: id } })
+  })
+  await page.route("**/api/v1/chat/recover", route => route.fulfill({ json: { status: "not_admitted" } }))
+  const open = async () => {
+    await page.getByRole("button", { name: "在 Project Alpha 中新建会话", exact: true }).click()
+    await expect(page.locator("[data-new-chat-destination]")).toContainText("Project Alpha")
+  }
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.locator("header h1")).toContainText("Alpha current")
+  await open()
+  const editor = page.getByRole("textbox", { name: "消息", exact: true })
+  await editor.fill(task)
+  const toggle = page.locator(".sidebar-quick > summary")
+  const entry = page.locator("[data-quick-task]")
+  const field = entry.getByRole("textbox", { name: "快速任务" })
+  const start = entry.getByRole("button", { name: "创建并开始" })
+  return { task, editor, entry, toggle, field, start, open, posts, id, writes, observation }
+}
+
+async function addTaskImage(page: Page, name = "held.png", white = false) {
+  // Black and white PNGs with the same file size and dimensions.
+  const pixel = white
+    ? "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
+    : "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+  await page.locator('[data-composer-surface] input[type="file"]').setInputFiles({
+    name, mimeType: "image/png", buffer: Buffer.from(pixel, "base64"),
+  })
+  await expect(page.getByAltText(name)).toBeVisible()
+}
+
+for (const host of ["other window", "web", "no caption"] as const) {
+  test(`Quick task guards an unconfirmed image without storage ownership (${host})`, async ({ page }, info) => {
+    test.skip(info.project.name !== "desktop-chromium", "shared desktop input")
+    const { task, editor, toggle, field, start, posts, writes, observation } =
+      await pendingTask(page, host === "no caption" ? "web" : host)
+    const message = host === "no caption" ? "" : task
+    if (!message) await editor.fill("")
+    await addTaskImage(page)
+    await expect(page.getByRole("button", { name: "在本机保存此草稿 24 小时" })).toHaveCount(0)
+    await editor.press("Enter")
+    await expect(page.getByText("发送状态未确认，内容已保留")).toBeVisible()
+    await expect(page.getByRole("button", { name: "核对发送结果" })).toHaveCount(0)
+    await toggle.click()
+    await expect(field).toHaveValue(message)
+    expect(posts[0]).toMatchObject({ project: alphaId, image: "held.png", id: undefined, message })
+    await expect(field).toBeDisabled()
+    await expect(start).toBeDisabled()
+    await field.dispatchEvent("keydown", { key: "Enter" })
+    if (host === "web") {
+      const remove = page.getByRole("button", { name: "移除图片" })
+      await remove.click()
+      await expect(start).toBeEnabled()
+      await addTaskImage(page, "held.png", true)
+      await expect(start).toBeEnabled()
+      await remove.click()
+      await addTaskImage(page, "renamed.png")
+      await expect(start).toBeDisabled()
+      await remove.click()
+      await addTaskImage(page)
+    } else {
+      await editor.fill("A new caption")
+      await expect(start).toBeEnabled()
+      await editor.fill(message)
+    }
+    await expect(field).toBeDisabled()
+    expect(posts).toHaveLength(1)
+    await editor.press("Enter")
+    await expect.poll(() => posts.length).toBe(2)
+    expect(posts[0].key).toBeTruthy()
+    expect(posts[1]).toEqual(posts[0])
+    expect(writes).toEqual([])
+    expect(observation.pageErrors).toEqual([])
+  })
+}
+
+for (const source of ["New Session", "Quick", "Quick image"]) {
+  test(`Quick task retry stays with the original submission (${source})`, async ({ page }, info) => {
+    test.skip(info.project.name !== "desktop-chromium", "shared desktop input")
+    const { task, editor, toggle, field, start, posts, writes, observation } =
+      await pendingTask(page, source === "Quick image" ? "web" : "desktop")
+    if (source === "Quick image") await addTaskImage(page)
+    if (source === "Quick") {
+      // A saved draft without any attempted delivery can start a Quick task.
+      await page.getByRole("button", { name: "在本机保存此草稿 24 小时" }).click()
+      await expect(page.getByText("已在本机保存 24 小时。")).toBeVisible()
+    }
+    await toggle.click()
+    const first = source === "New Session" ? editor : field
+    await first.press("Enter")
+    const failure = page.getByText("发送状态未确认，内容已保留")
+    await expect(failure).toBeVisible()
+    if (source === "New Session") {
+      await expect(start).toBeDisabled()
+      await expect(field).toBeDisabled()
+      await field.dispatchEvent("keydown", { key: "Enter" })
+      await editor.fill("An unrelated task")
+      await expect(start).toBeEnabled()
+      await editor.fill(task)
+      await expect(start).toBeDisabled()
+      expect(writes).toEqual([])
+    } else {
+      await expect(start).toBeEnabled()
+    }
+    expect(posts).toHaveLength(1)
+    expect(posts[0].key).toBeTruthy()
+    await first.press("Enter")
+    await expect.poll(() => posts.length).toBe(2)
+    expect(posts[1]).toEqual(posts[0])
+    expect(writes).toEqual(source === "New Session" ? [] : ["suggest", "create"])
+    await expect(failure).not.toBeVisible()
+    await expect(field).toBeEnabled()
+    expect(observation.pageErrors).toEqual([])
+  })
+}
+
+test("Quick task accepts a different message after an unconfirmed first send", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "shared desktop input")
+  const { editor, toggle, field, start, posts, id, writes, observation } = await pendingTask(page)
+  await editor.press("Enter")
+  await expect(page.getByText("发送状态未确认，内容已保留")).toBeVisible()
+  await toggle.click()
+  await expect(start).toBeDisabled()
+  const next = "A different task"
+  await editor.fill(next)
+  await expect(start).toBeEnabled()
+  await field.press("Enter")
+  await expect.poll(() => posts.length).toBe(2)
+  expect(posts[1]).toMatchObject({ id, message: next })
+  expect(posts[1].key).not.toBe(posts[0].key)
+  expect(writes).toEqual(["suggest", "create"])
+  expect(observation.pageErrors).toEqual([])
+})
+
+for (const pending of ["first image", "restored text", "deleted text"]) {
+  test(`Quick task respects pending delivery in New Session (${pending})`, async ({ page }, info) => {
+    test.skip(info.project.name !== "desktop-chromium", "local desktop owner with a shared New Session input")
+    const { task, editor, entry, toggle, field, start, open, posts, id, writes, observation } = await pendingTask(page)
+    if (pending === "first image") await addTaskImage(page)
+    await page.getByRole("button", { name: "在本机保存此草稿 24 小时" }).click()
+    await expect(page.getByText("已在本机保存 24 小时。")).toBeVisible()
+    await editor.press("Enter")
+    const warning = "尚未确认是否送达，请先核对。"
+    await expect(page.locator("[data-composer-region]").getByText(warning)).toBeVisible()
+    if (pending === "deleted text") {
+      await toggle.click()
+      await expect(start).toBeDisabled()
+      await toggle.click()
+      await page.getByRole("button", { name: "删除本机副本" }).click()
+    }
+    if (pending === "restored text") {
+      await page.reload()
+      await open()
+      const restore = page.getByRole("button", { name: "恢复已保存的草稿" })
+      await expect(restore).toBeEnabled()
+      // A separate saved copy does not claim the empty input until restored.
+      await toggle.click()
+      await expect(field).toBeEnabled()
+      await expect(field).toHaveValue("")
+      await toggle.click()
+      await restore.click()
+    }
+    const decision = page.getByRole("button", { name: pending === "first image" ? "核对发送结果" : "作为新草稿继续编辑" })
+    await expect(decision).toBeVisible()
+    await expect(page.getByRole("button", { name: "发送消息", exact: true })).toBeDisabled()
+    await toggle.click()
+    await expect(field).toHaveValue(task)
+    await expect(entry.getByRole("status")).toContainText(warning)
+    await expect(field).toBeDisabled()
+    await expect(field).toHaveAccessibleDescription("新会话 · " + warning)
+    await expect(start).toBeDisabled()
+    await expect(start).toHaveAccessibleDescription("新会话 · " + warning)
+    await expect(entry.getByRole("button", { name: "任务项目" })).toBeDisabled()
+    await field.dispatchEvent("keydown", { key: "Enter" })
+    // Clearing the input does not resolve the previous delivery.
+    await editor.fill("")
+    if (pending === "first image") await page.getByRole("button", { name: "移除图片" }).click()
+    await expect(field).toHaveValue("")
+    await expect(field).toBeDisabled()
+    if (pending === "deleted text") {
+      // Editing a different Quick task can bring back the original text.
+      // The main editor must then offer the review decision again.
+      await editor.fill("An unrelated task")
+      await expect(start).toBeEnabled()
+      await field.fill(task)
+    } else {
+      await editor.fill(task)
+    }
+    await expect(field).toHaveValue(task)
+    await expect(start).toBeDisabled()
+    await expect(decision).toBeVisible()
+    await decision.click()
+    await expect(start).toBeEnabled()
+    await expect(entry).not.toContainText(warning)
+    expect(writes).toEqual([])
+    expect(posts).toHaveLength(1)
+    // An explicit decision unlocks Quick for a new, text-only request.
+    if (pending === "first image") await page.getByRole("button", { name: "删除本机副本" }).click()
+    await field.press("Enter")
+    await expect.poll(() => posts.length).toBe(2)
+    expect(writes).toEqual(["suggest", "create"])
+    expect(posts[1]).toMatchObject({ message: task, id, image: undefined })
+    expect(posts[1].key).not.toBe(posts[0].key)
+    expect(observation.pageErrors).toEqual([])
+  })
+}
+
 for (const outcome of ["selected", "timeout", "fixed", "recovered"]) {
   test(`Quick task starts with one submission and a bound Project root (${outcome})`, async ({ page }, info) => {
     test.skip(info.project.name === "tablet-chromium", "desktop and phone")

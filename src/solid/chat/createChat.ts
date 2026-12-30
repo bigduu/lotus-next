@@ -3634,6 +3634,21 @@ export function createChat(
     resumeInterrupted,
     editMessage,
     get sendFailure() { return sendFailure() },
+    unconfirmedFirstDraft(message: string, images: ChatRequest["images"]) {
+      const failure = sendFailures().get(null)
+      const attempt = unconfirmedSend
+      // Quick already owns a created session and can retry its own key.
+      // Ordinary first sends have no session yet. A new task would change the key.
+      if (failure?.kind !== "submission-unconfirmed" || failure.rejectionCode || failure.workspaceConflict ||
+        !attempt || attempt.operationId !== failure.operationId || attempt.backend !== getBackendStorageScope() ||
+        attempt.request.session_id || attempt.request.message !== message) return
+      // File names and preview IDs can change when the user reattaches an image.
+      // Only compare payloads once the caption and current operation match.
+      const sent = attempt.request.images
+      if (sent?.length && (!images || sent.length !== images.length ||
+        sent.some((image, index) => image.base64 !== images[index].base64))) return
+      return failure
+    },
     get pendingQuestion() { return pendingQuestion() },
     get recordedPermission() { return visibleQuestionState()?.recordedPermission },
     get questionLoading() { return visibleQuestionState()?.loading ?? false },
