@@ -35,7 +35,6 @@ export type Change =
 const endpoints: Record<string, string> = {
   mcp: "mcp/servers",
   plugins: "plugins",
-  skills: "skills?include_disabled=true&include_management=true&refresh=true",
   prompts: "prompt-presets",
   schedules: "schedules",
   jiandu: "metrics/memory/summary",
@@ -68,10 +67,12 @@ function bool(value: unknown) {
 }
 const enabledLabel = (enabled: boolean) => catalog(enabled ? "active" : "disabled")
 function label(value: unknown) {
-  const text = string(value)
+  return catalogText(string(value), "内容已隐藏")
+}
+export function catalogText(text = "", hidden = tr("share_hidden_value")) {
   // No raw URLs, launch arguments, error strings, rule bodies or credentials in cards.
   return /:\/\/|(?:bearer\s|password|token\s*[:=]|api[_-]?key\s*[:=]|sk-[a-z0-9_-]{8,})/i.test(text)
-    ? "内容已隐藏"
+    ? hidden
     : text
 }
 function date(value: unknown) {
@@ -301,11 +302,6 @@ function schedule(trigger: Data) {
       (trigger.second ? ":" + String(count(trigger.second)).padStart(2, "0") : "")
     )
   return tag
-}
-function skillConfig(data: Data) {
-  const skills = data.skills === undefined ? {} : object(data.skills)
-  const disabled = new Set(skills.disabled === undefined ? [] : list(skills.disabled).map((v) => string(v).trim()))
-  return { skills, disabled }
 }
 // A display label can be redacted or shared. Only compare original names
 // when checking the service state before and after a rename.
@@ -549,44 +545,6 @@ async function readCatalog(base: string, tab: string, data: Data): Promise<Page>
           }
         }),
       }
-    case "skills": {
-      const { disabled } = skillConfig(await get(base, "bamboo/config"))
-      const definitions = new Map(records(data.skills).map((r) => [r.id, r.item]))
-      const managed = data.management != null
-      return {
-        rows: records(managed ? object(data.management).entries : data.skills).map(({ id, item, title }) => {
-          const definition = definitions.get(id)
-          const editable =
-            Boolean(definition) && (!managed || item.availability === "ready" || item.availability === "retained")
-          const enabled = !disabled.has(id),
-            quality = object(item.quality ?? {})
-          const score =
-            quality.state === "rated" &&
-            quality.score_version === 1 &&
-            typeof quality.score === "number" &&
-            quality.score <= 100
-              ? count(quality.score) + " / 100"
-              : "暂无评分"
-          return {
-            id,
-            title,
-            category: editable ? enabledLabel(enabled) : "仅查看",
-            summary: item.availability === "retained" ? "保留的版本" : label(id),
-            details: [
-              item.description ? label(item.description) : "暂无说明",
-              "质量评分  " + score,
-              ...(definition?.license ? ["许可  " + label(definition.license)] : []),
-              ...(definition?.compatibility ? ["兼容性  " + label(definition.compatibility)] : []),
-              "关联工具  " +
-                (list(definition?.tool_refs ?? [])
-                  .map((t) => label(t))
-                  .join("、") || "无"),
-            ],
-            toggle: editable ? { enabled } : undefined,
-          }
-        }),
-      }
-    }
     case "prompts":
       return promptPage(data)
     case "schedules":
@@ -764,7 +722,7 @@ export async function saveCatalog(
     return refreshed
   }
   const row = change.entry
-  check(row.toggle && seen.rows.includes(row) && ["skills", "mcp", "schedules"].includes(tab))
+  check(row.toggle && seen.rows.includes(row) && ["mcp", "schedules"].includes(tab))
   const id = pathId(row.id),
     enabled = !row.toggle.enabled
   const current = (await loadCatalog(base, tab)).rows.find((r) => r.id === row.id)
@@ -773,22 +731,10 @@ export async function saveCatalog(
     check(entryNames.get(current) === entryNames.get(row) && equal(original(current), original(row)))
     const reply = await write(base, path + "/" + id, "PATCH", { enabled })
     check(reply.id === row.id && reply.enabled === enabled)
-  } else if (tab === "mcp") {
+  } else {
     check(launchTargets.has(row) && launchTargets.get(row) === launchTargets.get(current))
     const reply = await write(base, path + "/" + id + (enabled ? "/connect" : "/disconnect"), "POST")
     check(reply.server_id === row.id)
-  } else {
-    const config = await get(base, "bamboo/config")
-    const { skills, disabled } = skillConfig(config)
-    check(disabled.has(row.id) === enabled && active())
-    if (enabled) disabled.delete(row.id)
-    else disabled.add(row.id)
-    // Preserve model limits for compatibility with older Bamboo versions.
-    // Never replay the rest of a redacted Bamboo config.
-    await write(base, "bamboo/config", "POST", {
-      skills: { ...skills, disabled: [...disabled].sort() },
-      model_limits: config.model_limits,
-    })
   }
   const refreshed = await loadCatalog(base, tab)
   check(refreshed.rows.find((r) => r.id === row.id)?.toggle?.enabled === enabled)

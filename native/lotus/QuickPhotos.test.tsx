@@ -1,6 +1,7 @@
 import { test, expect, type App } from "nsh/test"
 import { api, composerApp, knownImageRoute, origin, root, type Routes } from "./composerHarness"
 import { retentionKey } from "./DraftStorage"
+import { callable, first as writer, network, origin as skillOrigin } from "./skillHarness"
 
 const sid = "local-chat-456a4efa-dc7c-42e2-b5ef-b9c1383a824a"
 const path = api + "sessions/" + sid
@@ -44,6 +45,100 @@ async function ready(a: App) {
   expect(a.shows("id:move-photos")).toBe(true)
   expect(posts(a).length).toBe(0)
 }
+
+async function photoSkills(review: boolean, routes: Routes = {}) {
+  const skills = Object.entries(network(routes)).map(([url, route]) => [url.replace(skillOrigin, origin), route])
+  const a = await composerApp(review ? sid : "", {
+    ...fixture, ...Object.fromEntries(skills),
+  }, {}, "./ConnectedAppFixture.tsx")
+  if (review) {
+    await a.waitFor("id:quick-photo")
+    await ready(a)
+    await move(a)
+  } else {
+    await a.waitUntil(() => a.shows("id:message-input") && a.enabled("id:message-input"))
+    await a.type("id:message-input", "Ordinary draft")
+    await add(a)
+  }
+  await a.waitUntil(() => a.enabled("id:send"))
+  await a.press("id:show-settings")
+  await a.waitFor("id:tab-skills")
+  await a.press("id:tab-skills")
+  await a.waitFor("id:catalog-card-0")
+  await a.press("id:catalog-card-0")
+  await a.waitFor("id:skill-apply")
+  await a.waitUntil(() => a.enabled("id:catalog-toggle"))
+  return a
+}
+
+for (const action of ["send", "return"]) test("photo skills · a transfer stays ready to " + action, async () => {
+  const a = await photoSkills(true)
+  expect(a.enabled("id:skill-apply")).toBe(false)
+  await a.press("id:settings-back")
+  await a.waitFor("id:return-photos")
+  expect(a.enabled("id:return-photos")).toBe(true)
+  expect(a.enabled("id:send")).toBe(true)
+  expect(a.value("id:message-input")).toBe("Look here")
+  expect(a.shows("id:photo-0")).toBe(true)
+  expect(posts(a).length).toBe(0)
+  if (action === "return") {
+    await a.press("id:return-photos")
+    await a.waitFor("id:move-photos")
+    expect(a.value("id:message-input")).toBe("Look here")
+    expect(a.shows("id:photo-0")).toBe(true)
+    expect(posts(a).length).toBe(0)
+  } else {
+    await a.press("id:send")
+    await a.waitUntil(() => posts(a).length === 1 && !a.shows("id:return-photos"))
+    const body = JSON.parse(posts(a)[0].body!)
+    expect(body.session_id).toBe(undefined)
+    expect(body.message).toBe("Look here")
+    expect(body.images.length).toBe(1)
+    expect(body.selected_skill_ids).toBe(undefined)
+  }
+})
+
+test("photo skills · an ordinary image draft still accepts a verified skill", async () => {
+  const a = await photoSkills(false)
+  await a.press("id:skill-apply")
+  await a.waitFor("id:remove-skill-writer")
+  expect(a.value("id:message-input")).toBe("Ordinary draft")
+  expect(a.shows("id:photo-0")).toBe(true)
+  expect(a.enabled("id:send")).toBe(true)
+  expect(posts(a).length).toBe(0)
+})
+
+test("photo skills · late verification cannot attach to a different transfer", async () => {
+  let release!: () => void, reading = false, replied = false
+  const held = new Promise<void>((resolve) => { release = resolve })
+  const a = await photoSkills(false, {
+    [callable]: async () => {
+      reading = true
+      await held
+      replied = true
+      return { body: { skills: [writer] } }
+    },
+  })
+  try {
+    await a.press("id:skill-apply")
+    await a.waitUntil(() => reading)
+    await a.press("id:settings-back")
+    await a.waitFor("id:session-" + sid)
+    await a.press("id:session-" + sid)
+    await a.waitFor("id:quick-photo")
+    await ready(a)
+    await move(a)
+  } finally {
+    release()
+  }
+  await a.waitUntil(() => replied && a.enabled("id:send"))
+  await a.press("id:return-photos")
+  await a.waitFor("id:move-photos")
+  expect(a.shows("id:remove-skill-writer")).toBe(false)
+  expect(a.value("id:message-input")).toBe("Look here")
+  expect(a.shows("id:photo-0")).toBe(true)
+  expect(posts(a).length).toBe(0)
+})
 
 test("a text-only photo draft can be removed without a write or a change of transport", async () => {
   const a = await open()

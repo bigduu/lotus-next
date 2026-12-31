@@ -547,18 +547,64 @@ test("full text search uses the bootstrap feature and dismisses on selection", a
   await app.waitUntil(() => !app.shows("id:command-query"))
   expect(app.requests().filter((r) => r.url.endsWith("/content/search")).length).toBe(1)
 })
+test("draft options recheck instructions on confirmation even when the skill ID remains callable", async () => {
+  let prompt = "first"
+  const app = await opened({
+    [api + "skills?refresh=true"]: () => ({ body: { skills: [{ id: "local", name: "Local", prompt }] } }),
+  }, [], "")
+  await app.press("id:more-chat")
+  await app.press("id:chat-menu-context")
+  await app.waitFor("id:pick-skills-local")
+  await app.press("id:pick-skills-local")
+  prompt = "changed"
+  await app.press("id:confirm")
+  await app.waitFor("text:应用前核对失败，请点“技能”重新读取。")
+  expect(app.shows("id:remove-skill-local")).toBe(false)
+  expect(app.enabled("id:confirm")).toBe(false)
+  await app.press("id:context-skills")
+  await app.waitFor("id:pick-skills-local")
+  expect(app.shows("text:技能  0")).toBe(true)
+  expect(app.shows("text:部分技能已变更或不可用，已取消勾选。请核对后再应用。")).toBe(true)
+  await app.press("id:pick-skills-local")
+  await app.press("id:confirm")
+  await app.waitFor("id:remove-skill-local")
+  expect(app.requests().some((request) => request.method === "POST")).toBe(false)
+})
+test("draft options retain only unchanged picks when tools change and another skill disappears", async () => {
+  let changed = false
+  const app = await opened({
+    [api + "skills?refresh=true"]: () => ({ body: { skills: [
+      { id: "keep", name: "Keep", prompt: "first" },
+      { id: "edit", name: "Edit", prompt: "second", tool_refs: changed ? ["write"] : ["read"] },
+      ...(changed ? [] : [{ id: "lost", name: "Gone", prompt: "third" }]),
+    ] } }),
+  }, [], "")
+  await app.press("id:more-chat")
+  await app.press("id:chat-menu-context")
+  await app.waitFor("id:pick-skills-lost")
+  for (const id of ["keep", "edit", "lost"]) await app.press("id:pick-skills-" + id)
+  expect(app.shows("text:技能  3")).toBe(true)
+  changed = true
+  await app.press("id:context-skills")
+  await app.waitUntil(() => !app.shows("id:pick-skills-lost") && app.shows("id:pick-skills-keep"))
+  expect(app.shows("text:技能  1")).toBe(true)
+  await app.press("id:confirm")
+  await app.waitFor("id:remove-skill-keep")
+  expect(app.shows("id:remove-skill-edit")).toBe(false)
+  expect(app.shows("id:remove-skill-lost")).toBe(false)
+})
 test("enabled skill and prompt choices stay on one draft across session changes", async () => {
   const app = await opened(
     {
-      [api + "skills?include_disabled=true&include_management=true&refresh=true"]: {
+      [api + "skills?refresh=true"]: {
         body: {
           skills: [
-            { id: "local", name: "Local" },
-            { id: "off", name: "Off" },
+            { id: "local", name: "Local", description: "Same summary", prompt: "checked" },
+            { id: "another", name: "Local", description: "Same summary", prompt: "different" },
+            { id: "off", name: "Off", disabled: true },
           ],
         },
       },
-      [api + "bamboo/config"]: { body: { skills: { disabled: ["off"] } } },
       [api + "prompt-presets"]: {
         body: { prompts: [{ id: "p", name: "Preset", content: "short answer", is_default: false }] },
       },
@@ -571,6 +617,8 @@ test("enabled skill and prompt choices stay on one draft across session changes"
   await app.press("id:chat-menu-context")
   await app.waitFor("id:pick-skills-local")
   expect(app.shows("id:pick-skills-off")).toBe(false)
+  expect(app.shows("text:another")).toBe(true)
+  expect(app.shows("text:local")).toBe(true)
   await app.press("id:pick-skills-local")
   await app.press("id:context-prompts")
   await app.waitFor("id:pick-prompts-p")
@@ -1457,7 +1505,14 @@ test("a narrow browser keeps real tabs separate from the workbench and reattache
   await app.waitFor("id:open-tools-close-files")
   await app.drag("id:open-tools-files", "id:open-tools-browser")
   await app.waitUntil(() => JSON.parse(app.storage()[key]).tabs[2] === "files")
-  await app.press("id:open-tools-close-files")
+  // On AppKit the NSH 0.11.1 test driver can shift a synthetic popover
+  // click right and up near a screen edge. Aim inside this 32 pt button.
+  // TabClose also exercises the default center press in a compact popup.
+  const closeFiles = "id:open-tools-close-files"
+  const button = app.layout(closeFiles)!
+  expect(button.hidden || button.clipped).toBe(false)
+  expect([button.width, button.height]).toEqual([32, 32])
+  await app.press(closeFiles, { position: { x: 8, y: 24 } })
   await app.waitUntil(() => JSON.parse(app.storage()[key]).tabs.length === 2)
   expect(JSON.parse(app.storage()[key]).tabs).toEqual(["details", "browser"])
   expect(app.shows("id:workbench-options-files")).toBe(true)
