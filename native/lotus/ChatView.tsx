@@ -9,6 +9,8 @@ import { LinkedMarkdown } from "./LinkActions"
 import { text as localized, localize as l } from "./preferences"
 import type { PersonalActions } from "./PersonalAssistant"
 import { SupervisorInbox } from "./SupervisorInbox"
+import { SupervisorDelivery } from "./SupervisorDelivery"
+import type { Delivery } from "./SupervisorPreviews"
 import { MessageActions, ResumeTurn } from "./MessageActions"
 import {
   Scroll,
@@ -190,6 +192,7 @@ export function Transcript(props: { chat: InteractiveConversation; personal?: Pe
   const c = props.chat
   const pane = createTranscriptScroll(c)
   const excerpt = createExcerpt()
+  const timeline = () => c.supervisor?.display(c.rows(), c.lines().window) ?? c.rows()
   return (
     <View class="min-h-0 flex-1">
       <Scroll
@@ -246,8 +249,12 @@ export function Transcript(props: { chat: InteractiveConversation; personal?: Pe
               <Text class="text-xs text-muted-foreground">{timeLabel(c.rows()[0]?.created_at)}</Text>
             </View>
           </If>
-          <Each of={c.rows()} key={(row) => JSON.stringify([c.base(), c.selected(), rowKey(row)])}>
-            {(row) => <MeasuredRow row={row()} chat={c} pane={pane} excerpt={excerpt} />}
+          <Each of={timeline()} key={row => JSON.stringify("role" in row
+            ? [c.base(), c.selected(), rowKey(row)] : [c.base(), c.selected(), "delivery", row.id])}>
+            {row => {
+              if (!("role" in row())) return <SupervisorDelivery row={row() as Delivery} />
+              return <MeasuredRow row={row() as TranscriptRow} chat={c} pane={pane} excerpt={excerpt} />
+            }}
           </Each>
           <If when={c.running() && !c.lines().live.some((m) => Boolean(m.content))}>
             <Text class="text-sm text-muted-foreground">

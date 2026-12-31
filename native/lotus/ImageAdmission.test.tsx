@@ -196,6 +196,9 @@ for (const ultra of [false, true]) {
       ...root, id, title: "Supervisor", root_orchestration_only: ultra, thinking_mode: ultra ? "ultra" : "standard",
     }
     const a = await composerApp(id, {
+      // This host predates semantic work. A failed scope read, unlike a
+      // confirmed absent endpoint, must not authorize an ordinary upload.
+      [api + "tickets/scope"]: { status: 404 },
       [api + "sessions?kind=root&limit=60&offset=0"]: { body: { sessions: [supervisor], total: 1 } },
       [api + "sessions/" + id]: { headers: { etag: '"1"' }, body: { session: supervisor } },
       [api + "history/" + id]: { body: { session_id: id, messages: [] } },
@@ -207,6 +210,7 @@ for (const ultra of [false, true]) {
     await a.waitUntil(() => !a.shows("id:photo-0"))
     const body = JSON.parse(writes(a)[0].body!)
     expect(body.session_id).toBe(id)
+    expect(body.correlation_id).toBe(undefined)
     expect(body.expected_root_mode?.birth_token).toBe(ultra ? undefined : root.root_mode_birth_token)
   })
 }

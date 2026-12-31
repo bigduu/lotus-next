@@ -28,6 +28,7 @@ import { installTheme } from "../lotus-theme"
 import { panelPreferences, clampWidth } from "./WorkbenchLayout"
 import { SetupNotices } from "./SetupNotices"
 import { HandoffScreen } from "./HandoffScreen"
+import { SupervisorExit } from "./SupervisorDelivery"
 function App() {
   installRenderers()
   const c = createConversation(false, !managed())
@@ -96,9 +97,12 @@ function App() {
     </If>
   )
   return (
-    <If when={!!service.handoff.page()} else={workspace()}>
-      <HandoffScreen flow={service.handoff} />
-    </If>
+    <>
+      <If when={!!service.handoff.page()} else={workspace()}>
+        <HandoffScreen flow={service.handoff} />
+      </If>
+      <SupervisorExit outbox={c.supervisor} />
+    </>
   )
 }
 function SecondPane(p: { primary: Conversation; chat: Conversation; goals: ManagerGoals; close: () => void }) {

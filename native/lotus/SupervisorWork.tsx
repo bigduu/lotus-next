@@ -3,6 +3,7 @@ import { accessDenied } from "./ProjectPatrol"
 import { currentRequest, executionLabels, workExecutionRecord } from "../../src/services/tickets/workTimeline"
 import { checkAdvance, filters, stageLabel, supervisorTimeline } from "./SupervisorTimeline"
 import { text as tr } from "./preferences"
+import type { WorkReference } from "./SupervisorIngress"
 import { supervisorLabels as labels, ticketState } from "./SupervisorLabels"
 import { cleanup, computed, signal, Text, untracked, View, type ViewRef } from "nsh"
 import type { IngressPreview } from "../../src/services/tickets/types"
@@ -37,7 +38,7 @@ interface Props {
   locked: boolean
   lock: (value: boolean) => void
   updated: (scope: TicketScope) => void
-  reference?: (request: { work_id: string; id: string; title: string }) => void
+  reference?: (request: WorkReference) => void
 }
 
 export function SupervisorWork(props: Props) {
@@ -84,6 +85,15 @@ export function SupervisorWork(props: Props) {
     follow(id, from)
   }
   let live = true, committed = 0
+  function citation(): Props["reference"] {
+    const source = scope()
+    if (partial() || !semantic() || source?.capabilities?.message_references_v1 !== true || !props.reference) return
+    return request => {
+      if (live && !partial() && !unavailable() && scope() === source) props.reference?.({
+        ...request, binding: { ...source.binding, epoch: source.overview.snapshot.authority_epoch },
+      })
+    }
+  }
   cleanup(() => {
     live = false
   })
@@ -361,9 +371,7 @@ export function SupervisorWork(props: Props) {
                     focus={() => select(item().view.ticket.id)}
                     replyAllowed={(req) => editable() && !partial() && reviewable(scope()!, item().view.ticket, req)}
                     review={(decision) => review(item(), decision)}
-                    reference={
-                      !partial() && semantic() && scope()?.capabilities?.message_references_v1 === true ? props.reference : undefined
-                    }
+                    reference={citation()}
                   />
                 )}
               </Each>

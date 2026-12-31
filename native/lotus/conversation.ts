@@ -5,6 +5,8 @@ import { createGoalMemory } from "./ProjectGoalMemory"
 import { separateDraft, type DetachedDraft } from "./DetachedDraft"
 import { sideReference, matchesReference, type SideReference } from "./SideReference"
 import { createEditorBinding } from "./EditorBinding"
+import { IngressProblem, type WorkBinding, type WorkReference } from "./SupervisorIngress"
+import { supervisorOutbox, type SuspendedWork } from "./SupervisorOutbox"
 import { DEFAULT_SUPERVISOR_SESSION_ID, PERSONAL_ASSISTANT_FEATURE } from "../../src/lib/supervisor"
 import { drafts as recoveryRecords, forProfile } from "./LocalRecovery"
 import { discardDiscussionDrafts } from "./DiscussionRecovery"
@@ -74,14 +76,16 @@ type Appearance = "system" | "light" | "dark"
 const backendKey = "lotus.backend"
 const sessionKey = (base: string) => "lotus.session." + base
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
-type WorkReference = { work_id: string; id: string; title: string }
 type ManagedVisit = NonNullable<ReturnType<typeof profileVisit>> & {
   owner: boolean
   credential: boolean
   memory: string
   sameAccount(): boolean
 }
-type DraftPosition = { prefix: string; session: string; project: string; path: string; quick: boolean; unsaved: boolean }
+type DraftPosition = {
+  interruption?: symbol
+  prefix: string; session: string; project: string; path: string; quick: boolean; unsaved: boolean; work?: SuspendedWork
+}
 type FirstDelivery = { id: string; current(): boolean }
 type Draft = {
   firstDelivery?: FirstDelivery
@@ -140,11 +144,13 @@ interface Companion {
   refreshDefaults(snapshot?: ProviderSnapshot): Promise<void>
   resumeProfile(origin: string): void
   forgetSuspended(id: string): void
+  interruptions(): symbol[]
   disconnect(): void
 }
 interface Primary {
   base(): string
   recoverableProfile(): string | undefined
+  supervisor: ReturnType<typeof supervisorOutbox>
 }
 interface CredentialReview {
   origin: string
@@ -170,7 +176,9 @@ export function createConversation(primary: Primary | false = false, restoreBack
     inspect("work")
   }
   function referenceWork(request: WorkReference) {
-    if (!base() || !selected() || !owner() || localText() || busy() || connecting() || retention.editingBlocked() || !request.work_id || !request.id)
+    if (!base() || !selected() || !owner() || localText() || busy() || connecting() || supervisor.blocked() ||
+        (request.binding && request.binding.supervisor_session_id !== selected()) ||
+        retention.editingBlocked() || !request.work_id || !request.id)
       return
     if (files.pending() || files.items().length) {
       notice.set(l("引用工单前请先移除文件。", "Remove the files before citing a work item."))
@@ -291,6 +299,8 @@ export function createConversation(primary: Primary | false = false, restoreBack
     return visit === "ordinary" ? undefined : visit
   }
   const suspended = signal(new Map<string, DraftPosition>())
+  // These tokens are independent of the presence of drafts or receipts.
+  const interruptions = () => [...suspended().values()].flatMap(p => p.interruption ? [p.interruption] : [])
   function takeSuspended(id: string) {
     const position = suspended().get(id)
     if (position) {
@@ -442,7 +452,8 @@ export function createConversation(primary: Primary | false = false, restoreBack
     void files.pick()
   }
   const protectedScope = signal<string | undefined>(undefined)
-  const authority = () => JSON.stringify([draftKey(), info()?.birth, info()?.created])
+  const authority = (sid = selected(), seen: SessionLifetime | null = info()) =>
+    JSON.stringify([draftKey(sid), seen?.birth, seen?.created])
   const content = (): DraftContent => ({ text: draft(), images: images.items(), files: files.items() })
   // Native Undo can bring back the old text after a full deletion. Keep
   // edits private until this input's undo history is retired. An empty input
@@ -497,6 +508,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       return [key.slice(prefix.length)]
     })
   }
+  let supervisor: ReturnType<typeof supervisorOutbox>
   const retention: ReturnType<typeof createRetention> = createRetention({
     origin: base,
     session: selected,
@@ -511,7 +523,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       return route && JSON.stringify([fileTarget(), route])
     },
     allowed: storeAllowed,
-    manualReceipt: () => !!firstDelivery(),
+    manualReceipt: () => !!firstDelivery() || supervisor?.restored(),
     quick: localText,
     photoOrigin: () => photoReview()?.from.session,
     stale: () => protectedScope() !== undefined && hasContent(content()) && protectedScope() !== authority(),
@@ -534,7 +546,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       for (const [key, previous] of drafts)
         if (previous.id === id) drafts.set(key, { ...previous, id: undefined, signature: undefined })
     },
-    pendingElsewhere: () => !!firstDelivery() || hasDraftContent() || !!separateDraftKind() || !!workReference() ||
+    pendingElsewhere: () => !!firstDelivery() || hasDraftContent() || !!separateDraftKind() || !!workReference() || supervisor?.unsaved() ||
       waitingDrafts().length > 0,
   })
   const recovery = composerRecovery({
@@ -548,12 +560,93 @@ export function createConversation(primary: Primary | false = false, restoreBack
     session: selected,
     info,
     draft,
-    hasWork: () => !!workReference(),
+    hasWork: () => !!workReference() || supervisor?.restored(),
     copiesReady: retention.copiesReady,
     pendingPhoto: images.loading,
     transient: () => !!firstDelivery() || protectedDraft() || !!retention.current() || !!images.items().length || !!files.items().length || !!skillIds().length || !!prompt(),
   })
   const valid = (g: number) => !destroyed && g === generation
+  // Unlike text equality, this witness also retires when the user types
+  // then clears a newer draft, or leaves and returns to the same session.
+  const workEditor = computed(() => ({
+    visit: editor.visit(), text: draft(), reference: workReference(), recall: recovery.recall(),
+    images: images.items(), files: files.items(), skills: skillIds(), prompt: prompt(),
+  }))
+  const supervisorAccess = () => selected() === DEFAULT_SUPERVISOR_SESSION_ID && owner() && admittedHere() && sessionAccess()
+  const supervisorOwner = (seen = info()) => seen?.dialogueRoot && supervisorAccess() ? authority(selected(), seen) : ""
+  const workTarget = (seen = info()) => JSON.stringify([fileTarget(seen), seen?.rootMode])
+  const runningTarget = () => running() && supervisorOwner() && online() && info()?.executionAllowed &&
+    info()?.running && !info()?.waiting && !executionBlocked() ? JSON.stringify([generation, workTarget()]) : ""
+  supervisor = supervisorOutbox({
+    interruptions: () => interruptions().concat(companion?.interruptions() ?? []),
+    origin: base,
+    visit: () => generation,
+    owner: supervisorOwner,
+    // The first empty history page can beat the session detail. Keep a
+    // place while that detail is pending. Only supervisorOwner can display
+    // the receipt or request another page, after checking both lifetimes.
+    observing: (origin, expected) => {
+      const known = info() ?? interruptedSession()
+      if (known) return supervisorOwner(known) === expected
+      return loading() && !inaccessible() && base() === origin && supervisorAccess()
+    },
+    syncHistory: () => void refreshHistory(generation),
+    grant: () => sessionAccount()!,
+    ready: () => !destroyed && !busy() && !connecting() && (running() ? !!runningTarget() : !!info()?.canSend) && online() &&
+      !executionBlocked() && !images.loading() && !files.pending() && !pathReview.pending() && !retention.busy(),
+    ordinaryOnly: () => protectedDraft() || !!retention.current() || !!files.items().length,
+    runningTarget,
+    destination: workTarget,
+    history: () => lines().history,
+    control: editor.ready,
+    editor: workEditor,
+    empty: () => !hasDraftContent() && !workReference() && !retention.current() && !recovery.recall() &&
+      !retention.busy() && !pathReview.pending() && !protectedDraft() && !!editor.ready(),
+    take(focus) {
+      recovery.submit()
+      recovery.finish(true)
+      editor.reset()
+      drafts.delete(draftKey())
+      workReference.set(undefined)
+      draft.set("")
+      images.replace([])
+      skillIds.set([])
+      prompt.set("")
+      if (!focus) return
+      const visit = editor.visit()
+      requestAnimationFrame(() => {
+        if (!destroyed && visit === editor.visit() && !panel()) editor.ready()?.focus()
+      })
+    },
+    restore({ text, options, recall }) {
+      draft.set(text)
+      images.replace(options.images ?? [])
+      workReference.set(options.reference)
+      skillIds.set(options.skillIds ?? [])
+      prompt.set(options.prompt ?? "")
+      recovery.recall.set(recall)
+    },
+    async verify(message, active) {
+      if (message.options.images?.length && !await vision.verifyRoute(base(), message.route, active))
+        throw new IngressProblem(reviewImages())
+      if (!active()) throw Error()
+      const fresh = await readSession(target())
+      const allowed = running() ? fresh.running && !fresh.waiting && fresh.executionAllowed : fresh.canSend
+      if (!allowed || !fresh.dialogueRoot || !fresh.permission || !fresh.birth || !fresh.created || !Number.isFinite(Date.parse(fresh.created)) ||
+          message.destination !== workTarget(fresh)) throw Error()
+    },
+    accepted(run) {
+      closeStream?.resumeActivity()
+      if (run && !lines().terminal) {
+        runId.set(run)
+        running.set(true)
+      }
+      refreshCurrent()
+      if (sibling?.base() === base()) void sibling.refreshList()
+    },
+    refresh: refreshCurrent,
+    error: notice.set,
+  }, primary ? primary.supervisor.store : undefined)
   const sameService = (g: number) => !destroyed && g === serviceGeneration
   function captureAccount() {
     const service = serviceGeneration, visit = connected(), admitted = owner()
@@ -604,6 +697,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       else drafts.set(key, { ...photo.before, text: draft(), images: images.items() })
       return
     }
+    const submitted = supervisor.restored(suspending)
     drafts.set(key, {
       ...old,
       firstDelivery: firstDelivery() ?? old?.firstDelivery,
@@ -611,19 +705,19 @@ export function createConversation(primary: Primary | false = false, restoreBack
       refusedPhotos: refusedPhotos(),
       lifetime: activeLifetime ?? old?.lifetime,
       detached: detached(),
-      recall: recovery.recall(),
+      recall: submitted ? undefined : recovery.recall(),
       checkpoint: suspending ? recovery.checkpoint() : undefined,
-      text: draft(),
-      reference: workReference(),
-      images: images.items(),
+      text: submitted ? "" : draft(),
+      reference: submitted ? undefined : workReference(),
+      images: submitted ? [] : images.items(),
       files: files.items(),
       withdrawn: withdrawals.items(),
       protectedScope: protectedDraft() ? protectedScope() : undefined,
-      skillIds: skillIds(),
+      skillIds: submitted ? [] : skillIds(),
       sideQuestion: sideQuestion(),
       sideIntent: sideIntent(),
       sideQuote: sideQuote(),
-      prompt: prompt(),
+      prompt: submitted ? "" : prompt(),
       pickedModel,
       pickedPermission,
       pickedEffort,
@@ -741,6 +835,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       if (!valid(g) || seq !== infoRead) return
       const previous = observedLifetime(ref.session)
       if (previous && !matchesLifetime(previous, value)) {
+        if (ref.session === DEFAULT_SUPERVISOR_SESSION_ID) supervisor.forget(base(), authority(ref.session, previous))
         // A recycled ID must not inherit a reply, pending command, stream, attachment or send token.
         // Preserve the old text outside the active composer until explicitly copied or dismissed.
         const original = separateDraft(
@@ -1045,6 +1140,8 @@ export function createConversation(primary: Primary | false = false, restoreBack
     const key = draftKey(sid)
     if (sid === selected()) remember()
     const previous = drafts.get(key)
+    if (cleared && sid === DEFAULT_SUPERVISOR_SESSION_ID && previous?.lifetime)
+      supervisor.forget(base(), authority(sid, previous.lifetime))
     if (cleared && previous) drafts.set(key, { ...previous, id: undefined, signature: undefined })
     if (sid === selected()) {
       if (cleared) forgetGoals()
@@ -1054,6 +1151,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
   function forgetSession(sid: string, deleted: SessionLifetime) {
     peer()?.forgetSession(sid, deleted)
     if (!base() || !sid || destroyed) return
+    if (sid === DEFAULT_SUPERVISOR_SESSION_ID) supervisor.forget(base(), authority(sid, deleted))
     sidebarChecks.forget(sid)
     const key = draftKey(sid)
     drafts.delete(key)
@@ -1074,6 +1172,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     // individual lifetimes. Only this bulk action removes all their copies.
     if (ids) {
       const gone = new Set(ids)
+      if (gone.has(DEFAULT_SUPERVISOR_SESSION_ID)) supervisor.forget(base())
       for (const sid of gone) {
         sidebarChecks.forget(sid)
         drafts.delete(draftKey(sid))
@@ -1177,13 +1276,16 @@ export function createConversation(primary: Primary | false = false, restoreBack
     }
     if (interrupted && visit?.id && visit.memory === visit.id) {
       remember(true)
+      const work = auxiliary || replaced ? undefined : supervisor.suspend()
       suspended.set(new Map(suspended()).set(visit.id, {
+        interruption: visit.stoppedByApp() ? undefined : Symbol(),
         prefix: draftPrefix(), session: photoReview()?.from.session || selected(), project: projectId(), path: workspacePath(), quick: quickDraft(),
         // Loss of admission hides the copy action before suspension runs.
         // Keep the guard for the old profile even if its editors are empty.
-        unsaved: retention.blocksHandoff() || detached()?.scope === draftPrefix(),
+        work, unsaved: !!work || retention.blocksHandoff() || detached()?.scope === draftPrefix(),
       }))
     }
+    if (!auxiliary) supervisor.forget(base())
     magpieConnection.set(null)
     magpieReview.set(null)
     serviceGeneration++
@@ -1398,6 +1500,8 @@ export function createConversation(primary: Primary | false = false, restoreBack
         owner.set(admitted)
         vision.update(provider)
         capabilities.set(caps)
+        if (position?.work && admitted && restoreLocal && position.prefix === draftPrefix())
+          supervisor.resume(position.work)
         address.set(origin)
         list.set(page.items)
         total.set(page.total)
@@ -1648,9 +1752,9 @@ export function createConversation(primary: Primary | false = false, restoreBack
     // A rejected picture still leaves independent file references reviewable.
     pathReview.drop(references, end)
   }
-  const canSend = () =>
+  const canCompose = (work: boolean) =>
     Boolean(
-      base() && !pathReview.pending() &&
+      base() && !pathReview.pending() && !supervisor.blocked() &&
       !firstBlocked() &&
       !retention.blocksSend() &&
       !photoOffer() &&
@@ -1673,9 +1777,17 @@ export function createConversation(primary: Primary | false = false, restoreBack
       !images.loading() &&
       !busy() &&
       !connecting() &&
-      !running() &&
-      (!selected() || (online() && info()?.canSend)),
+      (work
+        ? runningTarget() && supervisor.channel.binding() && draft().trim() && !draft().trimStart().startsWith("/") &&
+          !protectedDraft() && !retention.current() && !files.items().length && !!editor.ready()
+        : !running() && (!selected() || (online() && info()?.canSend))),
     )
+  const canSend = () => canCompose(false)
+  const canSendWork = () => canCompose(true)
+  function sendWork() {
+    const binding = supervisor.channel.binding()
+    if (binding && canSendWork()) void submitDraft(binding)
+  }
   // Include the visit, not just the displayed session id. Replacing a
   // session or reconnecting to the same address invalidates pending reads.
   function sideTarget(seen = info()) {
@@ -1742,8 +1854,12 @@ export function createConversation(primary: Primary | false = false, restoreBack
     return true
   }
   async function send() {
-    if (pathReview.pending() || images.loading()) return
-    if (busy() || connecting() || running() || executionBlocked() || files.pending() || retention.blocksSend() || firstBlocked()) return
+    if (pathReview.pending() || images.loading() || supervisor.blocked()) return
+    if (running()) {
+      if (info()?.mode === "ultra" || workReference()) sendWork()
+      return
+    }
+    if (busy() || connecting() || executionBlocked() || files.pending() || retention.blocksSend() || firstBlocked()) return
     const input = draft().trim()
     if (photoOffer() || (photoReview() && !canSend())) return
     if (files.items().length && /^\/(compact|workflow|side|loop|goal)(?:\s|$)/i.test(input)) {
@@ -1849,7 +1965,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     if (!canSend()) return
     await submitDraft()
   }
-  function preparedSend() {
+  function preparedSend(work = false) {
     const original = draft(),
       reviewed = files.items(),
       text = fileMessage(original, reviewed),
@@ -1864,7 +1980,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     const destination = fileTarget()
     // Bamboo treats a bound Ultra Supervisor as ticket ingress, even without
     // a thread ID. That endpoint rejects the ordinary Root precondition.
-    const ordinaryPhoto = images.items().length && !workReference() &&
+    const ordinaryPhoto = images.items().length && !work && !workReference() &&
       !(oldSid === "bamboo-default-supervisor" && info()?.mode === "ultra")
     const options = {
       expectedRootMode: oldSid && (guarded || ordinaryPhoto) ? info()?.expectedRootMode : undefined,
@@ -1894,10 +2010,20 @@ export function createConversation(primary: Primary | false = false, restoreBack
     ])
     return { original, reviewed, text, oldSid, key, guarded, destination, options, sig, inheritedUpload, policyChanged }
   }
-  async function submitDraft() {
-    const { original, reviewed, text, oldSid, key, guarded, destination, options, sig, inheritedUpload, policyChanged } = preparedSend()
+  async function submitDraft(runningWork?: WorkBinding) {
+    const { original, reviewed, text, oldSid, key, guarded, destination, options, sig, inheritedUpload, policyChanged } = preparedSend(!!runningWork)
     const old = drafts.get(key)
     const id = old?.signature === sig && old.id ? old.id : crypto.randomUUID()
+    if (oldSid === DEFAULT_SUPERVISOR_SESSION_ID && !guarded && !retention.current() &&
+        (runningWork || options.reference || info()?.mode === "ultra")) {
+      const current = captureVisit(), source = editor.ready(), draftIdentity = workEditor()
+      if (await supervisor.submit({
+        id, text, options, destination: workTarget(), recall: recovery.recall(), route: vision.routeKey(),
+      }, undefined, runningWork)) return
+      if (!current() || !source || source !== editor.ready() || draftIdentity !== workEditor() ||
+          destination !== fileTarget() || !canSend() || retention.current() || protectedDraft()) return
+    }
+    if (runningWork) return
     if (options.images.length && exceedsChatLimit(api.chatRequest(oldSid || undefined, text, id, options))) {
       notice.set(tr("image_request_rejected"))
       return
@@ -2302,11 +2428,13 @@ export function createConversation(primary: Primary | false = false, restoreBack
       .catch(() => {})
   return {
     preferences,
+    supervisor,
     goalMemory,
     resumeProfile,
     reviewCredentials,
     recoverableProfile,
     forgetSuspended,
+    interruptions,
     dock,
     localText,
     photoReview, photoOffer, photoMismatch, separateDraftKind, canMovePhotos, movePhotos, canReturnPhotos, returnPhotos, canStagePhotos,
@@ -2436,6 +2564,8 @@ export function createConversation(primary: Primary | false = false, restoreBack
     todoError,
     taskLoading,
     canSend,
+    canSendWork,
+    sendWork,
     send,
     stop,
     monitoredCommand,

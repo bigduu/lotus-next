@@ -11,6 +11,7 @@ import {
 import { isBamboo } from "./Product"
 import { activeBundledEngine } from "./Transport"
 import type { startDesktop } from "./DesktopEngine"
+import type { ExitReview } from "./DesktopExit"
 import type { Conversation } from "./conversation"
 
 type Offer = Pick<AppUpdate, "version" | "notes" | "canInstall">
@@ -173,6 +174,7 @@ export function startUpdates(host: ReturnType<typeof startDesktop>, chat: Conver
     peer.busy() ||
     chat.connecting() ||
     peer.connecting() ||
+    chat.supervisor.quit.blocked() ||
     chat.running() ||
     peer.running()
   // shellInfo only reports a version when the launcher loaded an updater
@@ -193,7 +195,7 @@ export function startUpdates(host: ReturnType<typeof startDesktop>, chat: Conver
   )
   const initial = setTimeout(() => void updates.check(), 1500)
   const daily = setInterval(() => void updates.check(), 24 * 60 * 60 * 1000)
-  const stop = listenForDesktopQuit(async (system) => {
+  async function request(system: boolean, reviewed?: ExitReview) {
     const cancel = () => {
       if (system) Application.cancelQuitRequest()
     }
@@ -202,16 +204,19 @@ export function startUpdates(host: ReturnType<typeof startDesktop>, chat: Conver
       return
     }
     if (!acceptQuit(quitting, updates.phase(), cancel)) return
+    const review = () => chat.supervisor.quit.intercept(scope => void request(false, scope), reviewed)
+    if (review()) return cancel()
     quitting = true
     if (activeBundledEngine(chat.base())) await flushBeforeQuit(chat.flushForReturn)
-    if (host.handoff.page() === "copying") {
+    if (host.handoff.page() === "copying" || review()) {
       quitting = false
       cancel()
       return
     }
     if (host.control()) await host.stop()
     Application.quit()
-  })
+  }
+  const stop = listenForDesktopQuit(request)
   cleanup(() => {
     clearTimeout(initial)
     clearInterval(daily)

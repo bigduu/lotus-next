@@ -8,6 +8,14 @@ export const nativeProfileId = signal<string | undefined>(undefined)
 const imported = signal<string | undefined>(undefined)
 const legacy = signal(false)
 const visit = signal(0)
+let plannedStop = -1
+
+// The application has already reviewed this visit before stopping the
+// writer for a handoff, installation or quit. Keep revocation unchanged.
+export function stopManagedProfile() {
+  plannedStop = visit()
+  bindProfile()
+}
 
 export function bindProfile(id?: string, transferred = false) {
   batch(() => {
@@ -53,6 +61,7 @@ export function profileVisit(base: string) {
   return {
     id,
     ephemeral: "visit." + epoch,
+    stoppedByApp: () => plannedStop === epoch,
     current: () => visit() === epoch && profileAvailable(base) && nativeProfileScope(base) === id,
   }
 }
