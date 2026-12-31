@@ -4,10 +4,8 @@ import type { UnifiedTimelinePoint } from "@services/metrics"
 import { shortDateLabel } from "@/lib/settings/metricsFormat"
 import { createUiText } from "../../shell/uiText"
 import { createMetricFormatters } from "./format"
+import { dailyUsage, type Day, type Metric } from "@services/metrics/metricsRecord"
 import "./usageTrend.css"
-
-type Metric = "tokens" | "requests"
-type Day = { date: string; sessions: number; forward: number; total: number }
 
 interface UsageTrendProps {
   points: UnifiedTimelinePoint[]
@@ -15,12 +13,6 @@ interface UsageTrendProps {
   onMetric: (metric: Metric) => void
   day: string | null
   onDay: (day: string) => void
-}
-
-function dailyUsage(point: UnifiedTimelinePoint, metric: Metric): Day {
-  const sessions = metric === "tokens" ? point.chat_tokens : point.chat_sessions
-  const forward = metric === "tokens" ? point.forward_tokens : point.forward_requests
-  return { date: point.date, sessions, forward, total: sessions + forward }
 }
 
 function axisStep(max: number) {

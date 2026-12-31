@@ -777,6 +777,10 @@ test("pending imports suspend model completion, side chat and both panes, includ
 })
 const fabricPath = base + "bamboo/config/sections/cluster-fabric"
 const settingsPath = base + "bamboo/settings/"
+const clusterOwner = { body: {
+  schema_version: 1, api: { canonical_base_path: "/api/v1" }, server: { product: "bamboo" },
+  auth: { policy: "open", password_enabled: false, device_auth_enabled: false, request_state: "local_bypass" },
+} }
 const localNode = {
   id: "local-1",
   label: "本机测试",
@@ -789,6 +793,7 @@ test("cluster member edit and deletion carry the latest fabric revision and pres
   let rev = 2,
     clusters = [{ name: "design", description: "原说明", node_ids: ["local-1"] }]
   const app = await openTab("clusters", {
+    [base + "bootstrap"]: clusterOwner,
     [fabricPath]: () => ({ body: { revision: rev, data: { nodes: [localNode], clusters } } }),
     ["PUT " + settingsPath + "clusters/design"]: (r) => {
       const body = JSON.parse(r.body!)
@@ -817,6 +822,7 @@ test("local node lifecycle uses the revision query for preflight and deletion", 
   let rev = 1,
     nodes: (typeof localNode)[] = []
   const app = await openTab("clusters", {
+    [base + "bootstrap"]: clusterOwner,
     [fabricPath]: () => ({ body: { revision: rev, data: { nodes } } }),
     ["POST " + settingsPath + "nodes"]: (r) => {
       const body = JSON.parse(r.body!)
@@ -830,9 +836,9 @@ test("local node lifecycle uses the revision query for preflight and deletion", 
       return { body: { revision: ++rev, node_id: localNode.id } }
     },
     ["POST " + settingsPath + "nodes/local-1/test?expected_revision=2"]: () => ({
-      body: { id: localNode.id, ok: true, revision: ++rev },
+      body: { id: localNode.id, ok: true, revision: rev, preflight: "ok" },
     }),
-    ["DELETE " + settingsPath + "nodes/local-1?expected_revision=3"]: () => {
+    ["DELETE " + settingsPath + "nodes/local-1?expected_revision=2"]: () => {
       nodes = []
       return { body: { node_id: localNode.id, revision: ++rev } }
     },
@@ -845,10 +851,10 @@ test("local node lifecycle uses the revision query for preflight and deletion", 
   await app.waitFor("text:更改已保存")
   await app.press("id:runtime-test-local-1")
   await app.press("id:confirm")
-  await app.waitUntil(() => rev === 3 && app.shows("text:更改已保存"))
+  await app.waitUntil(() => rev === 2 && app.texts().join("").includes("连接正常。未启动 Worker。"))
   await app.press("id:runtime-delete-local-1")
   await app.press("id:confirm")
-  await app.waitUntil(() => rev === 4 && !app.shows("text:本机测试"))
+  await app.waitUntil(() => rev === 3 && !app.shows("text:本机测试"))
 })
 test("SSH credential retention cannot silently follow a different target", async () => {
   const app = await openTab("clusters", {
@@ -1184,7 +1190,7 @@ test("usage, memory timeline and forwarding counters never include upstream erro
           model: "test",
           endpoint: "/chat?token=never-render",
           error: "never-render",
-          started_at: "2026-12-01T00:00:00Z",
+          started_at: end + "T00:00:00Z",
           status_code: 500,
         },
       ],
@@ -1195,6 +1201,8 @@ test("usage, memory timeline and forwarding counters never include upstream erro
   })
   await app.waitFor("text:native-ui")
   await app.waitFor("text:本周记忆")
+  await app.press("id:metric-forward")
+  await app.waitFor("id:metric-request-0")
   expect(app.texts().join().includes("never-render")).toBe(false)
 })
 
