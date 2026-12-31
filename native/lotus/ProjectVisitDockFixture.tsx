@@ -36,6 +36,7 @@ function Fixture() {
           <Button id="show-actors" label="Actors" onPress={() => c.inspect("actors")} />
           <Button id="work" label="Work" onPress={() => c.openWork()} />
           <Button id="details" label="Details" onPress={() => c.inspect("details")} />
+          <Button id="show-review" label="Review" onPress={() => c.inspect("review")} />
         </If>
         <Button id="replace-login" label="Login" onPress={() => void replace()} />
         <Button id="rollback" label="Restore" onPress={() => { restore?.(); login.set(false) }} />

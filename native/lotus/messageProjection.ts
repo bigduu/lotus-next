@@ -11,6 +11,7 @@ export interface ToolActivity {
   arguments?: string
   hidden?: boolean
   result?: string
+  resultTruncated?: boolean
   failed?: boolean
   images?: string[]
 }

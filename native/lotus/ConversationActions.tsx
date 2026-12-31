@@ -555,7 +555,7 @@ function GuidancePanel(props: { ctx: ActionContext }) {
   function withdrawal() {
     const seen = info()
     const visit = queueVisit()
-    const witness = () => info() ?? c.withdrawalWitness?.()
+    const witness = () => info() ?? c.interruptedSession?.()
     const receiving = () => {
       const latest = witness()
       return visit() && !!seen?.birth && latest?.executionAllowed === true && matchesLifetime(seen, latest)

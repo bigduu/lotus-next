@@ -1,4 +1,4 @@
-import { canonicalizeFileChangePath } from "@/lib/sessionFileChanges"
+import { canonicalizeFileChangePath } from "../sessionFileLocation"
 
 export type FileChangePathMode = "full" | "relative" | "basename"
 
