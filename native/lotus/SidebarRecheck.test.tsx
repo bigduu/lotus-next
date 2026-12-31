@@ -1,4 +1,5 @@
 import { expect, open, test, type App } from "nsh/test"
+import { chooseSplit } from "./chatMenuHarness"
 
 const base = "http://127.0.0.1:19346", api = base + "/api/v1/"
 const list = api + "sessions?kind=root&limit=60&offset="
@@ -89,9 +90,7 @@ async function start(op: Operation, pane: Pane, patch: "lost" | "ok" | "denied" 
   await app.waitFor("text:one 正文")
   await app.waitUntil(() => app.enabled("id:permission"))
   if (pane === "split") {
-    await app.press("id:more-chat")
-    await app.waitFor("id:chat-menu-split")
-    await app.press("id:chat-menu-split")
+    await chooseSplit(app)
     await app.waitFor("text:two 正文")
   } else {
     await app.type("id:message-input", "保留未发稿")
@@ -366,10 +365,8 @@ for (const pane of ["inactive", "split"] as const)
       })
       await app.waitFor("text:one 正文")
       await app.waitUntil(() => app.enabled("id:permission"))
-      if (pane === "split") {
-        await app.press("id:more-chat")
-        await app.press("id:chat-menu-split")
-      } else await app.press("id:session-two")
+      if (pane === "split") await chooseSplit(app)
+      else await app.press("id:session-two")
       await app.waitFor("text:two 正文")
       await app.waitUntil(() => app.count("text:第二条") >= 2)
       if (pane === "inactive") {

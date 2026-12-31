@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test"
+import { chooseSplit } from "./chatMenuHarness"
 
 const base = "http://127.0.0.1:19327"
 const one = {
@@ -116,8 +117,7 @@ async function editRow(pane: "active" | "inactive" | "split", action: "pin" | "r
   await app.waitFor("text:one 正文")
   await app.waitUntil(() => app.enabled("id:permission"))
   if (pane === "split") {
-    await app.press("id:more-chat")
-    await app.press("id:chat-menu-split")
+    await chooseSplit(app)
     await app.waitFor("text:two 正文")
     await app.waitUntil(() => app.enabled("id:session-two"))
   }

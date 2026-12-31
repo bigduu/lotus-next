@@ -1,4 +1,5 @@
 import { expect, test, type App } from "nsh/test"
+import { chooseSplit } from "./chatMenuHarness"
 import { api, bootstrap, composerApp, origin, root, type Routes } from "./composerHarness"
 
 const list = api + "sessions?kind=root&limit=60&offset=0"
@@ -43,8 +44,7 @@ for (const split of [false, true]) {
     if (split) {
       await app.press("id:close-panel")
       await app.waitFor(editor, { state: "gone" })
-      await app.press("id:more-chat")
-      await app.press("id:chat-menu-split")
+      await chooseSplit(app)
       await app.waitFor("id:close-split")
       await app.waitUntil(() => app.count(input) === 2)
     }
@@ -79,9 +79,7 @@ test("a different login already on the same service cannot resume the local anon
 const profile = "a7".repeat(16)
 
 async function openSplit(app: App) {
-  await app.press("id:more-chat")
-  await app.waitFor("id:chat-menu-split")
-  await app.press("id:chat-menu-split")
+  await chooseSplit(app)
   await app.waitUntil(() => app.count(input) === 2 && app.enabled("id:second-inspector"))
 }
 
