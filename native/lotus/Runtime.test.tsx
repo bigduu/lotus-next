@@ -1,6 +1,6 @@
 import { chooseSplit } from "./chatMenuHarness"
 import { trustedLink } from "./RuntimeAccess"
-import { open, expect, test, type OpenOptions } from "nsh/test"
+import { open, expect, test, type App, type OpenOptions } from "nsh/test"
 import { pressWhenReady } from "./settingsTestActions"
 const base = "http://127.0.0.1:19321/api/v1/",
   env = base + "bamboo/env-vars"
@@ -154,6 +154,17 @@ test("notification write preserves unrelated choices and rechecks authority", as
   expect(prefs.on_run_failed).toBe(false)
   expect(app.texts().join().includes("never-render")).toBe(false)
 })
+
+async function confirmShareExport(app: App, selected: number) {
+  const copy = "id:runtime-copy"
+  const confirm = "id:modal >> id:confirm"
+  await app.waitUntil(() => app.shows("text:导出 (" + selected + ")") && app.shows(copy) && app.enabled(copy))
+  await pressWhenReady(app, copy)
+  await app.waitUntil(() => app.shows("id:modal >> id:export-secrets") && app.shows(confirm) && app.enabled(confirm))
+  expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
+  await pressWhenReady(app, confirm)
+}
+
 test("share export excludes all credentials, endpoints and values", async () => {
   const app = await openTab("config-share", {
     [env]: { body: { revision: 3, entries } },
@@ -195,8 +206,7 @@ test("share export excludes all credentials, endpoints and values", async () => 
   await app.waitFor("text:Sample")
   await app.press("id:runtime-provider:demo")
   await app.press("id:runtime-env:APP_TOKEN")
-  await pressWhenReady(app, "id:runtime-copy")
-  await pressWhenReady(app, "id:confirm")
+  await confirmShareExport(app, 2)
   await app.waitUntil(() => app.texts().some((t) => t === "分享码已复制" || t === "已请求复制分享码"))
   const body = JSON.parse(app.requests().find((r) => r.method === "POST")!.body!)
   expect(body).toEqual({
@@ -279,8 +289,7 @@ test("unverified share exports are withheld", async () => {
   })
   await app.waitFor("text:APP_TOKEN")
   await app.press("id:runtime-env:APP_TOKEN")
-  await pressWhenReady(app, "id:runtime-copy")
-  await pressWhenReady(app, "id:confirm")
+  await confirmShareExport(app, 1)
   await app.waitFor("text:无法安全导出或复制分享码，请刷新后重试。")
   expect(app.texts().join().includes("never-render")).toBe(false)
 })

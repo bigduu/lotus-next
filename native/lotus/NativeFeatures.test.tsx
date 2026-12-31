@@ -2,6 +2,7 @@ import { reviewProposal } from "./WorkflowPanel"
 import { browserFrame, webAddress } from "./BrowserPanel"
 import { test, open, expect, type App, type OpenOptions } from "nsh/test"
 import { chooseSplit } from "./chatMenuHarness"
+import { pressWhenReady } from "./settingsTestActions"
 import { boundId, operationId, settledEpoch } from "./RootMode"
 import { goalReview } from "./GoalReview"
 
@@ -784,9 +785,9 @@ test("remote authentication rejects a noncanonical verify endpoint before sendin
       },
     },
   })
-  await app.press("id:open-connection")
-  await app.press("id:connection-mode")
-  await app.press("role:option[远程 HTTPS]")
+  await pressWhenReady(app, "id:open-connection")
+  await pressWhenReady(app, "id:connection-mode")
+  await pressWhenReady(app, "role:option[远程 HTTPS]")
   await app.clear("id:backend-url")
   await app.type("id:backend-url", host)
   await app.type("id:auth-value", "test-only")
