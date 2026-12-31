@@ -402,3 +402,125 @@ for (const [locale, caption, readLabel] of [
   expect(readOnly.accessibility(read)?.label).toBe(readLabel)
   expect(readOnly.requests().some(r => r.url === reportUrl)).toBe(false)
 })
+
+for (const path of ["coding", "ordinary", "edit", "refresh", "stream", "board", "before edit", "receipt"]) {
+  test("a superseded board load cannot continue under the next visit: " + path, async () => {
+    let posted = false, delayed = false, armed = false
+    const delay = () => { delayed = true; return 1650 }
+    const app = await launch({
+      [scope]: () => ({ body: status,
+        delay: armed && (posted || path === "refresh" || path === "before edit") && path !== "board" ? delay() : 0 }),
+      [board]: () => ({
+        body: { ...page, ticket_owner_actions_v1: true, owner_actions: { w: ["start", "cancel"] } },
+        delay: posted && path === "board" ? delay() : 0,
+      }),
+      [dispatch]: r => {
+        const { start } = JSON.parse(r.body!)
+        if (!start) return { body: offer }
+        posted = true
+        return { body: receipt(start.operation_id), delay: path === "receipt" ? delay() : 0 }
+      },
+      ["POST " + work + "update"]: r => {
+        posted = true
+        return { body: { operation_id: JSON.parse(r.body!).operation_id, principal: "user:owner", committed_seq: 25 } }
+      },
+    })
+    armed = true
+    if (path === "refresh") await app.press("id:work-refresh")
+    else {
+      if (path === "edit" || path === "before edit") await app.press("id:work-cancel")
+      else if (path === "ordinary") await prepare(app)
+      else await choose(app)
+      await app.press(confirm)
+    }
+    await app.waitUntil(() => delayed)
+    const boardRequests = () => app.requests().filter(r => r.url.startsWith(work)).length
+    const initial = boardRequests()
+    if (path === "stream") {
+      await app.press("id:stream")
+      await app.waitFor("text:offline 0")
+      await app.press("id:stream")
+      await app.waitFor("text:online 0")
+    } else {
+      await app.press("id:login")
+      await app.waitFor("text:online 1")
+    }
+    await app.wait(1850)
+    expect(boardRequests()).toBe(initial)
+    expect(app.count("id:ticket-w") + app.count("text:已提交执行请求") + app.count(uncertain)).toBe(0)
+    expect(posted).toBe(path !== "refresh" && path !== "before edit")
+  })
+}
+
+for (const change of ["coding", "ordinary", "sent", "forbidden", "scope denied"]) {
+  test("an accepted dispatch is distinct from a subsequent board read failure: " + change, async () => {
+    let posted = false
+    const app = await launch({
+      [scope]: () => {
+        if (!posted) return { body: status }
+        if (change === "scope denied") return { body: { available: false, readable: false, availability: { kind: "forbidden" } } }
+        return { status: change === "forbidden" ? 403 : 503 }
+      },
+      [dispatch]: r => {
+        const { start } = JSON.parse(r.body!)
+        if (!start) return { body: offer }
+        posted = true
+        return { body: { ...receipt(start.operation_id), errors: change === "sent" ? [] : ["Sample failure"] } }
+      },
+    })
+    if (change === "ordinary") await prepare(app)
+    else await choose(app)
+    await app.press(confirm)
+    await app.waitFor(change === "scope denied" ? "id:work-status" : "id:work-error")
+    expect(sent(app).length).toBe(1)
+    const denied = change === "forbidden" || change === "scope denied"
+    expect(app.count("text:已提交执行请求")).toBe(change === "sent" ? 1 : 0)
+    expect(app.count("text:分配已提交，启动失败，请检查执行记录。")).toBe(denied || change === "sent" ? 0 : 1)
+    expect(app.count("text:读取失败，请检查 Bamboo 连接后重试。")).toBe(denied ? 0 : 1)
+    expect(app.count(uncertain)).toBe(0)
+  })
+}
+
+test("a project client must stop a multi-step operation if the same address changes account", async () => {
+  let slow = false
+  const app = await launch({ [manifest]: () => ({ body: project, delay: slow ? 1450 : 0 }) })
+  const count = (url: string) => app.requests().filter(r => r.url === url).length
+  const original = count(scope)
+  slow = true
+  await app.press("id:client")
+  await app.waitUntil(() => count(manifest) === 2)
+  await app.press("id:login")
+  await app.waitFor("text:online 1")
+  await app.waitUntil(() => !!(app.count("text:Stopped") || app.count("text:Loaded")))
+  expect(count(scope)).toBe(original)
+  expect(app.count("text:Stopped")).toBe(1)
+})
+
+test("a fresh login reopens a new board and starts an unrelated run only on demand", async () => {
+  const app = await launch()
+  const before = calls(app).length
+  await app.press("id:login")
+  await app.waitFor("text:online 1")
+  expect(calls(app).length).toBe(before)
+  expect(app.count("id:work-back")).toBe(0)
+  await reopen(app)
+  await choose(app)
+  expect(sent(app)).toEqual([])
+  await app.press(confirm)
+  await app.waitFor("text:已提交执行请求")
+  expect(sent(app).length).toBe(1)
+})
+
+test("an offline chat stream keeps an owner-verified ordinary run available without coding", async () => {
+  const app = await launch()
+  await app.press("id:stream")
+  await app.waitFor("text:offline 0")
+  expect(app.enabled(start)).toBe(true)
+  await prepare(app)
+  await pick(app, treePicker, "preview · /repo/one")
+  expect(app.count(coding)).toBe(0)
+  await app.press(confirm)
+  await app.waitFor("text:已提交执行请求")
+  expect(sent(app).length).toBe(1)
+  expect(sent(app)[0].start.coding).toBe(undefined)
+})

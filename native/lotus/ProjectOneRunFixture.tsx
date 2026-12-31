@@ -3,6 +3,7 @@ import { Button } from "../lotus-kit"
 import { installTheme } from "../lotus-theme"
 import { createPreferences } from "./preferences"
 import { ProjectWorkbench } from "./ProjectWorkbench"
+import { projectClient } from "./ProjectService"
 import { signIn } from "./Transport"
 
 function Fixture() {
@@ -14,6 +15,16 @@ function Fixture() {
     features: () => [], busy: () => false, connecting: () => false, workFocus: () => "w",
     select() {}, referenceWork() {},
   }
+  const read = signal("")
+  async function checkClient() {
+    const client = projectClient(chat.base(), () => true)
+    try {
+      await client.owner()
+      await client.manifest("p1")
+      await client.call("tickets/scope")
+      read.set("Loaded")
+    } catch { read.set("Stopped") }
+  }
   async function replace() {
     await signIn(chat.base(), { remote: false, method: "device", secret: "" })
     account.update(n => n + 1)
@@ -24,8 +35,10 @@ function Fixture() {
         <Button compact id="panel" label="Panel" onPress={() => shown.set(!shown())} />
         <Button compact id="stream" label="Stream" onPress={() => online.set(!online())} />
         <Button compact id="login" label="Login" onPress={() => void replace()} />
+        <Button compact id="client" label="Client" onPress={() => void checkClient()} />
       </View>
       <Text>{(online() ? "online " : "offline ") + account()}</Text>
+      <Text>{read()}</Text>
       <Scroll class="flex-1"><If when={shown()}><ProjectWorkbench chat={chat} /></If></Scroll>
     </View>
   )

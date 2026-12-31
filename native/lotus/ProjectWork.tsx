@@ -112,27 +112,24 @@ export function ProjectWork(props: Props) {
     plan = signal<RunOptions | null>(null)
   const selection = () => ({ base: props.origin, project: p, page: page()!, scope: scope()!, ticket: row()!, details: view()! })
   const account = sameAuthorization(props.origin), watch = watchAuthorization(props.origin), profile = profileVisit(props.origin)
+  const activeVisit = () => alive && account()
   const ready = () => (!props.patrolScope || canReadPatrol()) && network().kind !== "none" && (!profile || profile.current())
   const reports = { selection, allowed: () => alive && account() && ready() && api.admitted(), revoke: clearAccess }
   let interrupted = 0
-  const currentReview = () => {
-    const revision = interrupted, source = selection()
-    return () => alive && revision === interrupted && account() && ready() &&
+  const confirmedRun = () => message() === "runSent" || message() === "assignmentFailed"
+  const currentStream = () => {
+    const revision = interrupted
+    return () => activeVisit() && revision === interrupted
+  }
+  const currentReview = (coding = false) => {
+    const current = currentStream(), source = selection()
+    return () => current() && (!profile || profile.current()) && (!coding || ready()) &&
       page() === source.page && scope() === source.scope && row() === source.ticket && view() === source.details
   }
   function dismissRun() {
     plan.set(null)
     action.set(null)
   }
-  effect(() => {
-    const authorized = watch()
-    if (authorized && ready()) return
-    interrupted++
-    untracked(() => {
-      if (action() === "start") dismissRun()
-      if (!authorized) clearAccess()
-    })
-  })
   let sprintCommit = 0
   const sprintMode = signal(false)
   const replyAllowed = (req: RequestDecision["request"]) =>
@@ -186,7 +183,7 @@ export function ProjectWork(props: Props) {
     session.set(null)
   }
   async function run(work: () => Promise<void>, write: boolean | "coding" = false) {
-    if (!alive || busy() || props.locked) return
+    if (!activeVisit() || busy() || props.locked) return
     opening = false
     busy.set(true)
     props.lock(true)
@@ -195,11 +192,11 @@ export function ProjectWork(props: Props) {
     try {
       await work()
     } catch (e) {
-      if (alive) {
+      if (activeVisit()) {
         if (write || (e instanceof Error && e.message === "forbidden")) {
           hideBoard()
         }
-        error.set(e instanceof UnconfirmedCodingRun ? "codingUnconfirmed" : projectErrorKey(e, write === true))
+        error.set(e instanceof UnconfirmedCodingRun ? "codingUnconfirmed" : projectErrorKey(e, write === true && !confirmedRun()))
       }
     } finally {
       if (alive) {
@@ -218,32 +215,45 @@ export function ProjectWork(props: Props) {
   cleanup(api.onAccessLost(clearAccess))
   function clearAccess() {
     clearReplyTexts(replies)
-    if (alive && view()) {
+    if (alive) {
       hideBoard()
+      message.set("")
+      notice.set("")
       error.set("forbidden")
     }
   }
-  async function loadSprints(snapshot: BoardPage["snapshot"], more = false) {
+  effect(() => {
+    const authorized = watch()
+    if (authorized && ready()) return
+    interrupted++
+    untracked(() => {
+      if (action() === "start") dismissRun()
+      if (confirmedRun()) message.set("")
+      if (!authorized) clearAccess()
+    })
+  })
+  async function loadSprints(snapshot: BoardPage["snapshot"], more = false, current = activeVisit) {
     try {
       const next = await sprintClient.list(p.id, more ? (sprints() ?? undefined) : undefined, snapshot)
-      if (alive) sprints.set(next)
+      if (current()) sprints.set(next)
     } catch (e) {
       // Older hosts may have a board without Sprints. Never publish a board
       // following an access denial or an unverifiable Sprint selection.
       if (more || board.criteria().sprintFilter || (e instanceof Error && e.message === "forbidden")) throw e
-      if (alive) sprintError.set(projectErrorKey(e))
+      if (current()) sprintError.set(projectErrorKey(e))
     }
   }
-  async function load(more = false, linkedPage?: BoardPage) {
+  async function load(more = false, linkedPage?: BoardPage, active = activeVisit) {
     if (!more) {
       hideBoard()
       board.asOf.set(board.criteria().overdueAsOf ?? new Date().toISOString())
       notice.set("")
       const status = await api.call<TicketScope>("tickets/scope")
-      if (!alive) return
+      if (!active()) return
       service.observeScope(status)
       const unavailable = workUnavailableKey(status)
       if (unavailable) {
+        if (status.availability?.kind === "forbidden") message.set("")
         notice.set(unavailable)
         return
       }
@@ -251,14 +261,14 @@ export function ProjectWork(props: Props) {
       if (status.health !== "writable" || status.mutation_enabled !== true) notice.set("readOnly")
     }
     const next = await service.read(more && page() ? page()! : undefined, board.criteria())
-    if (linkedPage && (!alive || !opening || page() !== linkedPage)) return
-    if (alive && next.data.rows.some((r) => r.ticket.scope_id !== scope()?.binding?.scope_id)) throw Error("invalid")
+    if (!active() || (linkedPage && (!opening || page() !== linkedPage))) return
+    if (next.data.rows.some((r) => r.ticket.scope_id !== scope()?.binding?.scope_id)) throw Error("invalid")
     if (next.snapshot.seq < sprintCommit) {
       if (alive) message.set("sprintSent")
       return
     }
-    if (alive && !more) await loadSprints(next.snapshot)
-    if (!alive) return
+    if (!more) await loadSprints(next.snapshot, false, active)
+    if (!active()) return
     const current = scope()
     if (current && (behindReply(props.origin, current, next.snapshot) ||
       (current.overview && behindReply(props.origin, current, current.overview.snapshot)))) {
@@ -363,7 +373,9 @@ export function ProjectWork(props: Props) {
         error.set("linkTreeFirst")
         return
       }
-      plan.set(options)
+      // A local Host can still serve an ordinary run without a chat stream.
+      // A disconnected review must never offer or recover coding consent.
+      plan.set(ready() ? options : { ...options, coding_available: false })
       action.set(cmd)
     })
   }
@@ -395,11 +407,14 @@ export function ProjectWork(props: Props) {
         return
       }
       if (cmd === "start") {
-        const current = currentReview()
+        const current = currentReview(choice!.coding)
         outcome = await dispatchRun(api, selection(), choice!, current)
         if (!current()) return
-      }
-      else if (cmd === "bind") outcome = await service.bind(snapshot, t, session()!)
+        // The receipt is final. A failed read-back must not invite a retry.
+        message.set(outcome)
+        await load(false, undefined, currentStream())
+        return
+      } else if (cmd === "bind") outcome = await service.bind(snapshot, t, session()!)
       else seq = await service.update(snapshot, t, cmd, draft(), view()!, scope()!, deadline())
       if (!alive) return
       await load()
