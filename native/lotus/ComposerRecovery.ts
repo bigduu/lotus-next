@@ -13,6 +13,7 @@ interface RecoveryInput {
   draft: TextSignal
   hasWork: () => boolean
   copiesReady: () => Promise<boolean>
+  pendingPhoto?: () => boolean
   transient: () => boolean
 }
 // An in-memory draft may be newer than its last successful automatic save.
@@ -225,13 +226,16 @@ export function composerRecovery(input: RecoveryInput) {
     }
     if (!rows || !ready) return status.set("failed")
     const saved = row?.value
-    const continued = !!row && sameText(row, checkpoint.saved) && !input.transient() && !blocked.has(key())
+    // A pending image occupies this editor for restoration. Do not count a
+    // picker as an edit in flush(), where it could erase the saved text.
+    const occupied = input.transient() || input.pendingPhoto?.()
+    const continued = !!row && sameText(row, checkpoint.saved) && !occupied && !blocked.has(key())
     if (
       saved && !continued &&
       !suppressed &&
       revision === before &&
       !input.draft() &&
-      !input.transient() &&
+      !occupied &&
       !blocked.has(key()) &&
       !recall()
     ) {

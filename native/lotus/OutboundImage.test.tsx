@@ -27,6 +27,7 @@ for (const phase of ["before", "during", "after", "other host"]) {
     await a.waitFor("id:image-request-status")
     await a.press("id:stage")
     await a.waitFor(check)
+    expect(a.shows("id:staged")).toBe(true)
     try {
       if (phase !== "before") {
         await a.press(check)
@@ -42,7 +43,8 @@ for (const phase of ["before", "during", "after", "other host"]) {
     expect(a.shows(report)).toBe(retained)
     expect(a.shows(check)).toBe(retained)
     expect(a.shows("id:image-request-status")).toBe(retained)
-    expect(a.shows("id:staged")).toBe(true)
+    // A new login retires the old editor and its private image together.
+    expect(a.shows("id:staged")).toBe(retained)
     expect(calls(a).length).toBe(phase === "before" ? 0 : 1)
     expect(a.requests().some(r => r.url === api + "chat")).toBe(false)
   })
@@ -91,6 +93,7 @@ async function picture(mode = "") {
       return { body: mode === "invalid" ? { ...status, text: "PrivateBody" } : status, delay: mode ? 440 : 0 }
     },
   }, { "lotus.preferences.v1": JSON.stringify({ completion: false }) })
+  await a.waitFor("text:First session")
   await a.waitUntil(() => a.enabled("id:attach-photo"))
   await a.paste("id:message-input", { files: ["./fixtures/icon.png"] })
   await a.waitFor("id:photo-0")

@@ -61,7 +61,7 @@ export async function attachImages(current: Attachment[], files: File[]): Promis
 
 export function imageDraft(
   identity: () => string,
-  locked: { add(): boolean; remove(): boolean },
+  locked: { start(): boolean; complete(): boolean; remove(): boolean },
   report: (message: string) => void,
 ) {
   const items = signal<Attachment[]>([]),
@@ -87,7 +87,7 @@ export function imageDraft(
     read: (current: Attachment[], valid: () => boolean) => Promise<Attachment[] | undefined>,
     active?: () => boolean,
   ) {
-    if (loading() || locked.add() || (active && !active())) return false
+    if (loading() || locked.start() || (active && !active())) return false
     const key = identity(),
       seq = ++revision
     const valid = () => seq === revision && key === identity() && (!active || active())
@@ -96,7 +96,7 @@ export function imageDraft(
     report("")
     try {
       const result = await read(items(), valid)
-      if (result && valid() && !locked.add()) items.set(result)
+      if (result && valid() && !locked.complete()) items.set(result)
     } catch (err) {
       if (valid()) report(err instanceof Error ? err.message : "无法读取图片")
     } finally {

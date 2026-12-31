@@ -374,8 +374,12 @@ export function createConversation(primary: Primary | false = false, restoreBack
   const activePhotoSource = () => photoSource(base(), selected(), info(), refusedPhotos())
   const canStagePhotos = () => owner() && admittedHere() && localText() && !!activePhotoSource()
   const textOnlyPhotos = () => localText() || refusedPhotos()
+  // A recovery read can start between paste and conversion. It blocks new
+  // edits, but the accepted local read still belongs to this editor.
+  const photoLocked = () => attachmentsLocked() || (localText() && !canStagePhotos())
   const images = imageDraft(draftKey, {
-    add: () => cannotAttach() || (localText() && !canStagePhotos()),
+    start: () => photoLocked() || retention.editingBlocked(),
+    complete: photoLocked,
     // A Quick chat can become read-only or disappear with a local photo still blocking handoff.
     remove: attachmentsLocked,
   }, notice.set)
@@ -546,6 +550,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     draft,
     hasWork: () => !!workReference(),
     copiesReady: retention.copiesReady,
+    pendingPhoto: images.loading,
     transient: () => !!firstDelivery() || protectedDraft() || !!retention.current() || !!images.items().length || !!files.items().length || !!skillIds().length || !!prompt(),
   })
   const valid = (g: number) => !destroyed && g === generation
