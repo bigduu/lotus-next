@@ -64,12 +64,14 @@ export type Ticket = {
   active_assignment: string | null
   current_submission: string | null
   accepted_submission?: string | null
+  depends_on?: string[]
   priority?: string
   updated_seq?: number
   expected_completion_at?: string | null
   required_new_files?: string[]
   expected_artifact_sha256?: string | null
-  contract: { title: string; objective: string; constraints: string[]; acceptance: string[]; allowed_tools?: string[] }
+  contract: { title: string; objective: string; constraints: string[]; acceptance: string[]; allowed_tools?: string[]
+    user_acceptance_required?: boolean }
   draft_brief?: { open_questions: string[] } | null
 }
 const boardStages = ["todo", "doing", "testing", "done"] as const
@@ -446,6 +448,32 @@ export function projectBoardReader(call: ProjectClient["call"], projectId: strin
     return page
   }
 }
+export async function inspectTicket(api: ProjectClient, page: Board, t: Ticket, controls = true) {
+  const result = await api.call<Envelope<Inspection[]>>("tickets/inspect", "POST", {
+    ids: [t.id],
+    sections: ["assignments", "requests", "submissions", ...(controls && t.state === "submitted" ? ["controls"] : [])],
+    depth: 0,
+    budget_bytes: 65536,
+    fixed_commit: page.snapshot.commit,
+  })
+  ensure(matching(result.snapshot, page.snapshot) && complete(result) && result.data.length === 1)
+  const view = result.data[0],
+    seen = view.ticket
+  ensure(
+    seen.id === t.id &&
+      seen.record_revision === t.record_revision &&
+      seen.scope_id === t.scope_id &&
+      Array.isArray(view.requests) &&
+      Array.isArray(view.assignments) &&
+      Array.isArray(view.submissions) &&
+      view.assignments.every(a => safeId(a?.id) && (a.work_id === undefined || a.work_id === t.id)) &&
+      new Set(view.assignments.map(a => a.id)).size === view.assignments.length &&
+      new Set(view.requests.map((r) => r.id)).size === view.requests.length &&
+      new Set(view.submissions.map((s) => s.id)).size === view.submissions.length,
+  )
+  return view
+}
+
 export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: string, visit: ReplyVisit) {
   let observed: TicketScope | undefined
   function observeScope(scope: TicketScope) {
@@ -462,31 +490,7 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
     return false
   }
   const read = projectBoardReader(api.call, p.id, api.version)
-  async function inspect(page: Board, t: Ticket) {
-    const result = await api.call<Envelope<Inspection[]>>("tickets/inspect", "POST", {
-      ids: [t.id],
-      sections: ["assignments", "requests", "submissions", ...(t.state === "submitted" ? ["controls"] : [])],
-      depth: 0,
-      budget_bytes: 65536,
-      fixed_commit: page.snapshot.commit,
-    })
-    ensure(matching(result.snapshot, page.snapshot) && complete(result) && result.data.length === 1)
-    const view = result.data[0],
-      seen = view.ticket
-    ensure(
-      seen.id === t.id &&
-        seen.record_revision === t.record_revision &&
-        seen.scope_id === t.scope_id &&
-        Array.isArray(view.requests) &&
-        Array.isArray(view.assignments) &&
-        Array.isArray(view.submissions) &&
-        view.assignments.every(a => safeId(a?.id) && (a.work_id === undefined || a.work_id === t.id)) &&
-        new Set(view.assignments.map(a => a.id)).size === view.assignments.length &&
-        new Set(view.requests.map((r) => r.id)).size === view.requests.length &&
-        new Set(view.submissions.map((s) => s.id)).size === view.submissions.length,
-    )
-    return view
-  }
+  const inspect = (page: Board, t: Ticket) => inspectTicket(api, page, t)
   async function authority(page: Board, t: Ticket) {
     await api.owner()
     const fresh = await api.manifest(p.id)

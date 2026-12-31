@@ -1,6 +1,6 @@
 import type { ActorTreeData, ActorTreeNode } from "./actorTreeView"
 
-export type SubagentFilter = "all" | "attention" | "running" | "completed"
+export type SubagentFilter = "all" | "attention" | "running" | "completed" | "other"
 
 export interface BranchSummary { count: number; running: number; attention: number; approvals: number }
 
@@ -42,7 +42,8 @@ export function filterGroup(node: ActorTreeNode, pending?: Pending): SubagentFil
 export function subagentList(tree: ActorTreeData, query: string, filter: SubagentFilter, pending?: Pending) {
   const term = query.trim().toLocaleLowerCase()
   const narrowed = !!term || filter !== "all"
-  const counts = { all: 0, running: 0, attention: 0, completed: 0 }
+  let unavailable = 0
+  const counts = { all: 0, running: 0, attention: 0, completed: 0, other: 0 }
   const matches: ActorTreeNode[] = []
   const included = new Set<string>()
   const stack = [tree.rootActorId]
@@ -54,9 +55,10 @@ export function subagentList(tree: ActorTreeData, query: string, filter: Subagen
     for (let i = children.length - 1; i >= 0; i--) stack.push(children[i])
     if (!node.parentActorId || (term && !node.title.toLocaleLowerCase().includes(term)
       && !node.actorId.toLocaleLowerCase().includes(term))) continue
-    const group = filterGroup(node, pending)
+    const group = filterGroup(node, pending) ?? "other"
     counts.all++
-    if (group) counts[group]++
+    counts[group]++
+    if (group === "other" && (node.lifecycle === "unconfirmed" || node.lifecycle === "unknown")) unavailable++
     if (filter !== "all" && group !== filter) continue
     matches.push(node)
     if (!narrowed) continue
@@ -66,8 +68,8 @@ export function subagentList(tree: ActorTreeData, query: string, filter: Subagen
       ancestor = tree.byId[ancestor]?.parentActorId ?? null
     }
   }
-  if (!narrowed) return { counts, matches, tree, narrowed }
+  if (!narrowed) return { counts, unavailable, matches, tree, narrowed }
   const childrenById: Record<string, string[]> = Object.create(null)
   for (const id of included) childrenById[id] = tree.childrenById[id].filter(child => included.has(child))
-  return { counts, matches, tree: { ...tree, childrenById }, narrowed }
+  return { counts, unavailable, matches, tree: { ...tree, childrenById }, narrowed }
 }

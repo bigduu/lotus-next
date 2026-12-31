@@ -13,15 +13,18 @@ type Artifact = { uri: string; sha256: string }
 const validHash = (value: string) => /^[a-f0-9]{64}$/.test(value)
 
 // The URI is display metadata. Only a content hash is sent to this Bamboo host.
-export async function readArtifact(api: ProjectClient, origin: string, artifact: Artifact, limit?: number) {
+export async function readArtifact(api: ProjectClient, origin: string, artifact: Artifact, current: () => boolean, limit?: number) {
   const hash = artifact.sha256
-  ensure(validHash(hash) && typeof artifact.uri === "string")
+  ensure(current() && validHash(hash) && typeof artifact.uri === "string")
   await api.owner()
+  ensure(current())
   const response = await sendRequest(origin + "/api/v1/tickets/artifacts/" + hash, {}, 60000)
   if (!response.ok) throw new BambooResponseError(response.status)
+  ensure(current())
   const bytes = response.headers.get("content-length")
   if (limit && bytes !== null) ensure(Number.isSafeInteger(Number(bytes)) && Number(bytes) > 0 && Number(bytes) <= limit)
   const data = new Uint8Array(await response.arrayBuffer())
+  ensure(current())
   if (limit) ensure(data.length > 0 && data.length <= limit)
   ensure(crypto.createHash("sha256").update(data).digest("hex") === hash)
   const name = artifactDownloadName(hash, artifact.uri, response.headers.get("content-type") ?? "")
@@ -51,7 +54,7 @@ export function ProjectArtifacts(props: {
       const current = () =>
         live && !props.disabled && props.api === api && props.origin === origin &&
         props.artifacts.some((a) => a.sha256 === item.sha256 && a.uri === item.uri)
-      const { data, name } = await readArtifact(api, origin, item)
+      const { data, name } = await readArtifact(api, origin, item, current)
       ensure(current())
       await api.owner()
       ensure(current())

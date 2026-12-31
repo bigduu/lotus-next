@@ -9,7 +9,7 @@ export interface Attachment {
   base64: string
 }
 export const fileLimit = 10 * 1024 * 1024
-const countLimit = 8
+export const imageCountLimit = 8
 export const supportedImage = /^image\/(png|jpe?g|webp|gif)$/i
 
 // The same raster group as desktop chat. SVG source files stay references.
@@ -19,7 +19,7 @@ export function imageTypeForName(name: string) {
 }
 
 export function checkImageCount(total: number) {
-  if (total > countLimit) throw Error(l(
+  if (total > imageCountLimit) throw Error(l(
     "一次最多添加 8 张图片", "Attach up to 8 images.", "一次最多新增 8 張圖片",
     "画像は最大 8 枚です。", "Ajoutez jusqu’à 8 images.", "अधिकतम 8 चित्र जोड़ें।",
   ))
@@ -110,7 +110,7 @@ export function imageDraft(
   function add(files?: File[]) {
     return load(async (current, valid) => {
       const selected = files ??
-        (await Picker.pickImages({ multiple: true, limit: countLimit, maxDimension: 4096, quality: 0.94 })).map(p => p.file)
+        (await Picker.pickImages({ multiple: true, limit: imageCountLimit, maxDimension: 4096, quality: 0.94 })).map(p => p.file)
       if (selected.length && valid()) return attachImages(current, selected)
     })
   }

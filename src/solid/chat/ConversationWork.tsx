@@ -7,6 +7,7 @@ import type { SessionFileChangeSummary } from "@/lib/sessionFileChanges"
 import type { RightWorkbenchTab } from "@/lib/workbenchTabTypes"
 import type { WorkView } from "@services/tickets/types"
 import type { sessionGoal } from "./status/goalStatusLabel"
+import { agentDisplayName } from "../workbench/subagents/actorLabels"
 import { createUiText } from "../shell/uiText"
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover"
 import { createStatusMotion } from "../ui/statusMotion"
@@ -51,7 +52,8 @@ function ProgressItem(props: {
   const action = () => text(tasks ? "session_task_dag_open" : "open_subagent_tree")
   const summary = () => {
     if (props.unconfirmed) return props.progress.total + " · " + text("session_activity_unconfirmed")
-    const count = text("session_task_dag_progress", { completed: props.progress.completed, total: props.progress.total })
+    const count = tasks ? text("session_task_dag_progress", { completed: props.progress.completed, total: props.progress.total })
+      : text("subagent_session_done") + " " + props.progress.completed + " / " + props.progress.total
     const activity = activityStatus()
     return activity ? count + " · " + activity.label : count
   }
@@ -62,7 +64,9 @@ function ProgressItem(props: {
         aria-description={summary()} aria-expanded={props.open ? "true" : "false"}
         onClick={event => props.onOpen(props.target, event)}>
         {tasks ? <Workflow aria-hidden="true" /> : <Bot aria-hidden="true" />}
-        <span class="progress-title">{title()}</span>
+        <Show when={tasks || props.unconfirmed} fallback={<span class="progress-scope">{text("subagent_session_done")}</span>}>
+          <span class="progress-title">{title()}</span>
+        </Show>
         <Show when={!props.unconfirmed} fallback={
           <span class="progress-count">{props.progress.total} <CircleHelp aria-hidden="true" /><span>{text("plugin_connection_unknown")}</span></span>
         }>
@@ -90,6 +94,9 @@ function ProgressItem(props: {
           </PopoverTrigger>
           <PopoverContent clipToViewport class="progress-preview" data-progress-preview={tasks ? "tasks" : "agents"}
             aria-label={title() + " · " + summary()}>
+            <Show when={!tasks && !props.unconfirmed}>
+              <div class="px-3 py-1 text-xs font-medium text-muted-foreground">{text("subagent_session_title")} · {summary()}</div>
+            </Show>
             <For each={props.progress.rows} keyed={row => row.id}>{row => {
               const status = () => props.unconfirmed ? "unknown" : row().status
               const label = () => row().title?.trim() || text(tasks ? "session_task_dag_steps" : "sub_agent_acd37b4c")
@@ -107,7 +114,7 @@ function ProgressItem(props: {
                     <Match when={status() === "done"}><Check class="text-green-700 dark:text-green-400" /></Match>
                     <Match when={status() === "cancelled" || status() === "skipped" || status() === "retired"}><CircleMinus /></Match>
                   </Switch>
-                  <span class="truncate text-foreground">{label()}</span>
+                  <span class="truncate text-foreground">{tasks ? label() : agentDisplayName(label())}</span>
                   <span class="work-state">{text(progressLabel[status()])}</span>
                 </button>
               )

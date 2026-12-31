@@ -254,6 +254,13 @@ export function composerRecovery(input: RecoveryInput) {
   }
   return {
     recall, canRestore, choose, attach, leave, forget, submit, finish, flush, detach, saveFailed, readStatus,
+    // This is the intended save, not an acknowledgement. Keep the exact
+    // original through a fast switch even if leave() resets the live status.
+    expectedText() {
+      if (!scope || !automaticScope() || readStatus() !== "ready" || saveFailed() || input.hasWork() || suppressed) return
+      const value = eligibleText()
+      return value ? { scope, value } : undefined
+    },
     checkpoint: () => checkpoint,
     resume(point?: TextCheckpoint) { checkpoint = point ?? {} },
     priorText: { review, removing, removeReviewed },

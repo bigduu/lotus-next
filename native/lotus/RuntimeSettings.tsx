@@ -1,11 +1,17 @@
 import { runtimeKind, variableStatus } from "./locales/runtime"
+import { catalog } from "./locales/catalog"
 import { product } from "./Product"
 import { nativeText } from "./locales/native"
 import { text, localize as l } from "./preferences"
-import { Button, Card, Modal, SelectField, TextField, Toggle } from "../lotus-kit"
+import { Button, Card, hasOpenDialog, Modal, SelectField, TextField, Toggle } from "../lotus-kit"
 import { MetricsDashboard, MetricRange, MetricSession } from "./MetricsDashboard"
+import { daysLabel, limits } from "./MetricRows"
+import type { SessionMetrics } from "../../src/services/metrics/types"
 import { pendingImports } from "./PendingImports"
 import { RuntimeExport } from "./RuntimeExport"
+import { BambooResponseError } from "./BambooSession"
+import { ownerGuard } from "./settingsCatalog"
+import { sameAuthorization } from "./Transport"
 import { selectedInventory, toggleItem, type Inventory } from "./RuntimeExportService"
 import { SettingError } from "./ProviderAPI"
 import { advancedCommands } from "./RuntimeAdvanced"
@@ -14,6 +20,9 @@ import { CurrentSession } from "./RuntimeMaintenance"
 import { ProjectScan } from "./RuntimeScan"
 import { RuntimeAccess } from "./RuntimeAccess"
 import { channelCommands } from "./RuntimeChannels"
+import { PoolScheduling, poolRefreshInterval } from "./PoolScheduling"
+import { RuntimeNodeActions } from "./RuntimeNodeActions"
+import { WorkerPairing } from "./WorkerPairing"
 import { RuntimeNodeLogs } from "./RuntimeNodeLogs"
 import { fabricCommands, type RuntimeCommand } from "./RuntimeFabric"
 import { CatalogDialog } from "./CatalogDialog"
@@ -24,6 +33,7 @@ import {
   Notifications,
   cleanup,
   computed,
+  effect,
   lifecycle,
   platform,
   signal,
@@ -56,7 +66,6 @@ const descriptions: Record<string, string> = {
   env: "变量值始终隐藏。替换后，后续启动的进程将使用新值。",
   clusters: "管理节点与集群。",
   "config-share": "选择任务场景或子代理模型时会同时选择其提供商。地址、密钥和变量值默认不导出。",
-  metrics: "查看聊天及转发用量。会话列表最多显示 100 条。",
 }
 
 function LocalNotifications() {
@@ -186,10 +195,18 @@ const dialogTitle = () => ({
 function Remote(props: Props) {
   const { tab, base } = props
   let alive = true
+  let metricsDenied = false
   const service = runtimeService(
     base,
     () => alive && props.owner && props.base === base && props.tab === tab,
     props.supportsStateFirst,
+    () => {
+      metricsDenied = true
+      inspected.set(undefined)
+      snapshot.set({ rows: [] })
+      failed.set(true)
+      message.set(text("metrics_data_unavailable"))
+    },
   )
   const choices = strategies.filter((option) => option.value !== "state_first" || props.supportsStateFirst)
   const busy = signal(false),
@@ -197,8 +214,8 @@ function Remote(props: Props) {
     failed = signal(false),
     days = signal("7"),
     custom = signal<{ days: number; end: string } | null>(null),
-    inspected = signal("")
-  const snapshot = signal<Snapshot>({ rows: [] })
+    inspected = signal<{ id: string; row?: SessionMetrics } | undefined>(undefined)
+  const snapshot = signal<Snapshot>({ rows: [] }), poolReload = signal(0)
   function maintenanceWriting(value: boolean) {
     busy.set(value)
     props.onWriting?.(value)
@@ -215,7 +232,7 @@ function Remote(props: Props) {
     name = signal(""),
     value = signal(""),
     secret = signal(true),
-    command = signal<RuntimeCommand | null>(null),
+    command = signal<(RuntimeCommand & { verifyInventory?: () => Promise<string> }) | null>(null),
     issue = signal("")
   const compact = () => windowSize().width < 850
   const options = computed(() => [
@@ -234,9 +251,22 @@ function Remote(props: Props) {
   )
   const showDashboard = () => tab === "metrics" && !filter() && !query().trim()
   const visible = computed(() => (showDashboard() ? [] : matching().slice(0, page() * 32)))
-  const canEdit = () => snapshot().revision !== undefined && !busy()
+  // Only a fresh inventory can re-enable changes after a failed read.
+  // A placement or pairing response has its own, narrower authority.
+  const inventoryState = signal<"current" | "stale" | "blocked">("current")
+  let savingInventory = false
+  const canEdit = () => snapshot().revision !== undefined && inventoryState() === "current" && !busy()
+  function retireInventory() {
+    inventoryState.set("blocked")
+    snapshot.set({ rows: [] })
+    if (command()) {
+      command.set(null)
+      props.onDirty?.(false)
+    }
+  }
   cleanup(() => {
     alive = false
+    if (savingInventory) props.onWriting?.(false)
     if (dialog() || command() || exporting()) props.onDirty?.(false)
     value.set("")
   })
@@ -259,12 +289,14 @@ function Remote(props: Props) {
   async function run(write?: () => Promise<unknown>, verified?: (next: Snapshot) => boolean) {
     if (!alive || busy()) return
     busy.set(true)
+    metricsDenied = false
     failed.set(false)
     message.set("")
     issue.set("")
     let submitted = false
     try {
       if (write) {
+        savingInventory = tab === "clusters"
         props.onWriting?.(true)
         await write()
         if (!alive) return
@@ -273,9 +305,18 @@ function Remote(props: Props) {
         dialog.set(null)
         props.onDirty?.(false)
       }
-      const next = await service.load(tab, custom()?.days ?? Number(days()), custom()?.end)
+      if (tab === "clusters") poolReload.update(v => v + 1)
+      // A rolling period changes even without a menu selection. Retire its
+      // filters, details and in-flight reads before publishing another day.
+      const end = custom()?.end ?? (tab === "metrics" ? new Date().toISOString().slice(0, 10) : undefined)
+      if (snapshot().metrics && snapshot().metrics?.end !== end) {
+        inspected.set(undefined)
+        snapshot.set({ rows: [] })
+      }
+      const next = await service.load(tab, custom()?.days ?? Number(days()), end)
       if (!alive) return
       snapshot.set(next)
+      if (tab === "clusters") inventoryState.set("current")
       if (!next.rows.some((r) => r.kind === filter())) filter.set("")
       if (tab === "config-share") picked.set([])
       if (verified && !verified(next)) throw Error()
@@ -291,7 +332,16 @@ function Remote(props: Props) {
           ),
         )
     } catch (e) {
-      if (!alive) return
+      if (!alive || metricsDenied) return
+      if (tab === "clusters") {
+        if (e instanceof BambooResponseError && (e.status === 401 || e.status === 403)) {
+          retireInventory()
+          failed.set(true)
+          message.set(submitted ? text("node_unconfirmed") : nativeText("accessUnavailable"))
+          return
+        }
+        if (!write && snapshot().fabric) inventoryState.set("stale")
+      }
       const error =
         e instanceof SettingError
           ? e.message
@@ -328,17 +378,72 @@ function Remote(props: Props) {
       }
     } finally {
       if (alive) {
+        savingInventory = false
         busy.set(false)
         if (write) props.onWriting?.(false)
       }
     }
   }
+  function chooseFabric(task: RuntimeCommand) {
+    if (!canEdit() || command()) return
+    const reviewed = snapshot(), sameAccount = sameAuthorization(base)
+    const current = () => alive && command() === selected && snapshot() === reviewed && sameAccount() &&
+      props.owner && props.base === base && props.tab === tab
+    const admitted = ownerGuard(base, current)
+    const expired = new SettingError(nativeText("accessUnavailable"))
+    const denied = (error: unknown) => error === expired || (error instanceof BambooResponseError &&
+      (error.status === 401 || error.status === 403))
+    const selected = { ...task, verifyInventory }
+    command.set(selected)
+
+    async function verifyInventory(): Promise<string> {
+      let reading = false
+      try {
+        if (!await admitted()) throw expired
+        reading = true
+        const latest = await service.clusters()
+        reading = false
+        if (!await admitted()) throw expired
+        if (!reviewed.fabric || latest.revision !== reviewed.revision ||
+            JSON.stringify(latest.fabric) !== JSON.stringify(reviewed.fabric)) throw Error("conflict")
+        inventoryState.set("current")
+        message.set("")
+        return ""
+      } catch (error) {
+        const changed = error instanceof Error && error.message === "conflict"
+        let revoked = denied(error) || !current()
+        // Only a failed read can retain an unsent edit. A lost receipt, a
+        // changed target or an explicit denial must never retain an approval.
+        if (task.fields.length && !changed && !revoked) {
+          if (reading) revoked = !await admitted().catch(reason => !denied(reason))
+          if (!revoked && current()) {
+            inventoryState.set("stale")
+            throw new SettingError(l(
+              "未能核对节点清单，尚未提交。点下一步重新核对。", "Could not verify the node list. Nothing was sent. Choose Next to check again.",
+              "無法核對節點清單，尚未提交。點下一步重新核對。", "ノード一覧を確認できず、未送信です。「次へ」で再確認してください。",
+              "Liste des nœuds non vérifiée. Aucun envoi. Sélectionnez Suivant pour réessayer.",
+              "नोड सूची की पुष्टि नहीं हुई। कुछ नहीं भेजा गया। फिर जाँचने के लिए अगला चुनें।",
+            ))
+          }
+        }
+        if (!alive || command() !== selected) throw error
+        retireInventory()
+        failed.set(true)
+        message.set(changed ? text("node_changed") : revoked ? nativeText("accessUnavailable") : catalog("loadError"))
+        throw new SettingError(message())
+      }
+    }
+  }
   async function submitCommand(values: Values) {
     const task = command()
-    if (!task || busy() || !alive) return
+    if (!task || busy() || !alive || (tab === "clusters" && !canEdit())) return
     let verify: (next: Snapshot) => boolean = () => false
     await run(
       async () => {
+        if (task.verifyInventory) {
+          await task.verifyInventory()
+          if (!alive || command() !== task) throw Error("conflict")
+        }
         try {
           verify = await task.apply(values)
         } finally {
@@ -350,21 +455,41 @@ function Remote(props: Props) {
       },
       (next) => verify(next),
     )
+    if (alive && command() === task && inventoryState() === "stale") return { recheck: message() }
     if (alive && failed()) snapshot.set({ rows: [] })
     else if (alive && task.notice) message.set(task.notice)
   }
   function range(next: string, date?: { days: number; end: string }) {
     if (busy() || (next === days() && !date)) return
     custom.set(date ?? null)
-    inspected.set("")
+    inspected.set(undefined)
     days.set(next)
     page.set(1)
     snapshot.set({ rows: [] })
     void run()
   }
+  if (tab === "clusters") {
+    // The list, last dispatch and pairing entry refresh on one cadence. Never
+    // replace a reviewed snapshot or automatically retry denied access.
+    const refresh = () => {
+      if (!alive || busy() || command() || hasOpenDialog() || inventoryState() === "blocked") return
+      void run()
+    }
+    let paused = false
+    effect(() => {
+      if (lifecycle() === "background") {
+        paused = true
+        return
+      }
+      if (paused) untracked(refresh)
+      paused = false
+      const timer = setInterval(refresh, poolRefreshInterval)
+      cleanup(() => clearInterval(timer))
+    })
+  }
   if (tab === "metrics") {
     const timer = setInterval(() => {
-      if (alive && !busy() && !inspected() && lifecycle() === "active") void run()
+      if (alive && !metricsDenied && !busy() && !inspected() && lifecycle() === "active") void run()
     }, 30000)
     cleanup(() => clearInterval(timer))
   }
@@ -468,13 +593,13 @@ function Remote(props: Props) {
     <View class="gap-3">
       <View class="flex-row items-center gap-2">
         <Text class="min-w-0 flex-1 text-sm text-muted-foreground">
-          {tab === "clusters" ? nativeText("manageNodes") : descriptions[tab]}
+          {tab === "clusters" ? nativeText("manageNodes") : tab === "metrics" ? limits() : descriptions[tab]}
         </Text>
         <Button
           id="runtime-refresh"
           compact
           label={busy() ? text("loading_4927a53b") : text("refresh_aee88743")}
-          disabled={busy()}
+          disabled={busy() || (tab === "clusters" && !!command())}
           onPress={() => void run()}
         />
         <If when={tab === "env"}>
@@ -547,8 +672,12 @@ function Remote(props: Props) {
           </Each>
         </View>
       </If>
-      <If when={tab === "clusters"}>
+      <If when={tab === "clusters" && inventoryState() !== "blocked"}>
+        <PoolScheduling base={base} reload={poolReload()} />
         <View class="flex-row flex-wrap gap-2">
+          <WorkerPairing base={base} reload={poolReload()} disabled={busy()} service={props.chat?.capabilities()}
+            owner={props.owner && (!props.chat || (props.chat.owner() && !props.chat.connecting() && props.chat.base() === base))}
+            writing={props.onWriting} />
           <Each of={fabricCommands(base, snapshot())} key={(a) => a.id}>
             {(a) => (
               <Button
@@ -557,7 +686,7 @@ function Remote(props: Props) {
                 label={a().title}
                 compact
                 disabled={!canEdit()}
-                onPress={() => command.set(a())}
+                onPress={() => chooseFabric(a())}
               />
             )}
           </Each>
@@ -578,7 +707,8 @@ function Remote(props: Props) {
         <TextField
           testID="runtime-query"
           accessibilityLabel={text("settings_search")}
-          placeholder={tab === "metrics" ? "搜索模型、会话或日期" : text("settings_search")}
+          placeholder={tab === "metrics" ? l("搜索模型、会话或日期", "Search models, sessions or dates", "搜尋模型、會話或日期",
+            "モデル、セッションまたは日付を検索", "Rechercher un modèle, une session ou une date", "मॉडल, सत्र या तारीख खोजें") : text("settings_search")}
           value={query()}
           onChange={(e) => {
             query.set(e.value)
@@ -600,12 +730,12 @@ function Remote(props: Props) {
         <If when={tab === "metrics"}>
           <SelectField
             id="runtime-period"
-            label="时间范围"
+            label={text("metrics_date_range")}
             width={compact() ? undefined : 128}
             options={[
-              { value: "1", label: "今天 (UTC)" },
-              ...["7", "30", "90"].map((value) => ({ value, label: "最近 " + value + " 天" })),
-              ...(custom() ? [{ value: "custom", label: "自定义日期" }] : []),
+              { value: "1", label: text("today_d5f5a7a0") + " (UTC)" },
+              ...["7", "30", "90"].map((value) => ({ value, label: daysLabel(value) })),
+              ...(custom() ? [{ value: "custom", label: text("metrics_date_range") }] : []),
             ]}
             value={days()}
             disabled={busy()}
@@ -617,11 +747,12 @@ function Remote(props: Props) {
         <MetricRange
           days={custom()?.days ?? Number(days())}
           end={custom()?.end}
+          loadedEnd={snapshot().metrics?.end}
           busy={busy()}
           apply={(v) => range("custom", v)}
         />
         <If when={!!inspected()}>
-          <MetricSession id={inspected()} read={service.sessionDetail} close={() => inspected.set("")} />
+          <MetricSession id={inspected()!.id} row={inspected()?.row} read={service.sessionDetail} close={() => inspected.set(undefined)} />
         </If>
       </If>
       <If when={message()}>
@@ -638,18 +769,18 @@ function Remote(props: Props) {
       <If when={!!snapshot().metrics && showDashboard()}>
         <MetricsDashboard
           data={snapshot().metrics!}
-          rows={snapshot().rows}
+          scope={service.scope}
           sweep={service.sweep}
-          inspect={inspected.set}
+          inspect={(row) => inspected.set({ id: row.session_id, row })}
         />
       </If>
       <If when={!matching().length && !failed() && !(showDashboard() && snapshot().metrics)}>
         <View class="items-center rounded-xl border border-border p-6">
           <Text class="text-sm text-muted-foreground">
             {busy()
-              ? "正在读取…"
+              ? text("loading_4927a53b")
               : query() || filter()
-                ? "没有匹配的结果"
+                ? l("没有匹配的结果", "No matches", "沒有符合的結果", "該当なし", "Aucun résultat", "कोई परिणाम नहीं")
                 : tab === "clusters"
                   ? text("no_nodes_yet_281309d3")
                   : tab === "env"
@@ -680,12 +811,21 @@ function Remote(props: Props) {
                             id={"runtime-" + a().id + "-" + row().id}
                             label={a().title}
                             disabled={!canEdit()}
-                            onPress={() => command.set(a())}
+                            onPress={() => chooseFabric(a())}
                           />
                         )}
                       </Each>
                       <If when={snapshot().fabric?.nodes.some((node) => node.id === row().id)}>
-                        <RuntimeNodeLogs base={base} id={row().id} label={row().name} disabled={busy()} />
+                        <RuntimeNodeActions base={base} id={row().id} snapshot={snapshot()} disabled={!canEdit()}
+                          load={service.clusters} writing={maintenanceWriting}
+                          finish={result => {
+                            if (result.snapshot) snapshot.set(result.snapshot)
+                            else retireInventory()
+                            failed.set(result.failed)
+                            message.set(result.message)
+                            poolReload.update(v => v + 1)
+                          }} />
+                        <RuntimeNodeLogs base={base} id={row().id} label={row().name} disabled={!canEdit()} />
                       </If>
                     </View>
                   </If>
@@ -694,7 +834,8 @@ function Remote(props: Props) {
                       compact
                       id={"session-detail-" + row().id}
                       label={l("详情", "Details", "詳情", "詳細", "Détails", "विवरण")}
-                      onPress={() => inspected.set(row().id.slice(2))}
+                      onPress={() => inspected.set({ id: row().id.slice(2),
+                        row: snapshot().metrics?.sessions?.find(s => s.session_id === row().id.slice(2)) })}
                     />
                   </If>
                   <If when={row().id === "context" && tab === "system"}>
@@ -761,9 +902,11 @@ function Remote(props: Props) {
       <If when={!!command()}>
         <CatalogDialog
           action={command()!}
+          preflight={inventoryState() === "stale" ? command()?.verifyInventory : undefined}
           busy={busy()}
           dirty={(v) => props.onDirty?.(v)}
           cancel={() => {
+            if (inventoryState() === "stale") message.set(catalog("loadError"))
             command.set(null)
             props.onDirty?.(false)
           }}
@@ -887,6 +1030,17 @@ function Remote(props: Props) {
 
 export function RuntimeSettings(props: Props) {
   const app = appInfo()
+  // Reconnecting at the same URL must discard usage, inventory and any
+  // pending confirmation belonging to the previous owner.
+  const scoped = () => props.tab === "clusters" || props.tab === "metrics"
+  let epoch = 0
+  const identity = computed(() => {
+    if (scoped()) {
+      props.chat?.capabilities()
+      return props.base + "|" + props.tab + "|" + ++epoch
+    }
+    return props.base + "|" + props.tab + "|" + Boolean(props.tab === "system" && props.supportsStateFirst)
+  })
   return (
     <View class="gap-4">
       <If when={props.tab === "notifications"}>
@@ -912,7 +1066,8 @@ export function RuntimeSettings(props: Props) {
         </Card>
       </If>
       <If
-        when={!!props.base && props.owner}
+        when={!!props.base && props.owner && (!scoped() || !props.chat ||
+          (props.chat.owner() && !props.chat.connecting() && props.chat.base() === props.base))}
         else={
           <Text class="text-sm text-muted-foreground">
             {props.base ? "Bamboo 运行设置仅限所有者访问。" : "连接 Bamboo 后可查看服务器设置。"}
@@ -920,7 +1075,7 @@ export function RuntimeSettings(props: Props) {
         }
       >
         <Each
-          of={[props.base + "|" + props.tab + "|" + Boolean(props.tab === "system" && props.supportsStateFirst)]}
+          of={[identity()]}
           key={(key) => key}
         >
           {() => (

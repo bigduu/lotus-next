@@ -101,5 +101,15 @@ export function imageAdmission(
     }
     return { verify, current }
   }
-  return { update, status, review, routeKey }
+  // A pending work message owns its original photos. A different draft may
+  // now occupy the editor, so compare the route without reading its chips.
+  async function verifyRoute(base: string, expected: string | undefined, current: () => boolean) {
+    if (!expected || expected !== routeKey() || !current()) return false
+    const before = config()
+    const next = await loadSnapshot(base)
+    if (!current() || before !== config()) return false
+    update(next)
+    return current() && expected === routeKey() && !destination().blocked
+  }
+  return { update, status, review, routeKey, verifyRoute }
 }
