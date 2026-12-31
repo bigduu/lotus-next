@@ -1,4 +1,4 @@
-const localFeatureChunkUrl = /(?:^|\/)(?:Settings(?:Page)?|WorkflowRunsContent|runDiagnostic|RunDiagnosticsDialogContent|HostFolderBrowser|NewChatWorktreeControl|BrowserPane|TicketWorkPanel|ConversationClearDialogContent|SupervisorManagedSessions|SupervisorOverview|PersonalBot|FollowupCenter|followups|ProjectGoalDialog|projectGoals|ProjectWorkBoard|ProjectManagerModal|ImagePreviewDialog|ImagePrivacy|WorkspacePicker|BackgroundCommandDetails|renderMermaid|recoverMermaidRenderer)-[A-Za-z0-9_-]+\.(?:js|css)(?:[?#]|$)/
+const localFeatureChunkUrl = /(?:^|\/)(?:Settings(?:Page)?|WorkflowRunsContent|runDiagnostic|RunDiagnosticsDialogContent|HostFolderBrowser|NewChatWorktreeControl|BrowserPane|ChatTicketWork|TicketWorkPanel|ConversationClearDialogContent|SupervisorManagedSessions|SupervisorOverview|PersonalBot|FollowupCenter|followups|ProjectGoalDialog|projectGoals|ProjectWorkBoard|ProjectManagerModal|ImagePreviewDialog|ImagePrivacy|WorkspacePicker|BackgroundCommandDetails|renderMermaid|recoverMermaidRenderer)-[A-Za-z0-9_-]+\.(?:js|css)(?:[?#]|$)/
 let pendingLocalImports = 0
 const localImportErrors = new WeakSet<Error>()
 

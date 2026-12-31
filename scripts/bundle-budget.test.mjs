@@ -23,6 +23,7 @@ const featureEntries = [
   ["src/solid/shell/ImagePreviewDialog.tsx", "ImagePreviewDialog"],
   ["src/solid/shell/WorkspacePicker.tsx", "WorkspacePicker"],
   ["src/solid/workspace/NewChatWorktreeControl.tsx", "NewChatWorktreeControl"],
+  ["src/solid/workbench/work/ChatTicketWork.tsx", "ChatTicketWork"],
   ["src/solid/workbench/work/SupervisorOverview.tsx", "SupervisorOverview"],
   ["src/solid/workbench/browser/BrowserPane.tsx", "BrowserPane"],
   ["src/solid/composer/ComposerEditor.tsx", "ComposerEditor"],
@@ -191,6 +192,17 @@ describe("ordinary-chat production bundle budget", () => {
     expect(findBundleBudgetViolations(report)).toEqual([])
   })
 
+  it("rejects an independently cached dependency on the chat Work retry path", async () => {
+    const directory = await createFixture()
+    const file = path.join(directory, "asset-manifest.json")
+    const manifest = JSON.parse(await readFile(file, "utf8"))
+    manifest["src/solid/workbench/work/ChatTicketWork.tsx"].imports.push("src/solid/project-work/ProjectWorkBoard.tsx")
+    await writeFile(file, JSON.stringify(manifest))
+    expect(findBundleBudgetViolations(analyzeBundleBudget(directory))).toEqual([
+      "ChatTicketWork retry depends on unloaded chunks: src/solid/project-work/ProjectWorkBoard.tsx.",
+    ])
+  })
+
   it("budgets highlighter imports that are additional to startup and plain Markdown", async () => {
     const directory = await createFixture()
     const manifestPath = path.join(directory, "asset-manifest.json")
@@ -254,6 +266,14 @@ describe("ordinary-chat production bundle budget", () => {
     "src/solid/workbench/browser/createBrowserSession.ts",
     "src/services/browser/BrowserService.ts",
     "src/services/tickets/projectBoard.ts",
+    "src/services/tickets/client.ts",
+    "src/services/tickets/availability.ts",
+    "src/services/tickets/state.ts",
+    "src/services/tickets/workTimeline.ts",
+    "src/solid/workbench/work/createTicketWork.ts",
+    "src/solid/workbench/work/conversationTicket.ts",
+    "src/solid/workbench/work/ChatTicketWork.tsx",
+    "src/solid/workbench/work/TicketWorkAvailability.tsx",
     "src/solid/project-work/ProjectWorkBoard.tsx",
     "src/solid/settings/SettingsPage.tsx",
     "src/solid/workbench/ReviewPane.tsx",

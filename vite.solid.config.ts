@@ -26,6 +26,30 @@ function retryUrl(directory: string, loader: string, feature: string): Plugin {
   }
 }
 
+// Browsers cache failed imports by URL, including dependencies. Keep the
+// chat entry independently retryable by bundling its optional dependencies
+// together. Leave the API, receipts and initialization gate shared.
+function chatWorkImports(): Plugin {
+  const local = "?chat-work"
+  const entry = "/src/solid/workbench/work/ChatTicketWork.tsx"
+  const dependencies = [
+    "./createTicketWork", "./conversationTicket", "./TicketWorkAvailability",
+    "/services/tickets/client", "/services/tickets/availability", "/services/tickets/state",
+    "./availability", "./workTimeline", "/services/scopedActions", "@lucide/solid/icons/refresh-cw",
+  ]
+  return {
+    name: "lotus-chat-work-imports",
+    enforce: "pre",
+    apply: "build",
+    async resolveId(source, importer) {
+      if (!importer || !(importer.endsWith(entry) || importer.endsWith(local))) return
+      if (!dependencies.some(path => source.endsWith(path))) return
+      const resolved = await this.resolve(source, importer.split("?")[0], { skipSelf: true })
+      if (resolved) return resolved.id + local
+    },
+  }
+}
+
 function assertSolidRuntime(): Plugin {
   const reactRuntime = /^(?:(?:@[^/]+\/)?(?:react(?:-.*)?|.+-react)|streamdown|@streamdown\/[^/]+)$/
   return {
@@ -59,7 +83,9 @@ export function configureSolidApplication(
     optimizeDeps: { entries },
     plugins: [
       solid(),
+      chatWorkImports(),
       retryUrl("project-work", "ProjectWorkPane", "ProjectWorkBoard"),
+      retryUrl("workbench/work", "LazyChatTicketWork", "ChatTicketWork"),
       retryUrl("workspace", "LazyNewChatWorktreeControl", "NewChatWorktreeControl"),
       retryUrl("workbench/browser", "LazyBrowserPaneView", "BrowserPane"),
       settingsCss(), tailwindcss(), assertSolidRuntime(), bundleOwnershipPlugin(),

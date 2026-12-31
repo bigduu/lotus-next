@@ -9,13 +9,7 @@ import { ticketClient } from "@services/tickets/client"
 import { clearDecisionReceipt, readDecisionReceipts, saveDecisionReceipt } from "@services/tickets/decisionReceipts"
 import { applyTicketSnapshot, effectiveStatus, responseCommand, type TicketState } from "@services/tickets/state"
 import type { Decision, PendingRequest, ResponseCommand, ScopeBinding } from "@services/tickets/types"
-
-// Panels may share request admission for one Supervisor, never scope data or an initialization offer.
-const initializingSessions = new Set<string>()
-const initializationListeners = new Set<() => void>()
-function notifyInitialization() {
-  for (const listener of initializationListeners) listener()
-}
+import { initializingSessions, initializationListeners, notifyInitialization } from "./ticketAdmission"
 
 async function sendDecision(command: ResponseCommand) {
   const acknowledgement = await ticketClient.respond(command)
