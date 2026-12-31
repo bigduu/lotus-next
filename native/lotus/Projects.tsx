@@ -865,6 +865,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                   <Each of={[id() + ":" + epoch()]} key={(key) => key}>
                     {() => (
                       <ProjectWork
+                        delivery={{ select: jump }}
                         origin={base}
                         patrolScope={() => patrolAccess(c)}
                         allowBind={c.features().includes("work_session_binding")}
