@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, signal, Scroll, Text, View, windowSize } from "nsh"
+import { computed, effect, signal, Scroll, Text, View, windowSize } from "nsh"
 import { type Glyph, DialogFrame, Icon, IconButton, focusRing, getKitLabels } from "../lotus-kit"
 import { PERSONAL_ASSISTANT_FEATURE, PERSONAL_STARTERS, sessionDisplayTitle } from "../../src/lib/supervisor"
 import type { Conversation } from "./conversation"
@@ -10,7 +10,6 @@ import { text as t } from "./preferences"
 
 type Starter = typeof PERSONAL_STARTERS[number]
 const icons = { today: "calendar", reminder: "bell", follow_up: "chat", project: "folder" } as const
-type Editor = { focus(): void; composing(): boolean }
 
 export type PersonalActions = ReturnType<typeof createPersonalAssistant>
 
@@ -26,7 +25,7 @@ export function createPersonalAssistant(chat: Conversation) {
   const ledger = createLedger(chat, authorized)
   const followups = createFollowups(chat, authorized)
   const reports = createPersonalReports(chat)
-  const editor = signal<Editor | null>(null)
+  const editor = chat.editor
   const drafting = () => chat.capabilities().includes(PERSONAL_ASSISTANT_FEATURE)
   const identity = computed(() => authorized() && (drafting() || followups.enabled() || reports.entry())
     ? chat.personalTarget() : "")
@@ -36,25 +35,19 @@ export function createPersonalAssistant(chat: Conversation) {
   const label = () => sessionDisplayTitle({
     id: chat.selected(), title: chat.info()?.title ?? "", titleVersion: chat.info()?.assistantTitleVersion,
   }, t("personal_bot_title")) || t("personal_bot_title")
-  const blocked = () => !editor() || editor()?.composing() ? "busy" : chat.personalBlock()
+  const blocked = () => !editor.ready() ? "busy" : chat.personalBlock()
   const locked = () => chat.busy() || chat.connecting()
   effect(() => {
     if (opened() && !current(opened())) close()
   })
-  function bind(input: Editor) {
-    editor.set(input)
-    cleanup(() => editor.update(active => active === input ? null : active))
-  }
   function fill(key: string, kind: Starter) {
-    const target = editor()
+    const target = editor.ready()
     if (!current(key) || !target || !drafting() || blocked()) return
     const text = t(`personal_bot_${kind}_draft`)
     if (!chat.fillPersonalDraft(key, text)) return
     close()
     // Restore focus after the native modal has released its focus scope.
-    requestAnimationFrame(() => {
-      if (current(key) && editor() === target && !opened() && !locked() && chat.draft() === text) target.focus()
-    })
+    editor.focusAfterLayout(target, () => current(key) && !opened() && !locked() && chat.draft() === text)
   }
   function go(key: string, page: "ledger" | "followups" | "reports") {
     if (!current(key) || locked()) return
@@ -66,7 +59,7 @@ export function createPersonalAssistant(chat: Conversation) {
   const home = () => !!identity() && !chat.loading() && !chat.running() && !chat.info()?.waiting &&
     !chat.truncated() && !chat.rows().length && !chat.lines().live.length
   return {
-    identity, ledger, followups, reports, home, opened, close, label, bind, blocked, drafting, locked, fill, go,
+    identity, ledger, followups, reports, home, opened, close, label, blocked, drafting, locked, fill, go,
     open: () => { if (!locked() && identity()) opened.set(identity()) },
   }
 }

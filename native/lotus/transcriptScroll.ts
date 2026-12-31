@@ -1,4 +1,5 @@
 import { cleanup, effect, signal, untracked, type ScrollEvent, type ScrollRef, type ViewRef } from "nsh"
+import { sideOccurrence } from "./SideReference"
 import { matchesLifetime, type SessionLifetime } from "./BambooSession"
 import type { Conversation } from "./conversation"
 import type { TranscriptRow } from "./messageProjection"
@@ -105,7 +106,16 @@ function targetIndex(c: Conversation, key: string, search?: Destination, origina
   if (!original || rowKey(row) !== key || row.role !== original.role || row.created_at !== original.created_at ||
       rows.some((item, j) => i !== j && item.id === row.id)) return -1
   const ids = history?.ids
-  if (ids && ids.indexOf(row.id) !== ids.lastIndexOf(row.id)) return -1
+  const task = search.scheduled
+  if (search.fromSide || task) {
+    if (!sideOccurrence(row, ids) || (search.fromSide && !search.fromSide.matches(row))) return -1
+  } else if (ids && ids.indexOf(row.id) !== ids.lastIndexOf(row.id)) return -1
+  if (task) {
+    const info = c.info()
+    if (row.role !== "user" || row.historyIndex !== task.index || !c.owner() ||
+        info?.created !== task.created || info.birth !== task.birth ||
+        info.scheduleId !== task.schedule || info.projectId !== task.project) return -1
+  }
   return i
 }
 
@@ -125,6 +135,7 @@ export function createTranscriptScroll(c: Conversation) {
   }
   let scroll: ScrollRef | undefined
   let previous: Geometry | undefined
+  let pendingLayout: Geometry | undefined
   let reading: ReadingPosition | undefined
   let pending: ReadingPosition | undefined
   let frame: number | undefined,
@@ -148,6 +159,7 @@ export function createTranscriptScroll(c: Conversation) {
   }
   function cancelFrames() {
     prependAtEnd = undefined
+    pendingLayout = undefined
     approach?.ready()
     approach = undefined
     if (frame !== undefined) cancelAnimationFrame(frame)
@@ -155,7 +167,17 @@ export function createTranscriptScroll(c: Conversation) {
     if (inputFrame !== undefined) cancelAnimationFrame(inputFrame)
     frame = settling = inputFrame = undefined
   }
+  // AppKit can lay out either view without sending an offset. Keep both
+  // measurements together until alignment or an actual scroll supersedes them.
+  function measureLayout(part: "viewport" | "content", height: number) {
+    if (previous) pendingLayout = { ...(pendingLayout ?? previous), [part]: height }
+  }
+  function viewportLayout(height: number) {
+    measureLayout("viewport", height)
+    align()
+  }
   function contentLayout(height: number) {
+    measureLayout("content", height)
     // The host reports the new offset later. Park distant Markdown against
     // the new viewport now so the visible tail isn't torn down and rebuilt.
     if (prependAtEnd?.() && following() && !interacting && inputFrame === undefined && !approach) {
@@ -169,6 +191,8 @@ export function createTranscriptScroll(c: Conversation) {
     frame = requestAnimationFrame(() => {
       frame = undefined
       prependAtEnd = undefined
+      const measured = pendingLayout
+      pendingLayout = undefined
       if (interacting || approach || !scroll) return
       if (following()) scroll.scrollToEnd({ animated: false })
       else {
@@ -183,7 +207,15 @@ export function createTranscriptScroll(c: Conversation) {
           ? Math.floor(rect.height * (offset / height))
           : offset
         const y = Math.max(0, rect.top + inside)
-        if (previous && Math.abs(previous.y - y) < 0.5) return
+        if (previous && Math.abs(previous.y - y) < 0.5) {
+          // The anchor hasn't moved. The next offset can already be a
+          // keyboard jump. Leave pending scrolls and range clamps to the host.
+          if (measured && measured.y <= Math.max(0, measured.content - measured.viewport)) {
+            if (measured.viewport !== previous.viewport) windowing.viewport(measured.y, measured.viewport)
+            previous = measured
+          }
+          return
+        }
         if (previous) windowing.viewport(y, previous.viewport)
         scroll.scrollTo({ y, animated: false })
       }
@@ -252,6 +284,7 @@ export function createTranscriptScroll(c: Conversation) {
     align()
   }
   function onScroll(e: ScrollEvent) {
+    pendingLayout = undefined
     const next = { y: e.offset.y, content: e.contentSize.height, viewport: e.size.height }
     const manual = interacting || inputFrame !== undefined
     const intent = scrollIntent(previous, next, manual, frame !== undefined || settling !== undefined)
@@ -288,7 +321,8 @@ export function createTranscriptScroll(c: Conversation) {
 
   function pageRequest(initial: SessionLifetime | undefined) {
     const epoch = visit, token = revision
-    const sameSession = () => session() === current && matchesLifetime(initial ?? {}, c.info() ?? {})
+    const authorized = c.sidebarView?.(c.selected()).authorized
+    const sameSession = () => session() === current && matchesLifetime(initial ?? {}, c.info() ?? {}) && authorized?.() !== false
     function published(start: number) {
       // Returning to latest cancels the reading position or search, but the
       // in-flight page is still prepended. Pin its new end in this commit,
@@ -365,14 +399,17 @@ export function createTranscriptScroll(c: Conversation) {
       visit === epoch &&
       token === revision &&
       (mark ? !c.searchJump?.() : c.searchJump?.() === search)
-    const active = () => currentRequest() && sameSession()
+    const active = () => currentRequest() && sameSession() && (!search?.fromSide || search.fromSide.current())
     const match = () => c.rows().find((row) => row.id === search?.message)
+    const absent = () => search?.fromSide ? localized("side_chat_source_unavailable") : missingMessage()
     // A hidden record is already loaded. A known absolute occurrence
     // cannot be recovered by scanning pages before its original index.
     const needsEarlier = (history = c.lines().window) => {
       if (!history?.before) return false
       if (mark) return history.start > Math.min(mark.index, mark.context ?? mark.index)
-      return !!search && !match() && !history.ids?.includes(search.message)
+      if (!search || match() || history.ids?.includes(search.message)) return false
+      const index = search.scheduled?.index ?? search.fromSide?.index
+      return index === undefined || history.start > index
     }
     async function measureTarget(key: string, row?: TranscriptRow) {
       let index = targetIndex(c, key, search, row)
@@ -412,7 +449,7 @@ export function createTranscriptScroll(c: Conversation) {
       const row = search && match()
       let key = resolved?.row ?? (row && rowKey(row))
       if (!key) {
-        c.notice.set(missingMessage())
+        c.notice.set(absent())
         return
       }
       let measured = await measureTarget(key, row)
@@ -432,7 +469,7 @@ export function createTranscriptScroll(c: Conversation) {
         }
       }
       if (targetIndex(c, key, search, row) < 0 || (mark?.liveId && !resolved?.liveId && committed(mark).row !== key)) {
-        c.notice.set(missingMessage())
+        c.notice.set(absent())
         return
       }
       if (!measured?.rect || anchors.get(key) !== measured.ref) throw Error("Missing message bounds")
@@ -492,7 +529,7 @@ export function createTranscriptScroll(c: Conversation) {
     cancelFrames()
   })
   return {
-    align,
+    viewportLayout,
     contentLayout,
     following,
     latest,

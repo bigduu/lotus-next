@@ -17,6 +17,7 @@ import {
 } from "./CatalogActions"
 import { ORDINARY_EFFORTS, effortLabels } from "./modelEffort"
 import { uiZhCn as zh } from "../../src/shared/i18n/resources/ui-zh-CN"
+import { localize as l, text as t } from "./preferences"
 
 const choices = (values: Record<string, string>) => Object.entries(values).map(([value, label]) => ({ value, label }))
 const frequencies = choices({
@@ -196,6 +197,12 @@ function equal(a: unknown, b: unknown): boolean {
   }
   return false
 }
+// Bamboo 2026.12.41 serializes the default even for workflows. Compare only
+// this top-level default, keeping workflow args and every other field exact.
+function confirmedRun(saved: unknown, expected: unknown) {
+  if (!object(saved) || !object(expected)) return false
+  return equal({ isolated_context: false, ...saved }, { isolated_context: false, ...expected })
+}
 function confirmedTiming(saved: Record<string, unknown>, expected: ReturnType<typeof timing>) {
   const trigger = saved.trigger
   if (!object(trigger) || trigger.type !== expected.trigger.type || str(saved.timezone) !== str(expected.timezone))
@@ -230,6 +237,7 @@ export function scheduleEditor(ctx: Context, entries?: Candidate[], currentSessi
   const trigger = object(source.trigger) ? source.trigger : {}
   const missed = object(source.misfire_policy) ? source.misfire_policy : {}
   const isWorkflow = !!entries || !!task.workflow_target
+  const recurringChat = (v: Values) => !isWorkflow && v.type !== "once" && !!v.message.trim()
   const intervalSeconds = Number(trigger.every_seconds ?? 3600)
   const unit =
     trigger.type === "interval"
@@ -363,6 +371,14 @@ export function scheduleEditor(ctx: Context, entries?: Candidate[], currentSessi
   if (!isWorkflow)
     fields.push(
       { key: "message", label: "任务内容", multiline: true, value: str(task.task_message) },
+      {
+        key: "context",
+        label: l("会话上下文", "Conversation context", "對話上下文", "会話のコンテキスト", "Contexte de la conversation", "बातचीत का संदर्भ"),
+        value: task.isolated_context === true ? "isolated" : "shared",
+        options: choices({ shared: t("schedule_shared_context"), isolated: t("schedule_isolated_context") }),
+        show: recurringChat,
+        hint: t("schedule_context_hint") + " " + t("schedule_parallel_hint"),
+      },
       { ...bool("auto", "自动执行", row ? !!task.auto_execute : true), hint: zh.schedule_auto_execute_hint },
       {
         key: "marker",
@@ -392,6 +408,16 @@ export function scheduleEditor(ctx: Context, entries?: Candidate[], currentSessi
   const build = (v: Values) => {
     const name = required(v.name, "任务名称")
     ensure(isWorkflow || v.auto !== "yes" || !!v.message.trim(), "自动执行需要填写任务内容。")
+    const isolated = recurringChat(v) && v.context === "isolated"
+    // Older servers may silently discard the choice. Do not arm a new
+    // isolated task until a paused save proves that this host supports it.
+    ensure(!isolated || v.enabled !== "yes" || typeof task.isolated_context === "boolean",
+      l("请先暂停并保存，确认主机支持独立上下文后再启用。",
+        "Save the task paused to verify support for isolated conversations before enabling it.",
+        "請先暫停並儲存，確認主機支援獨立上下文後再啟用。",
+        "一時停止して保存し、独立した会話に対応していることを確認してから有効にしてください。",
+        "Enregistrez la tâche en pause pour vérifier la prise en charge des conversations isolées avant de l’activer.",
+        "अलग बातचीत की सुविधा जाँचने के लिए पहले कार्य को रोककर सहेजें, फिर चालू करें।"))
     const marker = v.auto === "yes" ? v.marker.trim() : ""
     if (!isWorkflow && v.workspace.trim())
       ensure(hostPath(v.workspace.trim()), "请填写 Bamboo 所在主机上的绝对工作目录。")
@@ -433,6 +459,7 @@ export function scheduleEditor(ctx: Context, entries?: Candidate[], currentSessi
         : {
             ...task,
             task_message: v.message.trim() || undefined,
+            ...(isolated || (recurringChat(v) && task.isolated_context !== undefined) ? { isolated_context: isolated } : {}),
             auto_execute: v.auto === "yes",
             terminal_marker: marker || undefined,
             model: v.model.trim() || undefined,
@@ -481,6 +508,8 @@ export function scheduleEditor(ctx: Context, entries?: Candidate[], currentSessi
               : v.time.trim() + " " + (v.zone.trim() || "UTC"),
         v.type === "weekly" || v.type === "monthly" ? "日期 · " + v.days.trim() : "",
         runDescription(data.run_config ?? task),
+        recurringChat(v) ? t(v.context === "isolated" ? "schedule_isolated_context" : "schedule_shared_context") : "",
+        recurringChat(v) && v.context === "shared" && v.overlap === "allow" ? t("schedule_parallel_hint") : "",
         data.enabled ? "保存后按计划触发。自动执行可能调用工具并产生模型费用。" : "保存为已暂停任务，不会自动触发。",
         !isWorkflow && task.terminal_marker && (!v.marker?.trim() || v.auto !== "yes") ? "将清除原有结束标记。" : "",
         selected(v)
@@ -549,7 +578,7 @@ export function scheduleEditor(ctx: Context, entries?: Candidate[], currentSessi
           confirmedTiming(stored, body) &&
           equal(stored.misfire_policy, body.misfire_policy) &&
           stored.overlap_policy === body.overlap_policy &&
-          equal(stored.run_config, body.run_config ?? task) &&
+          confirmedRun(stored.run_config, body.run_config ?? task) &&
           typeof result.updated_at === "string" &&
           stored.updated_at === result.updated_at,
         unconfirmed,

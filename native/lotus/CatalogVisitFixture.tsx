@@ -1,12 +1,21 @@
-import { cleanup, keymap, mount, signal, Text, View } from "nsh"
+import { cleanup, keymap, mount, signal, Storage, Text, View } from "nsh"
 import { Button } from "../lotus-kit"
 import { installTheme } from "../lotus-theme"
 import { createConversation } from "./conversation"
 import { Settings } from "./Settings"
 import { signIn } from "./Transport"
+import { checkOwner } from "./settingsCatalog"
 
 function Fixture() {
-  const c = createConversation(), replacements = signal(0)
+  // Hold Settings open independently. The full app now retires the entire
+  // connection on replacement, which would hide the catalog's own guards.
+  const c = createConversation(false, false), replacements = signal(0)
+  void Storage.getItem("lotus.backend").then(async origin => {
+    if (!origin || !await checkOwner(origin)) return
+    c.address.set(origin)
+    c.base.set(origin)
+    c.owner.set(true)
+  })
   async function replace() {
     await signIn(c.base(), { remote: false, method: "password", secret: "" })
     replacements.update(count => count + 1)

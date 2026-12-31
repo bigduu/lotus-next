@@ -1,6 +1,8 @@
 import { reviewProposal } from "./WorkflowPanel"
 import { browserFrame, webAddress } from "./BrowserPanel"
 import { test, open, expect, type App, type OpenOptions } from "nsh/test"
+import { chooseSplit } from "./chatMenuHarness"
+import { pressWhenReady } from "./settingsTestActions"
 import { boundId, operationId, settledEpoch } from "./RootMode"
 import { goalReview } from "./GoalReview"
 
@@ -647,8 +649,7 @@ test("closing and reopening split retains a separate draft and inspector for the
     },
   })
   await app.type("id:message-input", "只在主会话")
-  await app.press("id:more-chat")
-  await app.press("id:chat-menu-split")
+  await chooseSplit(app)
   await app.waitUntil(() => app.enabled("id:second-inspector"))
   await app.press("id:toggle-nav")
   await app.waitFor("id:navigation")
@@ -745,8 +746,7 @@ test("password login verifies the returned cookie and drops the credential and a
   expect(new Headers(req?.headers).get("cookie")).toBe("bamboo_access_verified=opaque")
   expect(app.texts().join("").includes("test-password")).toBe(false)
   await app.type("id:message-input", "private draft")
-  await app.press("id:more-chat")
-  await app.press("id:chat-menu-split")
+  await chooseSplit(app)
   await app.waitFor("id:second-pane")
   await app.waitUntil(() => app.enabled("id:second-inspector"))
   await app.press("id:more-chat")
@@ -785,9 +785,9 @@ test("remote authentication rejects a noncanonical verify endpoint before sendin
       },
     },
   })
-  await app.press("id:open-connection")
-  await app.press("id:connection-mode")
-  await app.press("role:option[远程 HTTPS]")
+  await pressWhenReady(app, "id:open-connection")
+  await pressWhenReady(app, "id:connection-mode")
+  await pressWhenReady(app, "role:option[远程 HTTPS]")
   await app.clear("id:backend-url")
   await app.type("id:backend-url", host)
   await app.type("id:auth-value", "test-only")

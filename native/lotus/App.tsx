@@ -3,9 +3,9 @@ import { startUpdates, type DesktopUpdates } from "./DesktopUpdates"
 import { UpdateNotice } from "./UpdateCard"
 import { installRenderers } from "./MediaRenderer"
 import { EngineNotice, managed, startDesktop } from "./DesktopEngine"
-import { ResizeHandle, Button, Icon, IconButton, SelectField } from "../lotus-kit"
+import { ResizeHandle, Button, Icon, IconButton, SelectField, SideSheet } from "../lotus-kit"
 import { text as tr, localize as l } from "./preferences"
-import { Text, View, mount, signal, windowSize, effect, token } from "nsh"
+import { Text, View, mount, signal, windowSize, effect, token, type ViewRef } from "nsh"
 import { PersonalTitle, createPersonalAssistant, type PersonalActions } from "./PersonalAssistant"
 import { Commands } from "./CommandPalette"
 import { createManagerGoals, type ManagerGoals } from "./ProjectGoalController"
@@ -70,13 +70,17 @@ function App() {
                 />
               }
             >
-              <Settings
-                desktop={service}
-                updates={updates}
-                secondary={secondary}
-                chat={c}
-                initial={c.panel() === "connection" ? "system" : c.panel() === "providers" ? "providers" : "general"}
-              />
+              <Each of={[c.panel() ?? ""]} key={entry => entry}>
+                {entry => (
+                  <Settings
+                    desktop={service}
+                    updates={updates}
+                    secondary={secondary}
+                    chat={c}
+                    initial={entry() === "connection" ? "system" : entry() === "providers" ? "providers" : "general"}
+                  />
+                )}
+              </Each>
             </If>
           }
         >
@@ -233,6 +237,7 @@ function Chat(props: {
     personal = props.personal,
     goals = createManagerGoals(c),
     nav = signal(false),
+    introHeight = signal(0),
     prefs = props.preferences,
     collapsed = prefs.collapsed
   // Width changes may hide a pane, but must never dispose its open editor or pending write.
@@ -241,6 +246,8 @@ function Chat(props: {
   const split = () => !!props.split() && windowSize().width >= 900 && c.panel() !== "session"
   const welcome = () =>
     !!c.base() && !c.selected() && !c.localText() && !split() && c.panel() !== "session" && windowSize().height >= 580
+  // Allow a two-line localized title, then the welcome padding and the optional brand mark.
+  const promptHeight = () => 76 + (welcome() ? 28 : 0)
   const toggleSplit = () => {
     if (!split()) {
       c.panel.set(null)
@@ -267,10 +274,20 @@ function Chat(props: {
         : 474
   const rightMax = () => (canDock() ? available() - 412 : windowSize().width)
   const paneWidth = () => (expanded() ? windowSize().width : clampWidth(prefs.right() || preferred(), 340, rightMax()))
+  let launcher: ViewRef | undefined
   const closeNav = () => nav.set(false)
+  const focusLauncher = () => requestAnimationFrame(() => {
+    if (!docked() && !nav()) launcher?.focus()
+  })
+  const dismiss = () => {
+    closeNav()
+    focusLauncher()
+  }
+  effect(() => { if (canDockNav()) closeNav() })
   const toggle = () => {
     if (canDockNav()) {
       collapsed.set(!collapsed())
+      if (collapsed()) focusLauncher()
       prefs.commit()
     } else {
       c.panel.set(null)
@@ -309,6 +326,7 @@ function Chat(props: {
           <If when={!docked()}>
             <IconButton
               id="toggle-nav"
+              focusRef={ref => { launcher = ref }}
               label={l(
                 "打开侧栏",
                 "Open sidebar",
@@ -395,40 +413,43 @@ function Chat(props: {
           when={Boolean(c.selected())}
           else={
             <View
-              class={
-                welcome()
-                  ? "min-h-0 flex-1 items-center justify-end gap-3 px-4 pb-7"
-                  : "flex-1 items-center justify-center gap-4 px-4"
-              }
+              class={welcome() ? "min-h-0 flex-1 justify-end px-4" : "min-h-0 flex-1 justify-center px-4"}
+              onLayout={event => introHeight.set(event.bounds.size.height)}
             >
-              <If when={welcome() && !c.images.items().length && !c.contextOpen() && windowSize().height >= 680}>
-                <Icon name="brand" size={40} color={token("foreground")} />
-              </If>
-              <Text
-                class={
-                  welcome() ? "text-[26px] font-semibold text-foreground" : "text-2xl font-semibold text-foreground"
-                }
-              >
-                {welcome()
-                  ? tr("start_a_new_task_625aa91a")
-                  : c.base()
-                    ? l(
-                        "有什么可以帮你？",
-                        "How can I help?",
-                        "有什麼可以幫你？",
-                        "何をお手伝いしましょうか？",
-                        "Comment puis-je vous aider ?",
-                        "मैं आपकी क्या मदद कर सकता हूँ?",
-                      )
-                    : nativeText("connectBamboo")}
-              </Text>
-              <If when={!c.base()}>
-                <Button
-                  variant="primary"
-                  id="open-connection"
-                  label={nativeText("setAddress")}
-                  onPress={() => c.panel.set("connection")}
-                />
+              {/* Measure the space left by the editor, including translated notices and attachment choices. */}
+              <If when={!c.base() || introHeight() >= promptHeight()}>
+                <View class={welcome() ? "items-center gap-3 pb-7" : "items-center gap-4"}>
+                  <If when={welcome() && !c.images.items().length && !c.contextOpen() && introHeight() >= promptHeight() + 52}>
+                    <Icon name="brand" size={40} color={token("foreground")} />
+                  </If>
+                  <Text
+                    testID="new-chat-prompt"
+                    class={
+                      welcome() ? "text-[26px] font-semibold text-foreground" : "text-2xl font-semibold text-foreground"
+                    }
+                  >
+                    {welcome()
+                      ? tr("start_a_new_task_625aa91a")
+                      : c.base()
+                        ? l(
+                            "有什么可以帮你？",
+                            "How can I help?",
+                            "有什麼可以幫你？",
+                            "何をお手伝いしましょうか？",
+                            "Comment puis-je vous aider ?",
+                            "मैं आपकी क्या मदद कर सकता हूँ?",
+                          )
+                        : nativeText("connectBamboo")}
+                  </Text>
+                  <If when={!c.base()}>
+                    <Button
+                      variant="primary"
+                      id="open-connection"
+                      label={nativeText("setAddress")}
+                      onPress={() => c.panel.set("connection")}
+                    />
+                  </If>
+                </View>
               </If>
             </View>
           }
@@ -454,7 +475,7 @@ function Chat(props: {
             <WorkspaceHeader chat={c} welcome />
           </View>
         </If>
-        <Composer chat={c} personal={personal} compact={split() || c.panel() === "session"} welcome={welcome()} />
+        <Composer chat={c} compact={split() || c.panel() === "session"} welcome={welcome()} />
         <If when={welcome()}>
           <View class={windowSize().height >= 740 ? "min-h-0 flex-1 pt-[48px]" : "min-h-0 flex-1"} />
         </If>
@@ -499,26 +520,15 @@ function Chat(props: {
               class="absolute inset-0 bg-black/25"
             />
           </If>
-          <SidePanel chat={c} goals={goals} width={paneWidth()} />
+          <SidePanel chat={c} goals={goals} width={paneWidth()} floating={!canDock()} />
         </View>
       </If>
       <If when={!canDockNav() && nav()}>
-        <View class="absolute inset-0 flex-row">
-          <View
-            role="button"
-            accessibilityLabel={l(
-              "关闭会话栏",
-              "Close sidebar",
-              "關閉工作階段欄",
-              "サイドバーを閉じる",
-              "Fermer la barre latérale",
-              "साइडबार बंद करें",
-            )}
-            onPress={closeNav}
-            class="absolute inset-0 bg-black/25"
-          />
-          <Navigation chat={c} ledger={personal.ledger} followups={personal.followups} close={closeNav} collapse={closeNav} />
-        </View>
+        <SideSheet title={l("会话侧栏", "Session sidebar", "工作階段側欄", "セッションサイドバー",
+          "Liste des sessions", "सत्र साइडबार")} width={Math.min(289, windowSize().width)} dismiss={dismiss}>
+          <Navigation chat={c} ledger={personal.ledger} followups={personal.followups} close={closeNav}
+            width={Math.min(289, windowSize().width)} collapse={dismiss} />
+        </SideSheet>
       </If>
       <If when={secondGoals.opened() && !!secondGoals.entry()}>
         <ProjectGoalPanel scope={secondGoals.entry()!} close={secondGoals.close} />

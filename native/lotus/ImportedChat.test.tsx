@@ -1,4 +1,5 @@
-import { expect, open, test } from "nsh/test"
+import { expect, open, test, type OpenOptions } from "nsh/test"
+import { chooseImportedModel } from "./composerHarness"
 import { managedOrigin } from "./Transport"
 
 const base = managedOrigin + "/api/v1/"
@@ -29,12 +30,13 @@ const replacement = { provider: "replacement", model: "sample" }
 function launch(
   mode: "empty" | "same-name" | "conflict" | "side", birth = () => session.root_mode_birth_token,
   storage: Record<string, string> = {}, created: () => string | undefined = () => session.created_at,
+  clock?: OpenOptions["clock"],
 ) {
   let changed = mode === "side"
   const catalog = mode !== "empty"
   return open("./ImportedChatFixture.tsx", {
     width: 900, height: 720, platform: "macos",
-    clipboard: "untouched",
+    clipboard: "untouched", clock,
     storage: { "lotus.preferences.v1": JSON.stringify({ completion: true }), ...storage },
     network: {
       [base + "chat/draft-completion"]: { body: { suffix: " not expected" } },
@@ -157,9 +159,9 @@ for (const away of [false, true]) {
   })
 }
 
-async function replaceable() {
+async function replaceable(clock?: OpenOptions["clock"]) {
   let birth = session.root_mode_birth_token
-  const app = await launch("side", () => birth)
+  const app = await launch("side", () => birth, {}, undefined, clock)
   await app.waitUntil(() => app.shows("id:side-question") && app.enabled("id:side-question"))
   await app.waitFor("text:Return ready")
   const replace = async (byte = "ac") => {
@@ -220,12 +222,17 @@ for (const mode of ["unsent", "unchanged", "cleared", "edited"] as const) {
 }
 
 test("consecutive replacements keep both main drafts and separate side edits", async () => {
-  const { app, replace } = await replaceable()
+  // Change the actor before an eligible editor's prediction debounce.
+  // Cross it after each replacement so stale timers still fail this test.
+  const { app, replace } = await replaceable({})
+  await app.waitFor("text:Predictions on")
   await app.type("id:message-input", "first original")
   await replace()
+  await app.clock!.fastForward(850)
   await app.type("id:message-input", "next original")
   await app.type("id:side-question", "next side draft")
   await replace("cd")
+  await app.clock!.fastForward(850)
   await app.press("id:copy-detached")
   await app.waitUntil(() => app.clipboard() !== "untouched")
   const copy = app.clipboard() ?? ""
@@ -327,6 +334,7 @@ for (const change of ["lose-owner", "other-profile"]) {
     await replace()
     await app.waitFor("id:copy-detached")
     await app.press("id:" + change)
+    await app.waitFor("text:Reopen chat")
     expect(app.shows("id:copy-detached")).toBe(false)
     await app.press("id:switch-imported")
     await app.press("id:switch-imported")
@@ -468,9 +476,7 @@ test("an imported conversation without a provider leads to setup and never submi
 for (const mode of ["same-name", "conflict"] as const) {
   test("imported chats require the chosen provider identity even for the same model name: " + mode, async () => {
     const app = await imported(mode)
-    await app.press("id:model-effort-picker")
-    await app.waitFor("id:model-option-replacement-sample")
-    await app.press("id:model-option-replacement-sample")
+    await chooseImportedModel(app, "id:model-option-replacement-sample")
     await app.waitUntil(() => app.requests().some((r) => r.method === "PATCH") && app.enabled("id:model-effort-picker"))
     await app.waitUntil(() => app.count("id:imported-model-hint") === (mode === "conflict" ? 1 : 0))
     if (mode === "same-name") {

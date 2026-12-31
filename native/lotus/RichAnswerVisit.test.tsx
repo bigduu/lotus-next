@@ -40,12 +40,13 @@ test("a terminal refresh keeps local edits until the assistant reply changes", a
 })
 
 test("a new login retires local form edits and an in-flight task view on the same host", async () => {
-  let release!: () => void, reads = 0
+  let release!: () => void, reads = 0, returned = false
   const wait = new Promise<void>(resolve => { release = resolve })
   const app = await start(() => form("Quote") + "\n\n" + tasks, {
     [api + "task/one"]: async () => {
       reads++
       await wait
+      returned = true
       return { body: { session_id: root.id, items: [
         { id: "a", description: "Old task", depends_on: [], status: "pending" },
       ] } }
@@ -59,12 +60,22 @@ test("a new login retires local form edits and an in-flight task view on the sam
     await app.waitUntil(() => reads === 1)
     await app.keyboard.press("mod+i")
     await app.waitUntil(() => !!app.storage()["fixture.replaced"])
-    await app.waitFor("text:lotus-ui")
+    await app.waitFor("id:connect")
+    expect(app.count("text:lotus-ui") + app.count("text:Snapshot 1")).toBe(0)
     expect(app.count(note) + app.count(refresh)).toBe(0)
   } finally { release() }
+  await app.waitUntil(() => returned)
+  const readsBefore = app.requests().filter(r => r.url === api + "history/one").length
   await app.keyboard.press("mod+j")
+  await app.waitFor("id:connect")
+  expect(app.requests().filter(r => r.url === api + "history/one").length).toBe(readsBefore)
+  expect(app.count("text:Snapshot 2") + app.count(note) + app.count(refresh)).toBe(0)
+  await app.press("id:connect")
+  await app.waitFor("id:session-one")
+  await app.press("id:session-one")
   await app.waitFor("text:Snapshot 2")
-  expect(app.count(note) + app.count(refresh)).toBe(0)
+  await app.waitFor(note)
+  expect(app.value(note)).toBe("")
   expect(app.shows("text:Old task")).toBe(false)
   expect(reads).toBe(1)
 })

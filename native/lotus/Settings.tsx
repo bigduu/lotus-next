@@ -49,7 +49,7 @@ function ConnectionSettings(props: {
   const method = signal<"password" | "device">("password"),
     secret = signal("")
   const locked = () => props.writing || c.busy() || c.connecting() || c.peerLocked()
-  type Change = { action: "connect" | "disconnect"; requested: string; review?: ReturnType<Conversation["reviewCredentials"]> }
+  type Change = { action: "connect" | "disconnect"; current(): boolean; review?: ReturnType<Conversation["reviewCredentials"]> }
   const leaving = signal<Change | null>(null)
   function cancel() {
     leaving()?.review?.cancel()
@@ -57,9 +57,11 @@ function ConnectionSettings(props: {
     secret.set("")
   }
   cleanup(() => leaving()?.review?.cancel())
+  let formOrigin = c.base()
   effect(() => {
-    const change = leaving()
-    if (change?.review && (!change.review.current() || change.requested !== c.address())) cancel()
+    const change = leaving(), origin = c.base()
+    if (origin !== formOrigin || (change && !change.current())) cancel()
+    formOrigin = origin
   })
   function change(action: Change["action"], confirmed?: Change) {
     if (locked()) return
@@ -67,10 +69,14 @@ function ConnectionSettings(props: {
     if (!confirmed) {
       const review = action === "connect" && (secret() || remote()) ? c.reviewCredentials(requested, remote()) : undefined
       if (c.base() || review) {
-        leaving.set({ action, requested, review })
+        const account = c.captureAccount()
+        leaving.set({
+          action, review,
+          current: () => account() && requested === c.address() && (!review || review.current()),
+        })
         return
       }
-    } else if (confirmed.review && (!confirmed.review.current() || confirmed.requested !== requested)) {
+    } else if (!confirmed.current()) {
       return cancel()
     }
     const input = { remote: remote(), method: method(), secret: secret() }

@@ -112,6 +112,48 @@ async function start(
   return app
 }
 
+test("a narrow sidebar closes with Escape from search and restores the launcher for Enter", async () => {
+  const app = await start(390)
+  await app.press("id:toggle-nav")
+  await app.waitFor("id:search-sessions")
+  await app.type("id:search-sessions", "two")
+  await app.keyboard.press("escape")
+  await app.waitUntil(() => !app.shows("id:navigation"))
+  await app.keyboard.press("enter")
+  await app.waitFor("id:navigation")
+  await app.press("id:collapse")
+  await app.waitUntil(() => !app.shows("id:navigation"))
+  expect(app.shows("text:当前会话正文")).toBe(true)
+})
+
+test("docked sidebar collapse focuses the visible launcher for immediate keyboard reopening", async () => {
+  const app = await start()
+  await app.press("id:collapse")
+  await app.waitFor("id:toggle-nav")
+  await app.keyboard.press("enter")
+  await app.waitFor("id:navigation")
+  expect(app.shows("text:当前会话正文")).toBe(true)
+})
+
+test("a narrow drawer leaves Escape to a nested confirmation and does not reopen after resizing", async () => {
+  const app = await start(390)
+  await app.press("id:toggle-nav")
+  await app.waitFor("id:more-two")
+  await app.press("id:more-two")
+  await app.waitFor("id:actions-two-delete")
+  await app.press("id:actions-two-delete")
+  await app.waitFor("id:modal")
+  await app.keyboard.press("escape")
+  await app.waitUntil(() => !app.shows("id:modal"))
+  expect(app.shows("id:navigation")).toBe(true)
+  await app.setViewport(1024, 812)
+  await app.waitUntil(() => !app.shows("id:toggle-nav"))
+  await app.setViewport(390, 812)
+  await app.waitFor("id:toggle-nav")
+  expect(app.shows("id:navigation")).toBe(false)
+  expect(app.requests().some(r => r.url.includes("/sessions/two"))).toBe(false)
+})
+
 test("session actions stay on their own row without switching conversations", async () => {
   const app = await start()
   await app.press("id:more-two")

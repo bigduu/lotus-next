@@ -1,4 +1,4 @@
-import { open, test, expect, type OpenOptions } from "nsh/test"
+import { open, test, expect, type App, type OpenOptions } from "nsh/test"
 const api = "http://127.0.0.1:19321/api/v1/",
   list = api + "discussions",
   group = list + "/room",
@@ -182,6 +182,13 @@ test("undo history stays with its discussion even when two rooms have the same t
   expect(app.storage()[key]?.includes(saved.value.text) ?? false).toBe(false)
   expect(app.requests().some((r) => r.method === "POST")).toBe(false)
 })
+async function mention(app: App, label: string) {
+  const option = "role:option[" + label + "]"
+  await app.press("id:room-mention")
+  await app.waitFor(option)
+  await app.press(option)
+}
+
 test("multiple recipients and an ambiguous send use one operation ID through explicit retry", async () => {
   let attempts = 0,
     previous = ""
@@ -202,10 +209,8 @@ test("multiple recipients and an ambiguous send use one operation ID through exp
     [group + "?after=1"]: () => ({ body: { ...page, last_sequence: 2, messages: [receipt] } }),
   })
   await app.waitFor("text:讨论消息 1")
-  await app.press("id:room-mention")
-  await app.press("role:option[@测试 · 验证]")
-  await app.press("id:room-mention")
-  await app.press("role:option[@来宾 · 观察]")
+  await mention(app, "@测试 · 验证")
+  await mention(app, "@来宾 · 观察")
   await app.type("id:room-body", "请核对交互")
   await app.press("id:room-send")
   await app.waitFor("id:discussion-error")
@@ -220,8 +225,7 @@ test("whitespace and a restart preserve a discussion retry's operation and targe
   const routes = { ["POST " + messages]: { status: 503 } }
   const app = await start(routes)
   await app.waitFor("id:room-message-1")
-  await app.press("id:room-mention")
-  await app.press("role:option[@测试 · 验证]")
+  await mention(app, "@测试 · 验证")
   await app.type("id:room-body", "明天再看")
   await app.press("id:room-send")
   await app.waitFor("id:discussion-error")
@@ -241,8 +245,7 @@ test("edits after ambiguous delivery persist separately and a late receipt clear
   const key = "lotus.discussion.drafts.v1"
   const app = await start({ ["POST " + messages]: { status: 503 } })
   await app.waitFor("id:room-message-1")
-  await app.press("id:room-mention")
-  await app.press("role:option[@测试 · 验证]")
+  await mention(app, "@测试 · 验证")
   await app.type("id:room-body", "已分配")
   await app.press("id:room-send")
   await app.waitFor("id:discussion-error")
@@ -327,8 +330,7 @@ test("the same text for a namesake cannot replace the recipient under review", a
   const app = await start({ [group]: { body: { ...page, members: namesakes } } }, 710, { [key]: JSON.stringify([saved]) })
   await app.waitFor("id:room-unmention-agent")
   await app.press("id:room-unmention-agent")
-  await app.press("id:room-mention")
-  await app.press("role:option[@测试 · second-agent · 验证]")
+  await mention(app, "@测试 · second-agent · 验证")
   expect(app.shows("role:button[@测试 · second-agent ×]")).toBe(true)
   expect(app.enabled("id:room-send")).toBe(false)
   await app.press("id:room-review")

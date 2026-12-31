@@ -45,9 +45,9 @@ function Fixture() {
         if (missing === "replaced") searchJump.set({ session: "history", message: "m900" })
         else release?.()
       }}><Text>{notice() || "Resolve page"}</Text></View>
-      <Scroll ref={pane.bind} testID="transcript" class="flex-1" onLayout={pane.align} onScroll={pane.onScroll}
+      <Scroll ref={pane.bind} testID="transcript" class="flex-1" onLayout={({ bounds }) => pane.viewportLayout(bounds.size.height)} onScroll={pane.onScroll}
         onScrollDragStart={pane.beginGesture} onScrollDragEnd={pane.endGesture} onWheel={pane.noteInput}>
-        <View onLayout={pane.align}>
+        <View onLayout={({ bounds }) => pane.contentLayout(bounds.size.height)}>
           <View testID="earlier" class="h-10" onPress={() => void pane.older()}><Text>Earlier</Text></View>
           <Each of={rows()} key={rowKey}>
             {row => (

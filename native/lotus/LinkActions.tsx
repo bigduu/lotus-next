@@ -1,7 +1,7 @@
 import { browserEnabled } from "./Transport"
 import { Clipboard, computed, openUrl, signal } from "nsh"
 import { answerScope, richAnswers } from "./RichAnswers"
-import { LinkDialog, Markdown } from "../lotus-kit"
+import { LinkDialog, Markdown, type MarkdownSelection } from "../lotus-kit"
 import { text as tr } from "./preferences"
 import type { Conversation } from "./conversation"
 
@@ -38,6 +38,7 @@ export function LinkedMarkdown(props: {
   allowImages?: boolean
   chat?: LinkHost
   answers?: Conversation
+  onSelectionChange?: (event: MarkdownSelection) => void
 }) {
   const c = props.chat
   // A terminal snapshot replaces the row object, even for an unchanged reply.
@@ -109,6 +110,7 @@ export function LinkedMarkdown(props: {
         content={props.content}
         enhanced={enhanced()}
         streaming={props.streaming}
+        onSelectionChange={props.onSelectionChange}
         onLink={(url) => {
           const parsed = linkAddress(url)
           error.set("")
