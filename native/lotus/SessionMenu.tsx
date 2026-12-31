@@ -21,13 +21,16 @@ async function apply(c: Conversation, task: Pending) {
   const { base, sid: id, kind: action, target } = task
   if (c.sidebarChecks?.has(id)) return
   if (c.busy() || c.connecting() || c.peerLocked?.() || base !== c.base() || !c.list().some((s) => s.id === id)) return
+  const account = c.captureAccount()
+  const active = () => task.current() && account() && base === c.base()
+  if (!active()) return
   const url = sessionURL({ base, session: id })
   c.busy.set(true)
   c.notice.set("")
   try {
     if (action !== "generate") {
       const stillCurrent = () => {
-        if (!target || !task.current() || c.sidebarChecks?.has(id) || c.base() !== base || c.connecting() || c.peerLocked?.()) return false
+        if (!target || !active() || c.sidebarChecks?.has(id) || c.connecting() || c.peerLocked?.()) return false
         if (action === "delete" && c.hasDetachedDraft?.(id)) return false
         const rows = c.list().filter((s) => s.id === id)
         if (rows.length !== 1 || rows[0].is_running || rows[0].thinking_mode === "ultra") return false
@@ -38,7 +41,7 @@ async function apply(c: Conversation, task: Pending) {
         return sameTarget(latest, target)
       }
       const result = target ? await changeHistory(target, action, stillCurrent) : "changed"
-      if (base !== c.base()) return
+      if (!active()) return
       if (result === "changed") throw Error(shell("sessionChanged"))
       if (!stillCurrent()) throw Error(shell("unconfirmed"))
       if (action === "delete" && typeof result === "object") c.forgetSession(id, result.deleted)
@@ -46,14 +49,15 @@ async function apply(c: Conversation, task: Pending) {
       else throw Error(shell("unconfirmed"))
     } else {
       const receipt = await (await request(url + "/regenerate-title?wait=true", { method: "POST" }, 35000)).json()
+      if (!active()) return
       c.reloadSession(id)
       if (receipt?.status !== "updated" || (receipt.session_id && receipt.session_id !== id)) {
         c.notice.set(shell("titlePending"))
       }
     }
-    await c.refreshList()
+    if (active()) await c.refreshList()
   } catch (error) {
-    if (base === c.base()) c.notice.set(error instanceof Error ? error.message : shell("unconfirmed"))
+    if (active()) c.notice.set(error instanceof Error ? error.message : shell("unconfirmed"))
   } finally {
     c.busy.set(false)
   }

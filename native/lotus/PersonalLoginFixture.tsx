@@ -27,13 +27,15 @@ function Fixture() {
   const personal = createPersonalAssistant(chat)
   const { ledger, followups } = personal
   let undo: (() => void) | undefined
+  let server = ""
   async function replace(origin: string) {
+    server = chat.base()
     undo = await signIn(origin, { method: "device", remote: false, secret: "synthetic-b" })
-    login.set(origin === chat.base() ? "new-login" : "other-login")
+    login.set(origin === server ? "new-login" : "other-login")
   }
   async function reconnect() {
     login.set("connecting")
-    await chat.connect(chat.base(), "")
+    await chat.connect(chat.base() || server, "")
     login.set("reconnected")
   }
   cleanup(keymap.bind({ "mod+j": () => void replace(chat.base()) }, { when: "always", overFocused: true }))

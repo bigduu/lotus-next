@@ -17,6 +17,11 @@ function setAuthorization(origin: string, auth?: AuthHeaders) {
   else sessions.delete(origin)
   authorizationChanged.update(n => n + 1)
 }
+// An existing sign-in can belong to another pane. Do not infer that the
+// local anonymous profile owns it from the absence of new credentials.
+export function hasSignIn(origin: string) {
+  return sessions.has(origin)
+}
 export function signOut(origin: string) {
   setAuthorization(origin)
 }

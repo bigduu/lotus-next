@@ -19,7 +19,7 @@ import { commandWait, canCancelCommand, cancelCommand } from "./CommandObservati
 import { createDock } from "./WorkbenchLayout"
 import { pendingImports } from "./PendingImports"
 import { isLocalTextChatId, loopback, observeLocalTurn } from "./LocalChat"
-import { connectionAuthorization, isBundledEngine, managedOrigin, sameAuthorization, signIn, signOut, watchAuthorization, type SignIn } from "./Transport"
+import { connectionAuthorization, hasSignIn, isBundledEngine, managedOrigin, sameAuthorization, signIn, signOut, watchAuthorization, type SignIn } from "./Transport"
 import { exceedsChatLimit } from "../../src/lib/chatImagePolicy"
 import { imageAdmission, reviewImages } from "./ImageAdmission"
 import { imageDraft, type Attachment } from "./attachments"
@@ -283,7 +283,13 @@ export function createConversation(primary: Primary | false = false, restoreBack
     taskLoading = signal(false)
   const drafts = new Map<string, Draft>()
   const firstDelivery = signal<FirstDelivery | undefined>(undefined)
-  const connected = signal<ManagedVisit | undefined>(undefined)
+  // A successful ordinary connection owns a login too. Only a managed
+  // visit additionally supplies a verified profile for suspended drafts.
+  const admission = signal<ManagedVisit | "ordinary" | undefined>(undefined)
+  const connected = () => {
+    const visit = admission()
+    return visit === "ordinary" ? undefined : visit
+  }
   const suspended = signal(new Map<string, DraftPosition>())
   function takeSuspended(id: string) {
     const position = suspended().get(id)
@@ -295,8 +301,11 @@ export function createConversation(primary: Primary | false = false, restoreBack
     return position
   }
   const admittedHere = () => {
-    const visit = connected()
-    return !visit || (visit.current() && visit.sameAccount() && visit.owner === owner())
+    const visit = admission()
+    // A profile can remain bound while a second client replaces its login.
+    // Listen for the retired account in both modes, including a rollback.
+    return !visit || (sessionAccess() &&
+      (visit === "ordinary" || (visit.current() && visit.sameAccount() && visit.owner === owner())))
   }
   let serviceVersion = "",
     serviceGeneration = 0,
@@ -1154,6 +1163,13 @@ export function createConversation(primary: Primary | false = false, restoreBack
   // drafts, including copies persisted under the verified identity.
   function detach(interrupted: boolean) {
     const visit = connected()
+    const replaced = interrupted && (!visit || (visit.current() && !visit.sameAccount()))
+    if (admission() === "ordinary") {
+      // A deliberate sign-out invalidates its own grant. Stop observing
+      // this pane before that happens. Never sign out a replacement login.
+      admission.set(undefined)
+      if (interrupted) forgetUnbound("all")
+    }
     if (interrupted && visit?.id && visit.memory === visit.id) {
       remember(true)
       suspended.set(new Map(suspended()).set(visit.id, {
@@ -1194,7 +1210,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     defaultUltra = false
     batch(() => {
       base.set("")
-      connected.set(undefined)
+      admission.set(undefined)
       enter("")
       groups.set([])
       list.set([])
@@ -1204,20 +1220,23 @@ export function createConversation(primary: Primary | false = false, restoreBack
       features.set([])
       total.set(0)
       supportsStateFirst.set(false)
-      panel.set(auxiliary || interrupted ? null : "connection")
+      panel.set(auxiliary || (interrupted && !replaced) ? null : "connection")
+      if (!auxiliary && replaced) notice.set(nativeText("connectionReplaced"))
     })
     if (!interrupted && !auxiliary) void Storage.removeItem(backendKey).catch(() => {})
   }
   effect(() => {
-    if (!admittedHere()) untracked(() => detach(true))
+    if (!admittedHere()) untracked(() => batch(() => detach(true)))
   })
   function disconnect() {
     if (busy() || connecting() || peerLocked()) return
     // Explicit sign-out retires both live editors before dropping credentials.
     // A pane orphaned by loss of its primary connection is only suspended.
     const interrupted = !admittedHere() || (!!primary && primary.base() !== base())
-    if (!interrupted) peer()?.disconnect()
-    detach(interrupted)
+    batch(() => {
+      if (!interrupted) peer()?.disconnect()
+      detach(interrupted)
+    })
   }
   function resumeProfile(origin: string) {
     const id = nativeProfileScope(origin)
@@ -1241,7 +1260,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     }
     const visit = profileVisit(origin)
     if (!visit?.id || !visit.current()) return
-    const sameAccount = sameAuthorization(origin), connection = serviceGeneration
+    const sameAccount = watchAuthorization(origin), connection = serviceGeneration
     const review: CredentialReview = {
       origin,
       suspend: origin === base() && recoverableProfile() === visit.id,
@@ -1316,6 +1335,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
         !auxiliary &&
         !auth?.secret &&
         !auth?.remote &&
+        !hasSignIn(origin) &&
         loopback(origin) &&
         (!base() || base() !== origin || localRecovery())
       const [page, catalog, defaults, last, provider] = await Promise.all([
@@ -1365,9 +1385,9 @@ export function createConversation(primary: Primary | false = false, restoreBack
         const memory = visit?.id && admitted && (restoreLocal || (primary && primary.recoverableProfile() === visit.id))
           ? visit.id : undefined
         const position = memory ? takeSuspended(memory) : undefined
-        connected.set(visit && {
+        admission.set(visit ? {
           ...visit, owner: admitted, sameAccount, credential, memory: memory ?? visit.ephemeral + "." + serviceGeneration,
-        })
+        } : "ordinary")
         localRecovery.set(restoreLocal)
         base.set(origin)
         owner.set(admitted)
@@ -2292,6 +2312,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     firstBlocked,
     discardFirstDelivery,
     withdrawals,
+    captureAccount,
     captureVisit,
     interruptedSession,
     protectedDraft,

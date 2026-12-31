@@ -1,5 +1,6 @@
 import { mount, signal, Text, View } from "nsh"
 import { SessionList } from "./SessionList"
+import { historyOwner } from "./SessionBatch"
 import type { Conversation } from "./conversation"
 const entry = {
   id: "one",
@@ -17,8 +18,10 @@ function Fixture() {
       { ...entry, id: "two", title: "会话二" },
       { ...entry, id: "bamboo-default-supervisor", title: "Supervisor" },
     ])
+  const base = "http://127.0.0.1:19321"
   const c = {
-    base: () => "http://127.0.0.1:19321",
+    base: () => base,
+    captureAccount: () => historyOwner(base),
     features: () => [],
     selected,
     notice,

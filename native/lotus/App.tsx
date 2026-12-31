@@ -70,13 +70,17 @@ function App() {
                 />
               }
             >
-              <Settings
-                desktop={service}
-                updates={updates}
-                secondary={secondary}
-                chat={c}
-                initial={c.panel() === "connection" ? "system" : c.panel() === "providers" ? "providers" : "general"}
-              />
+              <Each of={[c.panel() ?? ""]} key={entry => entry}>
+                {entry => (
+                  <Settings
+                    desktop={service}
+                    updates={updates}
+                    secondary={secondary}
+                    chat={c}
+                    initial={entry() === "connection" ? "system" : entry() === "providers" ? "providers" : "general"}
+                  />
+                )}
+              </Each>
             </If>
           }
         >
