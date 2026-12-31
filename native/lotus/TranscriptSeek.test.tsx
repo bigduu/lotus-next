@@ -74,14 +74,14 @@ for (const scenario of ["search", "side", "tail", "refine", "queued"]) {
 }
 
 for (const scenario of [
-  "actor", "revoke", "duplicate", "changed", "replace", "reject", "never", "empty", "missing", "hidden",
+  "actor", "revoke", "duplicate", "changed", "moved", "replace", "reject", "never", "empty", "missing", "hidden", "removed",
 ]) {
   test("lazy transcript lookup discards stale and unreachable targets · " + scenario, async () => {
     const a = await start(scenario)
     await a.waitFor("text:idle", { timeout: 2400 })
     await a.wait(260)
     expect(a.shows("text:pages 0")).toBe(true)
-    const skipped = ["empty", "missing", "hidden"].includes(scenario)
+    const skipped = ["empty", "missing", "hidden", "removed"].includes(scenario)
     expect(a.shows("text:approaches " + (skipped ? 0 : 1))).toBe(true)
     expect(visible(a, 80)).toBe(false)
     expect(visible(a, scenario === "replace" ? 10 : 199)).toBe(true)

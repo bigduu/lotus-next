@@ -181,7 +181,12 @@ export function createConversation(primary: Primary | false = false, restoreBack
     else panel.set(null)
   }
   const editor = createEditorBinding()
-  const searchJump = signal<{ session: string; message: string; fromSide?: boolean } | null>(null)
+  const searchJump = signal<{
+    session: string
+    message: string
+    fromSide?: { current(): boolean; matches(row: TranscriptRow): boolean; index?: number }
+    scheduled?: { schedule: string; project?: string; created: string; birth?: string; index: number }
+  } | null>(null)
   function mirror(other: Companion) {
     if (!auxiliary) companion = other
   }

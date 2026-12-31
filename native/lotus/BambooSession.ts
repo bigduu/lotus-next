@@ -23,6 +23,7 @@ export interface SessionSnapshot {
   permission: PermissionMode | null
   dispatchInherits?: boolean
   scheduled?: boolean
+  scheduleId?: string
   activity?: string
   compatibility?: string
   waiting: boolean
@@ -265,6 +266,7 @@ export async function decodeSession(connection: Connection, response: Response) 
     permission,
     dispatchInherits: inheritance === true,
     scheduled: !!session.created_by_schedule_id,
+    scheduleId: typeof session.created_by_schedule_id === "string" ? session.created_by_schedule_id : undefined,
     activity: typeof session.activity === "string" ? session.activity : undefined,
     compatibility:
       typeof session.execution_compatibility?.status === "string" ? session.execution_compatibility.status : undefined,

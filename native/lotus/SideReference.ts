@@ -16,6 +16,11 @@ export function sideOccurrence(row: TranscriptRow, ids?: readonly string[]) {
     !!ids && ids.indexOf(row.id) >= 0 && ids.indexOf(row.id) === ids.lastIndexOf(row.id)
 }
 
+export function isReferenceRow(saved: SideReference, row: TranscriptRow) {
+  return row.id === saved.message_id && row.historyIndex === saved.index &&
+    row.role === saved.role && row.content === saved.original
+}
+
 export function sideReference(row: TranscriptRow, ids?: readonly string[], selection?: string): SideReference | undefined {
   if (!sideOccurrence(row, ids) || row.historyIndex === undefined) return
   const text = (selection ?? row.content).trim()

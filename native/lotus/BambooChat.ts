@@ -23,6 +23,7 @@ export interface SessionItem {
   root_session_id?: string
   title: string
   project_id?: string | null
+  created_by_schedule_id?: string | null
   workspace_path?: string | null
   pinned?: boolean
   is_running?: boolean

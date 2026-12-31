@@ -253,6 +253,9 @@ function executionSummary(item: Data) {
         ? "自动执行"
         : "仅准备会话",
     task.model ? label(task.model) : "",
+    !target && typeof task.isolated_context === "boolean" && object(item.trigger).type !== "once" &&
+      typeof task.task_message === "string" && task.task_message.trim()
+      ? tr(task.isolated_context ? "schedule_isolated_context" : "schedule_shared_context") : "",
   ]
     .filter(Boolean)
     .join(" · ")
@@ -854,6 +857,10 @@ export async function loadRuns(base: string, id: string) {
     const duration = run.execution_duration_ms == null ? undefined : count(run.execution_duration_ms)
     const state = Object.hasOwn(runStates, code) ? runStates[code] : "未知"
     const session = run.session_id ? string(run.session_id) : undefined
+    // A missing id on an older server permits opening just the session.
+    // A malformed id cannot be downgraded to that fallback.
+    const message = run.task_message_id == null ? undefined :
+      typeof run.task_message_id === "string" ? run.task_message_id : ""
     const summary = [
       date(time) + " · " + state + (run.was_catch_up === true ? " · 补跑" : ""),
       "开始 " + date(run.started_at) + " · 结束 " + date(run.completed_at),
@@ -870,6 +877,7 @@ export async function loadRuns(base: string, id: string) {
       state,
       summary,
       session,
+      message,
       cancellable: !!session && code === "running" && run.workflow_run_id == null,
     }
   })

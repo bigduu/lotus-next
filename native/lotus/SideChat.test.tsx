@@ -116,6 +116,77 @@ test("a side reference can reveal an older, verified main message without changi
   noWrite(app)
 })
 
+for (const change of ["body", "index", "role", "scope", "clear", "control", "saved"]) {
+  test("a queued side source checks its original identity after history refresh · " + change, async () => {
+    const older = history + "?limit=100&before_message_id=1.page"
+    const saved = change === "saved"
+    let release!: () => void, refresh = false
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const baseline = Array.from({ length: 16 }, (_, n) => ({ ...original, id: "r" + n, content: "row " + n }))
+    const app = await composerApp("one", {
+      [list]: { body: { sessions: [root], total: 1, features: ["session_side_chat"] } },
+      [endpoint]: { body: source },
+      [detail]: () => ({ headers: { etag: '"1"' }, body: { session: refresh && change === "scope"
+        ? { ...root, title: "Updated", permission_mode: "auto" } : root } }),
+      [history]: () => {
+        const messages = [...baseline, original]
+        if (refresh) {
+          messages[0] = { ...messages[0], content: "refreshed" }
+          if (change === "body") messages[16] = { ...original, content: "different" }
+          if (change === "role") messages[16] = { ...original, role: "assistant" }
+          if (change === "index" || saved) messages.splice(14, 0, messages.pop()!)
+        }
+        return { body: { ...page(messages), history_start_index: 1, total_message_count: messages.length + 1,
+          next_before_message_id: "1.page" } }
+      },
+      [older]: async () => {
+        await gate
+        return { body: page([{ ...original, id: "older", content: "Older" }]) }
+      },
+    }, { "lotus.preferences.v1": JSON.stringify({ locale: "zh-CN", completion: false }) }, "./SideSeekFixture.tsx")
+    await app.waitFor("id:side-question")
+    await app.type(editor, "未发送")
+    if (!saved) {
+      await app.press("id:message-actions-m")
+      await app.press("id:message-menu-m-side")
+    }
+    const reveal = saved ? locate : "id:side-reveal-pending"
+    await app.waitFor(reveal)
+    const target = change === "role" ? "id:assistant-m" : "id:user-m"
+    const visible = (id: string) => {
+      const row = app.layout(id), viewport = app.layout("id:transcript")
+      return !!row && !!viewport && row.y >= viewport.y && row.y + row.height <= viewport.y + viewport.height
+    }
+    try {
+      await app.press("id:show-first")
+      await app.waitUntil(() => visible("id:load-earlier") && app.enabled("id:load-earlier"))
+      await app.press("id:load-earlier")
+      await app.waitUntil(() => app.requests().some(r => r.url === older))
+      await app.press(reveal)
+      await app.waitFor("text:Queued")
+      if (change === "clear") await app.press("id:side-unquote")
+      refresh = true
+      await app.press("id:refresh-current")
+      await app.waitFor("text:refreshed")
+      if (change === "scope") await app.waitFor("text:Updated")
+      await app.waitFor(target)
+      expect(visible(target)).toBe(false)
+    } finally {
+      release()
+    }
+    await app.waitFor("id:user-older")
+    await app.waitFor("text:Idle")
+    await app.waitFor(target)
+    if (change === "control" || saved) await app.waitUntil(() => visible(target))
+    else await app.wait(225)
+    expect(visible(target)).toBe(change === "control" || saved)
+    expect(app.value(editor)).toBe("未发送")
+    expect(JSON.stringify(app.storage()).includes(original.content)).toBe(false)
+    expect(app.requests().filter(r => r.url === older).length).toBe(1)
+    noWrite(app)
+  })
+}
+
 for (const error of ["generation", "chat", "turn", "answer", "status", "duplicate", "offline"]) {
   test("quote waits for a matching side reply · " + error, async () => {
     let count = 0

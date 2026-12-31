@@ -7,7 +7,7 @@ import { PanelError, withPanel, jsonBody, safeId, requireRecord } from "./Workbe
 import { checkOwner } from "./settingsCatalog"
 import { importedProfile } from "./ProfileIdentity"
 import { createExcerpt, ExcerptAction } from "./ExcerptAction"
-import { matchesReference, sideOccurrence, sideReference } from "./SideReference"
+import { isReferenceRow, matchesReference, sideOccurrence, sideReference, type SideReference } from "./SideReference"
 import { matchesLifetime, readSession, type SessionSnapshot } from "./BambooSession"
 import {
   sideChatQuestionFits, type SideChatTurn, type SideChatSnapshot, type SideChatSource,
@@ -93,6 +93,20 @@ export function SideChat(p: { chat: Conversation; floating?: boolean }) {
     checkSession(sending)
     checkSession(sending, latest)
   }
+  function revealSource(message: string, pending?: SideReference) {
+    if (p.floating) c.dock.close()
+    // A page read can delay navigation beyond the lifetime of this panel.
+    // Keep the click's checks in memory. Saved turns only identify a message
+    // by id; their clipped quote cannot prove its original text or index.
+    c.searchJump.set({
+      session: io.ref.session, message,
+      fromSide: {
+        current: () => c.sideTarget() === scope && (!pending || c.sideQuote() === pending),
+        matches: row => !pending || isReferenceRow(pending, row),
+        index: pending?.index,
+      },
+    })
+  }
   // A side answer can outlive its session or be replaced by another client.
   // Re-read both ends without writing to the main chat or mutating this turn.
   const returnToMain = (turn: SideChatTurn, action: "source" | "quote", selected = turn.answer,
@@ -121,10 +135,7 @@ export function SideChat(p: { chat: Conversation; floating?: boolean }) {
     if (action === "quote") {
       if (input !== c.editor.ready() || !c.appendSideQuote(scope, draft, selected, !!p.floating))
         throw new PanelError(draftBlocked)
-    } else if (turn.quote?.message_id) {
-      if (p.floating) c.dock.close()
-      c.searchJump.set({ session: io.ref.session, message: turn.quote.message_id, fromSide: true })
-    }
+    } else if (turn.quote?.message_id) revealSource(turn.quote.message_id)
   })
   const reconcile = (value: SideChatSource) => {
     const sent = previous()
@@ -202,7 +213,7 @@ export function SideChat(p: { chat: Conversation; floating?: boolean }) {
     const row = c.rows().find(item => item.id === saved.message_id)
     // Check against the original row. Re-trimming an excerpt at the byte
     // boundary can strip a final space and invalidate the exact preview.
-    return row && row.historyIndex === saved.index && row.role === saved.role && row.content === saved.original &&
+    return row && isReferenceRow(saved, row) &&
       sideOccurrence(row, c.lines().window?.ids) ? saved : undefined
   })
   const revealPending = () => io.run(async () => {
@@ -210,8 +221,7 @@ export function SideChat(p: { chat: Conversation; floating?: boolean }) {
     if (!saved || !active()) return
     await confirmSession()
     if (!active() || selected() !== saved) throw new PanelError(unavailable)
-    if (p.floating) c.dock.close()
-    c.searchJump.set({ session: io.ref.session, message: saved.message_id, fromSide: true })
+    revealSource(saved.message_id, saved)
   })
   const send = (failed?: SideChatTurn) =>
     io.run(async () => {

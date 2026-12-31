@@ -14,14 +14,18 @@ if (scenario === "hidden") ids.push("row-400")
 const notice = signal("")
 const searchJump = signal<ReturnType<Conversation["searchJump"]>>(null)
 const show = signal(true), authorized = signal(true), actor = signal("original")
+const schedule = signal("schedule")
 const approached = signal(0), reads = signal(0)
 const externalKey = signal("")
 const jump = (index: number) => searchJump.set({
-  session: "history", message: "row-" + index, fromSide: scenario === "side",
+  session: "history", message: "row-" + index,
+  fromSide: scenario === "side" ? { current: authorized, matches: row => row.historyIndex === start + index } : undefined,
+  scheduled: scenario === "moved" || scenario === "removed"
+    ? { schedule: "schedule", created: "time", birth: "original", index: start + 80 } : undefined,
 })
 const chat = {
   base: () => "fixture", selected: () => "history",
-  info: () => ({ birth: actor(), created: "time" }),
+  info: () => ({ birth: actor(), scheduleId: schedule(), created: "time" }),
   owner: authorized, sidebarView: () => ({ authorized }), sideTarget: () => "scope",
   rows: () => rows, loading: () => false, notice, searchJump,
   lines: () => ({ window: { before: start ? "earlier" : null, start, ids } }),
@@ -48,7 +52,7 @@ function Pane() {
     timer = setTimeout(() => exposed.set(true), scenario === "manual" || scenario === "page" ? 300 : 30)
   }
   function anchor(index: number, ref: ViewRef) {
-    if (index === 80 && ["revoke", "duplicate", "actor", "changed", "reject"].includes(String(scenario))) {
+    if (index === 80 && ["revoke", "duplicate", "actor", "changed", "reject", "moved"].includes(String(scenario))) {
       const real = ref
       ref = { measure: async () => {
         const result = await real.measure()
@@ -56,6 +60,7 @@ function Pane() {
         if (scenario === "duplicate") ids[54] = ids[80]
         if (scenario === "changed") ids[80] = "other"
         if (scenario === "actor") actor.set("replacement")
+        if (scenario === "moved") schedule.set("another")
         if (scenario === "reject") throw Error("Row detached")
         return result
       } } as unknown as ViewRef

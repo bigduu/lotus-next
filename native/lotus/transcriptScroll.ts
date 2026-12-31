@@ -106,9 +106,16 @@ function targetIndex(c: Conversation, key: string, search?: Destination, origina
   if (!original || rowKey(row) !== key || row.role !== original.role || row.created_at !== original.created_at ||
       rows.some((item, j) => i !== j && item.id === row.id)) return -1
   const ids = history?.ids
-  if (search.fromSide) {
-    if (!sideOccurrence(row, ids)) return -1
+  const task = search.scheduled
+  if (search.fromSide || task) {
+    if (!sideOccurrence(row, ids) || (search.fromSide && !search.fromSide.matches(row))) return -1
   } else if (ids && ids.indexOf(row.id) !== ids.lastIndexOf(row.id)) return -1
+  if (task) {
+    const info = c.info()
+    if (row.role !== "user" || row.historyIndex !== task.index || !c.owner() ||
+        info?.created !== task.created || info.birth !== task.birth ||
+        info.scheduleId !== task.schedule || info.projectId !== task.project) return -1
+  }
   return i
 }
 
@@ -365,13 +372,11 @@ export function createTranscriptScroll(c: Conversation) {
     const mark = "row" in target ? target : undefined
     const search = "message" in target ? target : undefined
     const { epoch, token, sameSession, published } = pageRequest(mark ? mark.lifetime : lifetime())
-    const source = search?.fromSide && c.sideTarget()
     const currentRequest = () =>
       visit === epoch &&
       token === revision &&
       (mark ? !c.searchJump?.() : c.searchJump?.() === search)
-    const active = () => currentRequest() && sameSession() &&
-      (!search?.fromSide || (!!source && c.sideTarget() === source))
+    const active = () => currentRequest() && sameSession() && (!search?.fromSide || search.fromSide.current())
     const match = () => c.rows().find((row) => row.id === search?.message)
     const absent = () => search?.fromSide ? localized("side_chat_source_unavailable") : missingMessage()
     // A hidden record is already loaded. A known absolute occurrence
@@ -379,7 +384,9 @@ export function createTranscriptScroll(c: Conversation) {
     const needsEarlier = (history = c.lines().window) => {
       if (!history?.before) return false
       if (mark) return history.start > Math.min(mark.index, mark.context ?? mark.index)
-      return !!search && !match() && !history.ids?.includes(search.message)
+      if (!search || match() || history.ids?.includes(search.message)) return false
+      const index = search.scheduled?.index ?? search.fromSide?.index
+      return index === undefined || history.start > index
     }
     async function measureTarget(key: string, row?: TranscriptRow) {
       let index = targetIndex(c, key, search, row)
