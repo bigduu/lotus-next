@@ -219,10 +219,9 @@ export function createConversation(primary: Primary | false = false, restoreBack
   const rows = computed(() => messageTranscriptToUi(lines()))
   const detached = signal<DetachedDraft | undefined>(undefined)
   let activeLifetime: SessionLifetime | undefined
-  // A temporary detail outage can overlap an acknowledged queue deletion.
-  // Retain only the prior witness for that receipt. Live actions and recovery
-  // still require a successful read of the current session.
-  let interruptedWithdrawal: SessionSnapshot | undefined
+  // The last confirmed detail can identify an unfinished edit or receipt
+  // during a temporary outage. It cannot authorize a read, display or write.
+  const interruptedSession = signal<SessionSnapshot | undefined>(undefined)
   const draft = signal(""),
     draftModel = signal<PickerModelRef | undefined>(undefined),
     draftEffort = signal<OrdinaryEffort>("auto")
@@ -730,8 +729,10 @@ export function createConversation(primary: Primary | false = false, restoreBack
         return
       }
       activeLifetime = { birth: value.birth, created: value.created }
-      interruptedWithdrawal = undefined
-      info.set(value)
+      batch(() => {
+        info.set(value)
+        interruptedSession.set(undefined)
+      })
       void recovery.attach()
       if (list().some((item) => item.id === ref.session && item.is_running !== value.running)) {
         list.update((items) =>
@@ -770,7 +771,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
         const temporary = e instanceof BambooResponseError
           ? e.status === 408 || e.status === 429 || e.status >= 500
           : e instanceof TypeError || (e instanceof Error && e.name === "AbortError")
-        interruptedWithdrawal = temporary ? info() ?? interruptedWithdrawal : undefined
+        interruptedSession.set(temporary ? info() ?? interruptedSession() : undefined)
         // A failure of the later active-run lookup says nothing about the session.
         const status = readingSession && e instanceof BambooResponseError ? e.status : undefined
         if (readingSession && !temporary) forgetGoals()
@@ -869,8 +870,8 @@ export function createConversation(primary: Primary | false = false, restoreBack
     clearStream()
     const g = ++generation
     activeLifetime = undefined
-    interruptedWithdrawal = undefined
     batch(() => {
+      interruptedSession.set(undefined)
       editor.reset()
       // Invalidate the previous generation's admission and release its busy state together.
       sessionBusy.set(false)
@@ -2186,7 +2187,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     discardFirstDelivery,
     withdrawals,
     captureVisit,
-    withdrawalWitness: () => interruptedWithdrawal,
+    interruptedSession,
     protectedDraft,
     editor,
     personalTarget, personalBlock, fillPersonalDraft,

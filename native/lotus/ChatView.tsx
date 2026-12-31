@@ -27,7 +27,7 @@ import type { Connection } from "./BambooSession"
 import { ConversationActions } from "./ConversationActions"
 import { createReplyReveal } from "./replyReveal"
 
-function AssistantText(props: { chat: InteractiveConversation; content: string; live: boolean; id: string }) {
+function AssistantText(props: { chat: InteractiveConversation; content: string; live: boolean; id: string; notice: boolean }) {
   const visible = signal(props.live ? "" : props.content)
   const reveal = createReplyReveal(visible.set)
   effect(() => reveal.update(props.content, props.live && !reduceMotion()))
@@ -39,6 +39,7 @@ function AssistantText(props: { chat: InteractiveConversation; content: string; 
       id={"assistant-" + props.id}
       content={visible()}
       streaming={props.live}
+      answers={!props.live && !props.notice && props.content === visible() ? props.chat : undefined}
     />
   )
 }
@@ -58,7 +59,8 @@ function Row(props: { chat: InteractiveConversation; row: TranscriptRow; live: b
             <BackgroundCommand chat={props.chat} row={props.row} />
           </If>
           <If when={!!props.row.content && !commandNotice(props.row)}>
-            <AssistantText chat={props.chat} id={props.row.id} content={props.row.content} live={props.live} />
+            <AssistantText chat={props.chat} id={props.row.id} content={props.row.content} live={props.live}
+              notice={!!props.row.runtimeNotice} />
           </If>
           <If when={!!props.row.images?.length}>
             <Attachments images={props.row.images!} />

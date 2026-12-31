@@ -1,5 +1,5 @@
 import { Button, TextField } from "../lotus-kit"
-import { computed, host, mount, signal, Text, View } from "nsh"
+import { computed, host, keymap, mount, signal, Text, View } from "nsh"
 import { Transcript, type InteractiveConversation } from "./ChatView"
 import { readHistory } from "./ConversationHistory"
 import {
@@ -58,6 +58,18 @@ function Fixture() {
     running.set(snapshot.running)
     info.set({ ...snapshot, birth: "original", executionAllowed: true })
   }
+  const parts: string[] | undefined = typeof host.params.parts === "string" ? JSON.parse(host.params.parts) : undefined
+  if (parts) {
+    keymap.bind({
+      "mod+j": () => append(),
+      "mod+k": () => {
+        void readHistory(target).then(page => {
+          state.set(applyMessageHistory(emptyMessageTranscript(), page, 0))
+          refreshes.update(n => n + 1)
+        })
+      },
+    }, { when: "always", overFocused: true })
+  }
   function append() {
     const version = (state().liveVersion ?? 0) + 1
     const text = state().live[0]?.content ?? ""
@@ -68,7 +80,7 @@ function Fixture() {
         message_id: "live",
         created_at: "2026-12-18T21:00:01Z",
         offset: new TextEncoder().encode(text).length,
-        content: typeof host.params.delta === "string" ? host.params.delta
+        content: parts ? parts[version - 1] : typeof host.params.delta === "string" ? host.params.delta
           : "第 " + version + " 段\n\n~~~ts\nconst n = " + version + "\n~~~\n\n已完成 " + version + "\n\n",
       }),
     )

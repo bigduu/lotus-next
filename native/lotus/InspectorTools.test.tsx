@@ -76,8 +76,9 @@ const original = {
     },
   ],
 }
-const start = (extra: Exclude<OpenOptions["network"], string | undefined | null> = {}) =>
+const start = (extra: Exclude<OpenOptions["network"], string | undefined | null> = {}, clock?: OpenOptions["clock"]) =>
   open("./InspectorFixture.tsx", {
+    clock,
     platform: "macos",
     width: 430,
     height: 850,
@@ -136,13 +137,21 @@ test("compaction recovery is constrained to this exact active attempt and this t
   expect(JSON.parse(app.requests().find((r) => r.url === path)!.body!)).toEqual({ action: "compress_less" })
 })
 test("the open inspector follows all six languages without changing recovery options or sending requests", async () => {
-  const app = await start({ [compact]: { body: { ...status, active } } })
+  let polls = 0, release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const app = await start({
+    [compact]: async () => {
+      if (++polls === 2) await gate
+      return { body: { ...status, active } }
+    },
+  }, { time: Date.now() })
   await app.press("id:inspector-compact")
   await app.waitFor("text:核对输入 · 1 秒")
   await app.press("id:locale")
   await app.waitFor("text:Context management")
   await app.waitFor("text:Summary history")
   await app.waitFor("text:Message text summary")
+  await app.waitUntil(() => app.enabled("id:compact-compress_less"))
   await app.press("id:compact-compress_less")
   await app.waitFor("text:Keep more of the original context for this turn only.")
   await app.press("id:cancel")
@@ -157,9 +166,19 @@ test("the open inspector follows all six languages without changing recovery opt
     await app.waitFor("text:" + label)
     await app.waitFor("text:" + go)
     await app.waitFor("text:" + kit)
+    expect(app.enabled("id:compact-compress_less")).toBe(true)
     expect(app.enabled("id:compact-continue")).toBe(true)
   }
   expect(app.shows("text:输入 9000 · 上限 10000 · 目标 5000")).toBe(true)
+  // Advance the same clock explicitly to verify the temporarily disabled state.
+  try {
+    await app.clock!.fastForward(1_801)
+    await app.waitUntil(() => polls === 2)
+    expect(app.shows("text:本轮不压缩，继续执行")).toBe(true)
+    expect(app.enabled("id:compact-compress_less")).toBe(false)
+    expect(app.enabled("id:compact-continue")).toBe(false)
+  } finally { release() }
+  await app.waitUntil(() => app.enabled("id:compact-compress_less") && app.enabled("id:compact-continue"))
   expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
 })
 test("an inconsistent projection never offers recovery commands", async () => {

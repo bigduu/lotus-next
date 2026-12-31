@@ -1,4 +1,5 @@
 import type { ReasoningEffort } from "../../shared/types/providerModelRef";
+import type { TaskItemStatus } from "./taskStatus";
 import {
   readCompactionReceipt, readHistory, readSessionCompactionStatus,
   HISTORY_PAGE_SIZE, SOURCE_PAGE_SIZE, readEventPage, readSourcePage,
@@ -224,7 +225,7 @@ const readContextSummaryInfo = (value: unknown): ContextSummaryInfo | null => {
 };
 
 // TaskList Types
-export type TaskItemStatus = "pending" | "in_progress" | "completed" | "blocked";
+export type { TaskItemStatus } from "./taskStatus";
 
 export interface TaskItem {
   id: string;
