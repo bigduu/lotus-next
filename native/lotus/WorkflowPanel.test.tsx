@@ -1,4 +1,4 @@
-import { expect, open, test, type OpenOptions } from "nsh/test"
+import { expect, open, test, type App, type OpenOptions } from "nsh/test"
 
 const api = "http://127.0.0.1:19372/api/v1/"
 const catalog = api + "bamboo/workflow-catalog?orchestration_only=true&session_id=first"
@@ -40,6 +40,15 @@ const fixture = (network: OpenOptions["network"], locale = "zh-CN") =>
     storage: { "lotus.preferences.v1": JSON.stringify({ locale }) },
   })
 
+async function chooseWorkflow(app: App, name: string, revision: number, source = "用户") {
+  const option = "role:option[" + name + "  ·  " + source + " · r" + revision + "]"
+  await app.waitUntil(() => app.enabled("id:choose-workflow"))
+  await app.press("id:choose-workflow")
+  await app.waitFor("id:choose-workflow-search")
+  await app.waitFor(option)
+  await app.press(option)
+}
+
 test("workflow drafts survive switching and reject displaced revisions without moving input", async () => {
   let revision = 7,
     source = "user"
@@ -47,21 +56,15 @@ test("workflow drafts survive switching and reject displaced revisions without m
     [catalog]: () => ({ body: { revision, entries: [definition("Setup", revision, source), definition("Other", 7)] } }),
     [runs]: { body: [] },
   })
-  const choose = async (name: string, n: number, label = "用户") => {
-    await app.waitUntil(() => app.enabled("id:choose-workflow"))
-    await app.press("id:choose-workflow")
-    await app.waitFor("id:choose-workflow-search")
-    await app.press("role:option[" + name + "  ·  " + label + " · r" + n + "]")
-  }
-  await choose("Setup", 7)
+  await chooseWorkflow(app, "Setup", 7)
   await app.clear("id:workflow-args")
   await app.type("id:workflow-args", '{"path":"first"}')
-  await choose("Other", 7)
+  await chooseWorkflow(app, "Other", 7)
   expect(app.value("id:workflow-args")).toBe("{}")
   await app.clear("id:workflow-args")
   await app.type("id:workflow-args", '{"unfinished":')
   expect(app.enabled("id:start-workflow")).toBe(false)
-  await choose("Setup", 7)
+  await chooseWorkflow(app, "Setup", 7)
   expect(app.value("id:workflow-args")).toBe('{"path":"first"}')
   expect(app.enabled("id:start-workflow")).toBe(true)
   revision = 8
@@ -69,14 +72,14 @@ test("workflow drafts survive switching and reject displaced revisions without m
   await app.waitFor("id:workflow-args-error")
   expect(app.enabled("id:start-workflow")).toBe(false)
   expect(app.value("id:workflow-args")).toBe('{"path":"first"}')
-  await choose("Setup", 8)
+  await chooseWorkflow(app, "Setup", 8)
   expect(app.value("id:workflow-args")).toBe("{}")
-  await choose("Other", 7)
+  await chooseWorkflow(app, "Other", 7)
   expect(app.value("id:workflow-args")).toBe('{"unfinished":')
   revision = 7
   source = "project"
   await app.press("id:reload-pane")
-  await choose("Setup", 7, "项目")
+  await chooseWorkflow(app, "Setup", 7, "项目")
   expect(app.value("id:workflow-args")).toBe("{}")
   expect(app.requests().every((req) => req.method === "GET")).toBe(true)
 })
@@ -86,9 +89,7 @@ test("workflow JSON keeps straight delimiters and user-supplied typography verba
     [catalog]: { body: { revision: 7, entries: [definition("Setup", 7)] } },
     [runs]: { body: [] },
   })
-  await app.waitUntil(() => app.enabled("id:choose-workflow"))
-  await app.press("id:choose-workflow")
-  await app.press("role:option[Setup  ·  用户 · r7]")
+  await chooseWorkflow(app, "Setup", 7)
   const args = JSON.stringify({ title: "“原文” -- don't replace", path: 'a"b', note: "it’s fine" })
   await app.clear("id:workflow-args")
   await app.type("id:workflow-args", args)
@@ -166,9 +167,7 @@ test("confirming a pinned workflow redacts handles from the dialog and follows t
       body: [{ run_id: "started", sequence: 2, type: "phase", name: "step_reserved" }],
     },
   })
-  await app.waitUntil(() => app.enabled("id:choose-workflow"))
-  await app.press("id:choose-workflow")
-  await app.press("role:option[Setup  ·  用户 · r7]")
+  await chooseWorkflow(app, "Setup", 7)
   await app.clear("id:workflow-args")
   await app.type("id:workflow-args", JSON.stringify(args))
   await app.press("id:start-workflow")
@@ -212,9 +211,7 @@ for (const [caseName, response, zh, fr] of [
       [runs]: { body: [] },
       ["POST " + runs]: response,
     })
-    await app.waitUntil(() => app.enabled("id:choose-workflow"))
-    await app.press("id:choose-workflow")
-    await app.press("role:option[Setup  ·  用户 · r7]")
+    await chooseWorkflow(app, "Setup", 7)
     await app.clear("id:workflow-args")
     await app.type("id:workflow-args", args)
     await app.press("id:start-workflow")
