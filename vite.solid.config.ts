@@ -60,6 +60,7 @@ export function configureSolidApplication(
     plugins: [
       solid(),
       retryUrl("project-work", "ProjectWorkPane", "ProjectWorkBoard"),
+      retryUrl("workbench/work", "LazyChatTicketWork", "ChatTicketWork"),
       retryUrl("workspace", "LazyNewChatWorktreeControl", "NewChatWorktreeControl"),
       retryUrl("workbench/browser", "LazyBrowserPaneView", "BrowserPane"),
       settingsCss(), tailwindcss(), assertSolidRuntime(), bundleOwnershipPlugin(),

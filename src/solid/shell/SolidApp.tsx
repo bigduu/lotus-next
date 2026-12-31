@@ -78,12 +78,9 @@ import { createSupervisorApprovals } from "../chat/supervisor-approvals/createSu
 import { SupervisorApprovalEntry } from "../chat/supervisor-approvals/SupervisorApprovalEntry"
 import { createRootModeAuthority } from "../chat/model/createRootModeAuthority"
 import { createTicketIngress } from "../chat/createTicketIngress"
-import { createTicketWork } from "../workbench/work/createTicketWork"
-import { LazyTicketWorkPanel } from "../workbench/work/LazyTicketWorkPanel"
-import { TicketWorkAvailability } from "../workbench/work/TicketWorkAvailability"
+import { createLazyChatTicketWork } from "../workbench/work/LazyChatTicketWork"
 import { sessionGoal } from "../chat/status/goalStatusLabel"
 import type { SessionFeaturePage, SessionFeatureTools } from "../chat/status/sessionFeatures"
-import { conversationTicket } from "../workbench/work/conversationTicket"
 import type { PendingRequest } from "@services/tickets/types"
 import { childApprovalEntry, createRunInteractionTimeline, createTaskPermissionReview } from "../chat/RunInteractions"
 import { SessionVersionMigrationGate } from "../chat/status/version-migration/SessionVersionMigrationAction"
@@ -571,18 +568,19 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     if (id === DEFAULT_SUPERVISOR_SESSION_ID || !capabilities.includes("tickets.default_supervisor_ingress.v1")) return id
     return ingress.pending || hasPendingTicketDecision(id) ? id : null
   })
-  const tickets = createTicketWork({
+  const ticketWork = createLazyChatTicketWork({
     sessionId: ticketSession,
     ownerAccess: () => props.ownerAccess,
     authorityKey: workAuthorityKey,
     authorityBlocked: () => rootAuthority.unsafe,
     deferRead: () => rootAuthority.loading && !rootAuthority.authority && !rootAuthority.unsafe,
   })
-  const ticketScope = () => tickets.state?.current.scope
+  const tickets = () => ticketWork.current()?.controller
+  const ticketScope = () => tickets()?.state?.current.scope
   const semanticIngress = () => ingress.pending ||
     (ticketScope()?.capabilities?.semantic_messages_v1 === true && ticketScope()?.mutation_enabled === true &&
       ticketScope()?.binding.supervisor_session_id === currentSession())
-  const composerUsesSemanticIngress = () => !tickets.negotiated || semanticIngress()
+  const composerUsesSemanticIngress = () => !ticketWork.negotiated() || semanticIngress()
   const [workReference, setWorkReference] = createSignal<{ scope: ReturnType<typeof sessionView>; request: PendingRequest } | null>(null)
   const ticketReference = () => {
     const replay = ingress.pending ? ingress.references : null
@@ -591,7 +589,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       ? { id: replay.in_reply_to, work_id: replay.thread_id ?? replay.in_reply_to }
       : accepted?.scope === sessionView() ? accepted.request : null
     if (!reference) return null
-    const title = tickets.state?.works[reference.work_id]?.ticket.contract.title ?? text("supervisor_work_tab")
+    const title = tickets()?.state?.works[reference.work_id]?.ticket.contract.title ?? text("supervisor_work_tab")
     return { id: reference.id, work_id: reference.work_id, title }
   }
   const [followups, setFollowups] = createSignal<FollowupLauncher>()
@@ -1345,7 +1343,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     return binding && binding.supervisor_session_id === currentSession()
       ? JSON.stringify([binding.scope_id, binding.binding_revision]) : null
   })
-  const featuredWork = createMemo(() => supervisorWorkEnabled() && workBinding() ? conversationTicket(tickets) : undefined)
+  const featuredWork = createMemo(() => supervisorWorkEnabled() && workBinding() ? ticketWork.current()?.featured() : undefined)
   const sideStatus = () => {
     const latest = sideActivity()
     return latest?.scope === sideChatScope() && visibleWorkbenchTools().includes("side-chat") ? latest.status : null
@@ -2175,18 +2173,16 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                   onQuoteToMain={(answer) => quoteToMain(scope, answer)}
                   onRevealSource={(id) => revealSideChatSource(scope, id)} />
               }</Show>}
-              work={<Show when={workBinding()} fallback={
-                <TicketWorkAvailability availability={tickets.availability} refreshing={tickets.refreshing}
-                  canRefresh={tickets.canRefresh} onRefresh={() => { void tickets.refresh() }}
-                  canInitialize={tickets.canInitialize} initializing={tickets.initializing}
-                  initializationError={tickets.initializationError} onInitialize={() => { void tickets.initialize() }}
+              work={<Show when={ticketWork.current()} keyed fallback={
+                <p class="p-4 text-sm" role="status">{text(!props.ownerAccess ? "supervisor_work_forbidden"
+                  : ticketWork.failed() ? "supervisor_work_error" : "supervisor_work_loading")}</p>
+              }>{({ Panel, controller }) =>
+                <Panel onSelectWork={openTicketWork} selectedWorkId={currentWorkSelection()?.id}
                   onConfigureModel={needsFirstModel() ? openModelSetup : undefined}
                   onManageProjects={props.ownerAccess && !Object.values(projects()).some((project) => project.project_path)
-                    ? openProjects : undefined} />
-              }>
-                <LazyTicketWorkPanel controller={tickets} onSelectWork={openTicketWork} selectedWorkId={currentWorkSelection()?.id}
+                    ? openProjects : undefined}
                   onShowAll={() => openTicketWork(null)} onReady={() => { requestAnimationFrame(focusWorkPanel) }}
-                  onReference={tickets.canSendIngress && ticketScope()?.capabilities?.message_references_v1 === true && !ingress.pending
+                  onReference={controller.canSendIngress && ticketScope()?.capabilities?.message_references_v1 === true && !ingress.pending
                     ? (request) => {
                         const origin = sessionView()
                         setWorkReference({ scope: origin, request })
@@ -2195,7 +2191,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                           if (sessionView() === origin) document.getElementById("lotus-message-input")?.focus()
                         })
                       } : undefined} />
-              </Show>}
+              }</Show>}
               onTabChange={openWorkbenchTab} onToolClose={closeWorkbenchTool}
               tabOrder={workbenchState().order}
               onTabReorder={(order) => workbench.capture().update((state) => ({
@@ -2229,7 +2225,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                   if (managerWorkProjectId() === projectId) void select(id, undefined, projectId)
                     .catch(() => reportNotice({ text: text("project_category_session_gone"), error: true }))
                 }}
-                supervisorTickets={supervisorWorkEnabled() && workBinding() ? tickets : undefined} onSupervisorTicket={openTicketWork}
+                supervisorTickets={supervisorWorkEnabled() && workBinding() ? tickets() : undefined} onSupervisorTicket={openTicketWork}
                 featureTools={sessionFeatures()}
                 goalRequest={sectionRequest("goal") ?? sectionRequest("loop") ?? sectionRequest("guide")}
                 usageRequest={sectionRequest("usage")}
@@ -2447,7 +2443,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               <Show when={workBinding()} keyed fallback={workTabButton()}>
                 <Errored fallback={workTabButton}>
                   <Loading fallback={<span class="size-9 shrink-0" role="status" aria-label={text("supervisor_work_loading")} />}>
-                    <SupervisorOverview controller={tickets} onSelectWork={openTicketWork} name={chatTitle()}
+                    <SupervisorOverview controller={tickets()!} onSelectWork={openTicketWork} name={chatTitle()}
                       running={Boolean(chat.currentChat && sessionHasLiveWork(chat.currentChat, executions()[chat.currentChat.id], backgroundBash()))} />
                   </Loading>
                 </Errored>
@@ -2777,6 +2773,14 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               <ToastCard notice={recovery} onDismiss={dismissNotice} onRestoreFocus={restoreNoticeFocus} />
             </div>
           )}</Show>
+          <Show when={ticketWork.failed()}>
+            <div role="alert" class="chat-column flex shrink-0 items-center justify-center gap-2 text-sm">
+              {text("supervisor_work_error")}
+              <Button size="sm" variant="outline" data-testid="chat-ticket-retry" onClick={ticketWork.retry}>
+                {text("retry_b8784c8d")}
+              </Button>
+            </div>
+          </Show>
           <ComposerPanel previewSupported={props.ownerAccess && capabilities.includes("sessions.file_preview.v1")}
             desktopDrafts={desktopDrafts} onRecoveredMessage={(id, message) => { void select(id, message).catch(openError) }}
             imageHandoff={imageHandoff()} onMoveImages={moveImages} onReturnImages={returnImages}
@@ -2790,8 +2794,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             pageVisible={chatPageVisible()}
             selectedWorktreePath={reviewingImages() ? null : selectedWorktreePath()} draftEpoch={draftEpoch()} navigationVersion={() => navigationVersion}
             rootAuthority={rootAuthority} ingress={ingress} semantic={composerUsesSemanticIngress()}
-            draftRecoveryMode={supervisorWorkEnabled() || ingress.pending || ticketScope() ? "work" : !tickets.negotiated ? "unresolved" : "ordinary"}
-            reference={ticketReference()} onClearReference={() => setWorkReference(null)} canSendIngress={tickets.canSendIngress}
+            draftRecoveryMode={supervisorWorkEnabled() || ingress.pending || ticketScope() ? "work" : !ticketWork.negotiated() ? "unresolved" : "ordinary"}
+            reference={ticketReference()} onClearReference={() => setWorkReference(null)} canSendIngress={tickets()?.canSendIngress ?? false}
             onOpenGoal={(id) => { if (id === currentSession()) openInspectorSection("goal") }}
             registerFeatures={setSessionFeatures} registerProgress={setComposerMounts}
             onOpenFeature={(id, page) => { if (id === currentSession()) openInspectorSection(page) }}

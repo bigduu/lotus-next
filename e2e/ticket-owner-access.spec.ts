@@ -1,9 +1,10 @@
 import { expect, test, type Page } from "@playwright/test"
 import { ticketSnapshot } from "../src/services/tickets/testFixtures.js"
-import { installArtifactRuntime, secureRemoteScenario, standaloneScenario } from "./support/artifactRuntime.js"
+import { artifactFilesForModule, installArtifactRuntime, secureRemoteScenario, standaloneScenario } from "./support/artifactRuntime.js"
 import { expectComposerText } from "./support/composer.js"
 
 const supervisorIngress = "tickets.default_supervisor_ingress.v1"
+const workRuntime = /\/ChatTicketWork-[\w-]+\.js(?:\?|$)/
 
 function legacyDecision(session: string) {
   return {
@@ -97,6 +98,15 @@ for (const [requestState, supervisorOnly] of [
     if (!expectNegotiation) {
       expect(ticketRequests).toEqual([])
     }
+    // Check shared chunks too. A lazy entry alone can hide an eager controller.
+    const workFiles = await Promise.all([
+      artifactFilesForModule("src/solid/workbench/work/ChatTicketWork.tsx"),
+      artifactFilesForModule("src/solid/workbench/work/createTicketWork.ts"),
+      artifactFilesForModule("src/services/tickets/client.ts"),
+    ])
+    for (const file of workFiles.flat()) {
+      expect(requestUrls.some(url => new URL(url).pathname.endsWith("/" + file)), file).toBe(expectNegotiation)
+    }
     expect(ticketRequests.every((url) => new URL(url).pathname === "/api/v1/tickets/scope")).toBe(true)
     expect(chats).toHaveLength(1)
     expect(executions).toHaveLength(0)
@@ -110,6 +120,37 @@ for (const [requestState, supervisorOnly] of [
     expect(observation.consoleErrors).toEqual([])
   })
 }
+
+test("a failed Work download keeps legacy sends fenced until an explicit retry without losing the draft", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "one built-asset retry journey")
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_next_last_session", "all-surface-session")
+  })
+  const runtime = await installArtifactRuntime(page, standaloneScenario)
+  const loads: string[] = []
+  await page.route(workRuntime, route => {
+    loads.push(route.request().url())
+    return loads.length === 1 ? route.abort() : route.fallback()
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  const composer = page.getByRole("textbox", { name: "消息", exact: true })
+  const draft = "保留草稿，等待确认输入路径"
+  await composer.fill(draft)
+  const retry = page.getByTestId("chat-ticket-retry")
+  await expect(retry).toBeVisible()
+  const send = page.getByRole("button", { name: "发送消息", exact: true })
+  await expect(send).toBeDisabled()
+  await composer.press("Enter")
+  expect(runtime.apiUrls.some(url => /\/(tickets\/scope|chat)$/.test(url))).toBe(false)
+  await retry.click()
+  await expect(send).toBeEnabled()
+  await expectComposerText(composer, draft)
+  expect(runtime.apiUrls.some(url => url.endsWith("/tickets/scope"))).toBe(true)
+  expect(new Set(loads).size).toBe(2)
+  expect(runtime.bootstrapDocuments).toHaveLength(1)
+  expect(runtime.pageErrors).toEqual([])
+})
 
 for (const receipt of ["human", "decision"] as const) {
   test(`a legacy ${receipt} receipt keeps its original recovery path after a host upgrade`, async ({ page }, info) => {
