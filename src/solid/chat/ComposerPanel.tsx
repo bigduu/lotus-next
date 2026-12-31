@@ -1127,9 +1127,25 @@ export function ComposerPanel(props: {
       </p></Show>
       <Show when={imageFailure()?.owner === imageOwner() && imageFailure()}>{failure =>
         <div role="alert" class="mx-2 mb-2 break-words text-xs text-destructive">
-          <For each={failure().groups}>{([reason, names]) =>
-            <p class="line-clamp-2">{text(reason, { names: names.join(", ") })}</p>
-          }</For>
+          <For each={failure().groups}>{([reason, names]) => {
+            // Keep the recovery instruction visible. A batch or a single
+            // lengthy basename gets a compact count and optional detail list.
+            const showNames = names.length > 1 || names[0].length > 48
+            const label = () => showNames ? text("count_files", { count: names.length }) : names[0]
+            return (
+              <div class="mb-1 last:mb-0">
+                <p>{text(reason, { names: label() })}</p>
+                <Show when={showNames}>
+                  <details>
+                    <summary class="cursor-pointer underline">{text("image_attach_affected_filenames")}</summary>
+                    <ul class="max-h-24 list-disc overflow-y-auto break-all pl-5">
+                      <For each={names}>{name => <li>{name}</li>}</For>
+                    </ul>
+                  </details>
+                </Show>
+              </div>
+            )
+          }}</For>
         </div>
       }</Show>
       <Show when={allowAnalysis() && hasPath() && !keepAsText()}>
