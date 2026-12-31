@@ -5,6 +5,8 @@ import { nativeText } from "./locales/native"
 import { text, localize as l } from "./preferences"
 import { Button, Card, hasOpenDialog, Modal, SelectField, TextField, Toggle } from "../lotus-kit"
 import { MetricsDashboard, MetricRange, MetricSession } from "./MetricsDashboard"
+import { daysLabel, limits } from "./MetricRows"
+import type { SessionMetrics } from "../../src/services/metrics/types"
 import { pendingImports } from "./PendingImports"
 import { RuntimeExport } from "./RuntimeExport"
 import { BambooResponseError } from "./BambooSession"
@@ -64,7 +66,6 @@ const descriptions: Record<string, string> = {
   env: "变量值始终隐藏。替换后，后续启动的进程将使用新值。",
   clusters: "管理节点与集群。",
   "config-share": "选择任务场景或子代理模型时会同时选择其提供商。地址、密钥和变量值默认不导出。",
-  metrics: "查看聊天及转发用量。会话列表最多显示 100 条。",
 }
 
 function LocalNotifications() {
@@ -194,10 +195,18 @@ const dialogTitle = () => ({
 function Remote(props: Props) {
   const { tab, base } = props
   let alive = true
+  let metricsDenied = false
   const service = runtimeService(
     base,
     () => alive && props.owner && props.base === base && props.tab === tab,
     props.supportsStateFirst,
+    () => {
+      metricsDenied = true
+      inspected.set(undefined)
+      snapshot.set({ rows: [] })
+      failed.set(true)
+      message.set(text("metrics_data_unavailable"))
+    },
   )
   const choices = strategies.filter((option) => option.value !== "state_first" || props.supportsStateFirst)
   const busy = signal(false),
@@ -205,7 +214,7 @@ function Remote(props: Props) {
     failed = signal(false),
     days = signal("7"),
     custom = signal<{ days: number; end: string } | null>(null),
-    inspected = signal("")
+    inspected = signal<{ id: string; row?: SessionMetrics } | undefined>(undefined)
   const snapshot = signal<Snapshot>({ rows: [] }), poolReload = signal(0)
   function maintenanceWriting(value: boolean) {
     busy.set(value)
@@ -280,6 +289,7 @@ function Remote(props: Props) {
   async function run(write?: () => Promise<unknown>, verified?: (next: Snapshot) => boolean) {
     if (!alive || busy()) return
     busy.set(true)
+    metricsDenied = false
     failed.set(false)
     message.set("")
     issue.set("")
@@ -296,7 +306,14 @@ function Remote(props: Props) {
         props.onDirty?.(false)
       }
       if (tab === "clusters") poolReload.update(v => v + 1)
-      const next = await service.load(tab, custom()?.days ?? Number(days()), custom()?.end)
+      // A rolling period changes even without a menu selection. Retire its
+      // filters, details and in-flight reads before publishing another day.
+      const end = custom()?.end ?? (tab === "metrics" ? new Date().toISOString().slice(0, 10) : undefined)
+      if (snapshot().metrics && snapshot().metrics?.end !== end) {
+        inspected.set(undefined)
+        snapshot.set({ rows: [] })
+      }
+      const next = await service.load(tab, custom()?.days ?? Number(days()), end)
       if (!alive) return
       snapshot.set(next)
       if (tab === "clusters") inventoryState.set("current")
@@ -315,7 +332,7 @@ function Remote(props: Props) {
           ),
         )
     } catch (e) {
-      if (!alive) return
+      if (!alive || metricsDenied) return
       if (tab === "clusters") {
         if (e instanceof BambooResponseError && (e.status === 401 || e.status === 403)) {
           retireInventory()
@@ -445,7 +462,7 @@ function Remote(props: Props) {
   function range(next: string, date?: { days: number; end: string }) {
     if (busy() || (next === days() && !date)) return
     custom.set(date ?? null)
-    inspected.set("")
+    inspected.set(undefined)
     days.set(next)
     page.set(1)
     snapshot.set({ rows: [] })
@@ -472,7 +489,7 @@ function Remote(props: Props) {
   }
   if (tab === "metrics") {
     const timer = setInterval(() => {
-      if (alive && !busy() && !inspected() && lifecycle() === "active") void run()
+      if (alive && !metricsDenied && !busy() && !inspected() && lifecycle() === "active") void run()
     }, 30000)
     cleanup(() => clearInterval(timer))
   }
@@ -576,7 +593,7 @@ function Remote(props: Props) {
     <View class="gap-3">
       <View class="flex-row items-center gap-2">
         <Text class="min-w-0 flex-1 text-sm text-muted-foreground">
-          {tab === "clusters" ? nativeText("manageNodes") : descriptions[tab]}
+          {tab === "clusters" ? nativeText("manageNodes") : tab === "metrics" ? limits() : descriptions[tab]}
         </Text>
         <Button
           id="runtime-refresh"
@@ -690,7 +707,8 @@ function Remote(props: Props) {
         <TextField
           testID="runtime-query"
           accessibilityLabel={text("settings_search")}
-          placeholder={tab === "metrics" ? "搜索模型、会话或日期" : text("settings_search")}
+          placeholder={tab === "metrics" ? l("搜索模型、会话或日期", "Search models, sessions or dates", "搜尋模型、會話或日期",
+            "モデル、セッションまたは日付を検索", "Rechercher un modèle, une session ou une date", "मॉडल, सत्र या तारीख खोजें") : text("settings_search")}
           value={query()}
           onChange={(e) => {
             query.set(e.value)
@@ -712,12 +730,12 @@ function Remote(props: Props) {
         <If when={tab === "metrics"}>
           <SelectField
             id="runtime-period"
-            label="时间范围"
+            label={text("metrics_date_range")}
             width={compact() ? undefined : 128}
             options={[
-              { value: "1", label: "今天 (UTC)" },
-              ...["7", "30", "90"].map((value) => ({ value, label: "最近 " + value + " 天" })),
-              ...(custom() ? [{ value: "custom", label: "自定义日期" }] : []),
+              { value: "1", label: text("today_d5f5a7a0") + " (UTC)" },
+              ...["7", "30", "90"].map((value) => ({ value, label: daysLabel(value) })),
+              ...(custom() ? [{ value: "custom", label: text("metrics_date_range") }] : []),
             ]}
             value={days()}
             disabled={busy()}
@@ -729,11 +747,12 @@ function Remote(props: Props) {
         <MetricRange
           days={custom()?.days ?? Number(days())}
           end={custom()?.end}
+          loadedEnd={snapshot().metrics?.end}
           busy={busy()}
           apply={(v) => range("custom", v)}
         />
         <If when={!!inspected()}>
-          <MetricSession id={inspected()} read={service.sessionDetail} close={() => inspected.set("")} />
+          <MetricSession id={inspected()!.id} row={inspected()?.row} read={service.sessionDetail} close={() => inspected.set(undefined)} />
         </If>
       </If>
       <If when={message()}>
@@ -750,18 +769,18 @@ function Remote(props: Props) {
       <If when={!!snapshot().metrics && showDashboard()}>
         <MetricsDashboard
           data={snapshot().metrics!}
-          rows={snapshot().rows}
+          scope={service.scope}
           sweep={service.sweep}
-          inspect={inspected.set}
+          inspect={(row) => inspected.set({ id: row.session_id, row })}
         />
       </If>
       <If when={!matching().length && !failed() && !(showDashboard() && snapshot().metrics)}>
         <View class="items-center rounded-xl border border-border p-6">
           <Text class="text-sm text-muted-foreground">
             {busy()
-              ? "正在读取…"
+              ? text("loading_4927a53b")
               : query() || filter()
-                ? "没有匹配的结果"
+                ? l("没有匹配的结果", "No matches", "沒有符合的結果", "該当なし", "Aucun résultat", "कोई परिणाम नहीं")
                 : tab === "clusters"
                   ? text("no_nodes_yet_281309d3")
                   : tab === "env"
@@ -815,7 +834,8 @@ function Remote(props: Props) {
                       compact
                       id={"session-detail-" + row().id}
                       label={l("详情", "Details", "詳情", "詳細", "Détails", "विवरण")}
-                      onPress={() => inspected.set(row().id.slice(2))}
+                      onPress={() => inspected.set({ id: row().id.slice(2),
+                        row: snapshot().metrics?.sessions?.find(s => s.session_id === row().id.slice(2)) })}
                     />
                   </If>
                   <If when={row().id === "context" && tab === "system"}>
@@ -1010,13 +1030,14 @@ function Remote(props: Props) {
 
 export function RuntimeSettings(props: Props) {
   const app = appInfo()
-  // A reconnect can replace the owner session at the same URL. Discard its
-  // diagnostic and any pending confirmation together with the old inventory.
+  // Reconnecting at the same URL must discard usage, inventory and any
+  // pending confirmation belonging to the previous owner.
+  const scoped = () => props.tab === "clusters" || props.tab === "metrics"
   let epoch = 0
   const identity = computed(() => {
-    if (props.tab === "clusters") {
+    if (scoped()) {
       props.chat?.capabilities()
-      return props.base + "|clusters|" + ++epoch
+      return props.base + "|" + props.tab + "|" + ++epoch
     }
     return props.base + "|" + props.tab + "|" + Boolean(props.tab === "system" && props.supportsStateFirst)
   })
@@ -1045,7 +1066,7 @@ export function RuntimeSettings(props: Props) {
         </Card>
       </If>
       <If
-        when={!!props.base && props.owner && (props.tab !== "clusters" || !props.chat ||
+        when={!!props.base && props.owner && (!scoped() || !props.chat ||
           (props.chat.owner() && !props.chat.connecting() && props.chat.base() === props.base))}
         else={
           <Text class="text-sm text-muted-foreground">

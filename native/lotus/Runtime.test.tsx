@@ -1190,7 +1190,7 @@ test("usage, memory timeline and forwarding counters never include upstream erro
           model: "test",
           endpoint: "/chat?token=never-render",
           error: "never-render",
-          started_at: "2026-12-01T00:00:00Z",
+          started_at: end + "T00:00:00Z",
           status_code: 500,
         },
       ],
@@ -1201,6 +1201,8 @@ test("usage, memory timeline and forwarding counters never include upstream erro
   })
   await app.waitFor("text:native-ui")
   await app.waitFor("text:本周记忆")
+  await app.press("id:metric-forward")
+  await app.waitFor("id:metric-request-0")
   expect(app.texts().join().includes("never-render")).toBe(false)
 })
 
