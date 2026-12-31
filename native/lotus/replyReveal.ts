@@ -26,6 +26,14 @@ export function nextPrefix(source: string, start: number): number {
   return source.length
 }
 
+// The native TextView parses Markdown directly. Reveal a growing pipe table
+// at the display cadence instead of repeatedly animating partial row prefixes.
+// This hint only controls timing. NSH receives the original Markdown unchanged.
+function endsInTable(text: string): boolean {
+  if (text.length < 512 || text[text.lastIndexOf("\n", text.length - 2) + 1] !== "|") return false
+  return /^\|[ \t]*:?-+:?[ \t]*\|[ \t]*:?-+[-:| \t]*\r?\n\|/m.test(text)
+}
+
 export function createReplyReveal(
   publish: (text: string) => void,
   request = requestAnimationFrame,
@@ -33,6 +41,7 @@ export function createReplyReveal(
 ) {
   let target = ""
   let shown = 0
+  let table = false
   let frame: number | undefined
   let last = 0
 
@@ -53,7 +62,7 @@ export function createReplyReveal(
       frame = undefined
       if (now - last >= 25) {
         last = now
-        paint(nextPrefix(target, shown))
+        paint(table ? target.length : nextPrefix(target, shown))
       }
       if (shown < target.length) schedule()
     })
@@ -64,6 +73,12 @@ export function createReplyReveal(
     // A rewrite can share the displayed prefix but replace the entire queued suffix.
     const replaced = !text.startsWith(target)
     target = text
+    table = animate && !replaced && endsInTable(text)
+    if (table) {
+      if (!shown) paint(text.length)
+      else if (frame === undefined && shown < text.length) schedule()
+      return
+    }
     if (!animate || replaced || text.length - shown <= REVEAL_CHUNK_SIZE) {
       stop()
       paint(text.length)
