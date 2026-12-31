@@ -135,7 +135,7 @@ export function createTranscriptScroll(c: Conversation) {
   }
   let scroll: ScrollRef | undefined
   let previous: Geometry | undefined
-  let unreportedHeight: number | undefined
+  let pendingLayout: Geometry | undefined
   let reading: ReadingPosition | undefined
   let pending: ReadingPosition | undefined
   let frame: number | undefined,
@@ -159,7 +159,7 @@ export function createTranscriptScroll(c: Conversation) {
   }
   function cancelFrames() {
     prependAtEnd = undefined
-    unreportedHeight = undefined
+    pendingLayout = undefined
     approach?.ready()
     approach = undefined
     if (frame !== undefined) cancelAnimationFrame(frame)
@@ -167,8 +167,17 @@ export function createTranscriptScroll(c: Conversation) {
     if (inputFrame !== undefined) cancelAnimationFrame(inputFrame)
     frame = settling = inputFrame = undefined
   }
+  // AppKit can lay out either view without sending an offset. Keep both
+  // measurements together until alignment or an actual scroll supersedes them.
+  function measureLayout(part: "viewport" | "content", height: number) {
+    if (previous) pendingLayout = { ...(pendingLayout ?? previous), [part]: height }
+  }
+  function viewportLayout(height: number) {
+    measureLayout("viewport", height)
+    align()
+  }
   function contentLayout(height: number) {
-    unreportedHeight = height
+    measureLayout("content", height)
     // The host reports the new offset later. Park distant Markdown against
     // the new viewport now so the visible tail isn't torn down and rebuilt.
     if (prependAtEnd?.() && following() && !interacting && inputFrame === undefined && !approach) {
@@ -182,8 +191,8 @@ export function createTranscriptScroll(c: Conversation) {
     frame = requestAnimationFrame(() => {
       frame = undefined
       prependAtEnd = undefined
-      const measured = unreportedHeight
-      unreportedHeight = undefined
+      const measured = pendingLayout
+      pendingLayout = undefined
       if (interacting || approach || !scroll) return
       if (following()) scroll.scrollToEnd({ animated: false })
       else {
@@ -199,11 +208,12 @@ export function createTranscriptScroll(c: Conversation) {
           : offset
         const y = Math.max(0, rect.top + inside)
         if (previous && Math.abs(previous.y - y) < 0.5) {
-          // A reflow that leaves the anchor in place can produce no scroll
-          // event on AppKit. Use this settled height for the next key, but
-          // never predict the offset of a pending scroll or a range clamp.
-          if (measured !== undefined && y <= Math.max(0, measured - previous.viewport))
-            previous.content = measured
+          // The anchor hasn't moved. The next offset can already be a
+          // keyboard jump. Leave pending scrolls and range clamps to the host.
+          if (measured && measured.y <= Math.max(0, measured.content - measured.viewport)) {
+            if (measured.viewport !== previous.viewport) windowing.viewport(measured.y, measured.viewport)
+            previous = measured
+          }
           return
         }
         if (previous) windowing.viewport(y, previous.viewport)
@@ -274,7 +284,7 @@ export function createTranscriptScroll(c: Conversation) {
     align()
   }
   function onScroll(e: ScrollEvent) {
-    unreportedHeight = undefined
+    pendingLayout = undefined
     const next = { y: e.offset.y, content: e.contentSize.height, viewport: e.size.height }
     const manual = interacting || inputFrame !== undefined
     const intent = scrollIntent(previous, next, manual, frame !== undefined || settling !== undefined)
@@ -519,7 +529,7 @@ export function createTranscriptScroll(c: Conversation) {
     cancelFrames()
   })
   return {
-    align,
+    viewportLayout,
     contentLayout,
     following,
     latest,

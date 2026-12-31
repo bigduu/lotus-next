@@ -196,7 +196,7 @@ export function Transcript(props: { chat: InteractiveConversation; personal?: Pe
         ref={pane.bind}
         testID="transcript"
         class="min-h-0 flex-1"
-        onLayout={pane.align}
+        onLayout={({ bounds }) => pane.viewportLayout(bounds.size.height)}
         onScroll={e => { excerpt.close(); pane.onScroll(e) }}
         onScrollDragStart={pane.beginGesture}
         onScrollDragEnd={pane.endGesture}

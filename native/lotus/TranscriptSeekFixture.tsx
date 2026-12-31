@@ -68,7 +68,7 @@ function Pane() {
     pane.register(rowKey(rows[index]), ref)
   }
   return (
-    <Scroll testID="history" ref={pane.bind} class="flex-1" onLayout={pane.align}
+    <Scroll testID="history" ref={pane.bind} class="flex-1" onLayout={({ bounds }) => pane.viewportLayout(bounds.size.height)}
       onWheel={pane.noteInput} onScrollDragStart={pane.beginGesture} onScrollDragEnd={pane.endGesture}
       onKeyDown={({ key }) => {
         if (["Home", "End", "PageUp", "PageDown", "ArrowUp", "ArrowDown"].includes(key)) pane.noteInput()
@@ -84,7 +84,7 @@ function Pane() {
         pane.onScroll(e)
         arrive(e.offset.y)
       }}>
-      <View onLayout={pane.align}>
+      <View onLayout={({ bounds }) => pane.contentLayout(bounds.size.height)}>
         <Each of={rows} key={rowKey}>
           {(row, index) => (
             <If when={index() < 32 || (index() >= 157 && scenario !== "tail") || exposed() || (partial() && index() === 79)}

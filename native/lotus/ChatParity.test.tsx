@@ -509,6 +509,29 @@ for (const count of [100, 200]) {
     expect(app.shows("text:hidden system row")).toBe(false)
   }, 24000)
 }
+test("one End resumes following after a stationary viewport resize", async () => {
+  const app = await start(mixedHistory(100, true))
+  const following = () => visible(app, "id:assistant-a99") && !app.count(latest)
+  await app.waitUntil(following)
+  await app.type("id:message-input", "未发草稿")
+  await app.keyboard.press("tab")
+  for (const height of [970, 740]) {
+    await toEdge(app, "home")
+    await app.waitFor(latest)
+    const before = app.layout(transcript)!.height
+    await app.setViewport(1180, height)
+    await app.waitUntil(() => app.layout(transcript)!.height !== before)
+    await app.wait(180)
+    expect(visible(app, earlier)).toBe(true)
+    expect(app.count(latest)).toBe(1)
+    await toEdge(app, "end")
+    await app.waitUntil(following)
+    await app.wait(240)
+    expect(following()).toBe(true)
+  }
+  expect(app.value("id:message-input")).toBe("未发草稿")
+  expect(app.requests().some((r) => r.url.includes("before_message_id=") || r.url === api + "chat")).toBe(false)
+}, 24000)
 test("mixed history keeps the same message in place through all five pages and returns to latest", async () => {
   const app = await start(mixedHistory(500), {}, 1550)
   const last = "id:assistant-a499"
