@@ -14,6 +14,7 @@ export function createDraftCompletion(chat: Conversation) {
     !chat.localText?.() &&
     !chat.protectedDraft?.() &&
     !chat.firstDelivery?.() &&
+    !chat.supervisor?.blocked() &&
     !chat.executionBlocked?.() &&
     !paused() &&
     chat.preferences.prefs().completion &&

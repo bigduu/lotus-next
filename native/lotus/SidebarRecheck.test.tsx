@@ -31,10 +31,11 @@ type Pane = "active" | "inactive" | "split" | "paged" | "drawer"
 
 async function chooseRowAction(app: App, id: string, key: "rename" | "pin" | "delete") {
   const action = "id:actions-" + id + "-" + key
-  await app.waitUntil(() => app.enabled("id:more-" + id))
-  await app.press("id:more-" + id)
+  const trigger = "id:more-" + id
+  await app.waitUntil(() => app.shows(trigger) && app.enabled(trigger))
+  await app.press(trigger)
   // AppKit mounts the popover content separately from the trigger press.
-  await app.waitFor(action)
+  await app.waitUntil(() => app.shows(action) && app.enabled(action))
   await app.press(action)
 }
 
@@ -343,13 +344,17 @@ test("after changing sessions a late read cannot update the new editor and the o
 for (const pane of ["inactive", "split"] as const)
   for (const field of ["created", "birth", "unchanged"] as const)
     test(pane + " detail witness must match before a sidebar write: " + field, async () => {
+      // The index and history can both render before either pane has read session two.
+      const loaded = { ...second, model: "beta" }
       const observed = {
-        ...second,
+        ...loaded,
         ...(field === "created" ? { created_at: undefined } : {}),
         ...(field === "birth" ? { root_mode_birth_token: undefined, root_mode_transition_epoch: undefined } : {}),
       }
       const rows = [root, second].map(row => ({ ...row, root_mode_birth_token: undefined, root_mode_transition_epoch: undefined }))
-      let submitted = false
+      let submitted = false, loadingDetail = false
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => { release = resolve })
       const app = await open("./App.tsx", {
         platform: "macos", width: 1420, height: 850,
         storage: { "lotus.backend": base, ["lotus.session." + base]: "one" },
@@ -359,7 +364,12 @@ for (const pane of ["inactive", "split"] as const)
           [base + "/v1/bamboo/provider-catalog"]: { body: { providers: [], models: [] } },
           ...history("one"), ...history("two"),
           [api + "sessions/one"]: detail(root),
-          [api + "sessions/two"]: () => submitted ? detail(second, next) : detail(observed),
+          [api + "sessions/two"]: async () => {
+            if (submitted) return detail(loaded, next)
+            loadingDetail = true
+            await gate
+            return detail(observed)
+          },
           ["PATCH " + api + "sessions/two"]: { status: 403 },
         },
       })
@@ -367,8 +377,17 @@ for (const pane of ["inactive", "split"] as const)
       await app.waitUntil(() => app.enabled("id:permission"))
       if (pane === "split") await chooseSplit(app)
       else await app.press("id:session-two")
-      await app.waitFor("text:two 正文")
-      await app.waitUntil(() => app.count("text:第二条") >= 2)
+      // Only the second detail supplies this model, even when both panes are visible.
+      const model = "text:" + loaded.model
+      try {
+        await app.waitFor("text:two 正文")
+        await app.waitUntil(() => loadingDetail && app.count("text:第二条") >= 2)
+        expect(app.shows(model)).toBe(false)
+        expect(app.requests().some(r => r.method === "PATCH")).toBe(false)
+      } finally {
+        release()
+      }
+      await app.waitFor(model)
       if (pane === "inactive") {
         await app.type("id:message-input", "原会话的待发稿")
         await app.press("id:session-one")
@@ -378,7 +397,13 @@ for (const pane of ["inactive", "split"] as const)
       submitted = true
       await submit(app, "two", "pin")
       await app.waitUntil(() => app.enabled("id:session-one"))
-      expect(app.requests().filter(r => r.method === "PATCH").length).toBe(field === "unchanged" ? 1 : 0)
+      const writes = app.requests().filter(r => r.method === "PATCH")
+      expect(writes.length).toBe(field === "unchanged" ? 1 : 0)
+      if (field === "unchanged") {
+        expect(writes[0].url).toBe(api + "sessions/two")
+        expect(new Headers(writes[0].headers).get("if-match")).toBe(next)
+        expect(JSON.parse(writes[0].body!)).toEqual({ pinned: true })
+      }
       expect(app.shows("id:sidebar-check-two")).toBe(false)
       expect(app.shows("text:one 正文")).toBe(true)
       expect(app.shows("text:two 正文")).toBe(pane === "split")

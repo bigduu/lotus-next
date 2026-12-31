@@ -12,6 +12,7 @@ import { DraftExchange } from "./DraftExchange"
 import { fileLimit } from "./attachments"
 import { dropHint } from "./DropImages"
 import { createDraftCompletion } from "./draftCompletion"
+import { SupervisorReview } from "./SupervisorDelivery"
 import { text as tr, localize as l } from "./preferences"
 import { Scroll, Text, View, cleanup, effect, signal, windowSize } from "nsh"
 import { permissionScope } from "./ComposerPermission"
@@ -267,6 +268,9 @@ function editorSurface(
         </If>
         <If when={!!c.detachedDraft?.()}>
           <DetachedNotice chat={c} />
+        </If>
+        <If when={!!c.supervisor}>
+          <SupervisorReview outbox={c.supervisor} canSend={c.canSendWork} send={c.sendWork} />
         </If>
         <If when={!!c.workReference?.()}>
           <View class="flex-row items-center gap-2 px-2 py-1">
