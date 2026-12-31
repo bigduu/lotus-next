@@ -94,10 +94,9 @@ export const knownImageRoute = {
 }
 
 export const contextRoutes = {
-  [api + "skills?include_disabled=true&include_management=true&refresh=true"]: {
-    body: { skills: [{ id: "local", name: "Local" }] },
+  [api + "skills?refresh=true"]: {
+    body: { skills: [{ id: "local", name: "Local", prompt: "Skill instructions" }] },
   },
-  [api + "bamboo/config"]: { body: { skills: { disabled: [] } } },
   [api + "prompt-presets"]: {
     body: { prompts: [{ id: "p", name: "Preset", content: "Private context", is_default: false }] },
   },
