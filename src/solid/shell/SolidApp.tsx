@@ -16,6 +16,7 @@ import {
   discussionsService, type DiscussionBinding, type DiscussionMember,
 } from "@services/discussions"
 import type { WorkExecutionSession } from "@services/tickets/projectBoard"
+import { hasPendingTicketDecision } from "@services/tickets/decisionReceipts"
 import { WORK_SESSION_BINDING_FEATURE } from "@services/tickets/types"
 import { backendSupports, onBackendFeatures } from "@/lib/backendFeatures"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
@@ -552,13 +553,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const authority = rootAuthority.authority
     return authority ? JSON.stringify([authority.birthToken, authority.epoch, authority.enabled]) : ""
   }
-  const tickets = createTicketWork({
-    sessionId: currentSession,
-    ownerAccess: () => props.ownerAccess,
-    authorityKey: workAuthorityKey,
-    authorityBlocked: () => rootAuthority.unsafe,
-    deferRead: () => rootAuthority.loading && !rootAuthority.authority && !rootAuthority.unsafe,
-  })
   const ingress = createTicketIngress(currentSession, () => rootAuthority.unsafe || chat.executionCompatibility.blocked, {
     owner: () => {
       const session = chat.currentChat
@@ -568,6 +562,21 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     },
     messages: () => chat.messages,
     draft: createStoreSelector(appStore, state => state.inputStates[state.currentSessionId ?? ""]),
+  })
+  // Only the host can rule out a non-default Work binding. Preserve the old
+  // negotiation for unresolved deliveries across reloads and host upgrades.
+  const ticketSession = createMemo(() => {
+    const id = currentSession()
+    if (!id || !props.ownerAccess) return null
+    if (id === DEFAULT_SUPERVISOR_SESSION_ID || !capabilities.includes("tickets.default_supervisor_ingress.v1")) return id
+    return ingress.pending || hasPendingTicketDecision(id) ? id : null
+  })
+  const tickets = createTicketWork({
+    sessionId: ticketSession,
+    ownerAccess: () => props.ownerAccess,
+    authorityKey: workAuthorityKey,
+    authorityBlocked: () => rootAuthority.unsafe,
+    deferRead: () => rootAuthority.loading && !rootAuthority.authority && !rootAuthority.unsafe,
   })
   const ticketScope = () => tickets.state?.current.scope
   const semanticIngress = () => ingress.pending ||
