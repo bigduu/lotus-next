@@ -1,4 +1,4 @@
-import { expect, test, type App } from "nsh/test"
+import { expect, test, type App, type OpenOptions } from "nsh/test"
 import { sideReference } from "./SideReference"
 import { api, bootstrap, composerApp, root, type Routes } from "./composerHarness"
 
@@ -47,14 +47,15 @@ const writes = (app: App) => app.requests().filter(r => r.method !== "GET")
   .slice(verifiedCompletion.has(app) ? 1 : 0)
   .map(({ method, url, body }) => ({ method, url, body }))
 const noWrite = (app: App) => expect(writes(app)).toEqual([])
-const visit = async (routes: Routes = {}, width = 1120, locale = "zh-CN", draft = "") => {
+const visit = async (routes: Routes = {}, width = 1120, locale = "zh-CN", draft = "", clock?: OpenOptions["clock"]) => {
   const app = await composerApp("one", {
     [list]: { body: { sessions: [root], total: 1, features: ["session_side_chat"] } },
     [history]: { body: page() },
     [endpoint]: { body: source },
     ["POST " + completion]: { body: { suffix: "" } },
     ...routes,
-  }, { "lotus.preferences.v1": JSON.stringify({ locale, completion: true }) }, "./ConnectedAppFixture.tsx")
+  }, { "lotus.preferences.v1": JSON.stringify({ locale, completion: true }) }, "./ConnectedAppFixture.tsx",
+    undefined, false, clock)
   await app.waitFor("text:First session")
   if (draft) {
     await app.type(editor, draft)
@@ -103,6 +104,37 @@ for (const width of [360, 1280]) test("side response appends once to an editable
   expect(JSON.stringify(app.storage()).includes("另一个未发送问题")).toBe(false)
   noWrite(app)
 })
+
+for (const [width, destination] of [[360, "main"], [1280, "main"], [1280, "side"]] as const)
+  test("the next key after a side quote goes to the " + destination + " editor at " + width, async () => {
+    const app = await visit({}, width, "zh-CN", "甲", {})
+    const question = "id:side-question", clock = app.clock!
+    await app.waitFor(quote)
+    await app.type(question, "乙")
+    await app.waitUntil(() => app.enabled(quote))
+    // Hold the next display frame while the verified quote becomes visible.
+    // Device targets own their frames and still exercise the same keystrokes.
+    try {
+      clock.pause()
+    } catch (error) {
+      if ((error as { code?: string }).code !== "ERR_NSH_TEST_UNSUPPORTED") throw error
+    }
+    await app.press(quote)
+    const result = "甲\n\n> 原文的引用\n> /goal stay quoted"
+    await app.waitUntil(() => app.value(editor) === result)
+    if (destination === "side") {
+      await app.waitUntil(() => app.enabled(question))
+      await app.type(question, "丙")
+      expect(app.value(question)).toBe("乙丙")
+      // Cross the frame that used to move focus away from the user's new edit.
+      await clock.runFor(20)
+    }
+    await app.keyboard.press("x")
+    expect(app.value(editor)).toBe(destination === "main" ? result + "x" : result)
+    expect(shown(app)).toBe(width === 1280)
+    if (shown(app)) expect(app.value(question)).toBe(destination === "side" ? "乙丙x" : "乙")
+    noWrite(app)
+  })
 
 test("a side reference can reveal an older, verified main message without changing the draft", async () => {
   const older = history + "?limit=100&before_message_id=1.page"

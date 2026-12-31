@@ -1713,8 +1713,10 @@ export function createConversation(primary: Primary | false = false, restoreBack
     applyDraft({ text: value, images: [], files: [] })
     if (floating) dock.close()
     notice.set(tr("side_chat_added_to_draft"))
-    editor.focusAfterLayout(input, () => sideTarget() === scope && !locked() && draft() === value &&
-      (!panel() || (panel() === "session" && inspectorTab() === "side")))
+    // NSH orders the caret command after the text and panel changes. Waiting for
+    // a frame would lose the next key or take focus back from a newer edit.
+    if (editor.ready() === input && sideTarget() === scope && !locked() && draft() === value &&
+        (!panel() || (panel() === "session" && inspectorTab() === "side"))) input.focus()
     return true
   }
   function personalTarget() {
