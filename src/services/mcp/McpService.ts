@@ -1,6 +1,7 @@
 import { credentialChange, type CredentialChange } from "@/lib/maskedSettingsValue";
 import { apiClient, isApiError } from "../api";
 import { isMcpStringArray } from "./importParser";
+import { parseStatus } from "./connection";
 import { isMcpRecord, McpImportFailure, readMcpImportResult } from "./importConfig";
 import {
   createDefaultMcpServerConfig,
@@ -10,7 +11,6 @@ import {
   DEFAULT_REQUEST_TIMEOUT_MS,
   DEFAULT_HTTP_CONNECT_TIMEOUT_MS,
   DEFAULT_STDIO_STARTUP_TIMEOUT_MS,
-  ServerStatus,
   type McpActionResponse,
   type McpImportRequest,
   type McpImportResult,
@@ -28,24 +28,6 @@ function serverPath(id: string) {
   if (!isMcpServerPathId(id)) throw new Error("Invalid MCP server path");
   return `mcp/servers/${encodeURIComponent(id)}`;
 }
-
-const parseStatus = (value: unknown): ServerStatus => {
-  const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
-  switch (normalized) {
-    case ServerStatus.Connecting:
-      return ServerStatus.Connecting;
-    case ServerStatus.Ready:
-      return ServerStatus.Ready;
-    case ServerStatus.Degraded:
-      return ServerStatus.Degraded;
-    case ServerStatus.Error:
-      return ServerStatus.Error;
-    case ServerStatus.Stopped:
-      return ServerStatus.Stopped;
-    default:
-      return value == null ? ServerStatus.Stopped : ServerStatus.Unknown;
-  }
-};
 
 const toNumber = (value: unknown, fallback: number): number => {
   if (typeof value === "number" && Number.isFinite(value)) {

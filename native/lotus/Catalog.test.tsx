@@ -892,9 +892,9 @@ test("MCP and plugin statuses translate while keeping diagnostics out of the UI"
       },
     },
   })
-  await app.waitFor("text:标准输入输出 · 已停止")
+  await app.waitFor("text:标准输入输出 · 已关闭")
   await app.press("id:catalog-english")
-  await app.waitFor("text:Standard I/O · Stopped")
+  await app.waitFor("text:Standard I/O · Off")
   await app.press("id:tab-plugins")
   await app.waitFor("id:catalog-card-0")
   await app.press("id:catalog-card-0")

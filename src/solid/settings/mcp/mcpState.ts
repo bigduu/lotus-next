@@ -2,6 +2,9 @@ import { getApiErrorCode, isApiError } from "@services/api/errors"
 import { ServerStatus, type McpServer, type McpServerConfig } from "@services/mcp"
 import { observableMcpConfig } from "@services/mcp/importConfig"
 import { isMcpServerPathId } from "@services/mcp/types"
+import type { Connection } from "@services/mcp/connection"
+
+export { connection, statusLabels, type AppAction, type Connection } from "@services/mcp/connection"
 
 export class UnconfirmedEdit extends Error {}
 
@@ -26,31 +29,8 @@ export function canReconnect(server: McpServer) {
     status === ServerStatus.Stopped || status === ServerStatus.Error || status === ServerStatus.Degraded)
 }
 
-export type AppAction = "enable" | "disable" | "refresh" | "reconnect" | "undo"
 export type AppTab = "tools" | "config"
 export type AppFilter = "all" | "ready" | "attention" | "off"
-
-export function connection(server: McpServer, confirmed: boolean, pending?: AppAction) {
-  if (pending === "disable") return "closing"
-  if (pending && pending !== "refresh") return ServerStatus.Connecting
-  if (!confirmed) return ServerStatus.Unknown
-  const runtime = server.runtime
-  const status = runtime?.status ?? ServerStatus.Stopped
-  if (status !== ServerStatus.Stopped) return status
-  if (!server.enabled) return "off"
-  if (runtime?.connected_at || runtime?.disconnected_at || runtime?.last_ping_at || runtime?.restart_count || runtime?.last_error) {
-    return ServerStatus.Stopped
-  }
-  return "idle"
-}
-
-export type Connection = ReturnType<typeof connection>
-
-export const statusLabels = {
-  ready: "mcp_connected", connecting: "connecting_a898478b", closing: "mcp_closing",
-  degraded: "degraded_ab342d36", error: "mcp_failed", unknown: "mcp_status_unknown",
-  stopped: "stopped_f006455e", idle: "mcp_enabled_idle", off: "mcp_disabled",
-} as const
 
 export function matchesFilter(state: Connection, filter: AppFilter) {
   if (filter === "all") return true

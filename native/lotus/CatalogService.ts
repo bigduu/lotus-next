@@ -1,4 +1,5 @@
 import { request, type PermissionMode } from "./BambooSession"
+import { connection, parseStatus, statusLabels } from "../../src/services/mcp/connection"
 import { permissionModes } from "../../src/shared/i18n/permissionModes"
 import { catalog } from "./locales/catalog"
 import { text as tr, localize as l } from "./preferences"
@@ -175,21 +176,32 @@ function readRules(data: Data): Rule[] {
   })
 }
 const degraded = () => l("服务降级", "Degraded", "服務降級", "機能制限中", "Service dégradé", "सेवा सीमित है")
-function mcpStatus(state: string) {
-  switch (state) {
-    case "ready":
-      return tr("plugin_connected")
-    case "connecting":
-      return tr("connecting_a898478b")
-    case "degraded":
-      return degraded()
-    case "error":
-      return l("连接异常", "Connection error", "連線異常", "接続エラー", "Erreur de connexion", "कनेक्शन में त्रुटि")
-    case "stopped":
-      return tr("stopped_f006455e")
-    default:
-      return l("状态未知", "Unknown status", "狀態未知", "状態不明", "État inconnu", "स्थिति अज्ञात")
+function mcpObservation(item: Data, enabled: boolean) {
+  // Older inventories flattened runtime fields onto the server. Newer hosts
+  // supply them under runtime, sometimes with only the counters at top level.
+  const runtime = object(item.runtime ?? item)
+  function history(key: string) {
+    const value = runtime[key] ?? item[key]
+    check(value == null || typeof value === "string")
+    return value ?? undefined
   }
+  const toolCount = count(runtime.tool_count ?? item.tool_count ?? 0)
+  const restartCount = count(runtime.restart_count ?? item.restart_count ?? 0)
+  const lastPing = history("last_ping_at")
+  const state = connection({
+    enabled,
+    runtime: {
+      status: parseStatus(runtime.status ?? item.status),
+      tool_count: toolCount,
+      restart_count: restartCount,
+      last_ping_at: lastPing,
+      connected_at: history("connected_at"),
+      disconnected_at: history("disconnected_at"),
+      last_error: history("last_error"),
+    },
+  }, true)
+  // Keep diagnostic text out of both the rendered row and its search index.
+  return { state, toolCount, restartCount, lastChecked: lastPing == null ? undefined : date(lastPing) } as const
 }
 function pluginStatus(state: string) {
   switch (state) {
@@ -441,13 +453,11 @@ async function readCatalog(base: string, tab: string, data: Data): Promise<Page>
         rows: records(data.servers).map(({ id, item, title }) => {
           const config = object(item.config),
             transport = object(config.transport),
-            runtime = object(item.runtime ?? item),
             enabled = bool(item.enabled)
           check(config.id === undefined || config.id === id)
           const type = string(transport.type)
           check(config.enabled === undefined || config.enabled === enabled)
           check(["stdio", "streamablehttp", "streamable_http"].includes(type))
-          const status = string(runtime.status).toLowerCase()
           const channel = () =>
             type === "stdio"
               ? l(
@@ -463,15 +473,15 @@ async function readCatalog(base: string, tab: string, data: Data): Promise<Page>
             string(transport.command)
             check(transport.args === undefined || list(transport.args).every((a) => typeof a === "string"))
           } else string(transport.url)
-          const toolCount = count(runtime.tool_count ?? 0),
-            restartCount = count(runtime.restart_count ?? 0),
-            lastPing = date(runtime.last_ping_at)
+          const { state, toolCount, restartCount, lastChecked } = mcpObservation(item, enabled)
           const row: Entry = {
             id,
             title,
-            category: enabledLabel(enabled),
+            get category() {
+              return enabledLabel(enabled)
+            },
             get summary() {
-              return channel() + " · " + mcpStatus(status)
+              return channel() + " · " + (state === "degraded" ? degraded() : tr(statusLabels[state]))
             },
             get details() {
               return [
@@ -486,7 +496,7 @@ async function readCatalog(base: string, tab: string, data: Data): Promise<Page>
                 ).replace("{{n}}", String(restartCount)),
                 l("上次检查", "Last checked", "上次檢查", "最終確認", "Dernière vérification", "पिछली जाँच") +
                   "  " +
-                  lastPing,
+                  (lastChecked ?? tr("none_yet_b336a174")),
               ]
             },
             toggle: { enabled, stamp: type },

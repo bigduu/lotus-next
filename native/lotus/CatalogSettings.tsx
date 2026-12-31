@@ -793,7 +793,7 @@ function GenericCatalog(props: CatalogProps) {
                     role="button"
                     accessible
                     focusable
-                    accessibilityLabel={row().title}
+                    accessibilityLabel={props.tab === "mcp" ? row().title + " · " + row().summary : row().title}
                     accessibilityState={{ expanded: expanded() === row().id }}
                     onPress={() => expanded.set(expanded() === row().id ? "" : row().id)}
                     focusVisibleStyle={focusRing()}
@@ -801,7 +801,9 @@ function GenericCatalog(props: CatalogProps) {
                   >
                     <View class="min-w-0 flex-1 gap-1">
                       <Text class="truncate text-sm font-medium text-foreground">{row().title}</Text>
-                      <Text class="truncate text-xs text-muted-foreground">{row().summary}</Text>
+                      <Text class={props.tab === "mcp" ? "text-xs text-muted-foreground" : "truncate text-xs text-muted-foreground"}>
+                        {row().summary}
+                      </Text>
                       <If when={row().fraction !== undefined}>
                         <View class="mt-1 h-1 rounded-full bg-secondary">
                           <View
