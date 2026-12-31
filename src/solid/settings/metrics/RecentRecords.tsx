@@ -9,9 +9,11 @@ import type { MetricsSectionStatus } from "./createMetricsDashboard"
 import { createMetricFormatters, elapsed } from "./format"
 import { MetricDialog } from "./MetricDialog"
 import { ModelMark } from "./ModelMark"
+import { recordStatus, isIssue, type MetricRecord } from "@services/metrics/metricsRecord"
 import "./records.css"
 
-type MetricRecord = SessionMetrics | ForwardRequestMetrics
+export { isIssue }
+
 type RecordKind = "sessions" | "forward"
 
 interface RecentRecordsProps {
@@ -38,17 +40,6 @@ const STATUS_LABEL = {
   success: "successful_053461ce",
   error: "failed_28384d7a",
 } as const satisfies Record<SessionStatus | ForwardStatus, Parameters<ReturnType<typeof createUiText>>[0]>
-
-function recordStatus(record: MetricRecord) {
-  if (record.status || !("forward_id" in record)) return record.status
-  if (record.error || (record.status_code ?? 0) >= 400) return "error"
-  return null
-}
-
-export function isIssue(record: MetricRecord): boolean {
-  const status = recordStatus(record)
-  return status === "error" || status === "cancelled"
-}
 
 function recordId(record: MetricRecord) {
   return "forward_id" in record ? record.forward_id : record.session_id

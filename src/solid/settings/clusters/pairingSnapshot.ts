@@ -1,4 +1,4 @@
-import type { PairingMode } from "@services/config/SettingsService"
+import type { PairingMode } from "../../../services/config/workerPairing"
 
 export const modeLabels = {
   plan: "pairing_plan",

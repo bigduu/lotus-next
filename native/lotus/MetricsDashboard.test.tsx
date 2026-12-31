@@ -11,7 +11,7 @@ type Mock = Exclude<NonNullable<OpenOptions["network"]>, string>
 const usage = { prompt_tokens: 210, completion_tokens: 21, total_tokens: 231 }
 const session = {
   session_id: "s1",
-  started_at: "2026-12-01T07:00:00Z",
+  started_at: first + "T07:00:00Z",
   model: "lotus-2",
   total_rounds: 1,
   status: "completed",

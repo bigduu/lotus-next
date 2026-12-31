@@ -4,20 +4,9 @@ import { advancedSource, type Advanced, type AdvancedSource } from "./RuntimeAdv
 import { channelPath, readChannels } from "./RuntimeChannels"
 import { text, type LabelKey } from "./preferences"
 import { readFabric, type Fabric } from "./RuntimeFabric"
-import { sendRequest } from "./BambooSession"
-import type {
-  ModelMetrics,
-  MetricsUsageBreakdownResponse,
-  ForwardEndpointMetrics,
-  ForwardRequestMetrics,
-  MemoryTimelinePoint,
-  SessionMetrics,
-  SessionDetail,
-  ThresholdSweep,
-  MetricsSummary,
-  UnifiedSummary,
-  UnifiedTimelinePoint,
-} from "../../src/services/metrics/types"
+import { BambooResponseError, sendRequest } from "./BambooSession"
+import { metricSource, type MetricData } from "./MetricSource"
+export type { MetricData } from "./MetricSource"
 export const preferences = {
   enabled: "允许通知",
   on_clarification: "需要澄清",
@@ -70,20 +59,6 @@ export type Line = {
   checked?: boolean
   pick?: boolean
   numeric?: number | null
-}
-export type MetricData = {
-  start: string
-  end: string
-  updated: number
-  summary: UnifiedSummary | null
-  chat: MetricsSummary | null
-  models: ModelMetrics[] | null
-  sessions: SessionMetrics[] | null
-  trend: UnifiedTimelinePoint[] | null
-  usage: MetricsUsageBreakdownResponse | null
-  endpoints: ForwardEndpointMetrics[] | null
-  memories: MemoryTimelinePoint[] | null
-  requestsAvailable: boolean
 }
 export interface Snapshot {
   metrics?: MetricData
@@ -177,7 +152,7 @@ export function contextConfirmed(source: Snapshot, current: Snapshot, strategy: 
   const policy = retrievalChanges(source.context, strategy)
   return !policy || Object.entries(policy).every(([key, value]) => saved?.[key as keyof RetrievalPolicy] === value)
 }
-export function runtimeService(base: string, alive: () => boolean, supportsStateFirst = false) {
+export function runtimeService(base: string, alive: () => boolean, supportsStateFirst = false, denied = () => {}) {
   async function call<T>(path: string, method = "GET", body?: unknown): Promise<T> {
     if (!alive()) throw Error()
     const response = await sendRequest(
@@ -191,6 +166,7 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
     )
     if (!alive()) throw Error()
     if (response.status === 409 || response.status === 412) throw Error("conflict")
+    if (response.status === 401 || response.status === 403) throw new BambooResponseError(response.status)
     if (!response.ok) throw Error()
     return response.status === 204 ? (undefined as T) : ((await response.json()) as T)
   }
@@ -370,207 +346,7 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
     const data = await loadInventory(call)
     return { inventory: data, rows: inventoryRows(data) }
   }
-  async function sweep(start: string, end: string) {
-    const report = await optional<ThresholdSweep>(
-      "agent/metrics/compression-threshold-sweep?startDate=" + start + "&endDate=" + end,
-    )
-    return report &&
-      report.range?.startDate === start &&
-      report.range.endDate === end &&
-      report.excluded &&
-      report.assumptions &&
-      Array.isArray(report.groups) &&
-      report.groups.every(
-        (g) =>
-          g &&
-          Array.isArray(g.candidates) &&
-          g.recommendation &&
-          (g.recommendation.kind === "insufficient_sample" || g.recommendation.band),
-      )
-      ? report
-      : null
-  }
-  async function sessionDetail(id: string) {
-    if (!id || id === "." || id === ".." || /[\\/]/.test(id)) return null
-    const result = await optional<SessionDetail>("metrics/sessions/" + encodeURIComponent(id))
-    return result?.session?.session_id === id &&
-      Array.isArray(result.rounds) &&
-      result.rounds.every((r) => r?.session_id === id && Array.isArray(r.tool_calls))
-      ? result
-      : null
-  }
-  async function metrics(days: number, end = new Date().toISOString().slice(0, 10)): Promise<Snapshot> {
-    if (!Number.isInteger(days) || days < 1 || days > 365 || !/^\d{4}-\d\d-\d\d$/.test(end)) throw Error()
-    const first = new Date(end)
-    first.setUTCDate(first.getUTCDate() - days + 1)
-    const start = first.toISOString().slice(0, 10)
-    const date = "?start_date=" + start + "&end_date=" + end
-    const [summary, models, sessions, trend, usage, endpoints, requests, memories] = await Promise.all([
-      optional<UnifiedSummary>("metrics/v2/summary" + date),
-      optional<ModelMetrics[]>("metrics/by-model" + date),
-      optional<SessionMetrics[]>("metrics/sessions" + date + "&limit=100"),
-      optional<UnifiedTimelinePoint[]>("metrics/v2/timeline?days=" + days + "&end_date=" + end),
-      optional<MetricsUsageBreakdownResponse>("metrics/usage-breakdown" + date),
-      optional<ForwardEndpointMetrics[]>("metrics/forward/by-endpoint" + date),
-      optional<ForwardRequestMetrics[]>("metrics/forward/requests" + date + "&limit=50"),
-      optional<MemoryTimelinePoint[]>("metrics/memory/timeline?days=" + days + "&end_date=" + end),
-    ])
-    const chat = summary?.chat || (await optional<MetricsSummary>("metrics/summary" + date))
-    if (!chat && !models && !sessions && !trend && !usage && !endpoints && !requests && !memories) throw Error()
-    const combined = summary?.combined
-    const stats = combined
-      ? "总计 " +
-        count(combined.total_tokens) +
-        " tokens   ·   " +
-        count(combined.total_requests) +
-        " 次请求   ·   " +
-        count(combined.total_errors) +
-        " 次错误"
-      : chat
-        ? "聊天 " +
-          count(chat.total_tokens?.total_tokens) +
-          " tokens   ·   " +
-          count(chat.total_sessions) +
-          " 个会话   ·   " +
-          count(chat.total_tool_calls) +
-          " 次工具调用"
-        : ""
-    const rows: Line[] = []
-    if (chat)
-      rows.push({
-        id: "chat",
-        kind: "overview",
-        name: "聊天",
-        detail:
-          "输入 " +
-          count(chat.total_tokens?.prompt_tokens) +
-          " · 输出 " +
-          count(chat.total_tokens?.completion_tokens) +
-          " · 压缩节省 " +
-          count(chat.total_tokens_saved) +
-          " tokens",
-      })
-    for (const m of models || [])
-      rows.push({
-        id: "model:" + m.model,
-        name: m.model,
-        kind: "model",
-        detail:
-          count(m.tokens?.total_tokens) +
-          " tokens · " +
-          count(m.sessions) +
-          " 个会话 · " +
-          count(m.rounds) +
-          " 轮 · " +
-          count(m.tool_calls) +
-          " 次工具调用",
-      })
-    for (const m of trend || [])
-      rows.push({
-        id: "day:" + m.date,
-        name: m.date,
-        kind: "day",
-        detail: count(m.total_tokens) + " tokens · 聊天 " + count(m.chat_tokens) + " · 转发 " + count(m.forward_tokens),
-      })
-    if (usage) {
-      rows.push({
-        id: "usage",
-        name: "工具调用",
-        kind: "overview",
-        detail:
-          "内置 " +
-          count(usage.core_tool_calls) +
-          " · 技能 " +
-          count(usage.skill_load_calls) +
-          " · MCP " +
-          count(usage.mcp_calls),
-      })
-      const rank = (kind: RuntimeKind, name: string, amount: number) =>
-        rows.push({ id: kind + ":" + rows.length, name, kind, detail: count(amount) + " 次" })
-      for (const item of usage.top_core_tools ?? []) rank("coreTool", item.name, item.count)
-      for (const item of usage.top_skills ?? []) rank("skill", item.skill_id, item.count)
-      for (const item of usage.top_mcp_servers ?? []) rank("mcpServer", item.server_id, item.count)
-      for (const item of usage.top_mcp_tools ?? []) rank("mcpTool", item.server_id + " · " + item.tool_name, item.count)
-    }
-    const endpoint = (name: string) => (/^\/[a-zA-Z0-9_./-]+$/.test(name) ? name : "其他转发端点")
-    for (const record of endpoints ?? [])
-      rows.push({
-        id: "endpoint:" + rows.length,
-        kind: "endpoint",
-        name: endpoint(record.endpoint),
-        detail:
-          count(record.requests) +
-          " 次请求 · 失败 " +
-          count(record.failed) +
-          " · " +
-          count(record.tokens?.total_tokens) +
-          " tokens",
-      })
-    for (const record of requests ?? [])
-      rows.push({
-        id: "forward:" + rows.length,
-        kind: "request",
-        name: record.model + " · " + endpoint(record.endpoint),
-        detail:
-          record.started_at +
-          " · HTTP " +
-          count(record.status_code) +
-          " · " +
-          count(record.token_usage?.total_tokens) +
-          " tokens · " +
-          count(record.duration_ms) +
-          " ms",
-      })
-    for (const record of memories ?? [])
-      rows.push({
-        id: "memory:" + rows.length,
-        kind: "memoryTrend",
-        name: record.label,
-        detail:
-          "新增 " +
-          count(record.created_memories) +
-          " · 更新 " +
-          count(record.updated_memories) +
-          " · 共 " +
-          count(record.total_memories) +
-          " 条",
-      })
-    for (const s of sessions || [])
-      rows.push({
-        id: "s:" + s.session_id,
-        name: s.model + " · " + statusLabel(s.status),
-        kind: "session",
-        detail:
-          s.session_id +
-          " · " +
-          count(s.total_token_usage?.total_tokens) +
-          " tokens · " +
-          count(s.total_rounds) +
-          " 轮",
-      })
-    return {
-      rows,
-      metrics: {
-        start,
-        end,
-        updated: Date.now(),
-        summary,
-        chat,
-        models,
-        sessions,
-        trend,
-        usage,
-        endpoints,
-        memories,
-        requestsAvailable: Array.isArray(requests),
-      },
-      stats,
-      warning:
-        !combined || !models || !sessions || !trend || !usage || !endpoints || !requests || !memories
-          ? "部分指标不可用，仅显示已返回的数据。"
-          : "",
-    }
-  }
+  const { metrics, sweep, sessionDetail, scope } = metricSource(base, alive, denied)
   async function load(tab: string, days: number, end?: string) {
     switch (tab) {
       case "env":
@@ -650,8 +426,10 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
   }
   return {
     load,
+    clusters,
     sweep,
     sessionDetail,
+    scope,
     limit,
     setting,
     variable,

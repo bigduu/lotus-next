@@ -12,7 +12,7 @@ function Fixture() {
   return (
     <Scroll class="flex-1 bg-background">
       <View class="gap-4 p-6">
-        <View class="flex-row gap-3">
+        <View class="flex-row flex-wrap gap-3">
           <Each of={["system", "env", "notifications", "clusters", "config-share", "metrics"]} key={(key) => key}>
             {(key) => (
               <View testID={key()} onPress={() => tab.set(key())}>

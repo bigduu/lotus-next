@@ -1,4 +1,5 @@
 import { createMemo, createSignal, onSettled } from "solid-js"
+import { canRunNode } from "@services/config/nodeAction"
 import { isApiError } from "@services/api"
 import { settingsService, type FabricCluster, type FabricNode, type NodeAction } from "@services/config/SettingsService"
 import { createUiText } from "../../shell/uiText"
@@ -213,13 +214,7 @@ export function createClusterFabric() {
   }
 
   function canRun(node: FabricNode, action: NodeAction) {
-    if (operation() || loading() || loadError()) return false
-    if (action === "test") return true
-    const status = node.state?.status ?? "not_deployed"
-    if (action === "stop") return status !== "not_deployed" && status !== "stopped"
-    // Both deployments can replace an existing worker, even a disconnected one.
-    return node.enabled && (status === "not_deployed" || status === "stopped" ||
-      (status === "failed" && !node.state?.worker_id && !node.state?.remote_pid))
+    return !operation() && !loading() && !loadError() && canRunNode(node, action)
   }
 
   async function runAction(node: FabricNode, action: NodeAction) {

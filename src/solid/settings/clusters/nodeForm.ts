@@ -113,6 +113,7 @@ export function buildNodeRequest(form: NodeForm, original: FabricNode | undefine
     deploy: {
       artifact_path: form.artifactPath.trim() || undefined,
       artifact_sha256: original?.deploy?.artifact_sha256,
+      tls_ca_cert: original?.deploy?.tls_ca_cert ?? undefined,
       remote_dir: form.remoteDir.trim() || undefined,
       default_role: form.defaultRole.trim() || undefined,
       model: form.model.trim() || undefined,
