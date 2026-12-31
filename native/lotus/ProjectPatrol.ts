@@ -76,22 +76,30 @@ export function accessDenied(error: unknown) {
     : error instanceof Error && error.message === "forbidden"
 }
 
-export async function readProjectPatrol(selection: PatrolSelection, active: () => boolean, signal: AbortSignal) {
-  const { base, page, ticket, project, details } = selection
-  const current = () => !signal.aborted && active()
-  const api = projectClient(base, current)
+// An independent admission cannot unlock the editor. The caller must still
+// own the same selection after each read and before any operation.
+export function projectSelectionAccess(selection: PatrolSelection, current: () => boolean) {
+  const { project } = selection
+  const api = projectClient(selection.base, current)
   verifySelection(selection)
-  // Use an independent read admission so closing this panel cannot unlock or
-  // revoke the ticket editor. Verify the project and snapshot before and after.
   async function verify() {
     await api.owner()
     const fresh = await api.manifest(project.id)
     if (fresh.status !== project.status || fresh.revision !== project.revision
       || fresh.created_at !== project.created_at || fresh.project_path !== project.project_path
       || fresh.project_manager_session_id !== project.project_manager_session_id) throw Error("conflict")
-    verifyScope(selection, await api.call<TicketScope>("tickets/scope"))
+    const scope = await api.call<TicketScope>("tickets/scope")
+    verifyScope(selection, scope)
     ensure(current())
+    return scope
   }
+  return { api, verify }
+}
+
+export async function readProjectPatrol(selection: PatrolSelection, active: () => boolean, signal: AbortSignal) {
+  const { base, page, ticket, project, details } = selection
+  const current = () => !signal.aborted && active()
+  const { verify } = projectSelectionAccess(selection, current)
   await verify()
   const now = Date.now(), authorityEpoch = page.snapshot.authority_epoch
   const owner = currentAssignment({ workId: ticket.id, generation: ticket.generation, authorityEpoch,

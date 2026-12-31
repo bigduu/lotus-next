@@ -25,7 +25,6 @@ import { validActions, type ScopedAction } from "../../src/services/scopedAction
 import {
   ensure,
   safeId,
-  hostPath,
   supervisorId,
   verifyTicketProject,
   type ProjectClient,
@@ -149,19 +148,6 @@ export function workUnavailableKey(s: TicketScope) {
     return "noScope"
   if (s.capabilities?.ticket_scope_v1 !== true) return "unsupported"
   return ""
-}
-interface RunTarget {
-  project_id: string
-  scope_id: string
-  work_id: string
-  record_revision: number
-  authority_epoch: number
-}
-export interface RunPlan {
-  target: RunTarget
-  project_revision: number
-  worktrees: { worktree: string; head: string; branch: string }[]
-  sections: { id: string; name: string }[]
 }
 export const labels = {
   get pause() {
@@ -626,64 +612,6 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
     )
     return receipt.committed_seq
   }
-  async function plan(page: Board, t: Ticket) {
-    ensure(ticketActions(page, t).includes("start"))
-    const target: RunTarget = {
-      project_id: p.id,
-      scope_id: t.scope_id,
-      work_id: t.id,
-      record_revision: t.record_revision,
-      authority_epoch: page.snapshot.authority_epoch,
-    }
-    const result = await api.call<RunPlan>("tickets/project-run", "POST", { target })
-    ensure(
-      Object.keys(target).every((k) => result.target[k as keyof RunTarget] === target[k as keyof RunTarget]) &&
-        result.project_revision === p.revision &&
-        Array.isArray(result.worktrees) &&
-        Array.isArray(result.sections) &&
-        result.worktrees.every((w) => hostPath(w.worktree) && w.head && w.branch) &&
-        result.sections.every((s) => safeId(s.id) && s.name),
-    )
-    return result
-  }
-  async function start(page: Board, t: Ticket, plan: RunPlan, path: string, section: string) {
-    ensure(
-      ticketActions(page, t).includes("start") &&
-        plan.target.work_id === t.id &&
-        plan.target.project_id === p.id &&
-        plan.target.record_revision === t.record_revision &&
-        plan.project_revision === p.revision,
-    )
-    const tree = plan.worktrees.find((w) => w.worktree === path)
-    ensure(tree && (plan.sections.length ? plan.sections.some((s) => s.id === section) : !section))
-    await authority(page, t)
-    const operation_id = crypto.randomUUID()
-    const result = await api.call<{
-      operation_id: string
-      status: string
-      work_id: string
-      assignment_id: string
-      errors: unknown[]
-    }>("tickets/project-run", "POST", {
-      target: plan.target,
-      start: {
-        operation_id,
-        project_revision: p.revision,
-        section_id: section || null,
-        worktree: tree.worktree,
-        head: tree.head,
-        branch: tree.branch,
-      },
-    })
-    ensure(
-      result.operation_id === operation_id &&
-        result.work_id === t.id &&
-        result.status === "accepted_for_dispatch" &&
-        result.assignment_id &&
-        Array.isArray(result.errors),
-    )
-    return result.errors.length ? ("assignmentFailed" as const) : ("runSent" as const)
-  }
   const key = (s: ProjectSession) => JSON.stringify([origin, p.id, s.id, s.created_at])
   function bindable(page: Board, t: Ticket, s: ProjectSession) {
     const prior = pending.get(key(s))
@@ -735,7 +663,7 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
     pending.delete(key(s))
     return "bindSent" as const
   }
-  return { read, inspect, update, prepareReply, plan, start, bindable, bind, handoff, observeScope }
+  return { read, inspect, update, prepareReply, bindable, bind, handoff, observeScope }
 }
 export type BoardPage = Board
 export type Details = Inspection

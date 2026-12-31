@@ -4,6 +4,7 @@ import { text, localize } from "./preferences"
 import { computed, cleanup, signal, Text, View } from "nsh"
 import { Button, Modal, TextField } from "../lotus-kit"
 import { ProjectArtifacts } from "./ProjectArtifacts"
+import { ProjectSubmissionReport, type ReportAccess } from "./ProjectSubmissionReport"
 import { approval, type RequestDecision } from "./ProjectReview"
 import type { ProjectClient } from "./ProjectService"
 import type { Details, TicketScope } from "./ProjectTickets"
@@ -20,6 +21,7 @@ export function ProjectHistory(props: {
   focused?: boolean
   scope: TicketScope | null
   api: ProjectClient
+  reports?: ReportAccess
   origin: string
   disabled: boolean
   replyAllowed: (request: RequestDecision["request"]) => boolean
@@ -217,6 +219,9 @@ export function ProjectHistory(props: {
             <If when={!props.summary || props.diagnostics}>
               <Text class={muted}>{text("project_work_controls_submission") + " · " + r().id}</Text>
               <Text class={muted}>{r().evidence?.join("\n")}</Text>
+            </If>
+            <If when={!!props.reports && !disabled() && !stale() && props.reports.allowed()}>
+              <ProjectSubmissionReport access={props.reports!} item={r()} />
             </If>
             <ProjectArtifacts
               api={props.api}

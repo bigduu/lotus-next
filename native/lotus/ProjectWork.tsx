@@ -5,6 +5,10 @@ import { text } from "./preferences"
 import { SupervisorWork, type SupervisorVisit } from "./SupervisorWork"
 import { ProjectHistory } from "./ProjectHistory"
 import { ProjectPatrolPanel } from "./ProjectPatrolPanel"
+import { dispatchRun, prepareRun, UnconfirmedCodingRun, type RunChoice, type RunOptions } from "./ProjectRun"
+import { ProjectRunDialog } from "./ProjectRunDialog"
+import { sameAuthorization, watchAuthorization } from "./Transport"
+import { profileVisit } from "./ProfileIdentity"
 import { Button, Card, Checkbox, Modal, SelectField, TextField } from "../lotus-kit"
 import { localClaim, outputPaths, registeredPaths, validDeadline, validOutputs } from "./ProjectDelivery"
 import { initialization, initializeScope } from "./ProjectScope"
@@ -12,7 +16,7 @@ import { boardView, priorities, ProjectBoard } from "./ProjectBoard"
 import { ProjectSprints, projectSprintClient } from "./ProjectSprints"
 import type { SprintPage } from "../../src/services/tickets/sprintProtocol"
 import { reviewable, type RequestDecision } from "./ProjectReview"
-import { Clipboard, Text, View, signal, computed, cleanup, effect, untracked } from "nsh"
+import { Clipboard, Text, View, signal, computed, cleanup, effect, network, untracked } from "nsh"
 import {
   projectErrorKey,
   supervisorId,
@@ -30,7 +34,6 @@ import {
   type Command,
   type BoardPage,
   type Details,
-  type RunPlan,
 } from "./ProjectTickets"
 
 const muted = "text-sm text-muted-foreground"
@@ -67,7 +70,7 @@ export function ProjectWork(props: Props) {
   const page = signal<BoardPage | null>(null),
     selected = signal(""),
     view = signal<Details | null>(null),
-    error = signal<ProjectMessage>(""),
+    error = signal<ProjectMessage | "codingUnconfirmed">(""),
     message = signal<ProjectMessage>("")
   const row = computed(() => page()?.data.rows.find((r) => r.ticket.id === selected())?.ticket)
   const board = boardView()
@@ -106,8 +109,30 @@ export function ProjectWork(props: Props) {
     deadline = signal(""),
     consent = signal(false),
     command = signal(""),
-    plan = signal<RunPlan | null>(null),
-    section = signal("")
+    plan = signal<RunOptions | null>(null)
+  const selection = () => ({ base: props.origin, project: p, page: page()!, scope: scope()!, ticket: row()!, details: view()! })
+  const account = sameAuthorization(props.origin), watch = watchAuthorization(props.origin), profile = profileVisit(props.origin)
+  const ready = () => (!props.patrolScope || canReadPatrol()) && network().kind !== "none" && (!profile || profile.current())
+  const reports = { selection, allowed: () => alive && account() && ready() && api.admitted(), revoke: clearAccess }
+  let interrupted = 0
+  const currentReview = () => {
+    const revision = interrupted, source = selection()
+    return () => alive && revision === interrupted && account() && ready() &&
+      page() === source.page && scope() === source.scope && row() === source.ticket && view() === source.details
+  }
+  function dismissRun() {
+    plan.set(null)
+    action.set(null)
+  }
+  effect(() => {
+    const authorized = watch()
+    if (authorized && ready()) return
+    interrupted++
+    untracked(() => {
+      if (action() === "start") dismissRun()
+      if (!authorized) clearAccess()
+    })
+  })
   let sprintCommit = 0
   const sprintMode = signal(false)
   const replyAllowed = (req: RequestDecision["request"]) =>
@@ -117,15 +142,15 @@ export function ProjectWork(props: Props) {
     !!row() &&
     reviewable(scope()!, row()!, req)
   async function sendReply(decision: RequestDecision): Promise<"retry" | undefined> {
-    const original = view()
-    if (!original || disabled() || !replyAllowed(decision.request)) return
+    const current = currentReview()
+    if (!view() || disabled() || !replyAllowed(decision.request)) return
     let retry = false
     await run(async () => {
       let send: () => Promise<number>
       try {
         send = await service.prepareReply(page()!, row()!, decision, scope()!)
       } catch (e) {
-        if (!alive || view() !== original) return
+        if (!current()) return
         const failure = projectErrorKey(e)
         if (failure === "loadFailed" && api.admitted()) {
           retry = true
@@ -136,7 +161,7 @@ export function ProjectWork(props: Props) {
         error.set(failure)
         return
       }
-      if (!alive || view() !== original || !api.admitted()) return
+      if (!current() || !api.admitted()) return
       const seq = await send()
       if (!alive) return
       await load()
@@ -153,13 +178,14 @@ export function ProjectWork(props: Props) {
     if (board.search() || board.status() || board.localOrder() || board.localPriority()) linkedTicket = undefined
   })
   const hide = () => {
+    plan.set(null)
     command.set("")
     selected.set("")
     view.set(null)
     action.set(null)
     session.set(null)
   }
-  async function run(work: () => Promise<void>, write = false) {
+  async function run(work: () => Promise<void>, write: boolean | "coding" = false) {
     if (!alive || busy() || props.locked) return
     opening = false
     busy.set(true)
@@ -173,7 +199,7 @@ export function ProjectWork(props: Props) {
         if (write || (e instanceof Error && e.message === "forbidden")) {
           hideBoard()
         }
-        error.set(projectErrorKey(e, write))
+        error.set(e instanceof UnconfirmedCodingRun ? "codingUnconfirmed" : projectErrorKey(e, write === true))
       }
     } finally {
       if (alive) {
@@ -323,15 +349,16 @@ export function ProjectWork(props: Props) {
     deadline.set(row()?.expected_completion_at ?? "")
     consent.set(false)
     command.set("")
-    section.set("")
     plan.set(null)
     if (cmd !== "start") {
       action.set(cmd)
       return
     }
     void run(async () => {
-      const options = await service.plan(page()!, row()!)
-      if (!alive) return
+      const current = currentReview()
+      if (!current()) throw Error("forbidden")
+      const options = await prepareRun(api, selection())
+      if (!current()) return
       if (!options.worktrees.length) {
         error.set("linkTreeFirst")
         return
@@ -344,7 +371,6 @@ export function ProjectWork(props: Props) {
     !disabled() &&
     !!action() &&
     commands().includes(action()!) &&
-    (action() !== "start" || (!!draft() && (!plan()?.sections.length || !!section()))) &&
     (!["pause", "resolve_draft_questions"].includes(action()!) || !!draft().trim()) &&
     (action() !== "reject" || (!!draft().trim() && draft().trim().length <= 512)) &&
     (action() !== "associate" || registeredPaths(p).includes(draft())) &&
@@ -352,12 +378,14 @@ export function ProjectWork(props: Props) {
     (action() !== "planning" ||
       (validDeadline(deadline()) &&
         (draft() !== (row()?.priority ?? "medium") || deadline().trim() !== (row()?.expected_completion_at ?? ""))))
-  function submit() {
+  function submit(choice?: RunChoice) {
     if (!ok()) return
     const cmd = action()!,
       t = row()!,
       snapshot = page()!
+    if (cmd === "start" && (!choice || choice.plan !== plan())) return
     action.set(null)
+    plan.set(null)
     void run(async () => {
       let outcome: ProjectMessage = "ticketUpdated",
         seq = 0
@@ -366,7 +394,11 @@ export function ProjectWork(props: Props) {
         if (alive) command.set(prepared)
         return
       }
-      if (cmd === "start") outcome = await service.start(snapshot, t, plan()!, draft(), section())
+      if (cmd === "start") {
+        const current = currentReview()
+        outcome = await dispatchRun(api, selection(), choice!, current)
+        if (!current()) return
+      }
       else if (cmd === "bind") outcome = await service.bind(snapshot, t, session()!)
       else seq = await service.update(snapshot, t, cmd, draft(), view()!, scope()!, deadline())
       if (!alive) return
@@ -387,7 +419,7 @@ export function ProjectWork(props: Props) {
         outcome = "linkedFolder"
       }
       if (alive && page()) message.set(page()!.snapshot.seq >= seq ? outcome : "ticketSent")
-    }, true)
+    }, choice?.coding ? "coding" : true)
   }
   return (
     <View class="gap-3">
@@ -440,7 +472,7 @@ export function ProjectWork(props: Props) {
       </If>
       <If when={!!error()}>
         <Text testID="work-error" class="text-sm text-destructive">
-          {projectText(error())}
+          {error() === "codingUnconfirmed" ? text("project_coding_uncertain") : projectText(error() as ProjectMessage)}
         </Text>
       </If>
       <If
@@ -550,6 +582,7 @@ export function ProjectWork(props: Props) {
             <Text class={title}>{projectText("runHistory")}</Text>
             <ProjectHistory
               visit={replies}
+              reports={reports}
               data={view()!}
               api={api}
               origin={props.origin}
@@ -603,7 +636,10 @@ export function ProjectWork(props: Props) {
           }
         />
       </If>
-      <If when={!!action()}>
+      <If when={action() === "start" && !!plan()}>
+        <ProjectRunDialog plan={plan()!} title={row()!.contract.title} disabled={!ok()} cancel={dismissRun} submit={submit} />
+      </If>
+      <If when={!!action() && action() !== "start"}>
         <Modal
           title={labels[action()!]}
           subject={row()?.contract.title}
@@ -616,11 +652,9 @@ export function ProjectWork(props: Props) {
                   ? projectText("outputHint")
                   : action() === "bind"
                     ? projectText("bindHint") + session()?.title
-                    : action() === "start"
-                      ? projectText("runHint")
-                      : action() === "cancel"
-                        ? projectText("cancelHint")
-                        : projectText("confirmEdit")
+                    : action() === "cancel"
+                      ? projectText("cancelHint")
+                      : projectText("confirmEdit")
           }
           cancel={() => action.set(null)}
           confirm={submit}
@@ -706,29 +740,6 @@ export function ProjectWork(props: Props) {
               checked={consent()}
               onChange={consent.set}
             />
-          </If>
-          <If when={action() === "start"}>
-            <SelectField
-              id="work-tree"
-              label={projectText("tree")}
-              placeholder={projectText("pickTree")}
-              options={
-                plan()?.worktrees.map((t) => ({ value: t.worktree, label: t.branch + " · " + t.worktree })) ?? []
-              }
-              value={draft()}
-              onChange={draft.set}
-              searchable
-            />
-            <If when={!!plan()?.sections.length}>
-              <SelectField
-                id="work-section"
-                label={text("org_plan_group")}
-                placeholder={projectText("pickSection")}
-                options={plan()?.sections.map((s) => ({ value: s.id, label: s.name })) ?? []}
-                value={section()}
-                onChange={section.set}
-              />
-            </If>
           </If>
           <If when={action() === "pause" || action() === "resolve_draft_questions"}>
             <TextField
