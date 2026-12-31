@@ -2,6 +2,7 @@ import { Button, Card, focusRing, Icon, IconButton, Modal, SelectField, TextFiel
 import { CatalogAdmin } from "./CatalogAdmin"
 import { PluginConnections } from "./PluginConnections"
 import { SkillSettings } from "./SkillSettings"
+import { MaskingSettings } from "./MaskingSettings"
 import type { Conversation } from "./conversation"
 import { mcpImport } from "./CatalogMcpImport"
 import { ProjectMemories } from "./CatalogMemories"
@@ -53,15 +54,10 @@ const labels: Record<string, () => string> = {
   schedules: () => text("scheduled_tasks_3c39e9bd"),
   jiandu: () => text("settings_group_tasks"),
   permissions: () => catalog("rules"),
-  masking: () => text("keyword_masking_62e701d9"),
 }
 const choices = () => [
   { value: "on", label: text("supervisor_approval_handoff_on") },
   { value: "off", label: text("supervisor_approval_handoff_off") },
-]
-const matchTypes = () => [
-  { value: "exact", label: catalog("exact") },
-  { value: "regex", label: catalog("regex") },
 ]
 const operation = (tab: string, row: Entry) =>
   tab === "mcp"
@@ -115,8 +111,6 @@ const confirmation = (tab: string, change: Change | null) => {
     )
   }
   if (change.type === "handoff") return change.value ? l("开启后，", "", "開啟後，") + handoff() : catalog("handoffOff")
-  if (change.type === "mask")
-    return catalog("maskChange").replace("{{value}}", () => catalog(change.match === "regex" ? "regex" : "exact"))
   return catalog("promptChange").replace("{{value}}", () => change.name)
 }
 function MoreInfo(props: {
@@ -203,9 +197,19 @@ function MoreInfo(props: {
 const saving = new Set<string>()
 export function CatalogSettings(props: CatalogProps) {
   return (
-    <If when={props.tab === "skills"} else={<GenericCatalog {...props} />}>
-      <SkillSettings base={props.base} chat={props.chat} secondary={props.secondary} onWriting={props.onWriting}
-        onDirty={props.onDirty} onMcp={props.onMcp} />
+    <If when={props.tab === "masking"} else={
+      <If when={props.tab === "skills"} else={<GenericCatalog {...props} />}>
+        <SkillSettings base={props.base} chat={props.chat} secondary={props.secondary} onWriting={props.onWriting}
+          onDirty={props.onDirty} onMcp={props.onMcp} />
+      </If>
+    }>
+      <Each of={[props.base]} key={base => base}>
+        {base => (
+          <MaskingSettings base={base()} advanced={props.chat?.preferences.prefs().advanced ?? true}
+            onAdvanced={() => props.chat?.preferences.change({ advanced: true })} onWriting={props.onWriting}
+            onDirty={props.onDirty} />
+        )}
+      </Each>
     </If>
   )
 }
@@ -227,8 +231,7 @@ function GenericCatalog(props: CatalogProps) {
   const rename = signal<Entry | null>(null)
   const editing = signal(false),
     name = signal(""),
-    content = signal(""),
-    match = signal("exact")
+    content = signal("")
   const compact = () => windowSize().width < 740 || (windowSize().width >= 768 && windowSize().width < 870)
   const options = computed(() => [
     { label: catalog("all"), value: "all" },
@@ -249,13 +252,8 @@ function GenericCatalog(props: CatalogProps) {
   const dirty = () =>
     commandDirty() || (editing() && Boolean(name() || content())) || Boolean(rename() && name() !== rename()?.title)
   const busy = () => loading() || writing()
-  const addTitle = () =>
-    props.tab === "prompts"
-      ? catalog("newPrompt")
-      : props.tab === "permissions"
-        ? catalog("newApproval")
-        : catalog("newRule")
-  const canAdd = () => props.tab === "prompts" || props.tab === "masking" || Boolean(page()?.ask)
+  const addTitle = () => catalog(props.tab === "prompts" ? "newPrompt" : "newApproval")
+  const canAdd = () => props.tab === "prompts" || Boolean(page()?.ask)
   const startEdit = () => {
     resetDraft()
     editing.set(true)
@@ -263,7 +261,6 @@ function GenericCatalog(props: CatalogProps) {
   function submit() {
     if (props.tab === "permissions") propose({ type: "ask", rule: content() })
     else if (props.tab === "prompts") propose({ type: "prompt", name: name().trim(), content: content() })
-    else if (props.tab === "masking") propose({ type: "mask", pattern: content(), match: match() })
   }
   const title = () => labels[props.tab]()
   const searchHint = () =>
@@ -282,7 +279,6 @@ function GenericCatalog(props: CatalogProps) {
     editing.set(false)
     name.set("")
     content.set("")
-    match.set("exact")
   }
   function resetFilter() {
     category.set("")
@@ -382,8 +378,6 @@ function GenericCatalog(props: CatalogProps) {
         return row.rename ? [promptAction(ctx, row), removeItem(ctx, row)] : []
       case "permissions":
         return page()?.ask ? [ruleAction(ctx, row, false), ruleAction(ctx, row, true)] : []
-      case "masking":
-        return [ruleAction(ctx, row, false), ruleAction(ctx, row, true)]
       case "plugins":
         return [pluginEditor(ctx), removeItem(ctx, row)]
       case "mcp":
@@ -674,42 +668,15 @@ function GenericCatalog(props: CatalogProps) {
             <If
               when={props.tab === "prompts"}
               else={
-                <>
-                  <If
-                    when={props.tab === "masking"}
-                    else={
-                      <TextField
-                        testID="catalog-rule"
-                        accessibilityLabel={catalog("rule")}
-                        placeholder={catalog("ruleExample")}
-                        value={content()}
-                        disabled={busy()}
-                        onChange={(e) => content.set(e.value)}
-                        focusStyle={focusRing()}
-                      />
-                    }
-                  >
-                    <Text class="text-xs text-muted-foreground">{catalog("matchType")}</Text>
-                    <SelectField
-                      id="catalog-match"
-                      label={catalog("matchType")}
-                      value={match()}
-                      options={matchTypes()}
-                      disabled={busy()}
-                      onChange={match.set}
-                    />
-                    <TextField
-                      masked
-                      testID="catalog-pattern"
-                      accessibilityLabel={catalog("pattern")}
-                      placeholder={catalog("maskHint")}
-                      value={content()}
-                      disabled={busy()}
-                      onChange={(e) => content.set(e.value)}
-                      focusStyle={focusRing()}
-                    />
-                  </If>
-                </>
+                <TextField
+                  testID="catalog-rule"
+                  accessibilityLabel={catalog("rule")}
+                  placeholder={catalog("ruleExample")}
+                  value={content()}
+                  disabled={busy()}
+                  onChange={(e) => content.set(e.value)}
+                  focusStyle={focusRing()}
+                />
               }
             >
               <TextField
@@ -988,7 +955,7 @@ function GenericCatalog(props: CatalogProps) {
           description={confirmation(props.tab, pending())}
           cancel={() => pending.set(null)}
           action={catalog("confirmSave")}
-          danger={pending()?.type !== "prompt" && pending()?.type !== "mask"}
+          danger={pending()?.type !== "prompt"}
           disabled={busy()}
           confirm={() => void apply()}
         />

@@ -230,7 +230,9 @@ export function Settings(props: {
     leave = signal<{ tab: SettingsTab | null } | null>(null)
   const owner = () => access() === "owner"
   const advanced = () => c.preferences.prefs().advanced
-  const matches = () => filterGroups(query().trim(), advanced())
+  const matches = () => filterGroups(query().trim(), advanced(), owner())
+  const needsAdvanced = (id: SettingsTab) =>
+    !advanced() && !(id === "masking" && owner()) && ADVANCED_ONLY_SETTINGS_TABS.has(id)
   const allFolded = () => matches().every((g) => folded().includes(g.id))
   let search: InputRef | undefined,
     gone = false,
@@ -271,7 +273,7 @@ export function Settings(props: {
       c.panel.set(null)
       return
     }
-    if (!advanced() && ADVANCED_ONLY_SETTINGS_TABS.has(id)) c.preferences.change({ advanced: true })
+    if (needsAdvanced(id)) c.preferences.change({ advanced: true })
     const group = groups.find((g) => g.tabs.includes(id))
     if (group && folded().includes(group.id)) fold(folded().filter((key) => key !== group.id))
     tab.set(id)
@@ -350,7 +352,7 @@ export function Settings(props: {
                 label={text("system_settings_68ea5dd4")}
                 searchable
                 value={tab()}
-                options={filterGroups("", advanced()).flatMap((g) =>
+                options={filterGroups("", advanced(), owner()).flatMap((g) =>
                   g.tabs.map((id) => ({ value: id, label: title(id), group: text(g.id) })),
                 )}
                 onChange={(id) => choose(id as SettingsTab)}
@@ -466,7 +468,7 @@ export function Settings(props: {
                               >
                                 {title(item())}
                               </Text>
-                              <If when={!advanced() && ADVANCED_ONLY_SETTINGS_TABS.has(item())}>
+                              <If when={needsAdvanced(item())}>
                                 <Text class="text-xs text-muted-foreground">{text("advanced_d6e61888")}</Text>
                               </If>
                             </View>

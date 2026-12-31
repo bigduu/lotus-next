@@ -7,7 +7,6 @@ import { catalog } from "./locales/catalog"
 import { text as tr, localize as l } from "./preferences"
 
 export type Data = Record<string, unknown>
-type Rule = { pattern: string; match_type: string; enabled: boolean }
 type Policy = { revision: number; mode: PermissionMode; handoff?: boolean }
 export type Entry = {
   id: string
@@ -27,7 +26,6 @@ export type Page = {
   summary?: string
   policy?: Policy
   ask?: string[]
-  rules?: Rule[]
 }
 export type Change =
   | { type: "toggle"; entry: Entry; plugin?: Entry }
@@ -35,7 +33,6 @@ export type Change =
   | { type: "rename"; entry: Entry; name: string }
   | { type: "mode"; value: string }
   | { type: "handoff"; value: boolean }
-  | { type: "mask"; pattern: string; match: string }
   | { type: "prompt"; name: string; content: string }
 
 const endpoints: Record<string, string> = {
@@ -44,7 +41,6 @@ const endpoints: Record<string, string> = {
   prompts: "prompt-presets",
   schedules: "schedules",
   permissions: "bamboo/permission/default-session-mode",
-  masking: "bamboo/keyword-masking",
 }
 const url = (base: string, path: string) => base + "/api/v1/" + path
 function check(value: unknown): asserts value {
@@ -169,13 +165,6 @@ function policy(data: Data): Policy {
         ? undefined
         : bool(data.supervisor_approval_handoff_enabled),
   }
-}
-function readRules(data: Data): Rule[] {
-  return list(data.entries).map((raw) => {
-    const x = object(raw)
-    check(x.match_type === "exact" || x.match_type === "regex")
-    return { pattern: string(x.pattern), match_type: x.match_type, enabled: bool(x.enabled) }
-  })
 }
 const degraded = () => l("服务降级", "Degraded", "服務降級", "機能制限中", "Service dégradé", "सेवा सीमित है")
 function mcpObservation(item: Data, enabled: boolean) {
@@ -713,20 +702,6 @@ async function readCatalog(base: string, tab: string, data: Data): Promise<Page>
         }),
       }
     }
-    case "masking": {
-      const rules = readRules(data)
-      return {
-        rules,
-        summary: tr("settings_hint_masking"),
-        rows: rules.map((r, i) => ({
-          id: String(i),
-          title: catalog("ruleName") + " " + (i + 1),
-          category: enabledLabel(r.enabled),
-          summary: catalog(r.match_type === "exact" ? "exact" : "regex"),
-          details: [catalog("hidden")],
-        })),
-      }
-    }
     default:
       throw Error("未识别的设置页")
   }
@@ -805,20 +780,6 @@ export async function saveCatalog(
     const stored = records(data.prompts).find((r) => r.id === id)?.item
     check(stored?.name === name && stored.content === content && stored.is_default === false)
     return promptPage(data)
-  }
-  if (change.type === "mask") {
-    check(tab === "masking" && seen.rules && ["exact", "regex"].includes(change.match))
-    const pattern = string(change.pattern)
-    check(!seen.rules.some((r) => r.pattern === pattern && r.match_type === change.match))
-    const next = [...seen.rules, { pattern, match_type: change.match, enabled: true }]
-    const validation = await write(base, path + "/validate", "POST", next)
-    check(validation.valid === true && active())
-    const current = readRules(await get(base, path))
-    check(equal(current, seen.rules) && active())
-    check(equal(readRules(await write(base, path, "POST", next)), next))
-    const refreshed = await loadCatalog(base, tab)
-    check(equal(refreshed.rules, next))
-    return refreshed
   }
   const { entry: row, plugin } = change
   if (plugin) {
