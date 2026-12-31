@@ -1,6 +1,6 @@
 import { InlineImage, Diagram } from "./Media"
 import { Text, View, token, type JSX } from "nsh"
-import { TextView, type TextViewCodeBlock, type TextViewDocument } from "nsh/base"
+import { TextView, type TextViewCodeBlock, type TextViewDocument, type TextViewSelectionEvent } from "nsh/base"
 import { labels } from "./labels"
 
 function FencedCode(props: { block: TextViewCodeBlock }) {
@@ -28,6 +28,8 @@ function FencedCode(props: { block: TextViewCodeBlock }) {
   )
 }
 
+export type MarkdownSelection = TextViewSelectionEvent
+
 export interface MarkdownProps {
   id?: string
   content: string
@@ -38,6 +40,7 @@ export interface MarkdownProps {
     document: TextViewDocument
     render: (block: TextViewCodeBlock, fallback: () => JSX.Element) => JSX.Element
   }
+  onSelectionChange?: (event: MarkdownSelection) => void
 }
 
 /** No HTML. Remote image loads require an explicit choice in an enabled context. */
@@ -47,6 +50,7 @@ export function Markdown(props: MarkdownProps) {
       testID={props.id}
       class="w-full min-w-0"
       selectable
+      onSelectionChange={props.onSelectionChange}
       markdown={props.enhanced ? undefined : props.content}
       document={props.enhanced?.document}
       options={{ streaming: !!props.streaming, html: false, images: !!props.allowImages }}

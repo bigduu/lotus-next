@@ -17,11 +17,12 @@ const show = signal(true), actor = signal("original")
 const approached = signal(0), reads = signal(0)
 const externalKey = signal("")
 const jump = (index: number) => searchJump.set({
-  session: "history", message: "row-" + index,
+  session: "history", message: "row-" + index, fromSide: scenario === "side",
 })
 const chat = {
   base: () => "fixture", selected: () => "history",
   info: () => ({ birth: actor(), created: "time" }),
+  sideTarget: () => "scope",
   rows: () => rows, loading: () => false, notice, searchJump,
   lines: () => ({ window: { before: start ? "earlier" : null, start, ids } }),
   async loadOlder() { reads.update(n => n + 1) },

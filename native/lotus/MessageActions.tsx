@@ -6,6 +6,7 @@ import type { InteractiveConversation } from "./ChatView"
 import { messageOperations, type Source, type Selection } from "./MessageOperations"
 import type { CheckpointPreview } from "./MessageOperations"
 import { sensitive } from "./ConversationHistory"
+import { sideReference } from "./SideReference"
 import { lessonVisit, sameVisit, type LessonVisit } from "./LessonCorrections"
 import { LessonDialog } from "./LessonDialog"
 import { text as label } from "./preferences"
@@ -104,6 +105,9 @@ export function MessageActions(props: { chat: InteractiveConversation; row: Tran
   function options(): Choice[] {
     const items: Choice[] = [{ id: "copy", label: "复制消息", glyph: <Icon name="copy" /> }]
     const target = selection(c, props.row)
+    if (target && c.sideTarget?.() && !c.loading() && !c.busy() && !c.executionBlocked() &&
+        !c.sideIntent() && sideReference(props.row, c.lines().window?.ids))
+      items.push({ id: "side", label: label("side_chat_ask_selection"), glyph: <Icon name="chat" /> })
     if (!target || !source(c)) return items
     const add = (id: Action, danger = false) => items.push({ id, label: actions[id], danger })
     add("fork")
@@ -121,6 +125,10 @@ export function MessageActions(props: { chat: InteractiveConversation; row: Tran
     return items
   }
   async function choose(id: string) {
+    if (id === "side") {
+      if (alive && selection(c, props.row)) c.askInSide(props.row)
+      return
+    }
     if (id === "copy") {
       try {
         if ((await Clipboard.writeText(props.row.content)) === "failed") throw Error()

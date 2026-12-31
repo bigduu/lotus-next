@@ -4,7 +4,7 @@ import { installTheme } from "../lotus-theme"
 import { createConversation } from "./conversation"
 import { ResumeTurn } from "./MessageActions"
 import { Composer } from "./Composer"
-import { SideChat } from "./WorkViews"
+import { SideChat } from "./SideChat"
 import { admitEngine, managedOrigin } from "./Transport"
 import { bindProfile, nativeProfileScope } from "./ProfileIdentity"
 
@@ -45,7 +45,10 @@ function Fixture() {
         <Text>Submit</Text>
       </View>
       <If when={chat.features().includes("session_side_chat") && !!chat.info()}>
-        <SideChat chat={chat} />
+        <View testID="remove-side-provider" onPress={() => chat.groups.update(list => list.filter(g => g.provider !== "old"))}>
+          <Text>{chat.searchJump()?.message ? "Revealed " + chat.searchJump()?.message : "Remove old provider"}</Text>
+        </View>
+        <Each of={[chat.sideTarget()]} key={target => target}>{() => <SideChat chat={chat} />}</Each>
       </If>
       <ResumeTurn chat={chat} />
       <Composer chat={chat} />

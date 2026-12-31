@@ -1,5 +1,4 @@
 import { Button, hint, Icon, IconButton, Menu, Modal, TextField } from "../lotus-kit"
-import type { PersonalActions } from "./PersonalAssistant"
 import { ComposerHistory } from "./ComposerHistory"
 import { DetachedNotice } from "./DetachedDraft"
 import { loopback } from "./LocalChat"
@@ -129,13 +128,12 @@ function Permission(props: { chat: Conversation; locked: boolean }) {
   )
 }
 
-type ComposerProps = { chat: Conversation; personal?: PersonalActions; secondary?: boolean; compact?: boolean; welcome?: boolean }
+type ComposerProps = { chat: Conversation; secondary?: boolean; compact?: boolean; welcome?: boolean }
 
 export function Composer(props: ComposerProps) {
   const c = props.chat
   const completion = createDraftCompletion(c)
   const suggestions = createComposerSuggestions(c, completion)
-  props.personal?.bind({ focus: suggestions.focus, composing: completion.composing })
   // AppKit delivers promised files to the original drop node, sometimes
   // well after drag leave. Retire that node with the native undo stack.
   return (

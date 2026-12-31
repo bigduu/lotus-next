@@ -454,7 +454,7 @@ function Chat(props: {
             <WorkspaceHeader chat={c} welcome />
           </View>
         </If>
-        <Composer chat={c} personal={personal} compact={split() || c.panel() === "session"} welcome={welcome()} />
+        <Composer chat={c} compact={split() || c.panel() === "session"} welcome={welcome()} />
         <If when={welcome()}>
           <View class={windowSize().height >= 740 ? "min-h-0 flex-1 pt-[48px]" : "min-h-0 flex-1"} />
         </If>
@@ -499,7 +499,7 @@ function Chat(props: {
               class="absolute inset-0 bg-black/25"
             />
           </If>
-          <SidePanel chat={c} goals={goals} width={paneWidth()} />
+          <SidePanel chat={c} goals={goals} width={paneWidth()} floating={!canDock()} />
         </View>
       </If>
       <If when={!canDockNav() && nav()}>

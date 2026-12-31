@@ -1,8 +1,10 @@
-import { createEditorBinding } from "./EditorBinding"
+import { appendSideAnswer, SIDE_CHAT_FEATURE } from "../../src/services/chat/sideChatProtocol"
 import type { SideIntent } from "./SideExchange"
 import type { ProjectTicketLink } from "./ProjectService"
 import { createGoalMemory } from "./ProjectGoalMemory"
 import { separateDraft, type DetachedDraft } from "./DetachedDraft"
+import { sideReference, matchesReference, type SideReference } from "./SideReference"
+import { createEditorBinding } from "./EditorBinding"
 import { DEFAULT_SUPERVISOR_SESSION_ID, PERSONAL_ASSISTANT_FEATURE } from "../../src/lib/supervisor"
 import { drafts as recoveryRecords, forProfile } from "./LocalRecovery"
 import { discardDiscussionDrafts } from "./DiscussionRecovery"
@@ -46,6 +48,7 @@ import {
   emptyMessageTranscript,
   messageTranscriptToUi,
   type MessageTranscriptState,
+  type TranscriptRow,
 } from "./messageProjection"
 import type { ModelGroup, PickerModelRef, PickerSelection, OrdinaryEffort } from "./modelEffort"
 import {
@@ -102,7 +105,7 @@ type Draft = {
   skillIds?: string[]
   sideQuestion?: string
   sideIntent?: SideIntent
-  sideQuote?: string
+  sideQuote?: SideReference
   prompt?: string
   signature?: string
   id?: string
@@ -176,7 +179,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     else panel.set(null)
   }
   const editor = createEditorBinding()
-  const searchJump = signal<{ session: string; message: string } | null>(null)
+  const searchJump = signal<{ session: string; message: string; fromSide?: boolean } | null>(null)
   function mirror(other: Companion) {
     if (!auxiliary) companion = other
   }
@@ -205,7 +208,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
   const magpieReview = signal<MagpieHandoff | null>(null)
   const magpieConnection = signal<MagpieConnection | null>(null)
   const sideQuestion = signal(""),
-    sideQuote = signal(""),
+    sideQuote = signal<SideReference | undefined>(undefined),
     sideIntent = signal<SideIntent | undefined>(undefined),
     command = signal<{ id: number; text: string } | null>(null)
   const skillIds = signal<string[]>([]),
@@ -897,7 +900,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       workReference.set(saved?.reference)
       sideQuestion.set(saved?.sideQuestion ?? "")
       sideIntent.set(saved?.sideIntent)
-      sideQuote.set(saved?.sideQuote ?? "")
+      sideQuote.set(saved?.sideQuote)
       images.replace(saved?.images ?? [])
       files.replace(saved?.files ?? [])
       inaccessible.set(false)
@@ -1634,6 +1637,47 @@ export function createConversation(primary: Primary | false = false, restoreBack
       !running() &&
       (!selected() || (online() && info()?.canSend)),
     )
+  // Include the visit, not just the displayed session id. Replacing a
+  // session or reconnecting to the same address invalidates pending reads.
+  function sideTarget(seen = info()) {
+    if (destroyed || !owner() || !base() || !selected() || selected() === DEFAULT_SUPERVISOR_SESSION_ID ||
+        !features().includes(SIDE_CHAT_FEATURE) || localText() || connecting() || !seen?.dialogueRoot ||
+        !seen.created || !Number.isFinite(Date.parse(seen.created)) || !seen.expectedRootMode) return ""
+    return JSON.stringify([generation, fileTarget(seen)])
+  }
+  function askInSide(row: TranscriptRow, selection?: string) {
+    if (!sideTarget() || busy() || loading() || executionBlocked() || sideIntent()) return
+    const committed = rows().find(item => item.id === row.id && item.historyIndex === row.historyIndex)
+    if (!committed || committed.content !== row.content) return
+    const next = sideReference(committed, lines().window?.ids, selection)
+    if (!next) return
+    const previous = sideQuote()
+    if (previous && !matchesReference(previous, next)) {
+      notice.set(l(
+        "侧聊已有引用，请先移除原引用。", "Remove the existing side chat quote first.",
+        "側聊已有引用，請先移除原引用。", "先にサイドチャットの引用を削除してください。",
+        "Retirez d’abord la citation existante de l’aparté.", "पहले साइड चैट से मौजूदा उद्धरण हटाएँ।",
+      ))
+    } else sideQuote.set(next)
+    inspect("side")
+  }
+  function sideDraftReady() {
+    return !!sideTarget() && !!editor.ready() && !locked() && !loading() && !executionBlocked() &&
+      !retention.busy() && !retention.blocksSend() && !retention.current() && !detachedDraft() &&
+      matchesContext() && !contextOpen() && !recovery.canRestore() && !images.items().length && !files.items().length &&
+      !draft().trimStart().startsWith("/")
+  }
+  function appendSideQuote(scope: string, before: string, answer: string, floating: boolean) {
+    const input = editor.ready()
+    if (!input || !scope || scope !== sideTarget() || !sideDraftReady() || before !== draft() || !answer.trim()) return false
+    const value = appendSideAnswer(before, answer)
+    applyDraft({ text: value, images: [], files: [] })
+    if (floating) dock.close()
+    notice.set(tr("side_chat_added_to_draft"))
+    editor.focusAfterLayout(input, () => sideTarget() === scope && !locked() && draft() === value &&
+      (!panel() || (panel() === "session" && inspectorTab() === "side")))
+    return true
+  }
   function personalTarget() {
     const seen = info()
     if (destroyed || !base() || selected() !== DEFAULT_SUPERVISOR_SESSION_ID || !owner() || connecting() ||
@@ -1719,7 +1763,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
         return
       }
       if (/^\/side(?:\s|$)/i.test(input)) {
-        if (!features().includes("session_side_chat")) {
+        if (!features().includes(SIDE_CHAT_FEATURE)) {
           notice.set("此服务不支持侧聊")
           return
         }
@@ -2189,7 +2233,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     captureVisit,
     interruptedSession,
     protectedDraft,
-    editor,
+    editor, sideTarget, sideDraftReady, appendSideQuote, askInSide,
     personalTarget, personalBlock, fillPersonalDraft,
     textSaveFailed: recovery.saveFailed,
     priorText: recovery.priorText,

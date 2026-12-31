@@ -51,7 +51,7 @@ async function start(scenario: string) {
   return a
 }
 
-for (const scenario of ["search", "tail", "refine", "queued"]) {
+for (const scenario of ["search", "side", "tail", "refine", "queued"]) {
   test("lazy transcript lookup reaches the exact row after reflow · " + scenario, async () => {
     const a = await start(scenario)
     await a.waitFor("text:idle")

@@ -1,4 +1,5 @@
 import { cleanup, effect, signal, untracked, type ScrollEvent, type ScrollRef, type ViewRef } from "nsh"
+import { sideOccurrence } from "./SideReference"
 import { matchesLifetime, type SessionLifetime } from "./BambooSession"
 import type { Conversation } from "./conversation"
 import type { TranscriptRow } from "./messageProjection"
@@ -105,7 +106,9 @@ function targetIndex(c: Conversation, key: string, search?: Destination, origina
   if (!original || rowKey(row) !== key || row.role !== original.role || row.created_at !== original.created_at ||
       rows.some((item, j) => i !== j && item.id === row.id)) return -1
   const ids = history?.ids
-  if (ids && ids.indexOf(row.id) !== ids.lastIndexOf(row.id)) return -1
+  if (search.fromSide) {
+    if (!sideOccurrence(row, ids)) return -1
+  } else if (ids && ids.indexOf(row.id) !== ids.lastIndexOf(row.id)) return -1
   return i
 }
 
@@ -361,12 +364,15 @@ export function createTranscriptScroll(c: Conversation) {
     const mark = "row" in target ? target : undefined
     const search = "message" in target ? target : undefined
     const { epoch, token, sameSession, published } = pageRequest(mark ? mark.lifetime : lifetime())
+    const source = search?.fromSide && c.sideTarget()
     const currentRequest = () =>
       visit === epoch &&
       token === revision &&
       (mark ? !c.searchJump?.() : c.searchJump?.() === search)
-    const active = () => currentRequest() && sameSession()
+    const active = () => currentRequest() && sameSession() &&
+      (!search?.fromSide || (!!source && c.sideTarget() === source))
     const match = () => c.rows().find((row) => row.id === search?.message)
+    const absent = () => search?.fromSide ? localized("side_chat_source_unavailable") : missingMessage()
     // A hidden record is already loaded. A known absolute occurrence
     // cannot be recovered by scanning pages before its original index.
     const needsEarlier = (history = c.lines().window) => {
@@ -412,7 +418,7 @@ export function createTranscriptScroll(c: Conversation) {
       const row = search && match()
       let key = resolved?.row ?? (row && rowKey(row))
       if (!key) {
-        c.notice.set(missingMessage())
+        c.notice.set(absent())
         return
       }
       let measured = await measureTarget(key, row)
@@ -432,7 +438,7 @@ export function createTranscriptScroll(c: Conversation) {
         }
       }
       if (targetIndex(c, key, search, row) < 0 || (mark?.liveId && !resolved?.liveId && committed(mark).row !== key)) {
-        c.notice.set(missingMessage())
+        c.notice.set(absent())
         return
       }
       if (!measured?.rect || anchors.get(key) !== measured.ref) throw Error("Missing message bounds")

@@ -15,6 +15,7 @@ export const validRevision = (etag: string | null): etag is string =>
 
 export type PermissionMode = "default" | "auto" | "bypass"
 export interface SessionSnapshot {
+  dialogueRoot?: boolean
   assistantTitleVersion?: number
   localText?: boolean
   canSend: boolean
@@ -214,10 +215,12 @@ export async function readSession(connection: Connection): Promise<SessionSnapsh
     ["default", "bypass", "auto"].includes(session.permission_mode)
       ? session.permission_mode
       : null
+  const dialogueRoot = session.kind === "root" && !session.parent_session_id &&
+    (!session.root_session_id || session.root_session_id === connection.session)
   return {
     etag,
-    assistantTitleVersion: session.kind === "root" && !session.project_id &&
-      (!session.root_session_id || session.root_session_id === connection.session) &&
+    dialogueRoot,
+    assistantTitleVersion: dialogueRoot && !session.project_id &&
       isDefaultSupervisor({ id: session.id, kind: session.kind, parentSessionId: session.parent_session_id })
       ? session.title_version == null ? 0 : Number.isSafeInteger(session.title_version) ? session.title_version : -1
       : undefined,

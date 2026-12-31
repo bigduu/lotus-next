@@ -49,6 +49,7 @@ export function composerApp(
   entry = "./ComposerFixture.tsx",
   profile?: string,
   rebind = false,
+  clock?: OpenOptions["clock"],
 ) {
   const base = profile ? managedOrigin : origin
   const network: Routes = {
@@ -68,6 +69,7 @@ export function composerApp(
   }
   return open(entry, {
     platform: "macos",
+    clock,
     width: 1120,
     height: 812,
     storage: {
@@ -100,6 +102,22 @@ export const contextRoutes = {
   [api + "prompt-presets"]: {
     body: { prompts: [{ id: "p", name: "Preset", content: "Private context", is_default: false }] },
   },
+}
+
+// A popup can expose its options before the native scroll area has room for them.
+// Select once, after the requested provider row is visible and ready to receive a press.
+export async function chooseImportedModel(app: App, option: string) {
+  const picker = "id:model-effort-picker"
+  await app.waitUntil(() => app.enabled(picker))
+  await app.press(picker)
+  await app.waitFor(option)
+  await app.waitUntil(() => {
+    const row = app.layout(option)
+    const list = app.layout("id:model-list")
+    return !!row && !!list && !row.hidden && row.width > 0 && row.height > 0
+      && row.y >= list.y - 1 && row.y + row.height <= list.y + list.height + 1 && app.enabled(option)
+  })
+  await app.press(option)
 }
 
 export async function chooseContext(app: App, kind: "prompt" | "skill") {
