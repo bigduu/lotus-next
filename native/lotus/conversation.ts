@@ -2230,6 +2230,12 @@ export function createConversation(primary: Primary | false = false, restoreBack
     palette,
     images,
     imageStatus: vision.status,
+    canPreviewImages: () => !destroyed && admittedHere() && owner() && !localText(),
+    imageRequestStatus: () => {
+      const image = lines().activity?.image
+      if (!image || localText() || !admittedHere() || (runId() && image.run !== runId())) return
+      return image.status
+    },
     checkImages,
     files,
     canDiscardFiles,

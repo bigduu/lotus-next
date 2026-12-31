@@ -111,6 +111,14 @@ const labels = {
     "Paramètres enregistrés et vérifiés",
     "सेटिंग सहेजी और जाँची गईं",
   ],
+  visitEnded: [
+    "登录状态已变更。请刷新后核对当前账号的设置。",
+    "Your sign-in changed. Refresh to review the current account’s settings.",
+    "登入狀態已變更。請重新整理後核對目前帳號的設定。",
+    "ログイン状態が変わりました。更新して現在のアカウントの設定を確認してください。",
+    "Votre connexion a changé. Actualisez pour vérifier les réglages du compte actuel.",
+    "साइन इन बदल गया है। मौजूदा खाते की सेटिंग जाँचने के लिए रीफ़्रेश करें।",
+  ],
   loadError: [
     "读取失败，请检查服务和访问权限后刷新。",
     "Could not load. Check the service and access rights, then refresh.",

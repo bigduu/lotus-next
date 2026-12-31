@@ -61,6 +61,7 @@ export function mcpImport(ctx: Context): Action {
       const { preview, mode, servers, mcpServers, ids } = parse(v)
       const latest = await fresh(ctx, active)
       ensure(
+        active() &&
         mcpIdsKey(latest.rows.map((r) => r.id)) === mcpIdsKey(existing) &&
           latest.rows.every((row) => same(original(row), original(ctx.page.rows.find((r) => r.id === row.id)!))),
         conflict,

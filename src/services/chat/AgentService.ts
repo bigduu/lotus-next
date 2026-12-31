@@ -12,6 +12,7 @@ export type {
   SummaryVersionInfo, TokenBudgetUsage,
 } from "./compactionProtocol";
 import { isRetryRunId, type UpstreamRetrySelection } from "./upstreamRetry";
+import { readImageRequestStatus, type ImageRequestStatus } from "./executionEvidence";
 import type { PublicRunDiagnostic } from "./runDiagnostic"
 import { uiText } from "@shared/i18n/text"
 import { setBackendFeatures } from "@/lib/backendFeatures"
@@ -1295,12 +1296,7 @@ export interface SessionPinnedUpdatedEvent {
   updated_at: string;
 }
 
-const imageDispatch = (value: unknown) => value === "held" || value === "failed" ||
-  value === "attempted" || value === "not_attempted" || value === "unknown" ? value : null;
-export type ImageRequestStatus = {
-  chat: NonNullable<ReturnType<typeof imageDispatch>>;
-  vision: NonNullable<ReturnType<typeof imageDispatch>>;
-};
+export type { ImageRequestStatus } from "./executionEvidence";
 
 export interface AgentEventHandlers {
   onImageRequestStatus?: (runId: string, status: ImageRequestStatus) => void;
@@ -2326,11 +2322,8 @@ export class AgentClient {
         handlers.onExecutionStarted?.(event.run_id || "", event.started_at);
         break;
       case "image_request_status": {
-        const chat = imageDispatch(event.chat);
-        const vision = imageDispatch(event.vision);
-        if (event.session_id === sessionId && isRetryRunId(event.run_id) && chat && chat !== "failed" && vision) {
-          handlers.onImageRequestStatus?.(event.run_id, { chat, vision });
-        }
+        const image = readImageRequestStatus(sessionId, event);
+        if (image) handlers.onImageRequestStatus?.(image.run, image.status);
         break;
       }
       case "upstream_connection_retry":

@@ -1,13 +1,14 @@
 import { expect, open, test } from "nsh/test"
 import { shellShared } from "./locales/shellShared"
+import { maskingShared } from "./locales/maskingShared"
 import { workbenchShared } from "./locales/workbenchShared"
 import { projectShared } from "./locales/projectShared"
 import { zhCnTranslation } from "../../src/shared/i18n/resources/zh-CN"
 import { enUsTranslation } from "../../src/shared/i18n/resources/en-US"
 
 test("native supplements use distinct keys and retain every placeholder in both original dictionaries", () => {
-  const labels = { ...shellShared, ...projectShared, ...workbenchShared }
-  const expected = [shellShared, projectShared, workbenchShared].reduce(
+  const labels = { ...shellShared, ...projectShared, ...workbenchShared, ...maskingShared }
+  const expected = [shellShared, projectShared, workbenchShared, maskingShared].reduce(
     (count, sheet) => count + Object.keys(sheet).length,
     0,
   )
