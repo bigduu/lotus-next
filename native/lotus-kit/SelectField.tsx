@@ -1,5 +1,5 @@
 import { labels } from "./labels"
-import { computed, signal, Text, View, windowSize } from "nsh"
+import { computed, signal, Text, View, windowSize, type ViewRef } from "nsh"
 import { Select } from "nsh/base"
 import { Icon } from "./Glyph"
 import { focusRing, fitWidth, overlay } from "./tokens"
@@ -13,6 +13,8 @@ export interface SelectOption {
 export interface SelectFieldProps {
   id: string
   label: string
+  /** Read this help line on the focusable trigger, not just its host view. */
+  describedBy?: ViewRef
   options: readonly SelectOption[]
   value: string
   onChange: (value: string) => void
@@ -42,6 +44,7 @@ export function SelectField(props: SelectFieldProps) {
       <Select
         testID={props.id}
         accessibilityLabel={props.label}
+        accessibilityDescribedBy={props.describedBy}
         value={props.value}
         disabled={props.disabled}
         items={items()}

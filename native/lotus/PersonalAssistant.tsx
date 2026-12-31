@@ -4,7 +4,7 @@ import { PERSONAL_ASSISTANT_FEATURE, PERSONAL_STARTERS, sessionDisplayTitle } fr
 import type { Conversation } from "./conversation"
 import { createLedger } from "./ledger/Controller"
 import { createFollowups, type Followups } from "./followups/Controller"
-import { sameAuthorization, watchAuthorization } from "./Transport"
+import { connectionAuthorization } from "./Transport"
 import { createPersonalReports, showReportButton, reportTitle } from "./ProjectReportsController"
 import { text as t } from "./preferences"
 
@@ -17,17 +17,8 @@ export type PersonalActions = ReturnType<typeof createPersonalAssistant>
 // Only connect() publishes a fresh capabilities list. A same-host sign-in
 // from another pane retires this visit, even if the login is rolled back.
 function personalAccount(chat: Conversation) {
-  const connection = computed(() => {
-    const base = chat.base()
-    if (!base || !chat.capabilities().length) return
-    const same = sameAuthorization(base), retired = signal(false)
-    return { watch: watchAuthorization(base), retired, current: () => !retired() && same() }
-  })
-  effect(() => {
-    const grant = connection()
-    if (grant && !grant.watch()) grant.retired.set(true)
-  })
-  return () => !!connection()?.current()
+  const connection = connectionAuthorization(() => chat.capabilities().length ? chat.base() : undefined)
+  return () => !!connection()?.()
 }
 
 export function createPersonalAssistant(chat: Conversation) {

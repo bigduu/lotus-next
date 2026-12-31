@@ -17,7 +17,7 @@ import { Button } from "../../ui/button"
 
 import { ActorAvatar } from "./ActorAvatar"
 import { actorLifecycleLabel, actorTitle } from "./actorLabels"
-import type { BranchSummary } from "./subagentList"
+import type { BranchSummary } from "@services/chat/subagentList"
 
 const ROW_HEIGHT = 54
 const WORKBENCH_ROW_HEIGHT = 68

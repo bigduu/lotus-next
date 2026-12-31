@@ -8,7 +8,7 @@ import { metricsService } from "@services/metrics"
 import { actorSnapshotFixture } from "@/test/fixtures/actorSnapshot"
 import { actorSnapshotTree } from "@services/chat/actorSnapshot"
 import { SubagentsPane } from "./SubagentsPane"
-import { subagentList } from "./subagentList"
+import { subagentList } from "@services/chat/subagentList"
 
 vi.mock("@lucide/solid", () => {
   const Icon = () => <svg aria-hidden="true" />
