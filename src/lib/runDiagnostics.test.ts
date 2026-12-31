@@ -30,6 +30,16 @@ describe("local allowlist diagnostic report", () => {
       last_semantic_ms_ago:null, semantic_output_started:null, retry_safe:null, model:null })
   })
 
+  it("exports the observed category and drops it with withdrawn evidence", () => {
+    const errorBinding = timeoutDiagnosticFixtureError.replace(". Diagnostic ID:", ", last_activity=usage. Diagnostic ID:")
+    const liveDiagnostic = { ...timeoutDiagnosticFixture(sid), last_activity:"usage" as const }
+    const current = { ...subject, errorBinding, liveDiagnostic }
+    const live = createRunDiagnostics(current,sid,runtime,now)!
+    expect(JSON.parse(serializeRunDiagnostics(live)).diagnostic.last_activity).toBe("usage")
+    const refreshed = createRunDiagnostics(current,sid,runtime,now,{ diagnostic:null,source:"canonical_read",canonicalStatus:"not_provided" })!
+    expect(JSON.parse(serializeRunDiagnostics(refreshed)).diagnostic).not.toHaveProperty("last_activity")
+  })
+
   it("exports the validated request error and withdraws live details after a missing refresh", () => {
     const current = { ...subject, errorBinding:diagnosticFixtureError, liveDiagnostic:diagnosticFixture(sid) }
     const live = createRunDiagnostics(current,sid,runtime,now)!

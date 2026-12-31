@@ -94,6 +94,7 @@ export function createRunDiagnostics(
       upstream_outcome: request?.upstream_outcome ?? null,
       deadline_ms: timeout?.deadline_ms ?? null,
       last_transport_ms_ago: timeout?.last_transport_ms_ago ?? null,
+      last_activity: timeout?.last_activity ?? null,
       last_semantic_ms_ago: timeout?.last_semantic_ms_ago ?? null,
       semantic_output_started: timeout?.semantic_output_started ?? null,
       retry_safe: timeout?.retry_safe ?? null,
