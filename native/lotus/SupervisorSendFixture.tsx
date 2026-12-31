@@ -10,8 +10,8 @@ import { Transcript } from "./ChatView"
 import { admitEngine, managedOrigin, revokeEngine, signIn } from "./Transport"
 import { bindProfile, stopManagedProfile } from "./ProfileIdentity"
 import { supervisorId } from "./ProjectService"
-import type { ExitReview } from "./DesktopExit"
-import { SupervisorExit } from "./SupervisorDelivery"
+import { desktopDrafts, desktopQuit } from "./DesktopUpdates"
+import { DesktopExitDialog } from "./DesktopExitDialog"
 
 function Fixture() {
   const profile = typeof host.params.profile === "string" ? host.params.profile : ""
@@ -34,10 +34,11 @@ function Fixture() {
   cleanup(() => { globalThis.fetch = request; release?.() })
   const c = createConversation()
   const exited = signal(false)
-  function requestExit(reviewed?: ExitReview) {
-    if (!c.supervisor.quit.intercept(requestExit, reviewed)) exited.set(true)
-  }
   const peer = createConversation(c)
+  const close = desktopQuit(c.quitReview, desktopDrafts(c, peer), {
+    phase: () => "unconfigured", copying: () => false,
+    quit: () => { exited.set(true) }, cancel() {},
+  })
   c.mirror(peer)
   c.shareList(peer)
   peer.shareList(c)
@@ -89,7 +90,7 @@ function Fixture() {
         </If>
         <Button id="offline" label="Offline" onPress={() => SnapshotSocket.stream?.onclose?.()} />
         <Button id="replace" label="Login" onPress={() => void replace()} />
-        <Button id="quit" label="Quit" onPress={() => requestExit()} />
+        <Button id="quit" label="Quit" onPress={() => void close.request(false)} />
         <Button id="connect" label="Connect" onPress={() => void c.connect(origin, supervisorId)} />
         <Button id="cite" label="Cite" onPress={() => c.referenceWork({
           work_id: "w", id: "r", title: "Selected work",
@@ -112,7 +113,7 @@ function Fixture() {
           </View>
         )}
       </Each>
-      <SupervisorExit outbox={c.supervisor} />
+      <DesktopExitDialog review={c.quitReview} />
     </View>
   )
 }

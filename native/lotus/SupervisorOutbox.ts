@@ -4,7 +4,6 @@ import {
 } from "./SupervisorPreviews"
 import { rememberPositions, timeline } from "./SupervisorOrder"
 import type { HistoryWindow, TranscriptRow } from "./messageProjection"
-import { createExitReview } from "./DesktopExit"
 import { localize as l } from "./preferences"
 import {
   changedTarget, IngressProblem, postIngress, prepareIngress, runningChannel, supervisorBinding,
@@ -29,7 +28,6 @@ function supervisorStore() {
 }
 
 type Context = {
-  interruptions(): readonly symbol[]
   origin(): string
   visit(): number
   owner(): string
@@ -124,7 +122,10 @@ export function supervisorOutbox(ctx: Context, store = supervisorStore()) {
     return read?.origin === ctx.origin() && read.current() ? read.id : undefined
   }
   const unsaved = () => !!unsettled()
-  const quit = createExitReview(unsettled, ctx.interruptions, id => { if (checking()?.id === id) checking.set(undefined) })
+  const exit = {
+    pending: unsettled,
+    stopCheck(id: string) { if (checking()?.id === id) checking.set(undefined) },
+  }
   // Only the primary's verified local profile can park this in memory.
   // Neither an old account grant nor a control in a previous editor may be
   // carried over. Losing an in-flight transport is not a refusal.
@@ -227,7 +228,7 @@ export function supervisorOutbox(ctx: Context, store = supervisorStore()) {
     if (item && canRetry()) void submit(item, item)
   }
   return {
-    store, channel, pending, restored, blocked, submit, inReview, canRetry, retry, dismiss, forget, unsaved, quit, suspend, resume,
+    store, channel, pending, restored, blocked, submit, inReview, canRetry, retry, dismiss, forget, unsaved, exit, suspend, resume,
     display: (history: TranscriptRow[], window?: HistoryWindow) => timeline(history, window, visible(), pane),
     check: () => { if (pending() && !inReview()) ctx.refresh() },
   }

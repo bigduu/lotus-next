@@ -7,8 +7,9 @@ import { sideReference, matchesReference, type SideReference } from "./SideRefer
 import { createEditorBinding } from "./EditorBinding"
 import { IngressProblem, type WorkBinding, type WorkReference } from "./SupervisorIngress"
 import { supervisorOutbox, type SuspendedWork } from "./SupervisorOutbox"
+import { createExitReview } from "./DesktopExit"
 import { DEFAULT_SUPERVISOR_SESSION_ID, PERSONAL_ASSISTANT_FEATURE } from "../../src/lib/supervisor"
-import { drafts as recoveryRecords, forProfile } from "./LocalRecovery"
+import { drafts as recoveryRecords, forProfile, sameRecoveryScope, type RecoveryScope } from "./LocalRecovery"
 import { discardDiscussionDrafts } from "./DiscussionRecovery"
 import { composerRecovery, type Recalled, type TextCheckpoint } from "./ComposerRecovery"
 import { draftScope, hasContent, type DraftContent } from "./DraftStorage"
@@ -87,7 +88,13 @@ type DraftPosition = {
   prefix: string; session: string; project: string; path: string; quick: boolean; unsaved: boolean; work?: SuspendedWork
 }
 type FirstDelivery = { id: string; current(): boolean }
+type DraftMark = {
+  token: symbol
+  copy?: string
+  automatic?: { scope: RecoveryScope; value: string }
+}
 type Draft = {
+  quitMark?: DraftMark
   firstDelivery?: FirstDelivery
   photo?: { from: PhotoOrigin; before: Draft }
   refusedPhotos?: boolean
@@ -145,6 +152,7 @@ interface Companion {
   resumeProfile(origin: string): void
   forgetSuspended(id: string): void
   interruptions(): symbol[]
+  temporaryDrafts(saved?: ReadonlySet<symbol>): symbol[]
   disconnect(): void
 }
 interface Primary {
@@ -572,13 +580,61 @@ export function createConversation(primary: Primary | false = false, restoreBack
     visit: editor.visit(), text: draft(), reference: workReference(), recall: recovery.recall(),
     images: images.items(), files: files.items(), skills: skillIds(), prompt: prompt(),
   }))
+  // Only the marker, never the editor contents, enters quit confirmation.
+  // Re-entering the same text is a new decision even if the bytes match.
+  const editToken = computed(() => { workEditor(); return Symbol() })
+  function draftMark(): DraftMark | undefined {
+    const editor = workEditor()
+    if (!editor.images.length && !editor.files.length) {
+      if (!editor.text.trim() && !editor.recall?.original.trim()) return
+      const automatic = recovery.expectedText()
+      if (automatic) return { token: editToken(), automatic }
+    }
+    const copy = retention.matches() && !retention.memoryOnly() ? retention.current()?.value.revision : undefined
+    return { token: editToken(), copy }
+  }
+  function draftMarks() {
+    if (!admission() || !base() || !admittedHere()) return []
+    const prefix = draftPrefix(), active = draftKey()
+    const marks: DraftMark[] = []
+    const collect = (mark?: DraftMark) => {
+      if (mark && (!mark.copy || !retention.rows().some(row => row.value.revision === mark.copy))) marks.push(mark)
+    }
+    collect(draftMark())
+    // Only scan parked editors at a quit/update check. A copy that expired
+    // or was removed while its session was hidden no longer covers it.
+    for (const [key, item] of drafts)
+      if (key !== active && key.startsWith(prefix)) collect(item.quitMark)
+    return marks
+  }
+  function temporaryDrafts(saved?: ReadonlySet<symbol>) {
+    // Before flushing, let automatic text try to save. Afterwards only
+    // exact readbacks count, including for editors in the background.
+    return draftMarks().flatMap(mark => mark.automatic && (!saved || saved.has(mark.token)) ? [] : [mark.token])
+  }
+  async function flushForQuit() {
+    const saved = new Set<symbol>()
+    if (!storeAllowed()) return saved
+    const visit = serviceGeneration
+    const pending = draftMarks().filter(mark => mark.automatic)
+    await recovery.flush()
+    if (!pending.length || !sameService(visit) || !storeAllowed()) return saved
+    // inspect joins the same queue as leave(). It does not repair or
+    // evict other records when the four-slot store is full or unreadable.
+    const rows = await recoveryRecords.inspect(base(), actor => pending.some(mark => mark.automatic?.scope.actor === actor))
+    if (!rows || !sameService(visit) || !storeAllowed()) return saved
+    for (const { token, automatic } of pending) {
+      if (automatic && rows.some(row => sameRecoveryScope(row, automatic.scope) && row.value === automatic.value))
+        saved.add(token)
+    }
+    return saved
+  }
   const supervisorAccess = () => selected() === DEFAULT_SUPERVISOR_SESSION_ID && owner() && admittedHere() && sessionAccess()
   const supervisorOwner = (seen = info()) => seen?.dialogueRoot && supervisorAccess() ? authority(selected(), seen) : ""
   const workTarget = (seen = info()) => JSON.stringify([fileTarget(seen), seen?.rootMode])
   const runningTarget = () => running() && supervisorOwner() && online() && info()?.executionAllowed &&
     info()?.running && !info()?.waiting && !executionBlocked() ? JSON.stringify([generation, workTarget()]) : ""
   supervisor = supervisorOutbox({
-    interruptions: () => interruptions().concat(companion?.interruptions() ?? []),
     origin: base,
     visit: () => generation,
     owner: supervisorOwner,
@@ -647,7 +703,18 @@ export function createConversation(primary: Primary | false = false, restoreBack
     refresh: refreshCurrent,
     error: notice.set,
   }, primary ? primary.supervisor.store : undefined)
+  const quitReview = createExitReview({
+    work: supervisor.exit,
+    interruptions: () => interruptions().concat(companion?.interruptions() ?? []),
+    drafts: saved => temporaryDrafts(saved).concat(peer()?.temporaryDrafts(saved) ?? []),
+  })
   const sameService = (g: number) => !destroyed && g === serviceGeneration
+  // Even a disconnected or interrupted visit may close its window. Bind
+  // that decision to the service and login observed at the time of review.
+  function captureDesktopVisit() {
+    const service = serviceGeneration, account = sessionAccount(), active = account?.()
+    return () => sameService(service) && account === sessionAccount() && active === account?.()
+  }
   function captureAccount() {
     const service = serviceGeneration, visit = connected(), admitted = owner()
     const account = sameAuthorization(base())
@@ -694,12 +761,13 @@ export function createConversation(primary: Primary | false = false, restoreBack
     if (photo && !suspending && !firstDelivery() && !retention.current() && matchesContext() && !files.items().length &&
       (!photoMismatch() || !hasDraftContent())) {
       if (photoMismatch()) drafts.delete(key)
-      else drafts.set(key, { ...photo.before, text: draft(), images: images.items() })
+      else drafts.set(key, { ...photo.before, text: draft(), images: images.items(), quitMark: draftMark() })
       return
     }
     const submitted = supervisor.restored(suspending)
     drafts.set(key, {
       ...old,
+      quitMark: submitted ? undefined : draftMark(),
       firstDelivery: firstDelivery() ?? old?.firstDelivery,
       photo: photoReview(),
       refusedPhotos: refusedPhotos(),
@@ -2429,18 +2497,21 @@ export function createConversation(primary: Primary | false = false, restoreBack
   return {
     preferences,
     supervisor,
+    quitReview,
     goalMemory,
     resumeProfile,
     reviewCredentials,
     recoverableProfile,
     forgetSuspended,
     interruptions,
+    temporaryDrafts,
     dock,
     localText,
     photoReview, photoOffer, photoMismatch, separateDraftKind, canMovePhotos, movePhotos, canReturnPhotos, returnPhotos, canStagePhotos,
     localRecovery,
     reviewRoom,
     flushForReturn: recovery.flush,
+    flushForQuit,
     unsavedForHandoff,
     retention,
     firstDelivery,
@@ -2448,6 +2519,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     discardFirstDelivery,
     withdrawals,
     captureAccount,
+    captureDesktopVisit,
     captureVisit,
     interruptedSession,
     protectedDraft,

@@ -1,49 +1,62 @@
 import { effect, signal } from "nsh"
 
-// A review can acknowledge one live send and any interrupted local visits.
-// A visit token says nothing about who owned it or what was in the editor.
-export type ExitReview = { work?: string; interruptions: readonly symbol[] }
+// Consent covers the operation and the exact drafts and interruptions shown.
+// The tokens hold no message text, attachments or account information.
+export type ExitReview = { work?: string; interruptions: ReadonlySet<symbol>; drafts: ReadonlySet<symbol> }
+type ExitSource = {
+  work: { pending(): string | undefined; stopCheck(id: string): void }
+  interruptions(): readonly symbol[]
+  drafts(saved?: ReadonlySet<symbol>): readonly symbol[]
+}
 
-export function createExitReview(
-  pending: () => string | undefined,
-  interrupted: () => readonly symbol[],
-  stopCheck: (id: string) => void,
-) {
+function covers(reviewed: ExitReview, now: ExitReview) {
+  if (now.work && now.work !== reviewed.work) return false
+  for (const token of now.interruptions) if (!reviewed.interruptions.has(token)) return false
+  for (const token of now.drafts) if (!reviewed.drafts.has(token)) return false
+  return true
+}
+
+export function createExitReview(source: ExitSource) {
   type Quit = (reviewed: ExitReview) => void
-  const decision = signal<{ scope: ExitReview; action: Quit } | undefined>(undefined)
+  type Decision = { scope: ExitReview; action: Quit; saved?: ReadonlySet<symbol> }
+  const decision = signal<Decision | undefined>(undefined)
   const cancel = () => decision.set(undefined)
-  const snapshot = (): ExitReview => ({ work: pending(), interruptions: interrupted() })
-  const covered = (now: ExitReview, by: ExitReview) =>
-    (!now.work || now.work === by.work) && now.interruptions.every(token => by.interruptions.includes(token))
-  function unchanged(scope: ExitReview) {
-    const now = snapshot()
-    return now.work === scope.work && now.interruptions.length === scope.interruptions.length && covered(now, scope)
+  const snapshot = (saved?: ReadonlySet<symbol>): ExitReview => ({
+    work: source.work.pending(),
+    interruptions: new Set(source.interruptions()),
+    drafts: new Set(source.drafts(saved)),
+  })
+  function unchanged({ scope, saved }: Decision) {
+    const now = snapshot(saved)
+    return covers(scope, now) && covers(now, scope)
   }
   effect(() => {
     const request = decision()
-    if (request && !unchanged(request.scope)) cancel()
+    if (request && !unchanged(request)) cancel()
   })
-  function intercept(action: Quit, reviewed?: ExitReview) {
-    const scope = snapshot()
-    if (!scope.work && !scope.interruptions.length) return false
-    // The second check after a draft flush may see fewer risks. A new
-    // operation or a second interruption always needs its own decision.
-    if (reviewed && covered(scope, reviewed)) return false
-    decision.set({ scope, action })
+  function intercept(action: Quit, reviewed?: ExitReview, saved?: ReadonlySet<symbol>) {
+    const scope = snapshot(saved)
+    if (!scope.work && !scope.interruptions.size && !scope.drafts.size) return false
+    // A flush can resolve a risk. A new operation, edit or interruption
+    // always needs its own decision, even in the same session.
+    if (reviewed && covers(reviewed, scope)) return false
+    decision.set({ scope, action, saved })
     return true
   }
   function confirm() {
     const request = decision()
     cancel()
-    if (!request || !unchanged(request.scope)) return
-    if (request.scope.work) stopCheck(request.scope.work)
+    if (!request || !unchanged(request)) return
+    if (request.scope.work) source.work.stopCheck(request.scope.work)
     request.action(request.scope)
   }
   return {
     intercept, confirm, cancel,
-    blocked: () => !!pending() || !!interrupted().length,
+    blocked: () => !!source.work.pending() || !!source.interruptions().length || !!source.drafts().length,
+    unsaved: (saved?: ReadonlySet<symbol>) => !!source.drafts(saved).length,
     visible: () => !!decision(),
     work: () => !!decision()?.scope.work,
-    interrupted: () => !!decision()?.scope.interruptions.length,
+    interrupted: () => !!decision()?.scope.interruptions.size,
+    drafts: () => !!decision()?.scope.drafts.size,
   }
 }

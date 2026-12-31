@@ -1,5 +1,5 @@
 import { Text, View, token } from "nsh"
-import { Button, Modal } from "../lotus-kit"
+import { Button } from "../lotus-kit"
 import { Attachments } from "./HistoryCards"
 import { localize as l } from "./preferences"
 import type { supervisorOutbox } from "./SupervisorOutbox"
@@ -15,29 +15,6 @@ export const workExitWarning = () => l(
   "Un message reste à vérifier. La déconnexion ou la fermeture effacera les informations de vérification et de nouvel essai. Vérifiez le ticket pour éviter un doublon.",
   "एक कार्य संदेश की जाँच बाकी है। कनेक्शन बंद करने या बाहर निकलने पर जाँच और पुनः प्रयास के विवरण मिट जाएँगे। दोबारा भेजने से पहले कार्य जाँचें।",
 )
-
-// Every interrupted managed visit gets the same message, including an
-// empty editor. A replacement login cannot infer whether there is a draft.
-const interruptedWarning = () => l(
-  "本地连接已中断。退出会清除只保存在内存中的内容。请先重新连接，核对草稿和发送结果。",
-  "The local connection was interrupted. Quitting clears anything held only in memory. Reconnect first to check your drafts and delivery status.",
-  "本機連線已中斷。結束應用程式會清除只保留在記憶體中的內容。請先重新連線，核對草稿和傳送結果。",
-  "ローカル接続が切れました。終了するとメモリ内だけにある内容が失われます。先に再接続し、下書きと送信結果を確認してください。",
-  "La connexion locale a été interrompue. Si vous quittez, les données conservées uniquement en mémoire seront perdues. Reconnectez-vous pour vérifier vos brouillons et vos envois.",
-  "स्थानीय कनेक्शन टूट गया। ऐप बंद करने पर केवल मेमोरी में रखा डेटा मिट जाएगा। पहले फिर से कनेक्ट करके ड्राफ़्ट और भेजे गए संदेशों की स्थिति जाँचें।",
-)
-
-export function SupervisorExit(props: { outbox: Outbox }) {
-  const quit = props.outbox.quit
-  const message = () => [quit.interrupted() && interruptedWarning(), quit.work() && workExitWarning()].filter(Boolean).join("\n\n")
-  return (
-    <If when={quit.visible()}>
-      <Modal danger title={l("确认退出", "Confirm quit", "確認退出", "終了の確認", "Confirmer la fermeture", "बाहर निकलने की पुष्टि करें")}
-        description={message()} action={l("仍然退出", "Quit anyway", "仍然退出", "終了する", "Quitter", "फिर भी बाहर निकलें")}
-        cancel={quit.cancel} confirm={quit.confirm} />
-    </If>
-  )
-}
 
 function status(state?: string) {
   switch (state) {

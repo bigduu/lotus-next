@@ -120,7 +120,11 @@ test("quit checks after a flush cannot reuse consent across a new interruption o
   let work: string | undefined = "first"
   let visits = [Symbol()]
   let consent: ExitReview | undefined
-  const review = createExitReview(() => work, () => visits, () => { work = undefined })
+  const review = createExitReview({
+    work: { pending: () => work, stopCheck: () => { work = undefined } },
+    interruptions: () => visits,
+    drafts: () => [],
+  })
   const proceed = (accepted: ExitReview) => { consent = accepted }
   expect(review.blocked()).toBe(true)
   expect(review.intercept(proceed)).toBe(true)

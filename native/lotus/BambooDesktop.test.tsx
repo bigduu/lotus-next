@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test"
 import type { BrowserState } from "../../src/services/browser/types"
 import { browserBridge, browserTarget } from "./BrowserBridge"
 import { readyVersion, shutdownHost } from "./DesktopEngine"
-import { acceptQuit, updateController } from "./DesktopUpdates"
+import { acceptQuit, desktopQuit, updateController } from "./DesktopUpdates"
 import { admitEngine, revokeEngine, browserAccess, browserEnabled, managedOrigin } from "./Transport"
 
 const token = "ab".repeat(32),
@@ -187,7 +187,7 @@ test("app replacement waits for a clean managed exit, and refuses a broken pipe 
   expect(await shutdownHost({ write: () => {}, onExit: () => {} }, 8)).toBe(false)
 })
 
-function updater() {
+function updater(drafts?: Parameters<typeof updateController>[3]) {
   const calls: string[] = []
   let blocked = false,
     stop = true,
@@ -223,6 +223,7 @@ function updater() {
       release: () => calls.push("release"),
     },
     () => blocked,
+    drafts,
   )
   return {
     controller,
@@ -241,6 +242,193 @@ function updater() {
     },
   }
 }
+for (const mode of ["quit", "restart"] as const) {
+  test("an old " + mode + " choice expires on re-login during the draft read", async () => {
+    let login = 1
+    let replace = true
+    const u = updater({
+      capture: () => {
+        const current = login
+        return () => current === login
+      },
+      unsaved: () => false,
+      flush: async () => {
+        if (replace) login++
+        return new Set()
+      },
+    })
+    const c = u.controller
+    await c.check()
+    await c.download()
+    await c.install(mode)
+    expect(u.calls).toEqual(["check", "download"])
+    expect(c.phase()).toBe("downloaded")
+    replace = false
+    const oldDialog = c.capture()
+    login++
+    await c.install(mode, oldDialog)
+    expect(u.calls).toEqual(["check", "download"])
+    await c.install(mode)
+    expect(u.calls).toEqual(["check", "download", "stop", ...(mode === "quit" ? ["stage", "quit"] : ["restart"])])
+  })
+  test("a saved automatic draft needs a fresh read before " + mode + " and install", async () => {
+    let current = Symbol()
+    let durable = current
+    let fail = false, replace = false
+    const u = updater({
+      capture: () => () => true,
+      unsaved: saved => !!saved && !saved.has(current),
+      flush: async () => {
+        if (fail) throw Error()
+        const read = new Set([durable])
+        if (replace) current = Symbol()
+        return read
+      },
+    })
+    const c = u.controller
+    await c.check()
+    await c.download()
+    await c.reviewDrafts()
+    expect(c.blocked()).toBe(false)
+    fail = true
+    await c.install(mode)
+    expect(c.phase()).toBe("downloaded")
+    expect(c.unsaved()).toBe(true)
+    expect(c.canRecheck()).toBe(true)
+    expect(u.calls).toEqual(["check", "download"])
+    fail = false
+    await c.reviewDrafts()
+    expect(c.blocked()).toBe(false)
+    replace = true
+    await c.install(mode)
+    expect(c.blocked()).toBe(true)
+    expect(u.calls).toEqual(["check", "download"])
+    replace = false
+    durable = current
+    await c.reviewDrafts()
+    await c.install(mode)
+    expect(u.calls).toEqual(["check", "download", "stop", ...(mode === "quit" ? ["stage", "quit"] : ["restart"])])
+  })
+}
+
+test("an in-memory attachment cannot be verified as automatic text", async () => {
+  let reads = 0
+  const u = updater({
+    capture: () => () => true,
+    unsaved: () => true,
+    flush: async () => { reads++; return new Set() },
+  })
+  const c = u.controller
+  await c.check()
+  await c.download()
+  await c.reviewDrafts()
+  expect(c.unsaved()).toBe(true)
+  expect(c.canRecheck()).toBe(false)
+  await c.install("restart")
+  await c.install("quit")
+  expect(reads).toBe(0)
+  expect(u.calls).toEqual(["check", "download"])
+})
+
+test("a stale update preview cannot overwrite a failed read or arm a quit hook", async () => {
+  const item = Symbol()
+  let complete!: (saved: Set<symbol>) => void
+  let first = true
+  const u = updater({
+    capture: () => () => true,
+    unsaved: saved => !!saved && !saved.has(item),
+    flush: () => {
+      if (!first) return Promise.resolve(new Set<symbol>())
+      first = false
+      return new Promise<Set<symbol>>(resolve => { complete = resolve })
+    },
+  })
+  const c = u.controller
+  await c.check()
+  await c.download()
+  const pending = c.reviewDrafts()
+  expect(c.blocked()).toBe(true)
+  await c.install("quit")
+  await c.reviewDrafts()
+  complete(new Set([item]))
+  await pending
+  expect(c.blocked()).toBe(true)
+  await c.install("restart")
+  expect(u.calls).toEqual(["check", "download"])
+})
+
+for (const first of [false, true]) for (const second of [false, true]) {
+  for (const edit of [false, true]) {
+    test("overlapping close requests answer the system once · " + [first, second, edit].join("/"), async () => {
+      const trail: string[] = []
+      let release!: (saved: Set<symbol>) => void
+      const gate = new Promise<Set<symbol>>(resolve => { release = resolve })
+      let edited = false
+      const close = desktopQuit({
+        intercept: (_, __, saved) => !!saved && edited,
+      }, {
+        capture: () => () => true,
+        unsaved: () => false,
+        flush: () => { trail.push("flush"); return gate },
+      }, {
+        phase: () => "idle", copying: () => false,
+        cancel: () => { trail.push("cancel") }, quit: () => { trail.push("quit") },
+      })
+      const pending = close.request(first)
+      await close.request(second)
+      expect(close.pending()).toBe(true)
+      expect(trail).toEqual(["flush"])
+      edited = edit
+      release(new Set())
+      await pending
+      const reply = !edit ? ["quit"] : first || second ? ["cancel"] : []
+      expect(trail).toEqual(["flush", ...reply])
+      if (edit) {
+        expect(close.pending()).toBe(false)
+        edited = false
+        await close.request(true)
+        expect(trail).toEqual(["flush", ...reply, "flush", "quit"])
+      }
+    })
+  }
+}
+
+test("a pending quit can be cancelled by reconnecting, and the next quit still works", async () => {
+  const trail: string[] = []
+  let login = 1
+  let replace = true
+  let warning = false
+  const close = desktopQuit({
+    intercept: (_, __, saved) => {
+      if (saved && warning) trail.push("warn")
+      return !!saved && warning
+    },
+  }, {
+    capture: () => {
+      const visit = login
+      return () => visit === login
+    },
+    unsaved: () => false,
+    flush: async () => {
+      if (replace) login++
+      return new Set()
+    },
+  }, {
+    phase: () => "idle", copying: () => false,
+    cancel: () => { trail.push("cancel") }, quit: () => { trail.push("quit") },
+  })
+  await close.request(true)
+  expect(close.pending()).toBe(false)
+  expect(trail).toEqual(["cancel"])
+  warning = true
+  await close.request(false)
+  expect(close.pending()).toBe(false)
+  expect(trail).toEqual(["cancel", "warn"])
+  warning = replace = false
+  await close.request(true)
+  expect(trail).toEqual(["cancel", "warn", "quit"])
+})
+
 test("an interrupted installation releases the pending quit request before a retry", () => {
   let cancelled = 0
   const cancel = () => {

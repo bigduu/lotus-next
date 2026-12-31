@@ -28,7 +28,7 @@ import { installTheme } from "../lotus-theme"
 import { panelPreferences, clampWidth } from "./WorkbenchLayout"
 import { SetupNotices } from "./SetupNotices"
 import { HandoffScreen } from "./HandoffScreen"
-import { SupervisorExit } from "./SupervisorDelivery"
+import { DesktopExitDialog } from "./DesktopExitDialog"
 function App() {
   installRenderers()
   const c = createConversation(false, !managed())
@@ -101,7 +101,7 @@ function App() {
       <If when={!!service.handoff.page()} else={workspace()}>
         <HandoffScreen flow={service.handoff} />
       </If>
-      <SupervisorExit outbox={c.supervisor} />
+      <DesktopExitDialog review={c.quitReview} />
     </>
   )
 }
