@@ -229,6 +229,10 @@ Bamboo 和菩提默认使用 Lotus Next，并保留旧版 Lotus 前端用于回�
 
 Lotus Native 使用 NSH 0.11.1 和 AppKit。客户端不依赖 Node、npm 包、前端服务器或 WebView。保留仓库中的 `native` 和 `src`，安装 [NSH 和配套的 macOS 运行库](https://github.com/longbridge/nsh/releases/tag/v0.11.1)，在 `native/lotus` 目录运行 `nsh run --target macos`。点「设置服务地址」，连接单独运行的 Bamboo。可使用 localhost、127.0.0.1 或受信任的 HTTPS 服务。登录密码和设备令牌只在内存中使用。
 
+助手回复完成后，Native 可以在一条消息中显示最多四个顶层 `lotus-ui` 或 `lotus-jsx` 区块。消息总长上限为 98,304 个 UTF-16 代码单元。表格、图表、只读补丁、本地表单和计算沿用 Web 的校验规则。任务视图使用当前会话的数据，可手动刷新。看板和依赖图用列表展示任务关系。静态 JSX 支持用 `useState` 保存本地标量、用 `useValue` 在区块间共享值，以及简单运算、滑块和按钮等预设控件。交互不会运行模型提供的 JavaScript、改写草稿或发送消息。点击「查看源数据」可查看原文。
+
+单个 JSON 区块最多 32,768 个 UTF-16 代码单元，JSX 区块最多 12,000 个。客户端还限制嵌套深度、控件和图表数量。超限或暂不支持的内容保留为源码，包括任意 JavaScript、HTML、依赖工具执行结果的视图，以及审批和命令控件。普通 Markdown 链接和图片沿用原有确认流程。
+
 支持流式会话、原生菜单和弹窗、图片附件、已有会话切换 Ultra、工具过程和审批、侧聊、搜索、分屏、项目、工作树、讨论和工作台。项目工单支持看板与列表切换，可查看指定 Sprint 或待规划的工单。支持规划查询的主机可以跨页排序、按优先级和逾期状态筛选。文字搜索和状态下拉框作用于已加载的工单。设置沿用 Lotus 的 7 个分组、18 个入口。修改提供方、权限、MCP、插件或导入配置会影响连接的服务。开启输入预测后，Bamboo 可将草稿与会话上下文发送给 Fast 模型。
 
 在同一目录执行 `nsh check`、`nsh test` 和 `nsh test --target macos --headless -j 1` 验证。在仓库根目录执行 `python3 native/package-macos.py "/tmp/Lotus Native.app"`，用新的输出路径生成本地预览包。构建需要 Rust、Cargo、NSH 和 Xcode 命令行工具。包内附带 PDFKit 翻页预览和 Rust Mermaid 渲染器。直接从源码运行时，如未安装这些助手，仍可保存 PDF 和查看图表源代码。加上 `--managed` 可生成 [Bodhi 原生开发包](https://github.com/bigduu/Bodhi-AI/blob/dev/docs/development.zh-CN.md)的装配输入，使用前需装配锁定的引擎。两种方式都不改动已安装的 Bodhi 或其更新渠道。npm 包继续发布网页客户端。

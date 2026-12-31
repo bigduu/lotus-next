@@ -886,6 +886,29 @@ test("link choices normalize web addresses and block credentials, deceptive cont
   ])
     expect(linkAddress(bad)).toBe(null)
 })
+test("only assistant replies get rich controls, while message copy and tool details keep their original source", async () => {
+  const sample = (label: string) => '~~~lotus-jsx\nconst [v,setV]=useState(3)\nreturn <Stack><Metric label="' +
+    label + '" value={v} unit="GBP"/><Button onClick={() => setV(7)}>Update</Button></Stack>\n~~~'
+  const content = sample("Assistant")
+  const app = await start({ [history]: page([
+    { ...user, content: sample("User") },
+    { ...answer, content, tool_calls: [{ id: "observation", function: { name: "read_file", arguments: "{}" } }] },
+    { id: "output", role: "tool", tool_call_id: "observation", content: sample("Tool") },
+  ]) })
+  const button = "id:assistant-reply-region-0-1-button"
+  await app.waitFor(button)
+  await app.press(button)
+  await app.waitFor("text:7 GBP")
+  await app.press("id:tool-observation")
+  expect(app.count("text:Update")).toBe(1)
+  expect(app.count("id:user-u1")).toBe(1)
+  await app.press("id:message-actions-reply")
+  await app.press("id:message-menu-reply-copy")
+  await app.waitUntil(() => app.clipboard() === content)
+  expect(app.requests().some(request => request.url === api + "chat")).toBe(false)
+  expect(app.value("id:message-input")).toBe("")
+})
+
 test("a chat link waits for an explicit destination and cancel leaves the conversation untouched", async () => {
   const app = await start({ [history]: page([{ ...answer, content: "[查看网页](https://example.org/docs)" }]) })
   await app.waitFor("id:assistant-reply")
