@@ -65,6 +65,12 @@ async function visit(mode: Case, locale = "zh-CN") {
 test("repairing the main route does not rebind an imported side chat with the same model name", async () => {
   const app = await visit("rebind")
   await app.waitFor("id:imported-model-hint")
+  // A repair notice above a bare composer must not displace the input or the picker.
+  for (const id of ["id:message-input", "id:model-effort-picker"]) {
+    const box = app.layout(id)
+    if (!box || box.clipped || box.hidden || box.height < 1 || box.y < 0 || box.y + box.height > 813)
+      throw Error("Editor control out of view " + id + " " + JSON.stringify(box))
+  }
   await chooseImportedModel(app, "id:model-option-replacement-sample")
   await app.waitFor("id:imported-model-hint", { state: "gone" })
   await app.waitUntil(() => app.enabled(question) && app.shows(retry))

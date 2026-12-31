@@ -237,6 +237,7 @@ function Chat(props: {
     personal = props.personal,
     goals = createManagerGoals(c),
     nav = signal(false),
+    introHeight = signal(0),
     prefs = props.preferences,
     collapsed = prefs.collapsed
   // Width changes may hide a pane, but must never dispose its open editor or pending write.
@@ -245,6 +246,8 @@ function Chat(props: {
   const split = () => !!props.split() && windowSize().width >= 900 && c.panel() !== "session"
   const welcome = () =>
     !!c.base() && !c.selected() && !c.localText() && !split() && c.panel() !== "session" && windowSize().height >= 580
+  // Allow a two-line localized title, then the welcome padding and the optional brand mark.
+  const promptHeight = () => 76 + (welcome() ? 28 : 0)
   const toggleSplit = () => {
     if (!split()) {
       c.panel.set(null)
@@ -410,40 +413,43 @@ function Chat(props: {
           when={Boolean(c.selected())}
           else={
             <View
-              class={
-                welcome()
-                  ? "min-h-0 flex-1 items-center justify-end gap-3 px-4 pb-7"
-                  : "flex-1 items-center justify-center gap-4 px-4"
-              }
+              class={welcome() ? "min-h-0 flex-1 justify-end px-4" : "min-h-0 flex-1 justify-center px-4"}
+              onLayout={event => introHeight.set(event.bounds.size.height)}
             >
-              <If when={welcome() && !c.images.items().length && !c.contextOpen() && windowSize().height >= 680}>
-                <Icon name="brand" size={40} color={token("foreground")} />
-              </If>
-              <Text
-                class={
-                  welcome() ? "text-[26px] font-semibold text-foreground" : "text-2xl font-semibold text-foreground"
-                }
-              >
-                {welcome()
-                  ? tr("start_a_new_task_625aa91a")
-                  : c.base()
-                    ? l(
-                        "有什么可以帮你？",
-                        "How can I help?",
-                        "有什麼可以幫你？",
-                        "何をお手伝いしましょうか？",
-                        "Comment puis-je vous aider ?",
-                        "मैं आपकी क्या मदद कर सकता हूँ?",
-                      )
-                    : nativeText("connectBamboo")}
-              </Text>
-              <If when={!c.base()}>
-                <Button
-                  variant="primary"
-                  id="open-connection"
-                  label={nativeText("setAddress")}
-                  onPress={() => c.panel.set("connection")}
-                />
+              {/* Measure the space left by the editor, including translated notices and attachment choices. */}
+              <If when={!c.base() || introHeight() >= promptHeight()}>
+                <View class={welcome() ? "items-center gap-3 pb-7" : "items-center gap-4"}>
+                  <If when={welcome() && !c.images.items().length && !c.contextOpen() && introHeight() >= promptHeight() + 52}>
+                    <Icon name="brand" size={40} color={token("foreground")} />
+                  </If>
+                  <Text
+                    testID="new-chat-prompt"
+                    class={
+                      welcome() ? "text-[26px] font-semibold text-foreground" : "text-2xl font-semibold text-foreground"
+                    }
+                  >
+                    {welcome()
+                      ? tr("start_a_new_task_625aa91a")
+                      : c.base()
+                        ? l(
+                            "有什么可以帮你？",
+                            "How can I help?",
+                            "有什麼可以幫你？",
+                            "何をお手伝いしましょうか？",
+                            "Comment puis-je vous aider ?",
+                            "मैं आपकी क्या मदद कर सकता हूँ?",
+                          )
+                        : nativeText("connectBamboo")}
+                  </Text>
+                  <If when={!c.base()}>
+                    <Button
+                      variant="primary"
+                      id="open-connection"
+                      label={nativeText("setAddress")}
+                      onPress={() => c.panel.set("connection")}
+                    />
+                  </If>
+                </View>
               </If>
             </View>
           }
