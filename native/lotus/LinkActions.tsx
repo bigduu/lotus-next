@@ -1,5 +1,6 @@
 import { browserEnabled } from "./Transport"
-import { Clipboard, openUrl, signal } from "nsh"
+import { Clipboard, computed, openUrl, signal } from "nsh"
+import { answerScope, richAnswers } from "./RichAnswers"
 import { LinkDialog, Markdown } from "../lotus-kit"
 import { text as tr } from "./preferences"
 import type { Conversation } from "./conversation"
@@ -36,8 +37,31 @@ export function LinkedMarkdown(props: {
   streaming?: boolean
   allowImages?: boolean
   chat?: LinkHost
+  answers?: Conversation
 }) {
   const c = props.chat
+  // A terminal snapshot replaces the row object, even for an unchanged reply.
+  // Subscribe to its values so an identical refresh keeps the local controls.
+  const answer = computed(() => {
+    const chat = props.answers
+    return chat && !props.streaming && props.content.includes("lotus-") && chat.sessionAccess?.() !== false
+      ? chat : undefined
+  })
+  const id = computed(() => props.id)
+  const scope = computed(() => {
+    const chat = answer()
+    return chat && answerScope(chat)
+  })
+  const document = computed(() => {
+    const chat = answer(), key = scope()
+    return chat && key ? richAnswers(chat, id(), props.content, !!props.allowImages, key) : undefined
+  })
+  // The interrupted session can identify local edits, never display them.
+  // Still observe body and authority changes while displaying only source.
+  const enhanced = computed(() => {
+    const value = document()
+    return value && answer()?.info() ? value : undefined
+  })
   const link = signal<ReturnType<typeof linkAddress>>(null),
     error = signal(""),
     busy = signal(false)
@@ -83,6 +107,7 @@ export function LinkedMarkdown(props: {
         id={props.id}
         allowImages={props.allowImages === true}
         content={props.content}
+        enhanced={enhanced()}
         streaming={props.streaming}
         onLink={(url) => {
           const parsed = linkAddress(url)
