@@ -813,6 +813,14 @@ const childRow = {
 const childSnapshot = api + "subagents/snapshot"
 const childId = JSON.stringify(["one", "child", 2, "request"])
 const snapshot = (...approvals: unknown[]) => ({ body: { schema_version: 1, approvals } })
+function waitForChildAction(app: App, id: string) {
+  return app.waitUntil(() => app.shows(id) && app.enabled(id))
+}
+async function openChildConfirmation(app: App, id: string) {
+  await app.press(id)
+  await waitForChildAction(app, "id:confirm")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+}
 test("child approvals require unique pending authority and complete identity", () => {
   const rows = [
     childRow,
@@ -840,9 +848,8 @@ for (const approved of [false, true])
       ["POST " + api + "child-approval/child"]: { body: { delivered: true } },
     })
     const id = "id:" + (approved ? "approve-" : "decline-") + childId
-    await app.waitFor(id)
-    await app.press(id)
-    expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+    await waitForChildAction(app, id)
+    await openChildConfirmation(app, id)
     await app.press("id:confirm")
     await app.waitFor("text:refresh 1")
     const writes = app.requests().filter((r) => r.method === "POST")
@@ -871,8 +878,8 @@ for (const change of [
     let edited = false
     const app = await run({ [childSnapshot]: () => snapshot(edited ? { ...childRow, ...change } : childRow) })
     const id = "id:approve-" + childId
-    await app.waitFor(id)
-    await app.press(id)
+    await waitForChildAction(app, id)
+    await openChildConfirmation(app, id)
     edited = true
     await app.press("id:confirm")
     await app.waitFor("text:refresh 1")
@@ -954,9 +961,9 @@ test("replacing a Root scope during an approval recheck blocks the previous writ
     ["POST " + api + "child-approval/child"]: { body: { delivered: true } },
   })
   const id = "id:approve-" + childId
-  await app.waitFor(id)
+  await waitForChildAction(app, id)
   await app.press("id:child-scope")
-  await app.press(id)
+  await openChildConfirmation(app, id)
   await app.press("id:confirm")
   await app.waitFor("text:scope replaced")
   await app.waitFor("text:refresh 1")
