@@ -115,7 +115,6 @@ export function actorObservation(io: Panel, current: () => boolean, watch = watc
     clearTimeout(timer)
     queued = false
     const read = ++generation
-    if (reconnect) manual.set(false)
     await io.run(async () => {
       try {
         const next = await readTree(io)
@@ -134,7 +133,10 @@ export function actorObservation(io: Panel, current: () => boolean, watch = watc
         previous = next
         tree.set(next)
         if (!next.stream_cursor) manual.set(true)
-        else if (!feed && !manual()) {
+        else if (!feed && (reconnect || !manual())) {
+          // An explicit reconnect may still be denied. Keep every dependent
+          // view paused until this snapshot confirms the current owner.
+          manual.set(false)
           try {
             feed = watch(io.ref.base, io.ref.session, next.stream_cursor, notify)
             feed.select(child(next, selected()))

@@ -19,6 +19,14 @@ afterEach(() => { vi.restoreAllMocks() })
 const tree = (root = "root", children = 2) => actorSnapshotTree(actorSnapshotFixture(root, children))
 const cost = (session_id: string, total_tokens: number) => ({ session_id, total_token_usage: { total_tokens } })
 
+it("never counts a server's excess metrics beyond the requested 256 recent sessions", () => {
+  const usage = Array.from({ length: 255 }, (_, i) => cost("other-" + i, 1000))
+  const team = projectTeam(tree(), { contributions: [] }, [...usage, cost("root", 0), cost("actor-0", 999)])
+  expect(team.covered).toBe(1)
+  expect(team.total).toBe(0)
+  expect(team.members[1].tokens).toBeNull()
+})
+
 it("counts only confirmed members, preserves zero, and rejects duplicate or malformed values", () => {
   const data = projectTeam(tree("root", 5), { contributions: [
     { session_id: "foreign", counts: { claim: 9 } },

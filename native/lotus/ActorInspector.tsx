@@ -1,10 +1,12 @@
-import { cleanup, computed, effect, keymap, signal, Text, View } from "nsh"
+import { batch, cleanup, computed, effect, keymap, signal, Text, View, type ViewRef } from "nsh"
 import { Button, Card, PaneHeading, TextField, typography } from "../lotus-kit"
 import { actorSnapshotLifecycle, type PublicActorSnapshotNode } from "../../src/services/chat/publicActorSnapshot"
 import type { BranchSummary, SubagentFilter } from "../../src/services/chat/subagentList"
 import { actorScope as identity } from "./ActorScope"
 import { actorList } from "./ActorList"
 import { actorObservation } from "./ActorObservation"
+import { teamReport } from "./TeamReport"
+import { TeamOverview } from "./TeamOverview"
 import type { watchActorChanges } from "./ActorEvents"
 import type { watchMessages } from "./BambooChat"
 import { BambooResponseError } from "./BambooSession"
@@ -88,12 +90,15 @@ function Inspector(p: Props) {
   effect(() => { if (!state.tree()) plan.set(null) })
   const requested = signal(0)
   const confirmed = () => !io.pending() && !state.updating() && !(state.manual() && state.tree()?.stream_cursor)
-  const view = actorList(p.chat, scope, state.tree)
+  const view = actorList(p.chat, scope, state.tree, state.selected)
+  const team = teamReport(io, view.topology, () => current() && !(state.manual() && state.tree()?.stream_cursor), confirmed)
+  const focus = signal("")
   const { rows, list } = view
   // A state change can remove a match without a keystroke. Drop both the
   // transcript and its subscription even if its ancestor remains in view.
   effect(() => {
     const id = state.selected()
+    if (focus() && focus() !== id) focus.set("")
     if (id && !rows().some(row => row.match && row.node.actor_id === id)) state.select("")
   })
   function narrow(value: string, filter: SubagentFilter) {
@@ -109,9 +114,17 @@ function Inspector(p: Props) {
     state.select("")
     requested.set(next)
   }
-  function toggle(id: string) {
+  function toggle(id: string, folded: boolean) {
     navigate(page())
-    view.toggle(id)
+    view.toggle(id, folded)
+  }
+  function chooseMember(id: string) {
+    if (!current() || !confirmed() || !team.data() || list()?.nodes.get(id)?.role !== "child") return
+    batch(() => {
+      if (!list()?.matched.has(id)) view.narrow("", "all")
+      state.select(id)
+      focus.set(id)
+    })
   }
   function revoked(error: BambooResponseError) {
     if (!current() || !io.alive()) return
@@ -144,6 +157,9 @@ function Inspector(p: Props) {
         <If when={state.gap() && !io.pending() && !state.updating()}>
           <Text class={typography.muted} testID="actor-gap">{tr("there_is_a_gap_in_agent_events_state_was_reloaded_but_e_0c545fcb")}</Text>
         </If>
+        <If when={(state.tree()?.nodes.length ?? 0) > 1}>
+          <TeamOverview team={team} view={view} status={status} confirmed={confirmed()} choose={chooseMember} />
+        </If>
         <If when={(state.tree()?.nodes.length ?? 0) > 5 || !!list()?.narrowed}>
           <ActorSearch query={view.query()} change={value => narrow(value, view.filter())}
             choose={() => {
@@ -166,7 +182,7 @@ function Inspector(p: Props) {
         <If when={(list()?.branches.size ?? 0) > 1}>
           <Button compact id="actor-fold-all"
             label={tr(view.anyFolded() ? "subagent_expand_all" : "subagent_fold_branches")}
-            onPress={() => { navigate(0); view.toggleAll() }} />
+            onPress={() => batch(() => { view.toggleAll(); navigate(0) })} />
         </If>
         <If when={!!list()?.narrowed && !list()?.matches.length}>
           <Text testID="actors-empty" class={typography.muted}>{tr("no_matching_subagents")}</Text>
@@ -186,10 +202,24 @@ function Inspector(p: Props) {
           const n = () => row().node, id = () => n().actor_id
           const branch = () => list()?.branches.get(id())
           const chosen = () => row().match && state.selected() === id()
+          let trigger: ViewRef | undefined
+          effect(() => {
+            if (!chosen() || focus() !== id()) return
+            const frame = requestAnimationFrame(() => {
+              if (!current() || !chosen() || focus() !== id()) return
+              trigger?.focus()
+              trigger?.reveal({ vertical: "center", animated: false })
+              focus.set("")
+            })
+            cleanup(() => cancelAnimationFrame(frame))
+          })
           return (
             <Card variant="panel" style={{ marginLeft: Math.min(n().depth, 4) * 10 }}>
               <Text class={typography.subtitle}>{n().title || id()}</Text>
               <Text class={typography.muted} testID={"actor-status-" + id()}>{status(n())}</Text>
+              <If when={confirmed() && !!team.labels().get(id())}>
+                <Text testID={"actor-contribution-" + id()} class={typography.muted}>{team.labels().get(id())}</Text>
+              </If>
               <Text class={typography.muted}>{id()}</Text>
               <If when={!!n().parent_actor_id}>
                 <Text class={typography.muted}>{tr("team_parent").replace("{{parent}}", n().parent_actor_id ?? "")}</Text>
@@ -204,10 +234,11 @@ function Inspector(p: Props) {
                 <If when={!!branch()}>
                   <Button compact id={"actor-fold-" + id()}
                     label={(row().folded ? tr("expand_00bd3960") : tr("collapse_afd4b783")) + " · " + (branch()?.count ?? 0)}
-                    onPress={() => toggle(id())} />
+                    onPress={() => toggle(id(), !row().folded)} />
                 </If>
                 <If when={row().match}>
                   <Button compact id={"child-messages-" + id()} disabled={(io.pending() || state.updating()) && !chosen()}
+                    focusRef={ref => { trigger = ref }}
                     label={chosen() ? tr("collapse_afd4b783") : tr("subagent_open_messages")}
                     onPress={() => state.select(chosen() ? "" : id())} />
                 </If>

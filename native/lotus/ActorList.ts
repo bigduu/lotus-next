@@ -28,13 +28,23 @@ function select(data: ReturnType<typeof project>, query: string, filter: Subagen
   }
 }
 
-function visible(list: ReturnType<typeof select> | undefined, folds: Folds) {
+function visible(list: ReturnType<typeof select> | undefined, folds: Folds, selected?: string) {
   const rows: Row[] = []
   if (!list || (list.narrowed && !list.matches.length)) return rows
+  // A jump from the report temporarily reveals the route. Stored folds are
+  // untouched, including branches outside the current page or search.
+  const route = new Set<string>()
+  if (selected && list.matched.has(selected)) {
+    let parent = list.tree.byId[selected].parentActorId
+    while (parent) {
+      route.add(parent)
+      parent = list.tree.byId[parent].parentActorId
+    }
+  }
   const ids = [list.tree.rootActorId]
   while (ids.length) {
     const id = ids.pop()!, children = list.tree.childrenById[id] ?? []
-    const folded = !!children.length && isFolded(folds, id)
+    const folded = !!children.length && !route.has(id) && isFolded(folds, id)
     rows.push({ node: list.nodes.get(id)!, folded, match: list.matched.has(id) })
     if (!folded) for (let i = children.length - 1; i >= 0; i--) ids.push(children[i])
   }
@@ -45,7 +55,7 @@ export function actorRows(snapshot: ActorSubtreeSnapshot | null, folded: Set<str
   return visible(snapshot ? select(project(snapshot), "", "all") : undefined, { defaultFolded: false, exceptions: folded })
 }
 
-export function actorList(c: Conversation, scope: string, tree: () => ActorSubtreeSnapshot | null) {
+export function actorList(c: Conversation, scope: string, tree: () => ActorSubtreeSnapshot | null, selected: () => string) {
   const saved = history.get(c) ?? new Map<string, Folds>()
   history.set(c, saved)
   const base = signal(saved.get(scope) ?? expanded()), temporary = signal(expanded())
@@ -64,7 +74,7 @@ export function actorList(c: Conversation, scope: string, tree: () => ActorSubtr
     return source ? select(source, query(), filter(), pending()) : undefined
   })
   const folds = () => list()?.narrowed ? temporary() : base()
-  const rows = computed(() => visible(list(), folds()))
+  const rows = computed(() => visible(list(), folds(), selected()))
   const anyFolded = computed(() => rows().some(row => row.folded))
   function apply(next: Folds) {
     if (list()?.narrowed) return temporary.set(next)
@@ -77,9 +87,10 @@ export function actorList(c: Conversation, scope: string, tree: () => ActorSubtr
     saved.set(scope, next)
     if (saved.size > 32) saved.delete(saved.keys().next().value!)
   }
-  function toggle(id: string) {
+  function toggle(id: string, folded: boolean) {
     const current = folds(), exceptions = new Set(current.exceptions)
-    if (!exceptions.delete(id)) exceptions.add(id)
+    if (current.defaultFolded === folded) exceptions.delete(id)
+    else exceptions.add(id)
     apply({ ...current, exceptions })
   }
   function toggleAll() {
@@ -91,5 +102,5 @@ export function actorList(c: Conversation, scope: string, tree: () => ActorSubtr
     query.set(value)
     filter.set(status)
   }
-  return { rows, list, anyFolded, narrow, toggle, toggleAll, query, filter, pending }
+  return { rows, list, anyFolded, narrow, toggle, toggleAll, query, filter, pending, topology: () => data()?.tree }
 }

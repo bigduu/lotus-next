@@ -168,7 +168,7 @@ test("the observation lease triggers a canonical reread without turning an uncer
   }) })
   await app.waitFor("id:actor-status-actor-0")
   await app.waitUntil(() => app.texts().some(label => label.includes("停止待确认")))
-  expect(app.texts().some(label => label.includes("运行中"))).toBe(false)
+  expect(app.texts().filter(label => label.includes("运行中"))).toEqual(["2 名成员 · 0 名运行中"])
   expect(app.requests().length).toBe(2)
 })
 

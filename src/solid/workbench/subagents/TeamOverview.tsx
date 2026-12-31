@@ -1,7 +1,7 @@
 import { ChartColumn, ChevronDown, RefreshCw } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from "solid-js"
 import type { ActorTreeData } from "@services/chat/actorTreeView"
-import { contributionKinds, getTeamOverview, type TeamOverviewData } from "@services/chat/teamOverview"
+import { getTeamOverview, teamContributionLabels, type TeamOverviewData } from "@services/chat/teamOverview"
 import { createUiLocale, createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
 import { actorColor } from "./ActorAvatar"
@@ -59,17 +59,7 @@ function TeamDetails(props: Props) {
   const current = () => report()?.scope === scope() ? report()?.data : undefined
   // Share only the already authorized, categorized board counts. Neither an
   // activation outcome nor the presence of a member is evidence of a result.
-  const labels = createMemo(() => {
-    const entries = new Map<string, string>()
-    for (const member of current()?.members ?? []) {
-      const summary = contributionKinds.flatMap(kind => {
-        const n = member.contribution?.counts[kind]
-        return n ? [text(`team_${kind}`, { n })] : []
-      }).join(" · ")
-      if (summary) entries.set(member.id, summary)
-    }
-    return entries
-  })
+  const labels = createMemo(() => teamContributionLabels(current(), (kind, n) => text(`team_${kind}`, { n })))
   createEffect(() => props.unconfirmed || hidden() || loading() ? undefined : labels(),
     entries => { props.onContributions?.(entries) })
   onCleanup(() => props.onContributions?.(undefined))

@@ -4,14 +4,17 @@ import { installTheme } from "../lotus-theme"
 import { childApprovalHints } from "./ActorScope"
 import { Actors } from "./ActorInspector"
 import { watchActorChanges } from "./ActorEvents"
-import type { StreamSocket } from "./Transport"
+import { createPreferences } from "./preferences"
+import { admitEngine, managedOrigin, type StreamSocket } from "./Transport"
+import { bindProfile } from "./ProfileIdentity"
 import type { Conversation } from "./conversation"
 
 function Fixture() {
-  const owner = signal(true), selected = signal("root"), birth = signal("first")
+  createPreferences()
+  const base = signal("http://127.0.0.1:19321"), owner = signal(true), selected = signal("root"), birth = signal("first")
   const closed = signal(0), watching = signal("")
   const chat = {
-    selected, owner, base: () => "http://127.0.0.1:19321", connecting: () => false,
+    selected, owner, base, connecting: () => false,
     info: () => ({ birth: birth() }),
   } as unknown as Conversation
   const hints = childApprovalHints(chat)
@@ -50,6 +53,12 @@ function Fixture() {
         <Button compact id="revoke" label="Revoke" onPress={() => owner.set(false)} />
         <Button compact id="switch" label="Switch" onPress={() => selected.update(id => id === "root" ? "next" : "root")} />
         <Button compact id="birth" label="Replace" onPress={() => birth.set("second")} />
+        <Button compact id="profile" label="Profile" onPress={() => {
+          if (base() === managedOrigin) return bindProfile("b".repeat(32))
+          admitEngine()
+          bindProfile("a".repeat(32))
+          base.set(managedOrigin)
+        }} />
         <Button compact id="offer" label="Pending"
           onPress={() => hints.publish(hints.scope(), [{ session: "actor-0", attempt: 1 }])} />
         <Button compact id="resolved" label="Resolved" onPress={hints.clear} />
