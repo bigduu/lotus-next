@@ -23,9 +23,14 @@ export function taskStatus(status: string): ProgressStatus {
 
 // Reserve a slot for a blocker even in a wide parallel plan. Keep producer
 // order within each group, and never promote a stopped item to a success.
-function summarize(items: ProgressRow[]): ConversationProgress {
+function summarize(items: ProgressRow[], deferUnknown = false): ConversationProgress {
   const active: ProgressRow[] = [], attention: ProgressRow[] = [], waiting: ProgressRow[] = [], done: ProgressRow[] = []
+  const unavailable: ProgressRow[] = []
   for (const item of items) {
+    if (deferUnknown && item.status === "unknown") {
+      unavailable.push(item)
+      continue
+    }
     switch (item.status) {
       case "running": case "in_progress": active.push(item); break
       case "blocked": case "error": attention.push(item); break
@@ -37,6 +42,7 @@ function summarize(items: ProgressRow[]): ConversationProgress {
     ? [active[0], attention[0]]
     : [...active, ...attention, ...waiting].slice(0, 2)
   if (rows.length < 2) rows.push(...done.slice(rows.length - 2))
+  if (rows.length < 2) rows.push(...unavailable.slice(0, 2 - rows.length))
   return { rows, total: items.length, completed: done.length }
 }
 
@@ -48,5 +54,5 @@ export function agentProgress(snapshot: ActorSubtreeSnapshot | null, count: numb
   if (!snapshot) return { total: count, completed: 0, rows: [] }
   return summarize(snapshot.nodes.filter(node => node.role === "child").map(node => ({
     id: node.actor_id, title: node.title, status: statusOf(actorSnapshotLifecycle(node)),
-  })))
+  })), true)
 }

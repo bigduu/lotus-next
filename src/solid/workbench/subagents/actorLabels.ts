@@ -28,4 +28,14 @@ export function actorLifecycleLabel(node: ActorTreeNode, text: Text) {
   return text(lifeKeys[node.lifecycle])
 }
 
+// Prefer a short first line or sentence. Keep the source for search and details.
+export function agentDisplayName(title: string) {
+  const name = title.trim()
+  if (name.length <= 32 && !/[\r\n]/.test(name)) return name
+  const first = name.split(/(?:[。！？]|[.!?](?=\s)|[\r\n])/, 1)[0].trim()
+  if (first && first.length < name.length - 1 && first.length <= 48) return first
+  const chars = Array.from(name)
+  return chars.length > 48 ? chars.slice(0, 47).join("").trimEnd() + "…" : name
+}
+
 export const actorTitle = (node: ActorTreeNode, text: Text) => node.title || text("unnamed_agent_1ff6bc72")

@@ -30,7 +30,7 @@ export function TeamOverview(props: Props) {
         aria-expanded={open() ? "true" : "false"} onClick={() => setOpen(!open())}>
         <ChartColumn aria-hidden="true" />
         {text("team_usage")}
-        <span class="ml-auto font-normal text-muted-foreground" style={{ visibility: props.unconfirmed ? "hidden" : undefined }}>{text("team_members", { members: members().length, running: running() })}</span>
+        <span class="ml-auto min-w-0 whitespace-normal text-end font-normal text-muted-foreground" style={{ visibility: props.unconfirmed ? "hidden" : undefined }}>{text("team_members", { members: members().length, running: running() })} · {text("subagent_includes_root")}</span>
         <ChevronDown class={open() ? "size-4 rotate-180" : "size-4"} aria-hidden="true" />
       </Button>
       <Show when={open()}><TeamDetails {...props} /></Show>
