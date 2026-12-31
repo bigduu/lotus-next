@@ -17,6 +17,7 @@ import {
   type Guidance,
 } from "./SessionActions"
 import { matchesLifetime, type SessionSnapshot } from "./BambooSession"
+import { childApprovalHints } from "./ActorScope"
 import { SessionAutomation } from "./SessionAutomation"
 
 type Details = SessionSnapshot & { birth?: string; planStatus?: string; executionAllowed?: boolean }
@@ -79,26 +80,41 @@ function Questions(props: { ctx: ActionContext }) {
     failed = signal(false)
   const submitted = new Set<string>()
   const waiting = () => info()?.waiting || info()?.planStatus === "awaiting_approval"
-  let childEpoch = 0
+  const hints = childApprovalHints(c)
+  const submittedChildren = new Set<string>()
+  let childEpoch = 0, childVisit = 0, childScope = ""
   effect(() => {
     props.ctx.approvalsChanged()
-    const version = ++childEpoch
+    const scope = hints.scope(), version = ++childEpoch
     untracked(() => {
+      if (childScope !== scope) {
+        childScope = scope
+        childVisit++
+        hints.clear()
+        submittedChildren.clear()
+        children.set([])
+        unavailable.set(false)
+        const open = confirmation()
+        if (open && "child" in open) confirmation.set(null)
+      }
       if (!active()) return
       // An older response cannot restore a resolved approval after a stream
       // update. No event carries sufficient authority to approve on its own.
       void api
         .children()
         .then((items) => {
-          if (!active() || version !== childEpoch) return
+          if (!active() || version !== childEpoch || scope !== hints.scope()) return
           const open = confirmation()
           if (open && "child" in open && !items.some((x) => JSON.stringify(x) === JSON.stringify(open.child)))
             confirmation.set(null)
           unavailable.set(false)
-          children.set(items.filter((x) => !submitted.has(JSON.stringify(x))))
+          const pending = items.filter((x) => !submittedChildren.has(JSON.stringify(x)))
+          children.set(pending)
+          hints.publish(scope, pending)
         })
         .catch(() => {
-          if (!active() || version !== childEpoch) return
+          if (!active() || version !== childEpoch || scope !== hints.scope()) return
+          hints.clear()
           const open = confirmation()
           if (open && "child" in open) confirmation.set(null)
           if (children().length || c.lines().activity?.approvalRevision) unavailable.set(true)
@@ -156,11 +172,16 @@ function Questions(props: { ctx: ActionContext }) {
     confirmation.set(null)
     if ("question" in item && pending() === item.question) answer(item.question, item.decision)
     else if ("child" in item && children().some((x) => JSON.stringify(x) === JSON.stringify(item.child))) {
+      const visit = childVisit
+      const current = () => active() && visit === childVisit && childScope === hints.scope()
+      // Revalidate the visit after the preflight reads and before any decision.
+      const actions = sessionActions(props.ctx.target, current)
       void write(async () => {
-        await api.child(item.child, item.approved, info()?.birth)
-        if (active()) {
-          submitted.add(JSON.stringify(item.child))
+        await actions.child(item.child, item.approved, info()?.birth)
+        if (current()) {
+          submittedChildren.add(JSON.stringify(item.child))
           children.update((items) => items.filter((x) => childKey(x) !== childKey(item.child)))
+          hints.publish(childScope, children())
         }
       })
     }

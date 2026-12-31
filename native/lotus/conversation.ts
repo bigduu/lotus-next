@@ -17,7 +17,7 @@ import { commandWait, canCancelCommand, cancelCommand } from "./CommandObservati
 import { createDock } from "./WorkbenchLayout"
 import { pendingImports } from "./PendingImports"
 import { isLocalTextChatId, loopback, observeLocalTurn } from "./LocalChat"
-import { isBundledEngine, managedOrigin, sameAuthorization, signIn, signOut, type SignIn } from "./Transport"
+import { connectionAuthorization, isBundledEngine, managedOrigin, sameAuthorization, signIn, signOut, type SignIn } from "./Transport"
 import { exceedsChatLimit } from "../../src/lib/chatImagePolicy"
 import { imageAdmission, reviewImages } from "./ImageAdmission"
 import { imageDraft, type Attachment } from "./attachments"
@@ -195,6 +195,13 @@ export function createConversation(primary: Primary | false = false, restoreBack
   const routingStale = () => routingInvalid() || pendingImports.has(base())
   const owner = signal(false),
     capabilities = signal<string[]>([])
+  // Each successful connect publishes a fresh capability list, even for
+  // read-only sessions. Mounting a panel alone cannot authorize a new login.
+  const sessionAccount = connectionAuthorization(() => {
+    capabilities()
+    return base()
+  })
+  const sessionAccess = () => !!sessionAccount()?.()
   const magpieReview = signal<MagpieHandoff | null>(null)
   const magpieConnection = signal<MagpieConnection | null>(null)
   const sideQuestion = signal(""),
@@ -2216,6 +2223,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     command,
     owner,
     capabilities,
+    sessionAccess,
     magpieReview,
     features,
     projectId,

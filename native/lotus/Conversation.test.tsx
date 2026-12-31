@@ -883,3 +883,38 @@ test("shell permission displays command, directory and exact resource, and detec
   await app.waitFor("text:refresh 1")
   expect(app.requests().some((r) => r.method === "POST")).toBe(false)
 })
+
+test("a child approval cannot survive replacement of the same Root scope", async () => {
+  let reads = 0
+  const app = await run({
+    [childSnapshot]: () => ++reads === 1 ? snapshot(childRow) : { ...snapshot(), delay: 500 },
+  })
+  const id = "id:approve-" + childId
+  await app.waitFor(id)
+  await app.press("id:child-scope")
+  await app.press(id)
+  await app.waitFor("id:confirm")
+  await app.waitFor("text:scope replaced")
+  expect(app.count("id:confirm")).toBe(0)
+  expect(app.count(id)).toBe(0)
+  await app.waitUntil(() => reads === 2)
+  expect(app.requests().some(r => r.method === "POST")).toBe(false)
+})
+
+test("replacing a Root scope during an approval recheck blocks the previous write", async () => {
+  let reads = 0
+  const app = await run({
+    [childSnapshot]: () => ++reads === 2 ? { ...snapshot(childRow), delay: 1600 } :
+      reads === 1 ? snapshot(childRow) : snapshot(),
+    ["POST " + api + "child-approval/child"]: { body: { delivered: true } },
+  })
+  const id = "id:approve-" + childId
+  await app.waitFor(id)
+  await app.press("id:child-scope")
+  await app.press(id)
+  await app.press("id:confirm")
+  await app.waitFor("text:scope replaced")
+  await app.waitFor("text:refresh 1")
+  expect(app.count(id)).toBe(0)
+  expect(app.requests().some(r => r.method === "POST")).toBe(false)
+})

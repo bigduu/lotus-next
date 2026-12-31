@@ -1,37 +1,18 @@
 import { sideChatQuestionFits, type SideChatSnapshot, type SideChatSource } from "../../src/services/chat/sideChatProtocol"
 import { matchesReceipt, sideRequest, verifySource, type SideIntent } from "./SideExchange"
 import { Modal, PDFViewer, ImageViewer } from "../lotus-kit"
-import { actorLabel, sideChatStatus, taskStatus, tokenUnit } from "./WorkbenchLabels"
-import { ChildTranscript } from "./ChildTranscript"
+import { sideChatStatus, tokenUnit } from "./WorkbenchLabels"
 import { localize as l, text as tr } from "./preferences"
-import { Button, Card, IconButton, PaneHeading, SelectField, TextField, typography } from "../lotus-kit"
+import { Button, IconButton, PaneHeading, SelectField, TextField, typography } from "../lotus-kit"
 import { getUsageDenominator, getUsagePercentage } from "../../src/shared/types/tokenUsage"
 import { cleanup, signal, Text, View } from "nsh"
 import type { Conversation } from "./conversation"
-interface ActorSubtreeSnapshot {
-  schema_version: number
-  root_actor_id: string
-  subtree_actor_id: string
-  nodes: {
-    actor_id: string
-    root_actor_id: string
-    title: string
-    role: string
-    logical_state?: string
-    depth: number
-    placement_class?: string
-    activation?: { status: string }
-    local_task?: { state: string }
-  }[]
-}
-interface Orchestration {
-  session_id: string
-  process_v1?: { steps: { id: string; status: string; phase: string; criteria: number; evidence: number }[] }
-}
 import type { WorkspaceFileEntry } from "../../src/services/workspace/types"
 import { saveFile } from "./nativeExport"
 import { request } from "./BambooSession"
 import { PanelError, withPanel, jsonBody, safeId, requireRecord } from "./WorkbenchParts"
+
+export { Actors } from "./ActorInspector"
 
 export function Stats(p: { chat: Conversation }) {
   const usage = () => p.chat.info()?.usage
@@ -92,148 +73,6 @@ export function Stats(p: { chat: Conversation }) {
   )
 }
 
-export function Actors(p: { chat: Conversation }) {
-  const io = withPanel(p.chat),
-    tree = signal<ActorSubtreeSnapshot | null>(null),
-    selected = signal(""),
-    plan = signal<Orchestration | null>(null)
-  const load = () =>
-    io.run(async () => {
-      const id = safeId(io.ref.session)
-      const result = await io.read<ActorSubtreeSnapshot>(io.root + "actors/" + id + "/snapshot?subtree_id=" + id, {
-        headers: { Accept: "application/vnd.bamboo.actor-snapshot.v2+json, application/json;q=0.9" },
-      })
-      requireRecord(
-        [1, 2].includes(result.schema_version) &&
-          result.root_actor_id === io.ref.session &&
-          result.subtree_actor_id === io.ref.session &&
-          Array.isArray(result.nodes) &&
-          result.nodes.length <= 256 &&
-          new Set(result.nodes.map((n) => n.actor_id)).size === result.nodes.length &&
-          result.nodes.every(
-            (n) =>
-              n.root_actor_id === io.ref.session &&
-              typeof n.actor_id === "string" &&
-              n.actor_id.length > 0 &&
-              typeof n.title === "string" &&
-              Number.isSafeInteger(n.depth) &&
-              n.depth >= 0,
-          ),
-      )
-      if (!result.nodes.some((n) => n.actor_id === selected() && n.depth > 0)) selected.set("")
-      tree.set(result)
-    })
-  const process = () =>
-    io.run(async () => {
-      const result = await io.read<Orchestration>(io.url + "/orchestration")
-      requireRecord(
-        result?.session_id === io.ref.session && (!result.process_v1 || Array.isArray(result.process_v1.steps)),
-      )
-      plan.set(result)
-    })
-  void load()
-  return (
-    <View class="gap-2">
-      <PaneHeading
-        label={l(
-          "代理与子任务",
-          "Agents and subtasks",
-          "代理和子任務",
-          "エージェントとサブタスク",
-          "Agents et sous-tâches",
-          "एजेंट और उपकार्य",
-        )}
-        refresh={load}
-        pending={io.pending()}
-        error={io.error()}
-      />
-      <Each of={tree()?.nodes ?? []} key={(n) => n.actor_id}>
-        {(n) => (
-          <Card variant="panel" style={{ marginLeft: Math.min(n().depth, 4) * 12 }}>
-            <Text class={typography.subtitle}>{n().title || n().actor_id}</Text>
-            <Text class={typography.muted}>
-              {[
-                n().role === "root" ? tr("org_root") : tr("org_child"),
-                actorLabel(n().logical_state),
-                actorLabel(n().placement_class),
-                actorLabel(n().activation?.status),
-                actorLabel(n().local_task?.state),
-              ]
-                .filter(Boolean)
-                .join("  ·  ")}
-            </Text>
-            <Text class={typography.muted}>{n().actor_id}</Text>
-            <If when={n().actor_id !== io.ref.session && n().depth > 0}>
-              <Button
-                compact
-                id={"child-messages-" + n().actor_id}
-                label={
-                  selected() === n().actor_id
-                    ? l(
-                        "收起消息",
-                        "Hide messages",
-                        "收合訊息",
-                        "メッセージを隠す",
-                        "Masquer les messages",
-                        "संदेश छिपाएँ",
-                      )
-                    : tr("discussion_guest_read")
-                }
-                onPress={() => selected.set(selected() === n().actor_id ? "" : n().actor_id)}
-              />
-              <If when={selected() === n().actor_id}>
-                <ChildTranscript chat={p.chat} id={n().actor_id} title={n().title || n().actor_id} />
-              </If>
-            </If>
-          </Card>
-        )}
-      </Each>
-      <Button
-        compact
-        id="process-plan"
-        label={l(
-          "查看编排进度",
-          "View orchestration progress",
-          "檢視編排進度",
-          "実行計画の進捗を表示",
-          "Voir la progression de l’orchestration",
-          "ऑर्केस्ट्रेशन की प्रगति देखें",
-        )}
-        disabled={io.pending()}
-        onPress={process}
-      />
-      <If when={!!plan() && !plan()?.process_v1?.steps.length}>
-        <Text class={typography.muted}>
-          {l(
-            "暂无流程计划",
-            "No process plan",
-            "暫無流程計畫",
-            "実行計画はありません",
-            "Aucun plan d’exécution",
-            "अभी कोई प्रक्रिया योजना नहीं है",
-          )}
-        </Text>
-      </If>
-      <Each of={plan()?.process_v1?.steps ?? []} key={(s) => s.id}>
-        {(s) => (
-          <Card variant="panel">
-            <Text class={typography.subtitle}>{s().id + "   ·   " + taskStatus(s().status)}</Text>
-            <Text class={typography.body}>{actorLabel(s().phase)}</Text>
-            <Text class={typography.muted}>
-              {l("条件", "Criteria", "條件", "条件", "Critères", "शर्तें") +
-                " " +
-                s().criteria +
-                "   ·   " +
-                l("证据", "Evidence", "證據", "証拠", "Preuves", "प्रमाण") +
-                " " +
-                s().evidence}
-            </Text>
-          </Card>
-        )}
-      </Each>
-    </View>
-  )
-}
 type Preview = { name: string; image?: string; text?: string; pdf?: Uint8Array }
 export function Files(p: { chat: Conversation }) {
   const io = withPanel(p.chat),

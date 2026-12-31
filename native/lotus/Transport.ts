@@ -1,6 +1,6 @@
 import { localize as l } from "./preferences"
 import type { BrowserBridge } from "./BrowserBridge"
-import { signal } from "nsh"
+import { computed, effect, signal } from "nsh"
 import { nativeText } from "./locales/native"
 import { connect as openSocket, type WebSocketConnection } from "websocket"
 
@@ -41,6 +41,23 @@ export function watchAuthorization(origin: string) {
     return current()
   }
 }
+// Capture an account only when the caller admits a connection. Observe
+// replacements separately so a sign-in (or its rollback) can retire a
+// visible visit but cannot grant access or trigger a second request.
+export function connectionAuthorization(admitted: () => string | undefined) {
+  const connection = computed(() => {
+    const base = admitted()
+    if (!base) return
+    const same = sameAuthorization(base), retired = signal(false)
+    return { watch: watchAuthorization(base), retired, current: () => !retired() && same() }
+  })
+  effect(() => {
+    const grant = connection()
+    if (grant && !grant.watch()) grant.retired.set(true)
+  })
+  return () => connection()?.current
+}
+
 export function browserAccess(origin: string) {
   return origin === managedOrigin ? tools() : null
 }

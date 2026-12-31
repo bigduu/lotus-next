@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, type Accessor } from "solid-js"
 import { uiText } from "@shared/i18n/text"
 import { isApiError, NetworkRequestError, RequestTimeoutError } from "@services/api/errors"
 import { actorSnapshotRegresses, actorTreeCursorCovers, getActorSnapshot, InvalidActorSnapshotError, type ActorSubtreeSnapshot } from "@services/chat/actorSnapshot"
+import { actorExpiry, type ActorExpiry } from "@services/chat/publicActorSnapshot"
 import { subscribeActor, subscribeActorTree } from "@services/chat/v2Stream"
 
 export type ActorSnapshotGapReason = "transport_gap" | "scope_mismatch" | "activation_mismatch" | "snapshot_regression"
@@ -52,7 +53,7 @@ export function createActorSnapshot(
   let retryAttempts = 0
   let expiryTimer: ReturnType<typeof setTimeout> | null = null
   // One bounded observation set, independent of titles, transport hints and cursors.
-  let expiryObservation: { key: string; due: number; consumed: boolean } | null = null
+  let expiryObservation: ActorExpiry | null = null
   let refreshQueued: string | null = null
   let refreshAfterFlight = false
   let snapshotRef: ActorSubtreeSnapshot | null = null
@@ -182,17 +183,9 @@ export function createActorSnapshot(
   createEffect(() => [openRoot(), activeSnapshot()] as const, ([rootId, snapshot]) => {
     if (expiryTimer !== null) { clearTimeout(expiryTimer); expiryTimer = null }
     if (!rootId || snapshot?.schema_version !== 2) return
-    const hint = snapshot.refresh_after_ms
-    const now = performance.now()
-    const native = snapshot.nodes.filter((node) => node.local_task !== null && node.local_task !== undefined)
-      .sort((left, right) => left.actor_id.localeCompare(right.actor_id))
-    const key = JSON.stringify(native.map((node) => [node.actor_id, node.activation, node.local_task]))
-    const prior = expiryObservation
-    const observation = prior?.key === key ? prior : { key, due: Infinity, consumed: false }
+    const { observation, delay } = actorExpiry(snapshot, expiryObservation, performance.now())
     expiryObservation = observation
-    if (hint === null || hint === undefined || observation.consumed || !native.some((node) => node.local_task?.state === "running")) return
-    // A repeated read may shorten an existing deadline, never postpone it.
-    observation.due = Math.min(observation.due, now + hint)
+    if (delay === null) return
     expiryTimer = setTimeout(() => {
       expiryTimer = null
       if (scope().rootId !== rootId || !scope().active) return
@@ -200,7 +193,7 @@ export function createActorSnapshot(
       // unchanged expired response cannot start a refresh loop.
       observation.consumed = true
       queueRefresh()
-    }, Math.max(0, observation.due - performance.now()))
+    }, delay)
     return () => {
       if (expiryTimer !== null) { clearTimeout(expiryTimer); expiryTimer = null }
     }

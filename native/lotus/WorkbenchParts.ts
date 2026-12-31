@@ -1,3 +1,4 @@
+import { sameAuthorization } from "./Transport"
 import { panelMessage } from "./WorkbenchLabels"
 import { localize as l } from "./preferences"
 import { cleanup, signal } from "nsh"
@@ -43,7 +44,9 @@ export function requireRecord(condition: unknown): asserts condition {
 export function withPanel(chat: Conversation) {
   // Each panel is remounted when its connection or selected session changes.
   const ref: Connection = { base: chat.base(), session: chat.selected() }
-  const alive = () => !disposed && chat.base() === ref.base && chat.selected() === ref.session
+  const account = sameAuthorization(ref.base)
+  const alive = () => !disposed && chat.base() === ref.base && chat.selected() === ref.session &&
+    account() && chat.sessionAccess?.() !== false
   let disposed = false
   const controller = new AbortController()
   const error = panelMessage(),

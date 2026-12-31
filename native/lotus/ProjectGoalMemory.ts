@@ -2,7 +2,7 @@ import { computed, effect, signal, untracked } from "nsh"
 import { clearReplyTexts, type ReplyVisit } from "./TicketReplies"
 import type { SessionSnapshot } from "./BambooSession"
 import { safeId, type ProjectSummary } from "./ProjectService"
-import { sameAuthorization, watchAuthorization } from "./Transport"
+import { connectionAuthorization } from "./Transport"
 
 export const goalCapability = "projects.manager_goals.v1"
 export type GoalDraft = { objective: string; acceptance: string; tickets: string }
@@ -25,19 +25,13 @@ export function sameProject(a?: ProjectSummary, b?: ProjectSummary) {
 // changes separately so replacing an account cannot restart discovery, and
 // rolling back a sign-in cannot revive a retired confirmation.
 function goalConnection(c: GoalHost) {
-  const connection = computed(() => {
+  return connectionAuthorization(() => {
     const base = c.base()
     // Only an admitted connection publishes a fresh capability list. A
     // failed reconnect also clears connecting(), but leaves the old grant.
     if (!base || !c.owner() || !c.capabilities().includes(goalCapability)) return
-    const same = sameAuthorization(base), retired = signal(false)
-    return { watch: watchAuthorization(base), retired, authorized: () => !retired() && same() }
+    return base
   })
-  effect(() => {
-    const grant = connection()
-    if (grant && !grant.watch()) grant.retired.set(true)
-  })
-  return () => connection()?.authorized
 }
 
 function goalVisitKey(c: GoalHost) {
