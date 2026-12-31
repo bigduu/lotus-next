@@ -304,13 +304,57 @@ for (const change of ["registration", "host", "account", "owner"]) {
     }, "manual")
     if (change === "host") await a.press("id:queue-host")
     if (change === "account") {
-      await a.press("id:catalog-reconnect")
+      await a.press("id:catalog-card-0")
+      await a.press("id:catalog-action-edit")
+      await a.type("id:catalog-field-deny", "remove")
+      await a.press("id:confirm")
+      await a.keyboard.press("mod+j")
       await a.waitUntil(() => has(a, "replaced"))
-    }
-    await edit(a)
+      expect(a.shows("id:catalog-card-0")).toBe(false)
+    } else await edit(a)
     await a.waitFor(change === "host" ? "id:catalog-empty" : "id:catalog-error")
     expect(a.shows("id:confirm")).toBe(false)
     expect(a.shows("id:catalog-action-edit")).toBe(false)
+    expect(writes(a).length).toBe(0)
+  })
+}
+
+test("MCP receipt · a login change retires unresolved edits without reading them as the new account", async () => {
+  const a = await start({}, "manual")
+  await edit(a)
+  expect(has(a, mismatch)).toBe(true)
+  const count = () => a.requests().filter(r => r.url === servers).length
+  const before = count()
+  await a.press("id:catalog-reconnect")
+  await a.waitFor("text:replaced")
+  expect(a.shows("id:mcp-receipt")).toBe(false)
+  expect(a.shows("id:catalog-card-0")).toBe(false)
+  expect(count()).toBe(before)
+  await refresh(a)
+  await a.waitFor("id:catalog-card-0")
+  expect(count()).toBe(before + 1)
+  expect(a.shows("id:mcp-receipt") || has(a, saved)).toBe(false)
+  expect(writes(a).length).toBe(1)
+})
+
+for (const status of [403, 503]) {
+  test("MCP receipt · replacing a login requires explicit owner admission before a fresh list · " + status, async () => {
+    let denied = false, reads = 0
+    const a = await start({
+      [bootstrap]: () => denied ? { status } : { body: owner },
+      [servers]: () => { reads++; return inventory() },
+    }, "manual")
+    await a.press("id:catalog-reconnect")
+    await a.waitFor("text:replaced")
+    expect(a.shows("id:catalog-error")).toBe(true)
+    denied = true
+    await refresh(a)
+    expect(a.shows("id:catalog-card-0")).toBe(false)
+    expect(reads).toBe(1)
+    denied = false
+    await refresh(a)
+    await a.waitFor("id:catalog-card-0")
+    expect(reads).toBe(2)
     expect(writes(a).length).toBe(0)
   })
 }

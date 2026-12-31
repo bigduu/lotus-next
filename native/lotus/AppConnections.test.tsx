@@ -13,11 +13,16 @@ const server = (id: string, enabled = true, command = "private-command") => ({
   config: { transport: { type: "stdio", command, args: ["private-argument"] } },
   runtime: { status: "stopped" },
 })
-async function openApp(network: Routes) {
+async function openApp(network: Routes, tab = "plugins", reconnect = "") {
   const a = await open("./CatalogFixture.tsx", {
-    platform: "macos", width: 390, height: 820, network,
+    platform: "macos", width: 390, height: 820, network, host: { params: { reconnect } },
   })
   await a.waitFor("id:catalog-card-0")
+  if (tab === "mcp") {
+    await a.press("id:catalog-card-0")
+    await a.waitFor("id:catalog-toggle")
+    return a
+  }
   await a.press("id:tab-plugins")
   await a.waitFor("text:Notes")
   await a.press("id:catalog-card-0")
@@ -27,6 +32,191 @@ async function openApp(network: Routes) {
 const writes = (a: App) => a.requests().filter((r) => r.method !== "GET").map(r => r.method + " " + r.url)
 const button = "id:plugin-connection-local"
 const includes = (a: App, text: string) => a.texts().some(s => s.includes(text))
+
+const owner = {
+  schema_version: 1, api: { canonical_base_path: "/api/v1" }, server: { product: "bamboo", version: "2026.12.41" },
+  auth: { policy: "open", password_enabled: false, device_auth_enabled: false, request_state: "local_bypass" },
+}
+const disconnect = "POST " + list + "/local/disconnect"
+for (const tab of ["plugins", "mcp"]) {
+  for (const phase of ["preflight", "receipt", "inventory", ...(tab === "plugins" ? ["registration"] : [])]) {
+    test("connection visit · " + tab + " drops a replaced login during " + phase, async () => {
+      let reviewing = false, sent = false, waiting = false, release!: () => void
+      const hold = new Promise<void>(resolve => { release = resolve })
+      const a = await openApp({
+        [base + "bootstrap"]: { body: owner },
+        [apps]: async () => {
+          if (reviewing && !waiting && phase === "registration") { waiting = true; await hold }
+          return { body: { plugins: [app(["local"])] } }
+        },
+        [list]: async () => {
+          if (reviewing && !waiting && phase === (sent ? "inventory" : "preflight")) {
+            waiting = true
+            await hold
+          }
+          return { body: { servers: [server("local", !sent)] } }
+        },
+        [disconnect]: async () => {
+          sent = true
+          if (phase === "receipt") { waiting = true; await hold }
+          return { body: { server_id: "local" } }
+        },
+      }, tab, "manual")
+      await a.press(tab === "mcp" ? "id:catalog-toggle" : button)
+      await a.waitFor("id:confirm")
+      reviewing = true
+      const loads = () => a.requests().filter(r => r.url === list).length
+      let before = 0
+      try {
+        await a.press("id:confirm")
+        await a.waitUntil(() => waiting)
+        before = loads()
+        await a.press("id:catalog-reconnect")
+        await a.waitFor("text:replaced")
+        expect(a.shows("id:catalog-card-0") || a.shows("id:fixture-saving")).toBe(false)
+        expect(a.shows("id:catalog-error")).toBe(true)
+        expect(a.shows("text:已同步")).toBe(true)
+        expect(loads()).toBe(before)
+        await a.press("id:catalog-refresh")
+        await a.waitFor("id:catalog-card-0")
+      } finally {
+        release()
+      }
+      await a.press("id:catalog-card-0")
+      await a.waitFor("id:catalog-detail")
+      expect(writes(a)).toEqual(phase === "receipt" || phase === "inventory" ? [disconnect] : [])
+      expect(loads()).toBe(before + 1)
+      expect(includes(a, "已保存并核对设置") || a.shows("id:catalog-error")).toBe(false)
+    })
+  }
+}
+
+for (const field of ["name", "command", "allowed tools"]) {
+  test("connection visit · MCP does not confirm a different " + field + " in the final inventory", async () => {
+    let sent = false
+    const a = await openApp({
+      [list]: () => {
+        const row = server("local", !sent, sent && field === "command" ? "different" : undefined)
+        if (sent && field === "name") row.name = "Other"
+        const config = sent && field === "allowed tools" ? { ...row.config, allowed_tools: ["other"] } : row.config
+        return { body: { servers: [{ ...row, config }] } }
+      },
+      [disconnect]: () => { sent = true; return { body: { server_id: "local" } } },
+    }, "mcp")
+    await a.press("id:catalog-toggle")
+    await a.press("id:confirm")
+    await a.waitUntil(() => a.enabled("id:catalog-refresh"))
+    expect(writes(a)).toEqual([disconnect])
+    expect(includes(a, "已保存并核对设置")).toBe(false)
+    expect(a.shows("id:catalog-error")).toBe(true)
+  })
+}
+
+for (const tab of ["plugins", "mcp"]) {
+  for (const cause of ["forbidden", "offline", "login"]) {
+    test("connection draft · " + tab + " preflight during " + cause, async () => {
+      let blocked = false
+      const offline = (key: string) => blocked && key === tab
+      const failure = { status: cause === "forbidden" ? 403 : 503 }
+      const a = await openApp({
+        [base + "bootstrap"]: { body: owner },
+        [apps]: () => offline("plugins") ? failure : { body: { plugins: [app(["local"])] } },
+        [list]: () => offline("mcp") ? failure : { body: { servers: [server("local")] } },
+      }, tab, "manual")
+      const mcp = tab === "mcp"
+      await a.press(mcp ? "id:catalog-import" : "id:catalog-action-update")
+      const input = mcp ? "id:catalog-field-json" : "id:catalog-field-version"
+      const draft = mcp ? JSON.stringify({ mcpServers: { extra: { command: "fixture" } } }) : "1.2.3"
+      await a.waitFor(input)
+      await a.type(input, draft)
+      await a.press("id:confirm")
+      await a.waitUntil(() => !a.shows(input))
+      if (cause === "login") {
+        await a.keyboard.press("mod+j")
+        await a.waitFor("text:replaced")
+      } else {
+        blocked = true
+        await a.press("id:confirm")
+        await a.waitUntil(() => a.shows("id:catalog-action-error") || !a.shows("id:confirm"))
+      }
+      if (cause === "offline") {
+        expect(a.shows("id:catalog-action-error")).toBe(true)
+        await a.press("id:cancel")
+        await a.waitFor(input)
+        expect(a.value(input)).toBe(draft)
+        expect(a.shows("text:待保存")).toBe(true)
+      } else {
+        expect(a.shows("id:confirm") || a.shows("id:catalog-card-0")).toBe(false)
+        expect(a.shows("text:已同步")).toBe(true)
+        expect(a.shows("id:catalog-error")).toBe(true)
+      }
+      expect(writes(a)).toEqual([])
+    })
+  }
+}
+
+test("Apps cannot remove a replacement from a different private source", async () => {
+  let changed = false
+  const a = await openApp({
+    [apps]: () => ({ body: { plugins: [{
+      ...app([]), source: { type: "local_dir", path: changed ? "/private/other" : "/private/first" },
+    }] } }),
+    [list]: { body: { servers: [server("local")] } },
+    ["DELETE " + apps + "/notes"]: { body: { id: "notes", removed: true } },
+  })
+  await a.press("id:catalog-action-remove")
+  await a.waitFor("id:confirm")
+  changed = true
+  await a.press("id:confirm")
+  await a.waitUntil(() => a.shows("id:catalog-action-error") || !a.shows("id:confirm"))
+  expect(writes(a)).toEqual([])
+  expect(JSON.stringify([a.texts(), a.storage()]).includes("/private/")).toBe(false)
+})
+
+for (const phase of ["offline", "denied", "write denied", "lost"]) {
+  test("Apps publisher preflight keeps drafts on temporary read failures · " + phase, async () => {
+    let reviewing = false, requested = false
+    const path = apps + "/publishers"
+    const a = await openApp({
+      [apps]: { body: { plugins: [app([])] } },
+      [list]: { body: { servers: [server("local")] } },
+      [path]: () => {
+        if (reviewing && (phase === "offline" || phase === "denied")) return { status: phase === "offline" ? 503 : 403 }
+        return { body: {
+          expected_revision: requested ? 2 : 1, publisher_mode: "explicit", enforcement: "strict",
+          custom_key_count: 0, npm_source: { source: requested ? "npm" : "auto" },
+          publishers: [{ id: "fixture", key: { algorithm: "ed25519", public_key: "a".repeat(64), label: "Fixture" },
+            trusted: false, revoked: false }],
+        } }
+      },
+      ["POST " + path]: () => {
+        requested = true
+        return { status: phase === "write denied" ? 403 : 503 }
+      },
+    })
+    await a.press("id:publishers")
+    await a.waitFor("id:publishers-source")
+    await a.press("id:publishers-source")
+    await a.press("id:catalog-field-source")
+    await a.press("text:npm")
+    await a.press("id:confirm")
+    reviewing = true
+    await a.press("id:confirm")
+    await a.waitUntil(() => a.shows("id:catalog-action-error") || !a.shows("id:confirm"))
+    expect(writes(a)).toEqual(["lost", "write denied"].includes(phase) ? ["POST " + path] : [])
+    if (phase === "offline") {
+      expect(a.shows("id:catalog-action-error")).toBe(true)
+      await a.press("id:cancel")
+      await a.waitFor("id:catalog-field-source")
+      expect(a.shows("text:待保存")).toBe(true)
+    } else if (phase === "lost") {
+      expect(includes(a, "已核对发布者与软件源配置")).toBe(true)
+    } else {
+      expect(a.shows("id:catalog-error")).toBe(true)
+      expect(a.shows("id:catalog-card-0") || a.shows("id:confirm")).toBe(false)
+    }
+  })
+}
 
 test("Apps resolve each exact server ID separately from service processes and refresh all labels in place", async () => {
   const a = await openApp({

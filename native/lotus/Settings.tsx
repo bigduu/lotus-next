@@ -13,6 +13,7 @@ import { SwitchBack } from "./HandoffScreen"
 import { GeneralSettings } from "./GeneralSettings"
 import { ProviderSettings } from "./ProviderSettings"
 import { CatalogSettings } from "./CatalogSettings"
+import { CatalogRetry, createCatalogGrant } from "./CatalogVisit"
 import { RuntimeSettings } from "./RuntimeSettings"
 import type { Conversation } from "./conversation"
 
@@ -228,7 +229,8 @@ export function Settings(props: {
   const writing = signal(false),
     dirty = signal(false),
     leave = signal<{ tab: SettingsTab | null } | null>(null)
-  const owner = () => access() === "owner"
+  const grant = createCatalogGrant()
+  const owner = () => access() === "owner" && grant.open(c.base())
   const advanced = () => c.preferences.prefs().advanced
   const matches = () => filterGroups(query().trim(), advanced(), owner())
   const needsAdvanced = (id: SettingsTab) =>
@@ -246,14 +248,27 @@ export function Settings(props: {
     const seq = ++requestId
     access.set(base ? "loading" : "device")
     if (!base) return
+    const confirm = grant.begin(base)
     try {
       const ok = await checkOwner(base)
-      if (!gone && seq === requestId && base === c.base()) access.set(ok ? "owner" : "device")
+      if (!gone && seq === requestId && base === c.base()) {
+        if (ok) confirm()
+        access.set(ok ? "owner" : "device")
+      }
     } catch {
       if (!gone && seq === requestId && base === c.base()) access.set("error")
     }
   }
   effect(() => void verify(c.base()))
+  // A server editor is disposed with its old login. Its late callback can
+  // no longer release the navigation lock or resolve a discard decision.
+  effect(() => {
+    if (access() === "owner" && !owner() && settingsScopes[tab()] !== "device") {
+      writing.set(false)
+      dirty.set(false)
+      leave.set(null)
+    }
+  })
   void Storage.getItem(foldedKey)
     .then((v) => {
       if (gone || changed || !v) return
@@ -521,7 +536,7 @@ export function Settings(props: {
                 </If>
                 <If
                   when={canOpenSettingsTab(current(), owner())}
-                  else={
+                  else={access() === "owner" ? <CatalogRetry origin={c.base()} grant={grant} /> :
                     <View class="items-start gap-4 rounded-2xl border border-border bg-background p-6">
                       <Text class="text-sm text-foreground">{ask()}</Text>
                       <If when={access() !== "loading"}>
@@ -583,6 +598,7 @@ export function Settings(props: {
                     }
                   >
                     <CatalogSettings
+                      grant={grant}
                       chat={c}
                       secondary={props.secondary}
                       onMcp={() => choose("mcp")}

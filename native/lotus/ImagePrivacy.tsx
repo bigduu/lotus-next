@@ -6,6 +6,7 @@ import type { Conversation } from "./conversation"
 import { maskingHost } from "./MaskingHost"
 import { held, maskRoles, mt, sampleTooLong } from "./MaskingLabels"
 import { text } from "./preferences"
+import { watchAuthorization } from "./Transport"
 
 const leg = (value: ImageRequestStatus["vision"]) =>
   text(value === "not_attempted" ? "image_leg_none" : `image_leg_${value}`)
@@ -33,8 +34,17 @@ const available = (c: PhotoChat) => !c.localText?.() && !c.photoOffer?.() && !c.
 
 export function ImagePrivacy(props: { chat: PhotoChat }) {
   const c = props.chat
+  // Only a successful connection publishes a new capability list. Toggling
+  // Quick, changing attachments or failing to reconnect cannot adopt a login
+  // from another window. Close the check while retaining the staged files.
+  const visit = computed(() => {
+    const base = c.base?.()
+    if (!base || !c.owner?.()) return
+    c.capabilities?.()
+    return watchAuthorization(base)
+  })
   return (
-    <If when={available(c)}>
+    <If when={visit()?.() && available(c)}>
       <If when={!!c.imageRequestStatus?.()}>
         <Text testID="image-request-status" class="px-2 text-xs text-muted-foreground">
           {route(c.imageRequestStatus?.())}

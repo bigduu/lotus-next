@@ -146,10 +146,14 @@ for (const replacement of ["account", "version"]) {
     if (replacement === "account") {
       await a.press("id:catalog-reconnect")
       await a.waitUntil(() => has(a, "replaced"))
-    } else version = "2026.12.41"
-    await a.press(copy)
-    await a.press("id:confirm")
-    await a.waitUntil(() => a.shows("id:catalog-action-error") || !a.shows("id:confirm"))
+      expect(a.shows(copy) || a.shows(inspect)).toBe(false)
+      expect(a.shows("id:catalog-error")).toBe(true)
+    } else {
+      version = "2026.12.41"
+      await a.press(copy)
+      await a.press("id:confirm")
+      await a.waitUntil(() => a.shows("id:catalog-action-error") || !a.shows("id:confirm"))
+    }
     expect(checks(a)).toBe(1)
     expect(has(a, "copies=")).toBe(false)
     expect(writes(a)).toEqual([])

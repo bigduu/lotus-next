@@ -205,8 +205,16 @@ for (const change of ["edit", "host", "owner", "invalid"]) {
 
 test("outbound policy uses manual preview and rechecks the complete legacy list", async () => {
   let rules = entries
+  let readingBack = false, release!: () => void
+  const hold = new Promise<void>(resolve => { release = resolve })
   const a = await screen({
-    [list]: () => ({ body: { entries: rules } }),
+    [list]: async () => {
+      if (rules !== entries) {
+        readingBack = true
+        await hold
+      }
+      return { body: { entries: rules } }
+    },
     ["POST " + preview]: { body: {
       ...result, version: 1, text: "[MASKED]", coverage: { ...coverage, scope: "manual_text" },
     } },
@@ -221,9 +229,18 @@ test("outbound policy uses manual preview and rechecks the complete legacy list"
   await a.press("id:catalog-add")
   await a.type("id:catalog-pattern", "another")
   await a.press("id:catalog-save")
-  await a.press("id:confirm")
-  await a.waitFor("text:规则 2")
-  expect(has(a, "规则已保存，尚未确认生效")).toBe(true)
+  try {
+    await a.press("id:confirm")
+    await a.waitUntil(() => readingBack)
+    // The draft count already includes the new rule before the host confirms it.
+    await a.waitFor("text:规则 2")
+    expect(has(a, "规则已保存，尚未确认生效")).toBe(false)
+    expect(posts(a, list).length).toBe(1)
+  } finally {
+    release()
+  }
+  await a.waitUntil(() => has(a, "规则已保存，尚未确认生效"))
+  expect(a.shows("text:规则 2")).toBe(true)
   expect(posts(a, list).length).toBe(1)
   expect(a.requests().some(r => r.url === policy)).toBe(false)
 })
@@ -238,13 +255,33 @@ for (const boundary of ["account", "server"]) {
     if (boundary === "account") {
       await a.press("id:catalog-reconnect")
       await a.waitFor("text:replaced")
-    } else version = "2026.12.42"
-    await a.press(run)
+      expect(a.shows(run)).toBe(false)
+    } else {
+      version = "2026.12.42"
+      await a.press(run)
+    }
     await a.waitFor("id:catalog-error")
     expect(a.shows(sample) || a.shows(submit)).toBe(false)
     expect(writes(a)).toEqual([])
   })
 }
+
+test("outbound policy withdraws an existing preview and private samples before another login can read them", async () => {
+  const a = await screen({}, "zh-CN", 650, "manual")
+  await typeSample(a)
+  await a.press(run)
+  await a.waitFor("id:mask-result")
+  await a.press("id:catalog-reconnect")
+  await a.waitFor("text:replaced")
+  expect(a.shows("id:mask-result") || a.shows(sample)).toBe(false)
+  await a.press("id:catalog-refresh")
+  await a.waitFor("id:mask-samples")
+  await a.press("id:mask-samples")
+  await a.waitFor(sample)
+  expect(a.value(sample)).toBe("")
+  expect(a.shows("id:mask-result")).toBe(false)
+  expect(writes(a).length).toBe(1)
+})
 
 test("outbound policy preserves unsaved restoration through a refresh failure and clears it on denial", async () => {
   let status = 200

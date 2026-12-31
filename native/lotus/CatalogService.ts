@@ -1,4 +1,5 @@
-import { request, type PermissionMode } from "./BambooSession"
+import { BambooResponseError, request, type PermissionMode } from "./BambooSession"
+import { sameAuthorization } from "./Transport"
 import { memoryClient, overviewIssue, type OverviewIssue } from "./CatalogMemory"
 import { MCP_SERVER_ID_PATTERN } from "../../src/services/mcp/types"
 import { connection, parseStatus, statusLabels, type Connection } from "../../src/services/mcp/connection"
@@ -81,6 +82,9 @@ function date(value: unknown) {
   const d = new Date(string(value))
   check(Number.isFinite(d.getTime()))
   return d.toLocaleString()
+}
+export function catalogDenied(error: unknown) {
+  return error instanceof BambooResponseError && [401, 403].includes(error.status)
 }
 export async function get(base: string, path: string) {
   return object(await (await request(url(base, path), { cache: "no-store" })).json())
@@ -448,7 +452,9 @@ function editData(tab: string, item: Data): Data {
 export async function loadCatalog(base: string, tab: string): Promise<Page> {
   if (base && tab === "jiandu") return overview(base)
   check(base && Object.prototype.hasOwnProperty.call(endpoints, tab))
+  const account = sameAuthorization(base)
   const data = await get(base, endpoints[tab])
+  check(account())
   const page = await readCatalog(base, tab, data)
   const inventory: Record<string, string> = {
     mcp: "servers",
@@ -464,7 +470,11 @@ export async function loadCatalog(base: string, tab: string): Promise<Page> {
       if (tab === "plugins") pluginSources.set(row, sourceIdentity(object(item.source)))
     })
   }
-  if (tab === "plugins") await attachConnections(base, page)
+  if (tab === "plugins") {
+    check(account())
+    await attachConnections(base, page)
+  }
+  check(account())
   return page
 }
 
@@ -500,16 +510,24 @@ async function attachConnections(base: string, page: Page) {
     app.connections = ids.map(id => ({ id, server: claims.get(id) === 1 ? servers.get(id) : undefined }))
 }
 
+export function samePlugin(plugin: Entry, current: Entry) {
+  return current.id === plugin.id && current.title === plugin.title && equal(original(current), original(plugin)) &&
+    pluginSources.has(plugin) && pluginSources.get(current) === pluginSources.get(plugin)
+}
+
+export function matchesPluginSource(row: Entry, source: Data) {
+  return pluginSources.get(row) === sourceIdentity(source)
+}
+
 function linkedServer(page: Page, plugin: Entry, id: string) {
   const app = page.rows.find(item => item.id === plugin.id)
-  check(app && app.title === plugin.title && equal(original(app), original(plugin)) &&
-    pluginSources.has(plugin) && pluginSources.get(app) === pluginSources.get(plugin))
+  check(app && samePlugin(plugin, app))
   const server = app.connections?.find(item => item.id === id)?.server
   check(server?.toggle && server.connectionState !== "unknown")
   return server
 }
 
-function sameServer(row: Entry, current: Entry) {
+export function sameServer(row: Entry, current: Entry) {
   // A successful switch changes only enabled. Inventory may report new runtime
   // counters, but authority, launch target and configuration must still match.
   return row.id === current.id && row.title === current.title &&
@@ -806,8 +824,10 @@ export async function saveCatalog(
   } else {
     await changeServer(base, row, current, enabled)
   }
+  check(active())
   const refreshed = await loadCatalog(base, tab)
-  check(refreshed.rows.find((r) => r.id === row.id)?.toggle?.enabled === enabled)
+  const after = refreshed.rows.find((r) => r.id === row.id)
+  check(active() && after?.toggle?.enabled === enabled && (tab !== "mcp" || sameServer(row, after)))
   return refreshed
 }
 

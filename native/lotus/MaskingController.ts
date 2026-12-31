@@ -58,7 +58,12 @@ export function createMaskController(props: MaskProps) {
     return field.enabled !== (old?.enabled ?? true) || field.match_type !== (old?.match_type ?? "exact")
   }
   effect(() => props.onDirty?.(dirty()))
-  cleanup(() => { alive = false; request.reset() })
+  cleanup(() => {
+    alive = false
+    request.reset()
+    if (working() === "save") props.onWriting?.(false)
+    props.onDirty?.(false)
+  })
 
   function invalidate() {
     request.reset()
@@ -204,8 +209,11 @@ export function createMaskController(props: MaskProps) {
       notice.set(reason === "uncertain" ? "mask_failed" : reason === "changed" ? "mask_conflict"
         : reason === "invalid" ? "mask_invalid" : "mask_unavailable")
     } finally {
-      props.onWriting?.(false)
-      if (visible()) { working.set(null); review.set(null) }
+      if (visible()) {
+        props.onWriting?.(false)
+        working.set(null)
+        review.set(null)
+      }
     }
   }
   function title() {

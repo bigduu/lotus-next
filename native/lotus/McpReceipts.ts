@@ -5,8 +5,7 @@ import {
   DEFAULT_HEALTHCHECK_INTERVAL_MS, DEFAULT_REQUEST_TIMEOUT_MS, type McpServerConfig,
 } from "../../src/services/mcp/types"
 import { fresh, same, type Context } from "./CatalogActions"
-import { catalogText, loadCatalog, original, pathId, type Data, type Entry } from "./CatalogService"
-import { BambooResponseError } from "./BambooSession"
+import { catalogDenied, catalogText, loadCatalog, original, pathId, type Data, type Entry } from "./CatalogService"
 import { conflict, ensure, object, SettingError } from "./ProviderAPI"
 import { sameAuthorization, sendRequest } from "./Transport"
 import { ownerGuard } from "./settingsCatalog"
@@ -56,7 +55,7 @@ function server(row: Entry) {
 
 // One mounted Host visit. An acknowledgement survives unavailable reads,
 // but never a new authorization, a different Host or a different tab.
-export function createMcpEdits(base: string) {
+export function createMcpEdits(base: string, onOwnerLost?: () => void) {
   type Warning = "mcp_edit_checking" | "mcp_edit_unreadable" | "mcp_edit_mismatch"
   const warning = signal<{ key: Warning; ids: string[] } | null>(null)
   const account = sameAuthorization(base)
@@ -81,10 +80,19 @@ export function createMcpEdits(base: string) {
     throw new McpReceiptError(conflict)
   }
   function stale(active: () => boolean, error?: unknown) {
-    return !active() || !current() || (error instanceof BambooResponseError && [401, 403].includes(error.status))
+    return !active() || !current() || catalogDenied(error)
   }
   async function verify(active: () => boolean) {
-    if (!active() || !(await owner()) || stale(active)) invalidate()
+    if (stale(active)) invalidate()
+    const admitted = await owner().catch(error => {
+      if (!stale(active) && catalogDenied(error)) onOwnerLost?.()
+      throw error
+    })
+    if (stale(active)) invalidate()
+    if (!admitted) {
+      onOwnerLost?.()
+      invalidate()
+    }
   }
   async function read(active: () => boolean) {
     const checking = pending.size > 0

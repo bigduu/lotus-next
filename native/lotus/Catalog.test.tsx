@@ -66,8 +66,10 @@ function routes(): Routes {
     [masking]: { body: { entries: rules } },
   }
 }
-async function start(network: Routes = routes(), width = 920) {
-  const app = await open("./CatalogFixture.tsx", { width, height: 780, platform: "macos", network })
+async function start(network: Routes = routes(), width = 920, reconnect = "") {
+  const app = await open("./CatalogFixture.tsx", {
+    width, height: 780, platform: "macos", network, host: { params: { reconnect } },
+  })
   await app.waitFor("text:Documents")
   return app
 }
@@ -742,6 +744,64 @@ for (const changed of [true, false])
       expect(mock.actions.includes("write")).toBe(!changed)
     },
   )
+for (const cause of ["login", "archive", "403", "child 503", "root 503", "after write"]) {
+  test("project memory retires revoked work and preserves only unsent edits · " + cause, async () => {
+    const { network, actions } = projectMemoryNetwork()
+    const session = api + "sessions/" + (cause === "root 503" ? "root-1" : "child-1")
+    const tool = "POST " + api + "tools/execute"
+    const previous = network[session], execute = network[tool]
+    let blocked = false
+    network[session] = r => blocked ? { status: cause === "403" ? 403 : 503 } :
+      typeof previous === "function" ? previous(r) : previous
+    network[tool] = r => {
+      const result = typeof execute === "function" ? execute(r) : execute
+      return cause === "after write" && actions.includes("write") ? { status: 503 } : result
+    }
+    const a = await start(network, 920, "manual")
+    await a.press("id:tab-jiandu")
+    await a.waitFor("text:全局记忆")
+    await a.press("id:memory-open")
+    await a.waitFor("text:原生界面")
+    if (cause === "archive") {
+      await a.press("id:memory-detail-project-memory")
+      await a.waitFor("text:原生组件规范")
+      await a.press("id:memory-archive")
+    } else {
+      await a.press("id:memory-create")
+      await a.type("id:catalog-field-title", "操作规范")
+      await a.type("id:catalog-field-content", "独立草稿")
+      await a.press("id:confirm")
+      await a.waitUntil(() => a.texts().some(t => t.includes("发现相似记忆")))
+    }
+    if (cause === "login" || cause === "archive") {
+      await a.keyboard.press("mod+j")
+      await a.waitFor("text:replaced")
+      expect(a.shows("id:confirm") || a.shows("text:原生组件规范") || a.shows("text:原生界面")).toBe(false)
+      expect(a.shows("text:已同步")).toBe(true)
+      expect(actions.includes("write") || actions.includes("purge")).toBe(false)
+      return
+    }
+    blocked = cause !== "after write"
+    await a.press("id:confirm")
+    if (cause.endsWith("503")) {
+      await a.waitFor("id:catalog-action-error")
+      expect(actions.includes("write")).toBe(false)
+      await a.press("id:cancel")
+      expect(a.value("id:catalog-field-content")).toBe("独立草稿")
+      blocked = false
+      await a.press("id:confirm")
+      await a.waitUntil(() => a.texts().some(t => t.includes("发现相似记忆")))
+      await a.press("id:confirm")
+      await a.waitFor("text:已创建项目记忆")
+    } else {
+      await a.waitUntil(() => a.shows("id:memory-error") || a.shows("id:catalog-error"))
+      expect(a.shows("text:原生界面")).toBe(false)
+      expect(a.shows("id:confirm")).toBe(false)
+      expect(a.shows("text:已同步")).toBe(true)
+    }
+    expect(actions.filter(a => a === "write").length).toBe(cause === "403" ? 0 : 1)
+  })
+}
 test("skill search indexes the explicit tools, license, and compatibility", async () => {
   const network = routes()
   network[skillPath] = {

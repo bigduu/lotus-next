@@ -6,7 +6,7 @@ import {
 } from "../../src/services/mcp/types"
 import { credentialChange, type CredentialChange } from "../../src/lib/maskedSettingsValue"
 import { object, ensure, safeEndpoint, unconfirmed, conflict } from "./ProviderAPI"
-import { original, pathId, loadCatalog, type Entry } from "./CatalogService"
+import { original, pathId, loadCatalog, sameServer, type Entry } from "./CatalogService"
 import type { createMcpEdits } from "./McpReceipts"
 import {
   fresh,
@@ -220,10 +220,12 @@ export function mcpOperation(ctx: Context, row: Entry, refresh: boolean): Action
     async apply(_, active) {
       ensure(row.toggle?.enabled, conflict)
       await fresh(ctx, active)
+      ensure(active(), conflict)
       const reply = await post(ctx.base, "mcp/servers/" + pathId(row.id) + (refresh ? "/refresh" : "/connect"), "POST")
       ensure(active() && reply.server_id === row.id, unconfirmed)
       const page = await loadCatalog(ctx.base, ctx.tab)
-      ensure(page.rows.find((r) => r.id === row.id)?.toggle?.enabled, unconfirmed)
+      const after = page.rows.find(r => r.id === row.id)
+      ensure(active() && after?.toggle?.enabled && sameServer(row, after), unconfirmed)
       return { page, notice: refresh ? "已刷新工具列表" : "已提交重连请求，请核对服务状态。" }
     },
   }

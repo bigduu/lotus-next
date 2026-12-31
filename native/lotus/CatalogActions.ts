@@ -1,6 +1,7 @@
 import { request } from "./BambooSession"
-import { loadCatalog, original, pathId, type Page, type Entry, type Data } from "./CatalogService"
-import { ensure, object, conflict, unconfirmed } from "./ProviderAPI"
+import { catalogDenied, loadCatalog, original, pathId, samePlugin, type Page, type Entry, type Data } from "./CatalogService"
+import { ensure, object, conflict, unconfirmed, SettingError } from "./ProviderAPI"
+import { catalog } from "./locales/catalog"
 
 export type Values = Record<string, string>
 export type Field = {
@@ -61,12 +62,22 @@ export async function post(base: string, path: string, method: string, body?: un
   ensure(object(result), unconfirmed)
   return result
 }
+// Use only for reads preceding a mutation. Preserve the editor on a
+// temporary failure. Denial retires the whole selection.
+export function readBeforeChange<T>(request: Promise<T>) {
+  return request.catch(error => {
+    if (catalogDenied(error)) throw error
+    throw new SettingError(catalog("loadError"))
+  })
+}
 export async function fresh(ctx: Context, active: () => boolean) {
-  const page = await loadCatalog(ctx.base, ctx.tab)
+  ensure(active(), conflict)
+  const request = loadCatalog(ctx.base, ctx.tab)
+  const page = await (ctx.tab === "plugins" || ctx.tab === "mcp" ? readBeforeChange(request) : request)
   ensure(active(), conflict)
   if (ctx.row) {
     const current = page.rows.find((r) => r.id === ctx.row!.id)
-    ensure(current && same(original(current), original(ctx.row)), conflict)
+    ensure(current && (ctx.tab === "plugins" ? samePlugin(ctx.row, current) : same(original(current), original(ctx.row))), conflict)
   }
   return page
 }
@@ -94,6 +105,7 @@ export function removeItem(context: Context, row: Entry): Action {
     async apply(_, active) {
       ensure(paths[tab] && (tab !== "prompts" || row.rename))
       await fresh(context, active)
+      ensure(active(), conflict)
       const reply = await post(base, paths[tab] + "/" + pathId(row.id), "DELETE")
       const valid =
         tab === "mcp"

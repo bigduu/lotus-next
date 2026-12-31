@@ -11,6 +11,8 @@ import { OfficialControls } from "./CatalogOfficial"
 import { CatalogDialog } from "./CatalogDialog"
 import { mcpEditor, mcpOperation } from "./CatalogMcp"
 import { createMcpEdits, McpReceiptError } from "./McpReceipts"
+import { CatalogVisit, claimCatalogWrite, type CatalogGrant } from "./CatalogVisit"
+import { sameAuthorization } from "./Transport"
 import { pluginEditor } from "./CatalogPlugins"
 import { scheduleEditor, runSchedule, workflowScheduleEditor, cancelRun, ordinarySchedule } from "./CatalogSchedule"
 import { promptAction, ruleAction, removeItem, type Context, type Action, type Values } from "./CatalogActions"
@@ -23,6 +25,7 @@ import { jianduText } from "./locales/jiandu"
 import { permissionModes } from "../../src/shared/i18n/permissionModes"
 import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
 import {
+  catalogDenied,
   inspectCatalog,
   loadCatalog,
   loadRuns,
@@ -35,6 +38,7 @@ import {
 } from "./CatalogService"
 
 interface CatalogProps {
+  grant?: CatalogGrant
   chat?: Conversation
   secondary?: Conversation
   onMcp?: () => void
@@ -194,27 +198,31 @@ function MoreInfo(props: {
     </View>
   )
 }
-const saving = new Set<string>()
 export function CatalogSettings(props: CatalogProps) {
   return (
-    <If when={props.tab === "masking"} else={
-      <If when={props.tab === "skills"} else={<GenericCatalog {...props} />}>
-        <SkillSettings base={props.base} chat={props.chat} secondary={props.secondary} onWriting={props.onWriting}
-          onDirty={props.onDirty} onMcp={props.onMcp} />
-      </If>
-    }>
+    <If when={props.tab === "skills"} else={
       <Each of={[props.base]} key={base => base}>
         {base => (
-          <MaskingSettings base={base()} advanced={props.chat?.preferences.prefs().advanced ?? true}
-            onAdvanced={() => props.chat?.preferences.change({ advanced: true })} onWriting={props.onWriting}
-            onDirty={props.onDirty} />
+          <CatalogVisit origin={base()} grant={props.grant} render={() => (
+            <If when={props.tab === "masking"} else={<GenericCatalog {...props} />}>
+              <MaskingSettings base={base()} advanced={props.chat?.preferences.prefs().advanced ?? true}
+                onAdvanced={() => props.chat?.preferences.change({ advanced: true })} onWriting={props.onWriting}
+                onDirty={props.onDirty} />
+            </If>
+          )} />
         )}
       </Each>
+    }>
+      <SkillSettings base={props.base} chat={props.chat} secondary={props.secondary} onWriting={props.onWriting}
+        onDirty={props.onDirty} onMcp={props.onMcp} />
     </If>
   )
 }
 
 function GenericCatalog(props: CatalogProps) {
+  const origin = props.base, account = sameAuthorization(origin)
+  let mounted = true
+  const current = () => mounted && props.base === origin && account()
   const mcp = signal<ReturnType<typeof createMcpEdits> | null>(null)
   const page = signal<Page | null>(null),
     loading = signal(false),
@@ -292,6 +300,7 @@ function GenericCatalog(props: CatalogProps) {
     expanded.set("")
   }
   async function refresh(base = props.base, tab = props.tab) {
+    if (!current()) return
     const seq = ++generation
     loading.set(true)
     page.set(null)
@@ -300,11 +309,11 @@ function GenericCatalog(props: CatalogProps) {
     error.set("")
     resetFilter()
     try {
-      if (tab === "mcp" && !mcp()?.current()) mcp.set(createMcpEdits(base))
+      if (tab === "mcp" && !mcp()?.current()) mcp.set(createMcpEdits(base, props.grant?.onDenied()))
       const result = tab === "mcp"
-        ? await mcp()!.read(() => seq === generation)
+        ? await mcp()!.read(() => seq === generation && current())
         : { page: await loadCatalog(base, tab), notice: "" }
-      if (seq === generation) {
+      if (seq === generation && current()) {
         loadedTab = tab
         page.set(result.page)
         notice.set(result.notice)
@@ -328,7 +337,9 @@ function GenericCatalog(props: CatalogProps) {
   })
   effect(() => props.onDirty?.(dirty() || writing()))
   cleanup(() => {
+    mounted = false
     ++generation
+    if (writing()) props.onWriting?.(false)
     props.onDirty?.(false)
   })
   async function updateMemoryCounts() {
@@ -401,10 +412,10 @@ function GenericCatalog(props: CatalogProps) {
       seq = generation,
       base = props.base,
       tab = props.tab
-    const key = base + "/" + tab
-    if (!task || busy() || saving.has(key)) return
-    const active = () => seq === generation && base === props.base && tab === props.tab
-    saving.add(key)
+    if (!task || busy() || !current()) return
+    const active = () => seq === generation && tab === props.tab && current()
+    const release = claimCatalogWrite(base, tab)
+    if (!release) throw new SettingError(catalog("pending"))
     writing.set(true)
     props.onWriting?.(true)
     error.set("")
@@ -424,9 +435,10 @@ function GenericCatalog(props: CatalogProps) {
       // Never replay a possibly accepted mutation. Require a fresh inventory first.
       closeCommand()
       page.set(null)
+      if (catalogDenied(failure)) mcp.set(null)
       error.set(failure instanceof McpReceiptError ? failure.message : unconfirmed)
     } finally {
-      saving.delete(key)
+      release()
       if (active()) {
         writing.set(false)
         props.onWriting?.(false)
@@ -443,15 +455,14 @@ function GenericCatalog(props: CatalogProps) {
       seq = generation,
       base = props.base,
       tab = props.tab
-    if (!task || !seen || busy()) return
+    if (!task || !seen || busy() || !current()) return
     pending.set(null)
-    const key = base + "/" + tab
-    if (saving.has(key)) {
+    const release = claimCatalogWrite(base, tab)
+    if (!release) {
       error.set(catalog("pending"))
       return
     }
-    saving.add(key)
-    const active = () => seq === generation && base === props.base && tab === props.tab
+    const active = () => seq === generation && tab === props.tab && current()
     props.onWriting?.(true)
     writing.set(true)
     notice.set("")
@@ -465,14 +476,15 @@ function GenericCatalog(props: CatalogProps) {
         notice.set(catalog("saveSuccess"))
         if (result.policy) props.onSaved?.(result.policy.mode)
       }
-    } catch {
+    } catch (failure) {
       if (active()) {
         if (task.type === "mode") props.onPolicyUnknown?.()
         page.set(null)
+        if (catalogDenied(failure)) mcp.set(null)
         error.set(catalog("unconfirmed"))
       }
     } finally {
-      saving.delete(key)
+      release()
       if (active()) {
         writing.set(false)
         props.onWriting?.(false)

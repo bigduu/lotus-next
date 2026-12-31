@@ -1,5 +1,5 @@
 import { createPreferences } from "./preferences"
-import { cleanup, host as runtime, mount, signal, Scroll, Text, View } from "nsh"
+import { cleanup, host as runtime, keymap, mount, signal, Scroll, Text, View } from "nsh"
 import { CatalogSettings } from "./CatalogSettings"
 import { jianduClipboard } from "./CatalogJiandu"
 import { signIn } from "./Transport"
@@ -24,8 +24,13 @@ function Fixture() {
     await signIn(host(), { remote: false, method: "password", secret: "" })
     replaced.set(true)
   }
+  // Simulate a second window replacing the login while this one has a modal.
+  if (runtime.params.reconnect === "manual") {
+    cleanup(keymap.bind({ "mod+j": () => void reconnect() }, { when: "always", overFocused: true }))
+  }
   let changeOnWrite = false
   const dirty = signal(false),
+    writing = signal(false),
     saved = signal(0)
   return (
     <View class="flex-1 bg-background p-2">
@@ -57,6 +62,7 @@ function Fixture() {
           </View>
         </If>
         <Text>{dirty() ? "待保存" : "已同步"}</Text>
+        <If when={writing()}><Text testID="fixture-saving">saving</Text></If>
       </View>
       <Scroll class="min-h-0 flex-1">
         <CatalogSettings
@@ -66,6 +72,7 @@ function Fixture() {
           onDirty={dirty.set}
           onMcp={() => section.set("mcp")}
           onWriting={(value) => {
+            writing.set(value)
             if (value && changeOnWrite) queueMicrotask(() => host.set("http://127.0.0.1:19352"))
           }}
           onSaved={() => saved.update((n) => n + 1)}

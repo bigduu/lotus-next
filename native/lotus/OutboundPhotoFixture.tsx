@@ -3,6 +3,7 @@ import { Button } from "../lotus-kit"
 import { installTheme } from "../lotus-theme"
 import { createConversation } from "./conversation"
 import { ImagePrivacy } from "./ImagePrivacy"
+import { signIn } from "./Transport"
 
 // An in-process stream, including the message snapshot and both image legs.
 // No network socket, image picker or host clipboard is involved.
@@ -31,6 +32,11 @@ Object.assign(globalThis, { WebSocket: ImageSocket })
 
 function Fixture() {
   const c = createConversation()
+  const replaced = signal(false)
+  async function reconnect(other: boolean) {
+    await signIn(other ? "http://127.0.0.1:19352" : c.base(), { remote: false, method: "password", secret: "" })
+    replaced.set(true)
+  }
   const refused = signal(false)
   const privacy = { ...c, photoOffer: () => refused() }
   function stage() {
@@ -39,6 +45,10 @@ function Fixture() {
   return (
     <View class="flex-1">
       <Text>{c.localText() && c.images.items().length ? "staged in Quick" : c.info()?.title}</Text>
+      <If when={c.images.items().length > 0}><Text testID="staged">Staged</Text></If>
+      <If when={replaced()}><Text>replaced</Text></If>
+      <Button id="reconnect" label="Replace login" onPress={() => void reconnect(false)} />
+      <Button id="other" label="Other host" onPress={() => void reconnect(true)} />
       <Button id="next" label="Next" onPress={() => c.select("two")} />
       <Button id="stage" label="Stage" onPress={stage} />
       <Button id="refuse" label="Refuse" onPress={() => refused.set(!refused())} />

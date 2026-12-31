@@ -1,7 +1,7 @@
 import { nativeText } from "./locales/native"
 import { text } from "./preferences"
-import { ensure, object, safeEndpoint, unconfirmed } from "./ProviderAPI"
-import { loadCatalog, original, pathId } from "./CatalogService"
+import { conflict, ensure, object, safeEndpoint, unconfirmed } from "./ProviderAPI"
+import { loadCatalog, matchesPluginSource, original, pathId } from "./CatalogService"
 import { fresh, post, required, str, type Action, type Context, type Field, type Values } from "./CatalogActions"
 
 export const versionPattern = /^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/
@@ -85,6 +85,7 @@ export function pluginEditor(ctx: Context): Action {
     async apply(v, active) {
       const spec = source(v)
       if (row) await fresh(ctx, active)
+      ensure(active(), conflict)
       const result = await post(
         ctx.base,
         row ? "plugins/" + pathId(row.id) + "/update" : "plugins/install",
@@ -102,9 +103,14 @@ export function pluginEditor(ctx: Context): Action {
       )
       ensure(row ? row.id === result.id : !ctx.page.rows.some((r) => r.id === result.id), unconfirmed)
       if (spec.type === "npm") ensure(result.version === spec.version, unconfirmed)
+      // The host can add provenance such as a signed bundle. Check every
+      // selected field, then compare its full receipt with the inventory.
+      const receipt = result.source
+      ensure(object(receipt) && Object.entries(spec).every(([key, value]) => receipt[key] === value), unconfirmed)
       const page = await loadCatalog(ctx.base, "plugins")
       const saved = page.rows.find((r) => r.id === result.id)
-      ensure(saved && original(saved).version === result.version && original(saved).status === "installed", unconfirmed)
+      ensure(active() && saved && matchesPluginSource(saved, receipt) &&
+        original(saved).version === result.version && original(saved).status === "installed", unconfirmed)
       return { page }
     },
   }

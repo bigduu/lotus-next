@@ -12,6 +12,42 @@ const status = {
   provider_runtime: { state: "applied", published_revision: 3, applied_revision: 3 },
 }
 const calls = (a: App) => a.requests().filter(r => r.url === url)
+
+for (const phase of ["before", "during", "after", "other host"]) {
+  test("photo privacy binds previews to the original login · " + phase, async () => {
+    let release!: () => void
+    const hold = new Promise<void>(resolve => { release = resolve })
+    const a = await composerApp("one", {
+      ...knownImageRoute, ["http://127.0.0.1:19352/api/v1/bootstrap"]: bootstrap,
+      ["POST " + url]: async () => {
+        if (phase === "during") await hold
+        return { body: status }
+      },
+    }, {}, "./OutboundPhotoFixture.tsx")
+    await a.waitFor("id:image-request-status")
+    await a.press("id:stage")
+    await a.waitFor(check)
+    try {
+      if (phase !== "before") {
+        await a.press(check)
+        await a.waitUntil(() => calls(a).length === 1)
+        if (phase !== "during") await a.waitFor(report)
+      }
+      await a.press(phase === "other host" ? "id:other" : "id:reconnect")
+      await a.waitFor("text:replaced")
+    } finally {
+      release()
+    }
+    const retained = phase === "other host"
+    expect(a.shows(report)).toBe(retained)
+    expect(a.shows(check)).toBe(retained)
+    expect(a.shows("id:image-request-status")).toBe(retained)
+    expect(a.shows("id:staged")).toBe(true)
+    expect(calls(a).length).toBe(phase === "before" ? 0 : 1)
+    expect(a.requests().some(r => r.url === api + "chat")).toBe(false)
+  })
+}
+
 test("observed routes survive terminal, clear on session selection and never enable a Quick check", async () => {
   const a = await composerApp("one", {}, {}, "./OutboundPhotoFixture.tsx")
   await a.waitFor("id:image-request-status")
