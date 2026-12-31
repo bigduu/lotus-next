@@ -1,5 +1,5 @@
 import { Scroll, Text, View, signal, token, windowSize } from "nsh"
-import { Button, IconButton } from "./Button"
+import { IconButton } from "./Button"
 import { DialogFrame } from "./Dialog"
 import { Icon } from "./Glyph"
 import { labels } from "./labels"
@@ -53,7 +53,7 @@ export function LinkDialog(props: LinkDialogProps) {
         <If when={!!props.error}>
           <Text class="text-xs text-destructive">{props.error}</Text>
         </If>
-        <View class={narrow() ? "gap-2" : "flex-row gap-2"}>
+        <View class={narrow() ? "gap-2" : "flex-row flex-wrap gap-2"}>
           <View
             role="button"
             accessible
@@ -64,24 +64,30 @@ export function LinkDialog(props: LinkDialogProps) {
             onPress={props.onCopy}
             focusVisibleStyle={focusRing()}
             class={
-              "h-9 flex-row items-center justify-center gap-2 rounded-[10px] border border-border bg-background px-3 hover:bg-accent disabled:opacity-50" +
-              (narrow() ? "" : " flex-1")
+              "min-h-9 max-w-full flex-row items-center justify-center gap-2 rounded-[10px] border border-border bg-background px-3 py-1.5 hover:bg-accent disabled:opacity-50" +
+              (narrow() ? "" : " grow")
             }
           >
             <Icon name="copy" size={15} />
-            <Text class="text-sm font-medium text-foreground">{props.copyLabel}</Text>
+            <Text class="min-w-0 shrink text-center text-sm font-medium text-foreground">{props.copyLabel}</Text>
           </View>
-          <View class={narrow() ? "w-full" : "flex-1"}>
+          <View class={narrow() ? "w-full" : "max-w-full grow"}>
             <If
               when={!!props.onInternal && !!props.internalLabel}
               else={
-                <Button
-                  id="link-external"
-                  label={props.externalLabel}
+                <View
+                  testID="link-external"
+                  role="button"
+                  accessible
+                  focusable
+                  accessibilityLabel={props.externalLabel}
                   disabled={props.busy}
-                  variant="primary"
+                  focusStyle={focusRing()}
+                  class="min-h-9 items-center justify-center rounded-[10px] bg-primary px-4 py-2 hover:opacity-80 disabled:opacity-50"
                   onPress={props.onExternal}
-                />
+                >
+                  <Text class="text-center text-sm font-medium text-primary-foreground">{props.externalLabel}</Text>
+                </View>
               }
             >
               <Menu
@@ -109,9 +115,9 @@ export function LinkDialog(props: LinkDialogProps) {
                     accessibilityLabel={props.openLabel}
                     disabled={props.busy}
                     focusVisibleStyle={focusRing()}
-                    class="h-9 w-full flex-row items-center justify-center gap-2 rounded-[10px] bg-primary px-3 hover:opacity-80 disabled:opacity-50"
+                    class="min-h-9 w-full flex-row items-center justify-center gap-2 rounded-[10px] bg-primary px-3 py-2 hover:opacity-80 disabled:opacity-50"
                   >
-                    <Text class="text-sm font-medium text-primary-foreground">{props.openLabel}</Text>
+                    <Text class="min-w-0 shrink text-center text-sm font-medium text-primary-foreground">{props.openLabel}</Text>
                     <Icon name="down" color={token("primary-foreground")} size={13} />
                   </View>
                 }

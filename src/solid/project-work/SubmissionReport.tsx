@@ -1,3 +1,4 @@
+import { reportReviewLinks } from "@/lib/project-work/delivery"
 import { createSignal, For, onCleanup, Show } from "solid-js"
 import { getBackendStorageScope } from "@services/api"
 import { ticketClient } from "@services/tickets/client"
@@ -37,17 +38,6 @@ export function SubmissionReport(props: { hash: string }) {
       if (current()) setBusy(false)
     }
   }
-  const reviewLinks = () => {
-    const links = new Set<string>()
-    for (const [address] of (body() ?? "").matchAll(/https:\/\/[^\s<>"'\x60()[\]]+/gu)) {
-      try {
-        const url = new URL(address)
-        if (!url.username && !url.password && /\/(?:pulls?|merge_requests)\/\d+\/?$/.test(url.pathname)) links.add(url.href)
-      } catch { /* Unrecognized references stay plain text. */ }
-      if (links.size === 6) break
-    }
-    return [...links]
-  }
   return <div class="mt-2 grid min-w-0 gap-2">
     <Show when={body()} fallback={
       <Button type="button" class="justify-self-start" variant="outline" size="sm" disabled={busy()} onClick={() => void load()}>
@@ -56,7 +46,7 @@ export function SubmissionReport(props: { hash: string }) {
     }>{report => <>
       <strong class="text-xs">{text("project_coding_report")}</strong>
       <p dir="auto" class="max-h-80 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{report()}</p>
-      <For each={reviewLinks()}>{url =>
+      <For each={reportReviewLinks(report())}>{url =>
         <button type="button" class="break-all text-start text-xs underline" dir="ltr" onClick={() => setLink(url)}>{url}</button>
       }</For>
     </>}</Show>

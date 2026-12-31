@@ -27,22 +27,26 @@ export function patrolAccess(chat: Host) {
   }
 }
 
-export interface PatrolSelection {
+export interface ProjectSnapshot {
   base: string
   project: ProjectManifest
   scope: TicketScope
   page: BoardPage
-  ticket: Ticket
-  details: Details
   observeScope?(scope: TicketScope): void
 }
 
-function verifyScope(selection: PatrolSelection, scope: TicketScope) {
-  const { ticket, page } = selection
+export interface PatrolSelection extends ProjectSnapshot {
+  ticket: Ticket
+  details: Details
+}
+
+function verifyScope(selection: ProjectSnapshot, scope: TicketScope) {
+  const { project, page } = selection
   const unavailable = workUnavailableKey(scope)
   if (scope.availability?.kind === "forbidden" || unavailable === "scopeOff") throw Error("forbidden")
   if (unavailable || !scope.overview) throw Error("unsupported")
-  if (scope.binding?.scope_id !== ticket.scope_id || !valid(scope.binding.binding_revision, 1)
+  if (project.id !== page.data.project_id || !scope.binding || scope.binding.scope_id !== selection.scope.binding?.scope_id
+    || !valid(scope.binding.binding_revision, 1)
     || scope.binding.binding_revision !== selection.scope.binding?.binding_revision
     || !matching(scope.overview.snapshot, page.snapshot) || !complete(scope.overview)) throw Error("conflict")
 }
@@ -51,9 +55,9 @@ function verifyScope(selection: PatrolSelection, scope: TicketScope) {
 // never select an executor from a title, a session name or list order.
 function verifySelection(selection: PatrolSelection) {
   const { page, project, ticket, details } = selection
-  verifyScope(selection, selection.scope)
   const seen = details.ticket
-  ensure(project.id === page.data.project_id && page.data.rows.some(row => row.ticket === ticket)
+  ensure(project.id === page.data.project_id && ticket.scope_id === selection.scope.binding?.scope_id
+    && page.data.rows.some(row => row.ticket === ticket)
     && ticket.id === seen.id && ticket.scope_id === seen.scope_id && ticket.record_revision === seen.record_revision
     && ticket.generation === seen.generation && valid(ticket.generation)
     && ticket.kind === "work" && seen.kind === "work" && seen.state === ticket.state
@@ -81,12 +85,23 @@ export function accessDenied(error: unknown) {
 // An independent admission cannot unlock the editor. The caller must still
 // own the same selection after each read and before any operation.
 export function projectSelectionAccess(selection: PatrolSelection, current: () => boolean) {
-  const { project } = selection
-  const api = projectClient(selection.base, current)
+  const access = projectSnapshotAccess(selection, current)
   verifySelection(selection)
-  async function verify() {
+  return access
+}
+
+export function projectSnapshotAccess(selection: ProjectSnapshot, current: () => boolean, cancel?: AbortSignal) {
+  const { project } = selection
+  const api = projectClient(selection.base, current, undefined, { cancel })
+  verifyScope(selection, selection.scope)
+  // Keep the visit alive while an outstanding response can still deny access.
+  // A superseded UI action must not start any subsequent request.
+  async function verify(requested: () => boolean = current) {
+    ensure(requested())
     await api.owner()
+    ensure(requested())
     const fresh = await api.manifest(project.id)
+    ensure(requested())
     if (fresh.status !== project.status || fresh.revision !== project.revision
       || fresh.created_at !== project.created_at || fresh.project_path !== project.project_path
       || fresh.project_manager_session_id !== project.project_manager_session_id) throw Error("conflict")
@@ -96,6 +111,7 @@ export function projectSelectionAccess(selection: PatrolSelection, current: () =
     // private edits before rejecting a disabled or replaced scope.
     selection.observeScope?.(scope)
     verifyScope(selection, scope)
+    ensure(current() && requested())
     return scope
   }
   return { api, verify }

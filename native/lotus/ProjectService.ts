@@ -119,13 +119,14 @@ export function projectErrorKey(e: unknown, write = false) {
   if (write) return "unconfirmed"
   return code === "invalid" ? "invalid" : "loadFailed"
 }
-export function projectClient(base: string, alive: () => boolean, capability?: string) {
+export function projectClient(base: string, alive: () => boolean, capability?: string, snapshot?: { cancel?: AbortSignal }) {
   // Never continue a multi-step operation or publish its result using a
   // replacement login, even if the URL, session and project still match.
   const account = sameAuthorization(base)
+  const cancel = snapshot?.cancel
   const valid = () => {
     if (!account()) throw new ProjectAccessLost()
-    ensure(alive())
+    ensure(!cancel?.aborted && alive())
   }
   let admitted = false
   const revocations = new Set<() => void>()
@@ -172,7 +173,8 @@ export function projectClient(base: string, alive: () => boolean, capability?: s
       method,
       redirect: "error",
       credentials: "omit",
-      signal: AbortSignal.timeout(20000),
+      signal: cancel ? AbortSignal.any([cancel, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000),
+      ...(snapshot && { cache: "no-store" as const }),
       headers: {
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
         ...(revision === undefined ? {} : { "If-Match": '"' + revision + '"' }),
