@@ -1,4 +1,8 @@
 import { open, test, expect, type App, type OpenOptions } from "nsh/test"
+import {
+  envelope as globalEnvelope, row as globalRow, inspection as globalInspection, scope as globalScope,
+} from "./ProjectParityNetwork"
+
 const base = "http://127.0.0.1:19321/api/v1/",
   projects = base + "projects",
   item = projects + "/p1",
@@ -381,6 +385,47 @@ test("project creation uses the validated folder, then selects the new project",
   await app.press("id:project-chat")
   await app.waitFor("text:chat p2 /design")
 })
+for (const denied of [true, false]) {
+  test("project Supervisor keeps an uncertain operation after a refresh, denied=" + denied, async () => {
+    let probe = false, checked = false
+    const respond = work + "requests/respond"
+    const app = await start({
+      [base + "supervisor/default/approvals"]: { body: { approvals: [] } },
+      [base + "bootstrap"]: () => {
+        if (probe) { checked = true; return { status: denied ? 401 : 503 } }
+        return { body: bootstrap }
+      },
+      [work + "scope"]: { body: globalScope },
+      ["POST " + work + "search"]: { body: { ...globalEnvelope, data: [globalRow] } },
+      ["POST " + work + "inspect"]: { body: globalInspection },
+      ["POST " + respond]: { status: 503 },
+    })
+    await app.waitFor("text:原生交互")
+    await app.press("id:project-supervisor")
+    await app.waitFor("id:supervisor-work")
+    await app.press("id:supervisor-work")
+    await app.waitFor("id:work-answer-r")
+    await app.press("id:work-answer-r")
+    await app.type("id:work-answer", "private reply")
+    await app.press("id:confirm")
+    await app.waitFor("id:supervisor-work-error")
+    probe = true
+    await app.press("id:supervisor-work")
+    await app.waitUntil(() => checked && app.enabled("id:supervisor-work"))
+    probe = false
+    await app.press("id:supervisor-work")
+    await app.waitFor("id:work-uncertain-r")
+    expect(app.count("id:work-answer-r")).toBe(0)
+    expect(app.count("id:work-retry-r")).toBe(denied ? 0 : 1)
+    if (!denied) {
+      await app.press("id:work-retry-r")
+      await app.waitFor("id:work-retry-answer")
+      expect(app.texts()).toContain("private reply")
+    }
+    expect(app.requests().filter(r => r.url === respond).length).toBe(1)
+  })
+}
+
 test("Supervisor summary and opening a pending conversation verify the exact session lifetime", async () => {
   const app = await start({
     [work + "scope"]: {

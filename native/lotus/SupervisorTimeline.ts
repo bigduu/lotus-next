@@ -2,7 +2,7 @@ import { currentRequest, stages, timelineStage, type Stage } from "../../src/ser
 import { text } from "./preferences"
 import { supervisorLabels } from "./SupervisorLabels"
 import type { Inspection, WorkScope } from "./SupervisorTickets"
-import { sameBinding } from "./SupervisorTickets"
+import { sameBinding } from "./TicketReplies"
 
 type Group = Stage | "goal" | "archived"
 const order: Group[] = ["goal", ...Object.keys(stages) as Stage[], "archived"]

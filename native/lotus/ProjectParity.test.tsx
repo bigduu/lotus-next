@@ -1,11 +1,56 @@
+import { pendingReply, postReply } from "./TicketReplies"
+import { ProjectAccessLost, projectClient, projectErrorKey } from "./ProjectService"
 import { supervisorTimeline } from "./SupervisorTimeline"
 import type { Inspection } from "./SupervisorTickets"
 import { test, expect } from "nsh/test"
 import { localClaim, validDeadline, validOutputs } from "./ProjectDelivery"
 import {
-  api, work, owner, approvals, manager, worker, created_at, session, managed, runner, snapshot,
-  envelope, binding, overview, scope, row, ticket, request, view, inspection, start,
+  api, work, owner, approvals, manager, worker, created_at, session, managed, runner,
+  snapshot, envelope, binding, overview, scope, row, ticket, request, view, inspection, openAccess, start,
 } from "./ProjectParityNetwork"
+
+const run = {
+  id: "exec", work_id: "w", state: "running", generation: 0, contract_revision: 1,
+  runtime: { session_id: "worker-17", run_id: "a" },
+}
+for (const [kind, records] of Object.entries({
+  confirmed: [run],
+  reviewer: [{ ...run, role: "reviewer" }],
+  future: [{ ...run, role: "future-role" }],
+  legacy: [{ ...run, contract_revision: undefined }],
+  replaced: [{ ...run, contract_revision: 2 }],
+  other: [{ ...run, work_id: "other" }],
+  ambiguous: [run, { ...run, generation: 2 }],
+})) {
+  test("Supervisor shows the worker only for a unique, current execution · " + kind, async () => {
+    const active = { ...ticket, state: "active", active_assignment: "exec" }
+    const app = await start({
+      ["POST " + work + "search"]: { body: { ...envelope, data: [{ ...row, state: "active" }] } },
+      ["POST " + work + "inspect"]: { body: { ...envelope, data: [{
+        ...view, ticket: active, sections: ["assignments"], requests: [], assignments: [
+          ...records,
+          { ...run, id: "prior", runtime: { session_id: "earlier-17", run_id: "earlier" } },
+          { ...run, id: "foreign", work_id: "other", runtime: { session_id: "elsewhere", run_id: "b" } },
+        ],
+      }] } },
+    })
+    await app.press("id:global")
+    await app.waitFor("id:global-diagnostics-w")
+    expect(app.count("id:global-execution-w")).toBe(0)
+    expect(app.texts().join("").includes("earlier-17")).toBe(false)
+    await app.press("id:global-diagnostics-w")
+    await app.waitFor("id:global-execution-w")
+    const text = app.texts().join("\n")
+    const known = ["confirmed", "reviewer", "future"].includes(kind)
+    expect(text.split("worker-17").length - 1).toBe(known ? 1 : 0)
+    expect(text.includes("Worker 执行会话")).toBe(kind === "confirmed")
+    expect(text.includes("工单执行会话")).toBe(known && kind !== "confirmed")
+    expect(text.includes("elsewhere")).toBe(false)
+    expect(text.includes("其他认领与关联角色")).toBe(true)
+    expect(text.includes("earlier-17")).toBe(true)
+    expect(text.includes("执行会话信息尚未确认。")).toBe(!known)
+  })
+}
 
 test("Supervisor stages prioritize current work and keep the board inbox out of ticket details", async () => {
   const cases = [
@@ -45,18 +90,176 @@ test("Supervisor stages prioritize current work and keep the board inbox out of 
   await app.waitFor("id:global-ticket-needs-input")
   expect(app.texts().filter(s => s.startsWith("status-"))[0]).toBe("status-needs-input")
   expect(app.count("id:ingress-preview")).toBe(1)
-  expect(app.count("id:global-execution-needs-input")).toBe(1)
+  expect(app.count("id:global-execution-needs-input")).toBe(0)
+  expect(app.texts().join("").includes("整个看板")).toBe(true)
+  expect(app.texts().join("").includes("留在队列")).toBe(true)
   await app.type("id:supervisor-work-query", "published")
   await app.waitUntil(() => !app.shows("id:global-ticket-needs-input"))
   await app.press("id:global-focus-published")
   await app.waitFor("id:supervisor-all")
+  await app.waitFor("id:global-settled-published")
+  expect(app.texts().join("").includes("无需你做决定")).toBe(true)
   expect(app.count("id:ingress-preview")).toBe(0)
   expect(app.count("id:work-answer-r")).toBe(0)
-  await app.press("id:supervisor-all")
+  await app.wait(100)
+  await app.keyboard.press("enter")
   await app.waitFor("id:supervisor-work-query")
   expect(app.value("id:supervisor-work-query")).toBe("published")
   expect(app.count("id:global-ticket-needs-input")).toBe(0)
+  await app.wait(100)
+  await app.keyboard.press("enter")
+  await app.waitFor("id:global-settled-published")
+  expect(app.requests().some(r => r.url.includes("/ingress/"))).toBe(false)
 })
+
+for (const [locale, decision, reason] of [
+  ["zh-CN", "等你决定", "待答复"], ["en-US", "Your decision", "Awaiting reply"],
+  ["zh-TW", "等你決定", "待答覆"], ["ja-JP", "判断待ち", "回答待ち"],
+  ["fr-FR", "À vous de décider", "Réponse attendue"], ["hi-IN", "आपका निर्णय", "जवाब बाकी"],
+]) test("Supervisor decision only opens one verified ticket · " + locale, async () => {
+  const app = await start({}, locale, 320)
+  await app.press("id:decisions")
+  await app.waitFor("id:decision-w")
+  expect(app.texts().join("").includes(decision + " · " + reason)).toBe(true)
+  expect(app.texts().join("").includes(ticket.contract.title)).toBe(true)
+  expect(app.texts().join("").includes(request.prompt)).toBe(false)
+  const search = app.requests().find(r => r.url === work + "search")!
+  expect(JSON.parse(search.body!).filter.include_archived).toBe(false)
+  expect(JSON.parse(search.body!).filter.kind).toBe("work")
+  expect(JSON.parse(app.requests().find(r => r.url === work + "inspect")!.body!).sections.includes("assignments")).toBe(false)
+  await app.press("id:decision-w")
+  await app.waitFor("id:work-answer-r")
+  expect(app.count("id:supervisor-work-query")).toBe(0)
+  expect(app.count("id:supervisor-all")).toBe(1)
+  expect(app.requests().filter(r => r.method === "POST" && ![work + "search", work + "inspect"].includes(r.url))).toEqual([])
+})
+
+test("Supervisor decision ignores recency of accepted work and disappears on disconnect or changed authority", async () => {
+  let authorized = true
+  const done = { ...row, id: "done", state: "accepted" }
+  const app = await start({
+    [work + "scope"]: () => ({ body: { ...scope, mutation_enabled: authorized, overview: {
+      ...envelope, data: { ...overview, work_count: 2 },
+    } } }),
+    ["POST " + work + "search"]: { body: { ...envelope, data: [done, row] } },
+    ["POST " + work + "inspect"]: r => ({ body: { ...envelope, data: JSON.parse(r.body!).ids.map((id: string) =>
+      id === "done" ? {
+        ...view, ticket: { ...ticket, ...done, updated_seq: 4, contract: { ...ticket.contract, title: "Old work" } },
+        requests: [],
+      } : { ...view, ticket: { ...ticket, updated_seq: 3 } },
+    ) } }),
+  })
+  await app.press("id:decisions")
+  await app.waitFor("id:decision-w")
+  expect(app.count("id:decision-done")).toBe(0)
+  expect(app.texts().join("").includes("Old work")).toBe(false)
+  await app.press("id:disconnect")
+  expect(app.count("id:decision-w")).toBe(0)
+  await app.press("id:disconnect")
+  await app.waitFor("id:decision-w")
+  authorized = false
+  await app.press("id:decision-w")
+  await app.waitFor("id:decision-changed")
+  expect(app.texts().join("").includes("已提交")).toBe(false)
+  expect(app.count("id:decision-w")).toBe(0)
+  expect(app.count("id:exit-work")).toBe(0)
+})
+
+test("Supervisor decision drops a previous root lifetime even when its ID and creation date match", async () => {
+  const app = await start({ [owner]: { body: { session: { ...session, root_mode_birth_token: "e".repeat(64) } } } })
+  await app.press("id:decisions")
+  await app.waitFor("id:decision-w")
+  const inspections = () => app.requests().filter(r => r.url === work + "inspect").length
+  const previous = inspections()
+  await app.press("id:replace")
+  await app.waitUntil(() => app.requests().filter(r => r.url === owner).length > 1)
+  await app.wait(120)
+  expect(app.count("id:decision-w")).toBe(0)
+  expect(inspections()).toBe(previous)
+})
+
+test("Supervisor decision distinguishes approval from a question and rechecks its identity on open", async () => {
+  let id = "r"
+  const action = { kind: "read", target: "folder", data_hash: "hash", risk: "low", permissions: [] }
+  const app = await start({
+    [work + "scope"]: { body: { ...scope, overview: { ...envelope, data: {
+      ...overview, open_approvals: 1, open_questions: 0,
+    } } } },
+    ["POST " + work + "inspect"]: () => ({ body: { ...envelope, data: [{
+      ...view, requests: [{ ...request, id, kind: { kind: "approval", action, fingerprint: id } }],
+    }] } }),
+  })
+  await app.press("id:decisions")
+  await app.waitFor("id:decision-w")
+  expect(app.texts().join("").includes("等你决定 · 待审批")).toBe(true)
+  id = "another"
+  await app.press("id:decision-w")
+  await app.waitFor("id:decision-changed")
+  expect(app.count("id:exit-work")).toBe(0)
+})
+
+for (const state of ["accepted", "previous", "pending", "incomplete"]) {
+  test("Supervisor accepted result names its ticket and hides execution metadata · " + state, async () => {
+    const accepted = { ...ticket, state: "accepted", accepted_submission: "accepted-sub", contract: {
+      ...ticket.contract, title: "交付 A · $&（校对）",
+    } }
+    const result = {
+      id: "accepted-sub", assignment_id: "exec", generation: state === "previous" ? 1 : 0,
+      work_id: "w", contract_revision: 1, stale: false,
+      artifacts: [{ uri: "result.txt", sha256: "b".repeat(64) }], evidence: ["结果证据"],
+    }
+    const app = await start({
+      ["POST " + work + "search"]: { body: {
+        ...envelope, truncated: state === "incomplete", data: [{ ...row, state: "accepted" }],
+      } },
+      ["POST " + work + "inspect"]: { body: { ...envelope, data: [{
+        ...view, ticket: accepted, requests: state === "pending" ? [request] : [],
+        sections: ["assignments", "submissions", "requests"], submissions: [result], assignments: [run],
+      }] } },
+    }, "zh-CN", 320)
+    await app.press("id:global")
+    await app.waitFor("id:global-focus-w")
+    await app.press("id:global-focus-w")
+    await app.waitFor("text:读取成果 1 · " + accepted.contract.title)
+    const text = app.texts().join("\n")
+    expect(text.includes("无需你做决定")).toBe(!["pending", "incomplete"].includes(state))
+    expect(text.includes("已验收成果")).toBe(state !== "previous")
+    expect(text.includes("旧版本成果")).toBe(state === "previous")
+    expect(text.includes("结果证据")).toBe(false)
+    expect(text.includes("result.txt")).toBe(false)
+    expect(text.includes("worker-17")).toBe(false)
+    await app.press("id:global-diagnostics-w")
+    await app.waitFor("id:global-execution-w")
+    expect(app.texts().join("").includes("结果证据")).toBe(true)
+    expect(app.requests().some(r => r.url.includes("artifacts/"))).toBe(false)
+    if (state === "accepted") {
+      await app.press("id:work-offline")
+      expect(app.count("id:global-settled-w")).toBe(0)
+    }
+  })
+}
+
+for (const state of ["partial", "stale", "readonly", "no-pending", "mismatch"]) {
+  test("Supervisor decision requires a live actionable snapshot · " + state, async () => {
+    const app = await start({
+      [work + "scope"]: { body: { ...scope,
+        health: state === "readonly" ? "read_only" : "writable",
+        overview: { ...envelope, data: { ...overview, open_questions: state === "no-pending" ? 0 : 1 } },
+      } },
+      ["POST " + work + "search"]: { body: { ...envelope, truncated: state === "partial", data: [row] } },
+      ["POST " + work + "inspect"]: { body: { ...envelope,
+        snapshot: state === "mismatch" ? { ...snapshot, commit: "other" } : snapshot,
+        data: [{ ...view, requests: [{ ...request, generation: state === "stale" ? 1 : 0 }] }],
+      } },
+    })
+    await app.press("id:decisions")
+    await app.waitUntil(() => app.requests().some(r => r.url === work + "scope"))
+    await app.wait(120)
+    expect(app.count("id:decision-w")).toBe(0)
+    if (state === "readonly" || state === "no-pending")
+      expect(app.requests().filter(r => r.method === "POST")).toEqual([])
+  })
+}
 
 test("an old request or a partial board cannot offer a ticket reference", async () => {
   for (const partial of [true, false]) {
@@ -87,6 +290,75 @@ test("Supervisor refresh rejects a regressing snapshot before exposing earlier a
   await app.waitFor("id:supervisor-work-error")
   expect(app.count("id:work-answer-r")).toBe(0)
   expect(app.requests().filter(r => r.url === work + "search").length).toBe(1)
+})
+
+for (const lost of [false, true]) {
+  test("a revoked reply keeps only its operation marker if delivery is unknown, lost=" + lost, async () => {
+    const origin = "http://127.0.0.1:" + (lost ? 19401 : 19402)
+    const client = projectClient(origin, () => true)
+    const pending = { ...request, kind: { kind: "question" }, status: "open" } as const
+    const command = {
+      binding, operation_id: "initial", expected_seq: snapshot.seq, expected_epoch: snapshot.authority_epoch,
+      target: { request_id: request.id, work_id: request.work_id, assignment_id: null, generation: request.generation,
+        contract_revision: request.contract_revision, prompt_revision: request.prompt_revision },
+      decision: { kind: "question", answer: "private reply" },
+    } as const
+    const sent: string[] = []
+    client.call = async <T,>(_path: string, _method?: string, body?: unknown) => {
+      const id = (body as { operation_id: string }).operation_id
+      sent.push(id)
+      if (sent.length === 1) throw lost ? new ProjectAccessLost() : Error("forbidden")
+      return { operation_id: id, committed_seq: snapshot.seq + 1, principal: "user:owner" } as T
+    }
+    const result = await postReply(client, origin, pending, command).catch(e => projectErrorKey(e, true))
+    expect(result).toBe(lost ? "unconfirmed" : "forbidden")
+    const prior = pendingReply(client, origin, scope, pending)
+    expect(!!prior).toBe(lost)
+    expect(prior?.answer ?? "").toBe("")
+    if (lost) {
+      const edited = { ...command, decision: { ...command.decision, answer: "different" } }
+      expect(await postReply(client, origin, pending, edited).catch(e => e.message)).toBe("conflict")
+    }
+    await postReply(client, origin, pending, { ...command, operation_id: "new" })
+    expect(sent).toEqual(["initial", lost ? "initial" : "new"])
+    expect(pendingReply(client, origin, scope, pending)).toBe(undefined)
+  })
+}
+
+test("an older artifact permission check cannot discard a newer reply receipt", async () => {
+  const hash = "a".repeat(64)
+  const submission = {
+    id: "report", assignment_id: "previous", work_id: "w", generation: 0, contract_revision: 1,
+    stale: true, artifacts: [{ uri: "result.txt", sha256: hash }], evidence: [],
+  }
+  let checkArtifact = false, pending = false
+  const app = await start({
+    [api + "bootstrap"]: () => {
+      if (checkArtifact) {
+        checkArtifact = false
+        pending = true
+        return { status: 403, delay: 2400 }
+      }
+      return { body: openAccess }
+    },
+    ["POST " + work + "inspect"]: { body: { ...envelope, data: [{ ...view, submissions: [submission] }] } },
+    ["POST " + work + "requests/respond"]: r => ({
+      delay: 3000, body: { operation_id: JSON.parse(r.body!).operation_id, committed_seq: 5, principal: "user:owner" },
+    }),
+  })
+  await app.press("id:global")
+  await app.waitFor("id:work-answer-r")
+  await app.press("id:global-diagnostics-w")
+  await app.waitFor("id:artifact-" + hash)
+  checkArtifact = true
+  await app.press("id:artifact-" + hash)
+  await app.waitUntil(() => pending)
+  await app.press("id:work-answer-r")
+  await app.type("id:work-answer", "浅色")
+  await app.press("id:confirm")
+  await app.waitFor("id:supervisor-receipt", { timeout: 6500 })
+  expect(app.requests().filter(r => r.url === work + "requests/respond").length).toBe(1)
+  expect(app.requests().some(r => r.url === work + "artifacts/" + hash)).toBe(false)
 })
 
 for (const approve of [false, true])
@@ -559,16 +831,17 @@ for (const stale of [false, true])
       stale ? 2 : 3,
     )
   })
-for (const settled of [true, false])
-  test("global submission checks owner grants, stopped assignment and effects, settled=" + settled, async () => {
+for (const scenario of ["settled", "started", "ambiguous", "another-owner"])
+  test("global submission checks owner grants, stopped assignment and effects · " + scenario, async () => {
+    const settled = scenario === "settled"
     const current = { ...ticket, state: "submitted", current_submission: "sub" }
     const grant = {
       target_kind: "ticket",
       target_id: "w",
       allowed: true,
       display: "验收",
-      responsible: "user",
-      reason: null,
+      responsible: scenario === "another-owner" ? "agent" : "user",
+      reason: scenario === "ambiguous" ? "" : null,
       revision: 2,
       action: "accept",
     }
@@ -594,12 +867,15 @@ for (const settled of [true, false])
           artifacts: [{ uri: "result.txt", sha256: "a".repeat(64) }],
           evidence: ["构建完成"],
           effects: {
-            build: { state: settled ? "succeeded" : "started" },
+            build: { state: scenario !== "started" ? "succeeded" : "started" },
           },
         },
       ],
     }
     const app = await start({
+      [work + "scope"]: { body: { ...scope, overview: { ...envelope, data: {
+        ...overview, open_questions: 0, needs_acceptance: 1,
+      } } } },
       ["POST " + work + "search"]: { body: { ...envelope, data: [{ ...row, state: "submitted" }] } },
       ["POST " + work + "inspect"]: { body: { ...envelope, data: [delivery], scoped_actions_v2: { w: [grant] } } },
       ["POST " + work + "update"]: (r) => {
@@ -610,12 +886,26 @@ for (const settled of [true, false])
       },
       [work + "artifacts/" + "a".repeat(64)]: { body: "invalid" },
     })
-    await app.press("id:global")
+    await app.press(settled ? "id:decisions" : "id:global")
+    if (settled) {
+      await app.waitFor("id:decision-w")
+      expect(app.texts().join("").includes("等你决定 · 待验收")).toBe(true)
+      expect(JSON.parse(app.requests().find(r => r.url === work + "search")!.body!).filter.state).toBe("submitted")
+      await app.press("id:decision-w")
+    }
     await app.waitFor("id:global-ticket-w")
     if (settled) {
       await app.press("id:global-accept-w")
       await app.press("id:confirm")
       await app.waitFor("id:supervisor-receipt")
+      await app.waitFor("id:supervisor-work-error")
+      await app.press("id:exit-work")
+      const reads = () => app.requests().filter(r => r.url === work + "scope").length
+      const before = reads()
+      await app.press("id:decisions")
+      await app.waitUntil(() => reads() > before)
+      await app.wait(120)
+      expect(app.count("id:decision-w")).toBe(0)
     } else {
       expect(app.count("id:global-accept-w")).toBe(0)
       await app.press("id:artifact-" + "a".repeat(64))

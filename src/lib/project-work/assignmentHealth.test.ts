@@ -24,6 +24,11 @@ const incident = (extra: Partial<PatrolIncident> = {}): PatrolIncident => ({
 const current = (attempts: AssignmentAttempt[], extra = {}) => currentAssignment({ workId: "work", generation: 2, authorityEpoch: 3, currentAssignmentId: "a-current", attempts: read(attempts), nowMs: now, ...extra })
 
 describe("Assignment/receipt identity and freshness contract", () => {
+  it("rejects an explicitly different contract while retaining legacy ownership evidence", () => {
+    expect(current([attempt({ contract_revision: 2 })], { contractRevision: 1 }).status).toBe("unknown")
+    expect(current([attempt({ contract_revision: 1 })], { contractRevision: 1 }).status).toBe("confirmed")
+    expect(current([attempt()], { contractRevision: 1 }).status).toBe("confirmed")
+  })
   it("uses only the canonical active assignment, never the newest heartbeat or array order", () => {
     const old = attempt({ id: "a-old", generation: 1, runtime: { session_id: "session-old", run_id: "run-old" } })
     for (const attempts of [[old, attempt()], [attempt(), old]]) expect(current(attempts).attempt?.runtime?.session_id).toBe("session-current")

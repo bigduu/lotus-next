@@ -1,7 +1,7 @@
 import { currentRequest } from "../../src/services/tickets/workTimeline"
 import { projectText } from "./locales/project"
 import { text, localize } from "./preferences"
-import { cleanup, signal, Text, View } from "nsh"
+import { computed, cleanup, signal, Text, View } from "nsh"
 import { Button, Modal, TextField } from "../lotus-kit"
 import { ProjectArtifacts } from "./ProjectArtifacts"
 import { approval, type RequestDecision } from "./ProjectReview"
@@ -13,9 +13,12 @@ const muted = "text-sm text-muted-foreground"
 const title = "text-base font-medium text-foreground"
 
 export function ProjectHistory(props: {
-  data: Details
-  scope: TicketScope | null
   visit?: ReplyVisit
+  data: Details
+  summary?: { id?: string | null; included: boolean }
+  diagnostics?: boolean
+  focused?: boolean
+  scope: TicketScope | null
   api: ProjectClient
   origin: string
   disabled: boolean
@@ -24,6 +27,35 @@ export function ProjectHistory(props: {
   reference?: (request: { work_id: string; id: string; title: string }) => void
 }) {
   const view = () => props.data
+  // The Supervisor card already identifies the current attempt. Do not leak
+  // an unconfirmed worker back through a second, unscoped history list.
+  const history = computed(() => {
+    const { ticket, assignments } = view()
+    const summary = props.summary
+    if (!summary) return assignments ?? []
+    if (!summary.included || !props.diagnostics) return []
+    const ids = new Set<string>()
+    const duplicates = new Set<string>()
+    for (const a of assignments) {
+      if (ids.has(a.id)) duplicates.add(a.id)
+      ids.add(a.id)
+    }
+    return assignments.filter(a => a.id !== summary.id && !duplicates.has(a.id) && a.work_id === ticket.id)
+  })
+  const submissions = computed(() => {
+    const { ticket, submissions } = view()
+    if (!props.summary || props.diagnostics) return submissions
+    return submissions.filter(r => r.id === ticket.accepted_submission || r.id === ticket.current_submission)
+  })
+  function resultLabel(result: Details["submissions"][number]) {
+    const t = view().ticket
+    if (result.stale !== false || result.work_id !== t.id || result.generation !== t.generation ||
+        result.contract_revision !== t.contract_revision || t.archived)
+      return text("ticket_previous_submission_for_reference_only_8540a39f")
+    if (t.state === "accepted" && result.id === t.accepted_submission) return text("ticket_accepted_submission_a269d4af")
+    if (t.state === "submitted" && result.id === t.current_submission) return text("ticket_submitted_awaiting_acceptance_14447588")
+    return text("ticket_previous_submission_for_reference_only_8540a39f")
+  }
   const disabled = () => props.disabled
   const stale = () => !!props.scope?.overview && behindReply(props.origin, props.scope, props.scope.overview.snapshot)
   const replyAllowed = (req: RequestDecision["request"]) => !stale() && props.replyAllowed(req)
@@ -88,7 +120,10 @@ export function ProjectHistory(props: {
       <If when={stale()}>
         <Text class={muted}>{projectText("refreshResult")}</Text>
       </If>
-      <Each of={view()?.assignments ?? []} key={(a) => a.id}>
+      <If when={props.summary && history().length > 0}>
+        <Text class={title}>{text("assignment_health_history")}</Text>
+      </If>
+      <Each of={history()} key={(a) => a.id}>
         {(a) => <Text class={muted}>{a().state + " · " + (a().runtime?.session_id || a().id)}</Text>}
       </Each>
       <Each of={view()?.requests ?? []} key={(r) => r.id}>
@@ -173,15 +208,22 @@ export function ProjectHistory(props: {
           </View>
         )}
       </Each>
-      <Each of={view()?.submissions ?? []} key={(r) => r.id}>
+      <Each of={submissions()} key={(r) => r.id}>
         {(r) => (
           <View class="gap-1">
-            <Text class={muted}>{text("project_work_controls_submission") + " · " + r().id}</Text>
-            <Text class={muted}>{r().evidence?.join("\n")}</Text>
+            <If when={!!props.summary}>
+              <Text class={muted}>{resultLabel(r())}</Text>
+            </If>
+            <If when={!props.summary || props.diagnostics}>
+              <Text class={muted}>{text("project_work_controls_submission") + " · " + r().id}</Text>
+              <Text class={muted}>{r().evidence?.join("\n")}</Text>
+            </If>
             <ProjectArtifacts
               api={props.api}
               origin={props.origin}
               artifacts={r().artifacts ?? []}
+              diagnostics={props.diagnostics}
+              resultTitle={props.summary ? props.focused ? view().ticket.contract.title : "" : undefined}
               disabled={disabled()}
             />
           </View>

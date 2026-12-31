@@ -2,8 +2,9 @@ import { behindReply, clearReplyTexts, reconcileReplies, type ReplyVisit } from 
 import { ticketSummary, projectText, type ProjectMessage } from "./locales/project"
 import { supervisorLabels } from "./SupervisorLabels"
 import { text } from "./preferences"
-import { SupervisorWork } from "./SupervisorWork"
+import { SupervisorWork, type SupervisorVisit } from "./SupervisorWork"
 import { ProjectHistory } from "./ProjectHistory"
+import { ProjectPatrolPanel } from "./ProjectPatrolPanel"
 import { Button, Card, Checkbox, Modal, SelectField, TextField } from "../lotus-kit"
 import { localClaim, outputPaths, registeredPaths, validDeadline, validOutputs } from "./ProjectDelivery"
 import { initialization, initializeScope } from "./ProjectScope"
@@ -24,7 +25,6 @@ import {
   legacyBoard,
   projectTickets,
   ticketActions,
-  workUnavailable,
   workUnavailableKey,
   type TicketScope,
   type Command,
@@ -36,6 +36,8 @@ import {
 const muted = "text-sm text-muted-foreground"
 const title = "text-base font-medium text-foreground"
 interface Props {
+  visit?: SupervisorVisit
+  patrolScope?: () => { key: string; ready: boolean }
   pending?: (id: string, birth: string) => void
   api: ProjectClient
   origin: string
@@ -55,6 +57,11 @@ export function ProjectWork(props: Props) {
     api = props.api,
     replies = props.managerReplies ?? {},
     service = projectTickets(api, p, props.origin, replies)
+  const patrolKey = props.patrolScope?.().key
+  const canReadPatrol = () => {
+    const access = props.patrolScope?.()
+    return !!access?.ready && access.key === patrolKey
+  }
   const scope = signal<TicketScope | null>(null),
     notice = signal<ProjectMessage>("")
   const page = signal<BoardPage | null>(null),
@@ -146,7 +153,6 @@ export function ProjectWork(props: Props) {
     if (board.search() || board.status() || board.localOrder() || board.localPriority()) linkedTicket = undefined
   })
   const hide = () => {
-    plan.set(null)
     command.set("")
     selected.set("")
     view.set(null)
@@ -185,11 +191,9 @@ export function ProjectWork(props: Props) {
   }
   cleanup(api.onAccessLost(clearAccess))
   function clearAccess() {
-    if (alive) {
-      clearReplyTexts(replies)
+    clearReplyTexts(replies)
+    if (alive && view()) {
       hideBoard()
-      message.set("")
-      notice.set("")
       error.set("forbidden")
     }
   }
@@ -537,6 +541,11 @@ export function ProjectWork(props: Props) {
           </Card>
         </If>
         <If when={!!view()}>
+          <If when={!!props.patrolScope && !!row() && !!scope() && !!page() && !disabled() && !action() && !command()}>
+            <ProjectPatrolPanel allowed={canReadPatrol}
+              selection={{ base: props.origin, project: p, page: page()!, scope: scope()!, ticket: row()!, details: view()! }}
+              revoke={clearAccess} />
+          </If>
           <Card>
             <Text class={title}>{projectText("runHistory")}</Text>
             <ProjectHistory
@@ -784,8 +793,9 @@ function Supervisor(props: Props) {
         .call<TicketScope>("tickets/scope")
         .then((s) => {
           if (!alive) return
+          const unavailable = workUnavailableKey(s)
           if (
-            !workUnavailable(s) &&
+            !unavailable &&
             s.readable === true &&
             s.binding?.supervisor_session_id === supervisorId &&
             s.overview &&
@@ -796,12 +806,17 @@ function Supervisor(props: Props) {
           )
             scope.set(s)
           else {
+            if (unavailable === "scopeOff" || s.availability?.kind === "forbidden") clearReplyTexts(props.visit)
             eligible.set(initialization(s))
-            error.set(eligible() ? "uninitialized" : workUnavailableKey(s) || "incomplete")
+            error.set(eligible() ? "uninitialized" : unavailable || "incomplete")
           }
         })
         .catch((e) => {
-          if (alive) error.set(projectErrorKey(e))
+          if (alive) {
+            const key = projectErrorKey(e)
+            if (key === "forbidden") clearReplyTexts(props.visit)
+            error.set(key)
+          }
         })
         .finally(() => {
           if (alive) loading.set(false)
@@ -877,6 +892,7 @@ function Supervisor(props: Props) {
       </If>
       <If when={!!scope()}>
         <SupervisorWork
+          visit={props.visit}
           api={props.api}
           origin={props.origin}
           initial={scope()!}

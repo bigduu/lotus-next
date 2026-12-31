@@ -1,3 +1,4 @@
+import type { BoardAssignment } from "./assignmentTypes"
 import type { Assignment, AssignmentState, PendingRequest, Work, WorkState, WorkView } from "./types"
 
 // Both the Web and Native Supervisor views prioritize outstanding requests,
@@ -27,7 +28,9 @@ export function currentRequest(
     ticket.id === request.work_id && ticket.generation === request.generation && ticket.contract_revision === request.contract_revision
 }
 
-type ExecutionView = Pick<WorkView, "submissions" | "assignments" | "sections"> & {
+type Evidence = Pick<BoardAssignment, "id" | "work_id" | "generation" | "contract_revision" | "state" | "runtime" | "process_stopped"> & { role?: unknown }
+type ExecutionView<A extends Evidence> = Pick<WorkView, "submissions" | "sections"> & {
+  assignments?: readonly A[]
   ticket: Pick<Work, "id" | "generation" | "contract_revision" | "active_assignment" | "current_submission"> &
     Partial<Pick<Work, "accepted_submission">>
 }
@@ -40,24 +43,29 @@ export const executionLabels = {
   cancelled: "cancelled_a37778f1", outcome_unknown: "work_execution_unknown",
 } as const satisfies Record<AssignmentState, string>
 
-const workerStates = new Set<Assignment["state"]>([
+const workerStates: ReadonlySet<string> = new Set<AssignmentState>([
   "admitted", "running", "submitted", "blocked", "failed", "cancelling", "cancelled", "outcome_unknown",
 ])
 
-export function workExecutionRecord(view: ExecutionView) {
+export function workExecutionRecord<A extends Evidence = Assignment>(view: ExecutionView<A>) {
   const work = view.ticket
-  const matches = (item: Pick<Assignment, "work_id" | "generation" | "contract_revision">) => item.work_id === work.id
+  const matches = (item: Pick<Evidence, "work_id" | "generation" | "contract_revision">) => item.work_id === work.id
+    && Number.isSafeInteger(item.generation) && Number.isSafeInteger(item.contract_revision)
     && item.generation === work.generation && item.contract_revision === work.contract_revision
   const result = view.submissions.find((submission) => !submission.stale && matches(submission)
     && submission.id === (work.accepted_submission ?? work.current_submission))
   const id = work.active_assignment ?? result?.assignment_id
   const included = view.sections?.includes("assignments") === true && Array.isArray(view.assignments)
-  const assignment = included ? view.assignments?.find((item) => item.id === id && matches(item)) : undefined
+  // Resolve the ID before matching the revision. An ambiguous identity cannot
+  // establish a worker even when just one of the copies has current metadata.
+  const rows = included && id ? view.assignments?.filter(item => item.id === id) : undefined
+  const assignment = rows?.length === 1 && matches(rows[0]) ? rows[0] : undefined
   const receipt = assignment?.runtime
   const runtime = typeof receipt?.session_id === "string" && receipt.session_id.trim() &&
     typeof receipt.run_id === "string" && receipt.run_id.trim() ? receipt : undefined
   // Keep recorded IDs visible even for pending dispatch. Only label an
   // execution role for a recognized attempt, without implying it is live.
-  const worker = Boolean(runtime && assignment && workerStates.has(assignment.state))
+  const worker = Boolean(runtime && assignment && workerStates.has(assignment.state)
+    && (assignment.role === undefined || assignment.role === "executor"))
   return { id, included, assignment, runtime, worker }
 }

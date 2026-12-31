@@ -408,10 +408,11 @@ export function projectClient(base: string, alive: () => boolean, capability?: s
     )
     return data.approvals.map(({ session_id, created_at, title }) => ({ session_id, created_at, title }))
   }
-  async function pending(id: string, birth: string) {
+  async function pending(id: string, birth: string, token?: string) {
     ensure(safeId(id) && Number.isFinite(Date.parse(birth)))
     const { session } = await call<{ session: ProjectSession }>("sessions/" + encodeURIComponent(id))
     ensure(session.id === id && session.created_at === birth && session.kind === "root")
+    if (token) ensure(session.root_mode_birth_token === token)
     return id
   }
   return {

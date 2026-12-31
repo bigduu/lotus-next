@@ -9,6 +9,7 @@ import { text } from "./preferences"
 import { ProjectDialog, type ProjectPrompt } from "./ProjectDialog"
 import { ProjectWork } from "./ProjectWork"
 import { ProjectAccount } from "./ProjectAccount"
+import { patrolAccess } from "./ProjectPatrol"
 import { sameAuthorization } from "./Transport"
 import {
   hostPath,
@@ -28,6 +29,8 @@ import {
 
 interface ProjectHost {
   base(): string
+  owner?(): boolean
+  online?(): boolean
   selected(): string
   features(): string[]
   projectTab?(): string
@@ -863,6 +866,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                     {() => (
                       <ProjectWork
                         origin={base}
+                        patrolScope={() => patrolAccess(c)}
                         allowBind={c.features().includes("work_session_binding")}
                         api={api}
                         project={project()!}

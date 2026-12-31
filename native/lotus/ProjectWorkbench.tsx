@@ -17,7 +17,10 @@ import {
 import { projectBoardReader, type BoardPage } from "./ProjectTickets"
 import { ProjectWork } from "./ProjectWork"
 import { ProjectAccount } from "./ProjectAccount"
+import type { SupervisorVisit } from "./SupervisorWork"
+import { nativeProfileScope } from "./ProfileIdentity"
 import { sameAuthorization } from "./Transport"
+import { accessDenied, patrolAccess } from "./ProjectPatrol"
 import type { Conversation } from "./conversation"
 import { sameProject } from "./ProjectGoalMemory"
 import { clearReplyTexts, type ReplyVisit } from "./TicketReplies"
@@ -25,12 +28,13 @@ import type { ManagerGoals } from "./ProjectGoalController"
 
 interface Host {
   base(): string
+  online?(): boolean
   selected(): string
   owner(): boolean
   features(): string[]
   connecting(): boolean
   busy(): boolean
-  info(): { created?: string; projectId?: string } | null
+  info(): { created?: string; birth?: string; projectId?: string } | null
   select?(sessionId: string): void
   openWork?(ticketId?: string): void
 }
@@ -47,6 +51,8 @@ function binding(c: Host, link?: ProjectTicketLink) {
     account = sameAuthorization(base),
     id = c.selected(),
     birth = c.info()?.created,
+    token = c.info()?.birth,
+    profile = nativeProfileScope(base),
     projectId = c.info()?.projectId
   let live = true
   cleanup(() => {
@@ -58,6 +64,9 @@ function binding(c: Host, link?: ProjectTicketLink) {
     c.owner() &&
     !c.connecting() &&
     base === c.base() &&
+    profile === nativeProfileScope(base) &&
+    token === c.info()?.birth &&
+    (id !== supervisorId || c.online?.() !== false) &&
     c.selected() === id &&
     birth === c.info()?.created &&
     projectId === c.info()?.projectId
@@ -66,7 +75,7 @@ function binding(c: Host, link?: ProjectTicketLink) {
     ensure(birth && Number.isFinite(Date.parse(birth)))
     await api.owner()
     if (id === supervisorId) {
-      await api.pending(id, birth)
+      await api.pending(id, birth, token)
       return
     }
     ensure(projectId)
@@ -98,16 +107,26 @@ function WorkbenchVisit(props: WorkProps) {
   const c = props.chat
   return (
     <Each
-      of={[JSON.stringify([c.base(), c.selected(), c.info()?.created, c.info()?.projectId,
-        c.workFocus(), c.workRequest?.().request])]}
+      of={[JSON.stringify([c.base(), nativeProfileScope(c.base()), c.selected(), c.info()?.created,
+        c.info()?.birth, c.info()?.projectId, c.workFocus(), c.workRequest?.().request])]}
       key={(k) => k}
     >
-      {() => <Work chat={c} goals={props.goals} />}
+      {() => {
+        // Only a stream reconnect keeps the same visit. Recreate the client
+        // so a late result from before the gap cannot pass current() again.
+        const visit: SupervisorVisit = { focus: c.workFocus() }
+        return (
+          <If when={c.selected() !== supervisorId || c.online?.() !== false}
+            else={<Text testID="work-reconnecting" class="text-sm text-muted-foreground">{tr("connection_lost_reconnecting_7ea3f97f")}</Text>}>
+            <Work chat={c} goals={props.goals} visit={visit} />
+          </If>
+        )
+      }}
     </Each>
   )
 }
 
-function Work(props: WorkProps) {
+function Work(props: WorkProps & { visit: SupervisorVisit }) {
   const c = props.chat
   const link = c.workRequest?.().link
   const memory = link ? untracked(() => c.goalMemory?.()) : undefined
@@ -133,9 +152,11 @@ function Work(props: WorkProps) {
       await fn()
     } catch (e) {
       if (current()) {
-        const failure = projectErrorKey(e)
-        if (failure === "forbidden") clearReplyTexts(memory?.replies?.visit)
-        error.set(failure)
+        if (accessDenied(e)) {
+          clearReplyTexts(props.visit)
+          clearReplyTexts(memory?.replies?.visit)
+        }
+        error.set(projectErrorKey(e))
       }
     } finally {
       if (current()) locked.set(false)
@@ -190,15 +211,17 @@ function Work(props: WorkProps) {
         </View>
         <ProjectWork
           api={api}
+          patrolScope={() => patrolAccess(c)}
           origin={base}
           sessionId={id}
           project={project()}
           managerReplies={replies}
-          initialTicketId={c.workFocus()}
+          initialTicketId={props.visit.focus}
+          visit={id === supervisorId ? props.visit : undefined}
           global={id === supervisorId}
           allowBind={c.features().includes("work_session_binding")}
           reference={c.referenceWork}
-          locked={locked() || c.busy()}
+          locked={locked() || c.busy() || (id === supervisorId && c.online?.() === false)}
           lock={locked.set}
           pending={(target, birth) =>
             void action(async () => {

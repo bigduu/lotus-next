@@ -1,5 +1,5 @@
-import { postReply } from "./TicketReplies"
-import type { Cursor, IngressPreview, ScopeBinding } from "../../src/services/tickets/types"
+import { checkReplyAuthority, postReply, rememberTicketCommit, sameBinding, type ReplyVisit } from "./TicketReplies"
+import type { Cursor, IngressPreview } from "../../src/services/tickets/types"
 import { validActions, type ScopedAction } from "../../src/services/scopedActions"
 import { ensure, safeId, type ProjectClient } from "./ProjectService"
 import {
@@ -7,7 +7,7 @@ import {
   matching,
   valid,
   validTicket,
-  workUnavailable,
+  workUnavailableKey,
   type Details,
   type Envelope,
   type TicketScope,
@@ -17,13 +17,20 @@ import { provenSubmission, reviewCommand, type RequestDecision } from "./Project
 export type WorkScope = TicketScope & Required<Pick<TicketScope, "overview" | "binding">>
 export type Summary = { id: string; kind: string; state?: string }
 export type Inspection = { view: Details; grants: string[] }
+type Purpose = "board" | "decisions"
+// Bamboo caps inspect at 32 IDs and 64 KiB. Separate request-only rows from
+// submission proofs, so even a mixed 128-row search takes at most 5 batches.
+const automatic = { pages: 2, rows: 128, batch: 32, reads: 5 } as const
 export type SubmissionDecision = { op: "accept" | "reject"; reason: string }
 export type Review = SubmissionDecision | RequestDecision
 type Page = Envelope<Details[]> & { scoped_actions_v2?: Record<string, ScopedAction[]> }
 
 export function verifyScope(s: TicketScope): WorkScope {
+  if (s?.availability?.kind === "forbidden") throw Error("forbidden")
+  const unavailable = workUnavailableKey(s)
+  if (unavailable === "scopeOff") throw Error(unavailable)
   ensure(
-    !workUnavailable(s) &&
+    !unavailable &&
       s.readable === true &&
       s.binding &&
       valid(s.binding.binding_revision, 1) &&
@@ -43,41 +50,39 @@ export function verifyScope(s: TicketScope): WorkScope {
   return { ...s, overview: s.overview, binding: { scope_id, supervisor_session_id, binding_revision } }
 }
 export const writable = (scope: TicketScope) => scope.mutation_enabled === true && scope.health === "writable"
-export const sameBinding = (a: ScopeBinding, b: ScopeBinding) =>
-  a.scope_id === b.scope_id &&
-  a.supervisor_session_id === b.supervisor_session_id &&
-  a.binding_revision === b.binding_revision
-
-export function supervisorTickets(api: ProjectClient) {
+export function supervisorTickets(api: ProjectClient, visit?: ReplyVisit) {
   async function read() {
     await api.owner()
     return verifyScope(await api.call<TicketScope>("tickets/scope"))
   }
   async function authority(prior: WorkScope) {
     const current = await read()
+    checkReplyAuthority(visit, prior, current)
     if (!sameBinding(current.binding, prior.binding) || !matching(current.overview.snapshot, prior.overview.snapshot))
       throw Error("conflict")
     ensure(writable(current) && writable(prior))
     return current
   }
-  async function search(scope: WorkScope) {
+  async function search(scope: WorkScope, purpose: Purpose = "board") {
     const snapshot = scope.overview.snapshot
     const rows: Summary[] = []
     let cursor: Cursor | null = null
-    // This unfiltered search includes archived tickets and steps. Count them
-    // until all pages are accounted for, even though steps are not displayed.
+    // Only the unfiltered board includes archived tickets, goals and steps.
+    // A filtered query still has to account for every remaining cursor row.
     const overview = scope.overview.data
-    let remaining = "ticket_count" in overview ? overview.ticket_count : undefined
+    const decisions = purpose === "decisions"
+    const submitted = decisions && !overview.open_questions && !overview.open_approvals
+    let remaining = !decisions && "ticket_count" in overview ? overview.ticket_count : undefined
     let partial = false
-    for (let index = 0; index < 10; index++) {
+    for (let index = 0; index < (decisions ? automatic.pages : 10); index++) {
       const page: Envelope<Summary[]> = await api.call("tickets/search", "POST", {
         filter: {
           query: "",
-          kind: null,
-          state: null,
+          kind: decisions ? "work" : null,
+          state: submitted ? "submitted" : null,
           updated_after: null,
           updated_before: null,
-          include_archived: true,
+          include_archived: !decisions,
         },
         limit: 100,
         cursor,
@@ -93,6 +98,10 @@ export function supervisorTickets(api: ProjectClient) {
       const next: Cursor | null = page.next_cursor
       if (remaining !== undefined && remaining !== page.data.length + page.omitted_count) partial = true
       remaining = page.omitted_count
+      // Skip the remaining cursors as soon as we know the complete set cannot
+      // fit. A prefix in server order cannot establish the latest decision.
+      if (decisions && (partial || !valid(page.omitted_count) || rows.length + page.omitted_count > automatic.rows))
+        return { rows: [], partial: true }
       if (next === null) {
         if (!complete(page)) partial = true
         cursor = null
@@ -122,38 +131,29 @@ export function supervisorTickets(api: ProjectClient) {
     ensure(new Set(rows.map((r) => r.id)).size === rows.length)
     return { rows: rows.filter((row) => row.kind !== "step"), partial: partial || cursor !== null }
   }
-  async function inspect(scope: WorkScope, row: Summary): Promise<Inspection> {
+  async function inspectPage(scope: WorkScope, rows: Summary[], sections: string[], purpose: Purpose) {
     const snapshot = scope.overview.snapshot
-    const controls = row.kind === "work" && row.state === "submitted" ? ["controls"] : []
-    const get = (sections: string[]) =>
-      api.call<Page>("tickets/inspect", "POST", {
-        ids: [row.id],
-        sections,
-        depth: 0,
-        budget_bytes: 65536,
-        fixed_commit: snapshot.commit,
-      })
-    let page: Page
-    try {
-      page = await get(["assignments", "requests", "submissions", ...controls])
-    } catch (e) {
-      if (!(e instanceof Error && e.message === "context_budget_exceeded")) throw e
-      try {
-        page = await get(["requests", "submissions", ...controls])
-      } catch (err) {
-        if (!(err instanceof Error && err.message === "context_budget_exceeded" && controls.length)) throw err
-        page = await get(["requests", "submissions"])
-      }
-    }
+    const page = await api.call<Page>("tickets/inspect", "POST", {
+      ids: rows.map(row => row.id), sections, depth: 0, budget_bytes: 65536, fixed_commit: snapshot.commit,
+    })
     ensure(
       matching(page.snapshot, snapshot) &&
         complete(page) &&
         page.next_cursor === null &&
         Array.isArray(page.data) &&
-        page.data.length === 1,
+        page.data.length === rows.length,
     )
-    const view = page.data[0],
-      t = view.ticket
+    // Bamboo iterates a sorted set. Never zip request and response positions.
+    const byId = new Map(page.data.map(view => [view.ticket.id, view]))
+    ensure(byId.size === rows.length)
+    return rows.map(row => {
+      const view = byId.get(row.id)
+      ensure(view)
+      return inspection(scope, row, page, view, purpose)
+    })
+  }
+  function inspection(scope: WorkScope, row: Summary, page: Page, view: Details, purpose: Purpose): Inspection {
+    const t = view.ticket
     ensure(
       validTicket(t) &&
         t.id === row.id &&
@@ -174,15 +174,67 @@ export function supervisorTickets(api: ProjectClient) {
         new Set(view.submissions.map((s) => s.id)).size === view.submissions.length,
     )
     const actions = page.scoped_actions_v2?.[row.id]
-    const grants =
-      controls.length &&
-      validActions(actions) &&
-      provenSubmission(t, view) &&
-      new Set(actions.map((a) => a.action)).size === actions.length &&
-      actions.every((a) => a.target_kind === "ticket" && a.target_id === row.id && a.revision === t.record_revision)
-        ? actions.filter((a) => a.allowed && !a.reason && a.responsible === "user").map((a) => a.action)
-        : []
+    const submitted = t.kind === "work" && t.state === "submitted"
+    const verified = validActions(actions) &&
+      new Set(actions.map(a => a.action)).size === actions.length &&
+      actions.every(a => a.target_kind === "ticket" && a.target_id === row.id && a.revision === t.record_revision)
+    // The server omits scoped_actions_v2 if adding the grants would exceed
+    // budget. An absent map is not proof that the user has nothing to accept.
+    if (purpose === "decisions" && submitted) ensure(verified)
+    const grants = submitted && verified && provenSubmission(t, view)
+      ? actions.filter(a => a.allowed && a.reason === null && a.responsible === "user").map(a => a.action) : []
     return { view, grants }
+  }
+  async function inspect(scope: WorkScope, row: Summary, purpose: Purpose = "board"): Promise<Inspection> {
+    const controls = row.kind === "work" && row.state === "submitted" ? ["controls"] : []
+    const get = async (sections: string[]) => (await inspectPage(scope, [row], sections, purpose))[0]
+    const details = ["requests", "submissions", ...controls]
+    if (purpose === "decisions") return get(controls.length ? details : ["requests"])
+    try {
+      return await get(["assignments", ...details])
+    } catch (e) {
+      if (!(e instanceof Error && e.message === "context_budget_exceeded")) throw e
+      try {
+        return await get(details)
+      } catch (err) {
+        if (!(err instanceof Error && err.message === "context_budget_exceeded" && controls.length)) throw err
+        return get(["requests", "submissions"])
+      }
+    }
+  }
+  async function decisionInspections(scope: WorkScope, rows: Summary[], live: () => boolean) {
+    const records: Inspection[] = []
+    let reads = 0
+    const proof = (row: Summary) => !row.state || row.state === "submitted"
+    for (const submission of [false, true]) {
+      const group = rows.filter(row => proof(row) === submission)
+      const sections = submission ? ["requests", "submissions", "controls"] : ["requests"]
+      for (let i = 0; i < group.length; i += automatic.batch) {
+        if (!live() || ++reads > automatic.reads) return { records: [], incomplete: true }
+        const batch = group.slice(i, i + automatic.batch)
+        records.push(...await inspectPage(scope, batch, sections, "decisions"))
+      }
+    }
+    return { records, incomplete: !live() }
+  }
+  // Full board reads retain per-ticket history and budget recovery.
+  async function inspections(scope: WorkScope, rows: Summary[], live: () => boolean, purpose: Purpose = "board") {
+    if (purpose === "decisions") return decisionInspections(scope, rows, live)
+    const records: Inspection[] = []
+    let incomplete = false
+    for (let i = 0; i < rows.length && live(); i += 4) {
+      const batch = await Promise.all(
+        rows.slice(i, i + 4).map(row =>
+          inspect(scope, row, purpose).catch(e => {
+            if (!(e instanceof Error && e.message === "context_budget_exceeded")) throw e
+            incomplete = true
+            return null
+          }),
+        ),
+      )
+      for (const item of batch) if (item) records.push(item)
+    }
+    return { records, incomplete: incomplete || !live() }
   }
   async function ingress(scope: WorkScope) {
     const pending = scope.overview.data.pending_ingress?.oldest
@@ -229,7 +281,7 @@ export function supervisorTickets(api: ProjectClient) {
     )
     if ("request" in decision) {
       const answer = reviewCommand(overview, binding, view, current, decision)
-      return postReply(api, origin, decision.request, answer)
+      return postReply(api, origin, decision.request, answer, visit)
     }
     const { op, reason } = decision
     const submission = provenSubmission(t, before.view)
@@ -264,9 +316,10 @@ export function supervisorTickets(api: ProjectClient) {
     ensure(
       receipt.operation_id === command.operation_id &&
         valid(receipt.committed_seq, snapshot.seq + 1) &&
-        receipt.principal?.startsWith("user:"),
+        receipt.principal?.startsWith("user:") && !!receipt.principal.slice(5).trim(),
     )
+    rememberTicketCommit(origin, binding, snapshot.authority_epoch, receipt.committed_seq)
     return receipt.committed_seq
   }
-  return { read, authority, search, inspect, ingress, dismiss, review }
+  return { read, authority, search, inspect, inspections, ingress, dismiss, review }
 }

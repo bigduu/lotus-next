@@ -126,12 +126,45 @@ export const supervisorLabels = {
   },
   get unclassified() {
     return localize(
-      "待分类消息",
-      "Unclassified messages",
-      "待分類訊息",
-      "未分類のメッセージ",
-      "Messages à classer",
-      "बिना श्रेणी के संदेश",
+      "整个看板的待分类消息",
+      "Unclassified messages across the board",
+      "整個看板的待分類訊息",
+      "ボード全体の未分類メッセージ",
+      "Messages à classer sur tout le tableau",
+      "पूरे बोर्ड के बिना श्रेणी वाले संदेश",
+    )
+  },
+  get previewOnly() {
+    return localize(
+      "预览后消息会留在队列中，可以稍后处理。",
+      "Previewing leaves the message in the queue for later.",
+      "預覽後訊息會留在佇列中，可以稍後處理。",
+      "プレビューしてもメッセージはキューに残り、後で処理できます。",
+      "Après l’aperçu, le message reste dans la file pour être traité plus tard.",
+      "पूर्वावलोकन के बाद संदेश कतार में रहेगा। आप इसे बाद में संभाल सकते हैं।",
+    )
+  },
+  get decision() {
+    return localize("等你决定", "Your decision", "等你決定", "判断待ち", "À vous de décider", "आपका निर्णय")
+  },
+  get decisionChanged() {
+    return localize(
+      "未能确认当前待办，请刷新后再查看。",
+      "Could not verify the pending decision. Refresh to check again.",
+      "無法確認當前待辦，請重新整理後再查看。",
+      "判断待ちの内容を確認できません。更新して再度確認してください。",
+      "Impossible de vérifier la décision en attente. Actualisez pour réessayer.",
+      "लंबित निर्णय की पुष्टि नहीं हो सकी। रीफ़्रेश करके फिर से जाँचें।",
+    )
+  },
+  get settled() {
+    return localize(
+      "此工单已验收，无需你做决定。",
+      "This ticket has been accepted. No decision is needed.",
+      "此工單已驗收，無需你做決定。",
+      "このチケットは検収済みです。判断は不要です。",
+      "Ce ticket a été accepté. Aucune décision n’est nécessaire.",
+      "यह टिकट स्वीकार हो चुका है। किसी निर्णय की ज़रूरत नहीं है।",
     )
   },
   get oldest() {

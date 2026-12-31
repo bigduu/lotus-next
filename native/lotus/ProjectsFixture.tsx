@@ -28,6 +28,8 @@ function Fixture() {
     list: () => [{ id: "root-1", title: "已知会话", project_id: "p1", created_at: "2026-01-01T00:00:00.000Z" }],
     features: () => ["work_session_binding", "worktree_root_validation"],
     connecting: () => false,
+    owner: () => true,
+    online: () => !!selected(),
     busy: () => false,
     select: selected.set,
     setWorkspace: (id: string, folder: string) => {
@@ -40,6 +42,7 @@ function Fixture() {
   return (
     <View class="flex-1 bg-background">
       <View class="flex-row gap-2">
+        <View testID="new-chat" onPress={() => selected.set("")}><Text>New</Text></View>
         <View testID="replace-login" onPress={() => void replace()}><Text>Login</Text></View>
         <View testID="other-login" onPress={() => void replace(true)}><Text>Other</Text></View>
         <View testID="undo-login" onPress={() => { rollback?.(); login.set("restored") }}><Text>Undo</Text></View>

@@ -5,10 +5,10 @@ import {
   workPriorities,
   type WorkPriority,
   type WorkState,
-  type WorkView,
   type TicketScope as Scope,
 } from "../../src/services/tickets/types"
 import type { SprintFilter } from "../../src/services/tickets/sprintProtocol"
+import type { BoardWorkView } from "../../src/services/tickets/assignmentTypes"
 import {
   association,
   canHandoff,
@@ -98,7 +98,7 @@ interface Board extends Envelope<{ rows: Row[]; project_id: string; counts: Reco
   codex_handoff_available?: boolean
   bind_execution_session_available?: boolean
 }
-interface Inspection extends Pick<WorkView, "requests" | "submissions" | "controls" | "sections" | "assignments"> {
+interface Inspection extends Omit<BoardWorkView, "ticket"> {
   ticket: Ticket
 }
 export interface TicketScope {
@@ -460,7 +460,7 @@ export function projectBoardReader(call: ProjectClient["call"], projectId: strin
     return page
   }
 }
-export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: string, visit: ReplyVisit = {}) {
+export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: string, visit: ReplyVisit) {
   let observed: TicketScope | undefined
   function observeScope(scope: TicketScope) {
     const state = workUnavailableKey(scope)
@@ -491,6 +491,8 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
         Array.isArray(view.requests) &&
         Array.isArray(view.assignments) &&
         Array.isArray(view.submissions) &&
+        view.assignments.every(a => safeId(a?.id) && (a.work_id === undefined || a.work_id === t.id)) &&
+        new Set(view.assignments.map(a => a.id)).size === view.assignments.length &&
         new Set(view.requests.map((r) => r.id)).size === view.requests.length &&
         new Set(view.submissions.map((s) => s.id)).size === view.submissions.length,
     )
@@ -733,7 +735,7 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
     pending.delete(key(s))
     return "bindSent" as const
   }
-  return { read, inspect, observeScope, update, prepareReply, plan, start, bindable, bind, handoff }
+  return { read, inspect, update, prepareReply, plan, start, bindable, bind, handoff, observeScope }
 }
 export type BoardPage = Board
 export type Details = Inspection
