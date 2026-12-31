@@ -4,7 +4,7 @@ import { advancedSource, type Advanced, type AdvancedSource } from "./RuntimeAdv
 import { channelPath, readChannels } from "./RuntimeChannels"
 import { text, type LabelKey } from "./preferences"
 import { readFabric, type Fabric } from "./RuntimeFabric"
-import { sendRequest } from "./BambooSession"
+import { BambooResponseError, sendRequest } from "./BambooSession"
 import type {
   ModelMetrics,
   MetricsUsageBreakdownResponse,
@@ -191,6 +191,7 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
     )
     if (!alive()) throw Error()
     if (response.status === 409 || response.status === 412) throw Error("conflict")
+    if (response.status === 401 || response.status === 403) throw new BambooResponseError(response.status)
     if (!response.ok) throw Error()
     return response.status === 204 ? (undefined as T) : ((await response.json()) as T)
   }
@@ -650,6 +651,7 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
   }
   return {
     load,
+    clusters,
     sweep,
     sessionDetail,
     limit,

@@ -1,4 +1,4 @@
-import { signal, Text, View } from "nsh"
+import { signal, Text, untracked, View } from "nsh"
 import { Button, SelectField, TextField, ToggleRow, typography } from "../lotus-kit"
 import { modeLabels, validCluster, validCode } from "../../src/solid/settings/clusters/pairingSnapshot"
 import { text as t } from "./preferences"
@@ -6,35 +6,40 @@ import type { WorkerPairing } from "./WorkerPairingSession"
 
 export type PairEditor = { session: WorkerPairing; close(): void }
 export function InviteWorker(p: PairEditor) {
-  const s = p.session, name = signal(""), selected = signal(""), advertise = signal(false)
-  const host = () => s.state()?.host
+  const s = p.session, name = signal(""), advertise = signal(false)
+  const { address: hostAddress, cluster: hostCluster } = untracked(() => s.state()?.host) ?? {}
+  const changed = () => hostAddress !== s.state()?.host?.address || hostCluster !== s.state()?.host?.cluster
+  const disabled = () => s.busy() || changed()
   const addresses = () => s.state()?.addresses ?? []
-  const address = () => host()?.address ?? (selected() || (addresses().length === 1 ? addresses()[0] : ""))
-  const cluster = () => host()?.cluster ?? name().trim()
-  const ready = () => !s.blocked() && addresses().includes(address()) && validCluster(cluster())
+  // A lone address may be the initial default. A later list cannot redirect a
+  // draft, even if only one other address remains.
+  const selected = signal(untracked(() => addresses().length === 1 ? addresses()[0] : ""))
+  const address = () => hostAddress ?? (addresses().includes(selected()) ? selected() : "")
+  const cluster = () => hostCluster ?? name().trim()
+  const ready = () => !changed() && !s.blocked() && addresses().includes(address()) && validCluster(cluster())
   async function create() {
     if (ready()) await s.act({ action: "invite", address: address(), cluster: cluster(), advertise: advertise() })
   }
   return (
     <View class="gap-2">
       <Text class={typography.subtitle}>{t("pairing_invite")}</Text>
-      <If when={!host()}>
+      <If when={!hostAddress}>
         <TextField testID="pair-cluster" variant="compact" accessibilityLabel={t("pairing_cluster")}
           placeholder={t("pairing_cluster")} value={name()} onChange={e => name.set(e.value)}
-          disabled={s.busy()} verbatim autoComplete="off" />
+          disabled={disabled()} verbatim autoComplete="off" />
         <If when={!!name() && !validCluster(cluster())}>
           <Text class={typography.muted}>{t("pairing_cluster_hint")}</Text>
         </If>
         <If when={!!addresses().length}>
           <SelectField id="pair-address" label={t("pairing_address")} value={address()} onChange={selected.set}
-            placeholder={t("pairing_address")} disabled={s.busy() || addresses().length === 1}
+            placeholder={t("pairing_address")} disabled={disabled() || (addresses().length === 1 && !!address())}
             options={addresses().map(value => ({ value, label: value }))} />
         </If>
       </If>
-      <If when={!addresses().length || (!!address() && !addresses().includes(address()))}>
-        <Text class={typography.muted}>{t("pairing_no_address")}</Text>
+      <If when={changed() || !addresses().length || (!!address() && !addresses().includes(address()))}>
+        <Text class={typography.muted}>{t(changed() ? "pairing_changed" : "pairing_no_address")}</Text>
       </If>
-      <ToggleRow id="pair-advertise" label={t("pairing_advertise")} value={advertise()} change={advertise.set} disabled={s.busy()} />
+      <ToggleRow id="pair-advertise" label={t("pairing_advertise")} value={advertise()} change={advertise.set} disabled={disabled()} />
       <View class="flex-row flex-wrap gap-2">
         <Button id="pair-create" label={t("pairing_create")} variant="primary" disabled={!ready()} onPress={() => void create()} />
         <Button id="pair-back" label={t("cancel_2cd0f3be")} disabled={s.busy()} onPress={p.close} />

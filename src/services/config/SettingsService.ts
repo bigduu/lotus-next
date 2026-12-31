@@ -6,6 +6,8 @@
 
 import { credentialChange, type CredentialChange } from "@/lib/maskedSettingsValue";
 import { apiClient } from "../api";
+import { nodeActionPath, nodeReceipt, type NodeAction } from "./nodeAction";
+export type { NodeAction } from "./nodeAction";
 import type { PairingCommand } from "./workerPairing";
 export type { PairingCommand, PairingMode } from "./workerPairing";
 import type {
@@ -150,6 +152,7 @@ export type NodeStatus =
   | "failed";
 
 export interface DeployProfile {
+  tls_ca_cert?: string;
   artifact_path?: string;
   artifact_sha256?: string;
   remote_dir?: string;
@@ -159,8 +162,6 @@ export interface DeployProfile {
   /** Auto-redeploy this node when the health monitor finds its worker gone. */
   auto_recover?: boolean;
 }
-
-export type NodeAction = "test" | "echo" | "deploy" | "stop";
 
 export interface NodeState {
   status: NodeStatus;
@@ -469,21 +470,9 @@ export class SettingsService {
 
   /** The Host verifies an echo worker during deployment. Never replay a deployment or stop. */
   async nodeAction(id: string, action: NodeAction, revision: number): Promise<void> {
-    if (!Number.isSafeInteger(revision) || revision < 0) throw new Error("Invalid cluster revision");
-    const endpoint = action === "echo" ? "deploy" : action;
-    const query = new URLSearchParams({ expected_revision: String(revision) });
-    if (action === "echo") query.set("echo", "true");
-    const result = await apiClient.postOnce<{
-      id: string; revision: number; ok?: boolean; preflight?: string; state?: NodeState;
-    }>(`/bamboo/settings/nodes/${encodeURIComponent(id)}/${endpoint}?${query}`, {}, { logicalTimeoutMs: 120_000 });
-    const confirmed = action === "test"
-      ? result.ok === true && typeof result.preflight === "string" && result.revision === revision
-      : action === "stop"
-        ? result.state?.status === "stopped"
-        : result.state?.status === "running" && typeof result.state.worker_id === "string" && result.state.worker_id.trim();
-    if (!confirmed || result.id !== id || !Number.isSafeInteger(result.revision) || result.revision < revision) {
-      throw new Error("Unconfirmed node action");
-    }
+    const path = nodeActionPath(id, action, revision);
+    const result = await apiClient.postOnce<unknown>(path, {}, { logicalTimeoutMs: 120_000 });
+    if (!nodeReceipt(result, id, action, revision)) throw new Error("Unconfirmed node action");
   }
 
   /** Read a node's persisted lifecycle state. */

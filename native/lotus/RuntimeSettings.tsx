@@ -1,11 +1,15 @@
 import { runtimeKind, variableStatus } from "./locales/runtime"
+import { catalog } from "./locales/catalog"
 import { product } from "./Product"
 import { nativeText } from "./locales/native"
 import { text, localize as l } from "./preferences"
-import { Button, Card, Modal, SelectField, TextField, Toggle } from "../lotus-kit"
+import { Button, Card, hasOpenDialog, Modal, SelectField, TextField, Toggle } from "../lotus-kit"
 import { MetricsDashboard, MetricRange, MetricSession } from "./MetricsDashboard"
 import { pendingImports } from "./PendingImports"
 import { RuntimeExport } from "./RuntimeExport"
+import { BambooResponseError } from "./BambooSession"
+import { ownerGuard } from "./settingsCatalog"
+import { sameAuthorization } from "./Transport"
 import { selectedInventory, toggleItem, type Inventory } from "./RuntimeExportService"
 import { SettingError } from "./ProviderAPI"
 import { advancedCommands } from "./RuntimeAdvanced"
@@ -14,6 +18,8 @@ import { CurrentSession } from "./RuntimeMaintenance"
 import { ProjectScan } from "./RuntimeScan"
 import { RuntimeAccess } from "./RuntimeAccess"
 import { channelCommands } from "./RuntimeChannels"
+import { PoolScheduling, poolRefreshInterval } from "./PoolScheduling"
+import { RuntimeNodeActions } from "./RuntimeNodeActions"
 import { WorkerPairing } from "./WorkerPairing"
 import { RuntimeNodeLogs } from "./RuntimeNodeLogs"
 import { fabricCommands, type RuntimeCommand } from "./RuntimeFabric"
@@ -25,6 +31,7 @@ import {
   Notifications,
   cleanup,
   computed,
+  effect,
   lifecycle,
   platform,
   signal,
@@ -199,7 +206,7 @@ function Remote(props: Props) {
     days = signal("7"),
     custom = signal<{ days: number; end: string } | null>(null),
     inspected = signal("")
-  const snapshot = signal<Snapshot>({ rows: [] })
+  const snapshot = signal<Snapshot>({ rows: [] }), poolReload = signal(0)
   function maintenanceWriting(value: boolean) {
     busy.set(value)
     props.onWriting?.(value)
@@ -216,7 +223,7 @@ function Remote(props: Props) {
     name = signal(""),
     value = signal(""),
     secret = signal(true),
-    command = signal<RuntimeCommand | null>(null),
+    command = signal<(RuntimeCommand & { verifyInventory?: () => Promise<string> }) | null>(null),
     issue = signal("")
   const compact = () => windowSize().width < 850
   const options = computed(() => [
@@ -235,9 +242,22 @@ function Remote(props: Props) {
   )
   const showDashboard = () => tab === "metrics" && !filter() && !query().trim()
   const visible = computed(() => (showDashboard() ? [] : matching().slice(0, page() * 32)))
-  const canEdit = () => snapshot().revision !== undefined && !busy()
+  // Only a fresh inventory can re-enable changes after a failed read.
+  // A placement or pairing response has its own, narrower authority.
+  const inventoryState = signal<"current" | "stale" | "blocked">("current")
+  let savingInventory = false
+  const canEdit = () => snapshot().revision !== undefined && inventoryState() === "current" && !busy()
+  function retireInventory() {
+    inventoryState.set("blocked")
+    snapshot.set({ rows: [] })
+    if (command()) {
+      command.set(null)
+      props.onDirty?.(false)
+    }
+  }
   cleanup(() => {
     alive = false
+    if (savingInventory) props.onWriting?.(false)
     if (dialog() || command() || exporting()) props.onDirty?.(false)
     value.set("")
   })
@@ -266,6 +286,7 @@ function Remote(props: Props) {
     let submitted = false
     try {
       if (write) {
+        savingInventory = tab === "clusters"
         props.onWriting?.(true)
         await write()
         if (!alive) return
@@ -274,9 +295,11 @@ function Remote(props: Props) {
         dialog.set(null)
         props.onDirty?.(false)
       }
+      if (tab === "clusters") poolReload.update(v => v + 1)
       const next = await service.load(tab, custom()?.days ?? Number(days()), custom()?.end)
       if (!alive) return
       snapshot.set(next)
+      if (tab === "clusters") inventoryState.set("current")
       if (!next.rows.some((r) => r.kind === filter())) filter.set("")
       if (tab === "config-share") picked.set([])
       if (verified && !verified(next)) throw Error()
@@ -293,6 +316,15 @@ function Remote(props: Props) {
         )
     } catch (e) {
       if (!alive) return
+      if (tab === "clusters") {
+        if (e instanceof BambooResponseError && (e.status === 401 || e.status === 403)) {
+          retireInventory()
+          failed.set(true)
+          message.set(submitted ? text("node_unconfirmed") : nativeText("accessUnavailable"))
+          return
+        }
+        if (!write && snapshot().fabric) inventoryState.set("stale")
+      }
       const error =
         e instanceof SettingError
           ? e.message
@@ -329,17 +361,72 @@ function Remote(props: Props) {
       }
     } finally {
       if (alive) {
+        savingInventory = false
         busy.set(false)
         if (write) props.onWriting?.(false)
       }
     }
   }
+  function chooseFabric(task: RuntimeCommand) {
+    if (!canEdit() || command()) return
+    const reviewed = snapshot(), sameAccount = sameAuthorization(base)
+    const current = () => alive && command() === selected && snapshot() === reviewed && sameAccount() &&
+      props.owner && props.base === base && props.tab === tab
+    const admitted = ownerGuard(base, current)
+    const expired = new SettingError(nativeText("accessUnavailable"))
+    const denied = (error: unknown) => error === expired || (error instanceof BambooResponseError &&
+      (error.status === 401 || error.status === 403))
+    const selected = { ...task, verifyInventory }
+    command.set(selected)
+
+    async function verifyInventory(): Promise<string> {
+      let reading = false
+      try {
+        if (!await admitted()) throw expired
+        reading = true
+        const latest = await service.clusters()
+        reading = false
+        if (!await admitted()) throw expired
+        if (!reviewed.fabric || latest.revision !== reviewed.revision ||
+            JSON.stringify(latest.fabric) !== JSON.stringify(reviewed.fabric)) throw Error("conflict")
+        inventoryState.set("current")
+        message.set("")
+        return ""
+      } catch (error) {
+        const changed = error instanceof Error && error.message === "conflict"
+        let revoked = denied(error) || !current()
+        // Only a failed read can retain an unsent edit. A lost receipt, a
+        // changed target or an explicit denial must never retain an approval.
+        if (task.fields.length && !changed && !revoked) {
+          if (reading) revoked = !await admitted().catch(reason => !denied(reason))
+          if (!revoked && current()) {
+            inventoryState.set("stale")
+            throw new SettingError(l(
+              "未能核对节点清单，尚未提交。点下一步重新核对。", "Could not verify the node list. Nothing was sent. Choose Next to check again.",
+              "無法核對節點清單，尚未提交。點下一步重新核對。", "ノード一覧を確認できず、未送信です。「次へ」で再確認してください。",
+              "Liste des nœuds non vérifiée. Aucun envoi. Sélectionnez Suivant pour réessayer.",
+              "नोड सूची की पुष्टि नहीं हुई। कुछ नहीं भेजा गया। फिर जाँचने के लिए अगला चुनें।",
+            ))
+          }
+        }
+        if (!alive || command() !== selected) throw error
+        retireInventory()
+        failed.set(true)
+        message.set(changed ? text("node_changed") : revoked ? nativeText("accessUnavailable") : catalog("loadError"))
+        throw new SettingError(message())
+      }
+    }
+  }
   async function submitCommand(values: Values) {
     const task = command()
-    if (!task || busy() || !alive) return
+    if (!task || busy() || !alive || (tab === "clusters" && !canEdit())) return
     let verify: (next: Snapshot) => boolean = () => false
     await run(
       async () => {
+        if (task.verifyInventory) {
+          await task.verifyInventory()
+          if (!alive || command() !== task) throw Error("conflict")
+        }
         try {
           verify = await task.apply(values)
         } finally {
@@ -351,6 +438,7 @@ function Remote(props: Props) {
       },
       (next) => verify(next),
     )
+    if (alive && command() === task && inventoryState() === "stale") return { recheck: message() }
     if (alive && failed()) snapshot.set({ rows: [] })
     else if (alive && task.notice) message.set(task.notice)
   }
@@ -362,6 +450,25 @@ function Remote(props: Props) {
     page.set(1)
     snapshot.set({ rows: [] })
     void run()
+  }
+  if (tab === "clusters") {
+    // The list, last dispatch and pairing entry refresh on one cadence. Never
+    // replace a reviewed snapshot or automatically retry denied access.
+    const refresh = () => {
+      if (!alive || busy() || command() || hasOpenDialog() || inventoryState() === "blocked") return
+      void run()
+    }
+    let paused = false
+    effect(() => {
+      if (lifecycle() === "background") {
+        paused = true
+        return
+      }
+      if (paused) untracked(refresh)
+      paused = false
+      const timer = setInterval(refresh, poolRefreshInterval)
+      cleanup(() => clearInterval(timer))
+    })
   }
   if (tab === "metrics") {
     const timer = setInterval(() => {
@@ -475,7 +582,7 @@ function Remote(props: Props) {
           id="runtime-refresh"
           compact
           label={busy() ? text("loading_4927a53b") : text("refresh_aee88743")}
-          disabled={busy()}
+          disabled={busy() || (tab === "clusters" && !!command())}
           onPress={() => void run()}
         />
         <If when={tab === "env"}>
@@ -548,9 +655,10 @@ function Remote(props: Props) {
           </Each>
         </View>
       </If>
-      <If when={tab === "clusters"}>
+      <If when={tab === "clusters" && inventoryState() !== "blocked"}>
+        <PoolScheduling base={base} reload={poolReload()} />
         <View class="flex-row flex-wrap gap-2">
-          <WorkerPairing base={base} disabled={busy()} service={props.chat?.capabilities()}
+          <WorkerPairing base={base} reload={poolReload()} disabled={busy()} service={props.chat?.capabilities()}
             owner={props.owner && (!props.chat || (props.chat.owner() && !props.chat.connecting() && props.chat.base() === base))}
             writing={props.onWriting} />
           <Each of={fabricCommands(base, snapshot())} key={(a) => a.id}>
@@ -561,7 +669,7 @@ function Remote(props: Props) {
                 label={a().title}
                 compact
                 disabled={!canEdit()}
-                onPress={() => command.set(a())}
+                onPress={() => chooseFabric(a())}
               />
             )}
           </Each>
@@ -684,12 +792,21 @@ function Remote(props: Props) {
                             id={"runtime-" + a().id + "-" + row().id}
                             label={a().title}
                             disabled={!canEdit()}
-                            onPress={() => command.set(a())}
+                            onPress={() => chooseFabric(a())}
                           />
                         )}
                       </Each>
                       <If when={snapshot().fabric?.nodes.some((node) => node.id === row().id)}>
-                        <RuntimeNodeLogs base={base} id={row().id} label={row().name} disabled={busy()} />
+                        <RuntimeNodeActions base={base} id={row().id} snapshot={snapshot()} disabled={!canEdit()}
+                          load={service.clusters} writing={maintenanceWriting}
+                          finish={result => {
+                            if (result.snapshot) snapshot.set(result.snapshot)
+                            else retireInventory()
+                            failed.set(result.failed)
+                            message.set(result.message)
+                            poolReload.update(v => v + 1)
+                          }} />
+                        <RuntimeNodeLogs base={base} id={row().id} label={row().name} disabled={!canEdit()} />
                       </If>
                     </View>
                   </If>
@@ -765,9 +882,11 @@ function Remote(props: Props) {
       <If when={!!command()}>
         <CatalogDialog
           action={command()!}
+          preflight={inventoryState() === "stale" ? command()?.verifyInventory : undefined}
           busy={busy()}
           dirty={(v) => props.onDirty?.(v)}
           cancel={() => {
+            if (inventoryState() === "stale") message.set(catalog("loadError"))
             command.set(null)
             props.onDirty?.(false)
           }}
@@ -891,6 +1010,16 @@ function Remote(props: Props) {
 
 export function RuntimeSettings(props: Props) {
   const app = appInfo()
+  // A reconnect can replace the owner session at the same URL. Discard its
+  // diagnostic and any pending confirmation together with the old inventory.
+  let epoch = 0
+  const identity = computed(() => {
+    if (props.tab === "clusters") {
+      props.chat?.capabilities()
+      return props.base + "|clusters|" + ++epoch
+    }
+    return props.base + "|" + props.tab + "|" + Boolean(props.tab === "system" && props.supportsStateFirst)
+  })
   return (
     <View class="gap-4">
       <If when={props.tab === "notifications"}>
@@ -916,7 +1045,8 @@ export function RuntimeSettings(props: Props) {
         </Card>
       </If>
       <If
-        when={!!props.base && props.owner}
+        when={!!props.base && props.owner && (props.tab !== "clusters" || !props.chat ||
+          (props.chat.owner() && !props.chat.connecting() && props.chat.base() === props.base))}
         else={
           <Text class="text-sm text-muted-foreground">
             {props.base ? "Bamboo 运行设置仅限所有者访问。" : "连接 Bamboo 后可查看服务器设置。"}
@@ -924,7 +1054,7 @@ export function RuntimeSettings(props: Props) {
         }
       >
         <Each
-          of={[props.base + "|" + props.tab + "|" + Boolean(props.tab === "system" && props.supportsStateFirst)]}
+          of={[identity()]}
           key={(key) => key}
         >
           {() => (

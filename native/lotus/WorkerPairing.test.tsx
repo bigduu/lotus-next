@@ -34,7 +34,8 @@ async function clusters(routes: Routes, locale = "zh-CN", width = 930) {
   await app.press("id:clusters")
   expect(app.requests().length).toBe(0)
   await app.press("id:owner")
-  await app.waitUntil(() => app.enabled("id:runtime-node-add"))
+  const addNode = "id:runtime-node-add"
+  await app.waitUntil(() => app.shows(addNode) && app.enabled(addNode))
   return app
 }
 async function panel(routes: Routes = {}, locale?: string, width?: number) {
@@ -57,6 +58,54 @@ test("a supported local owner opens Worker pairing without sending a decision", 
 
 const payloads = (a: App) => sent(a).map(r => [r.url.slice(endpoint.length + 1), JSON.parse(r.body!)])
 const readCount = (a: App) => a.requests().filter(r => r.url === endpoint).length
+
+for (const initial of [404, 503, "older Host"] as const) {
+  test("panel refresh can restore pairing after " + initial + " without leaving the list", async () => {
+    let restored = false
+    const a = await clusters({
+      [api + "bootstrap"]: () => service(!restored && initial === "older Host" ? "2026.12.41" : "0.0.0"),
+      [endpoint]: () => restored || initial === "older Host" ? { body: idle } : { status: initial },
+    })
+    if (initial !== "older Host") await a.waitUntil(() => readCount(a) > 0)
+    expect(readCount(a)).toBe(initial === "older Host" ? 0 : 1)
+    expect(a.shows(button)).toBe(false)
+    restored = true
+    await a.press("id:runtime-refresh")
+    await a.waitFor(button)
+    await a.waitUntil(() => a.enabled(button))
+    expect(readCount(a)).toBe(initial === "older Host" ? 1 : 2)
+    expect(sent(a)).toEqual([])
+  })
+}
+
+test("panel refresh withdraws unavailable pairing and ignores an older probe", async () => {
+  let reads = 0, returned = false
+  let release!: () => void
+  const delayed = new Promise<void>(resolve => { release = resolve })
+  const a = await clusters({
+    [endpoint]: async () => {
+      if (++reads === 1) return { body: idle }
+      if (reads !== 2) return { status: 404 }
+      await delayed
+      returned = true
+      return { body: idle }
+    },
+  })
+  try {
+    await a.waitFor(button)
+    await a.press("id:runtime-refresh")
+    await a.waitUntil(() => reads === 2 && a.enabled("id:runtime-refresh"))
+    await a.press("id:runtime-refresh")
+    await a.waitUntil(() => !a.shows(button) && a.enabled("id:runtime-node-add"))
+  } finally {
+    release()
+  }
+  await a.waitUntil(() => returned)
+  expect(a.shows(button)).toBe(false)
+  expect(readCount(a)).toBe(3)
+  expect(sent(a)).toEqual([])
+})
+
 const click = async (a: App, id: string) => {
   await a.waitUntil(() => a.enabled("id:pair-" + id))
   await a.press("id:pair-" + id)
@@ -478,6 +527,61 @@ test("a stale confirmation is discarded before revocation and a changed version 
   expect(sent(a)).toEqual([])
   expect(a.shows("id:pair-revoke-id1-cancel")).toBe(false)
 })
+
+for (const initial of ["single", "chosen", "unselected"]) {
+  test("invitation keeps its draft and requires an explicit new address after " + initial, async () => {
+    const other = "192.168.1.71"
+    let addresses = initial === "single" ? [address] : [address, other]
+    let offline = false
+    const a = await panel({ [endpoint]: () => offline ? { status: 503 } : { body: { ...idle, addresses } } })
+    await click(a, "invite")
+    await a.type("id:pair-cluster", "LocalName")
+    if (initial === "chosen") {
+      await click(a, "address")
+      await a.press("role:option[" + address + "]")
+    }
+    expect(a.enabled("id:pair-create")).toBe(initial !== "unselected")
+    offline = true
+    await click(a, "refresh")
+    await a.waitFor("id:pair-error")
+    expect(a.enabled("id:pair-create")).toBe(false)
+    offline = false
+    addresses = [other]
+    await click(a, "refresh")
+    await a.waitUntil(() => !a.shows("id:pair-error"))
+    expect(a.enabled("id:pair-create")).toBe(false)
+    expect(a.enabled("id:pair-address")).toBe(true)
+    await click(a, "address")
+    await a.press("role:option[" + other + "]")
+    await a.waitUntil(() => a.enabled("id:pair-create"))
+    expect(a.value("id:pair-cluster")).toBe("LocalName")
+    expect(sent(a)).toEqual([])
+  })
+}
+
+for (const initial of ["draft", "existing"]) {
+  test("invitation keeps its original host intent across a refresh of " + initial, async () => {
+    const other = "192.168.1.71"
+    let changed = false
+    const a = await panel({
+      [endpoint]: () => ({ body: changed
+        ? { revision: "new", addresses: [other], host: { ...host, address: other, cluster: "New" } }
+        : initial === "existing" ? { ...idle, host } : idle }),
+    })
+    await click(a, "invite")
+    if (initial === "draft") await a.type("id:pair-cluster", "Draft")
+    await a.waitUntil(() => a.enabled("id:pair-create"))
+    changed = true
+    await click(a, "refresh")
+    await a.waitFor("text:New · " + other)
+    expect(a.enabled("id:pair-create")).toBe(false)
+    if (initial === "draft") expect(a.value("id:pair-cluster")).toBe("Draft")
+    await click(a, "back")
+    await click(a, "invite")
+    await a.waitUntil(() => a.enabled("id:pair-create"))
+    expect(sent(a)).toEqual([])
+  })
+}
 
 test("the Host must explicitly advertise, and an unavailable interface stops invitation creation", async () => {
   let addresses = [address]

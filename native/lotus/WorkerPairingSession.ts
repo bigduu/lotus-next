@@ -9,7 +9,7 @@ import { checkOwner } from "./settingsCatalog"
 import type { LabelKey } from "./preferences"
 
 export type WorkerProps = {
-  base: string; owner: boolean; disabled: boolean; service?: object; writing?: (busy: boolean) => void
+  base: string; owner: boolean; disabled: boolean; service?: object; reload?: number; writing?: (busy: boolean) => void
 }
 type Action = PairingCommand | "copy" | "discover"
 const valid = (s: PairingStatus) => !!s.invitation && Date.parse(s.invitation.expires_at) > Date.now()
@@ -226,12 +226,18 @@ export function workerPairing(p: WorkerProps) {
     opened.set(true)
     void refresh()
   }
+  let previous: ReturnType<typeof binding> | undefined
   effect(() => {
-    const { owner, base } = binding()
+    const visit = binding(), reload = p.reload
     untracked(() => {
-      close()
-      available.set(false)
-      if (owner && loopback(base)) void refresh()
+      if (visit !== previous) {
+        previous = visit
+        close()
+        available.set(false)
+      }
+      // A list refresh only probes the entry. The dialog owns its own polling,
+      // including any review and unsent form state.
+      if (reload !== 0 && !opened() && visit.owner && loopback(visit.base)) void refresh()
     })
   })
   effect(() => {
