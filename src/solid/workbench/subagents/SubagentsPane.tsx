@@ -270,7 +270,7 @@ export function SubagentsPane(props: SubagentsPaneProps) {
           <div class="flex shrink-0 items-center gap-1 px-3 pt-2">
             <Show when={searching() && hasChildren()} fallback={
               <div class="flex min-w-0 flex-1 items-center gap-2">
-                <h2 class="truncate text-base font-semibold">{text("subagent_session_title")}</h2>
+                <h2 class="min-w-0 text-base font-semibold leading-tight text-balance wrap-anywhere">{text("subagent_session_title")}</h2>
                 <Show when={snapshot()}>{confirmed =>
                   <span class="rounded-md bg-muted px-1.5 text-xs tabular-nums text-muted-foreground">{confirmed().nodes.length - 1}</span>
                 }</Show>
