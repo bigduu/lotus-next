@@ -71,9 +71,18 @@ async function openAction(app: App, action: "row" | "delete" | "pin") {
     }
     await app.press("id:select-session-one")
     await app.press("id:batch-actions")
-    await app.press("id:batch-" + action)
+    const target = "id:batch-" + action
+    await app.waitFor(target)
+    if (action === "pin") {
+      // NSH 0.11.1 on headless AppKit can miss the first popover row
+      // at its center. Press once inside the lower half of the visible row.
+      const row = app.layout(target)!
+      expect(row.width > 0 && row.height > 0 && !row.hidden && !row.clipped).toBe(true)
+      await app.press(target, { position: { x: row.width / 2, y: row.height * 0.75 } })
+    } else await app.press(target)
   }
   await app.waitFor("id:confirm")
+  if (action === "pin") expect(app.shows("text:确认置顶")).toBe(true)
   return true
 }
 
