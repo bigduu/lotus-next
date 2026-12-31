@@ -55,13 +55,13 @@ export const hintFor = (tab: SettingsTab) => {
 }
 export const glyph = (tab: SettingsTab) => sections[tab][1]
 const normalize = (s: string) => s.toLowerCase().replace(/[\s_-]+/g, "")
-export function filterGroups(query: string, advanced: boolean) {
+export function filterGroups(query: string, advanced: boolean, owner = false) {
   const q = normalize(query)
   return groups
     .map(({ id, tabs }) => ({
       id,
       tabs: tabs.filter((tab) => {
-        if (!q) return advanced || !ADVANCED_ONLY_SETTINGS_TABS.has(tab)
+        if (!q) return advanced || (owner && tab === "masking") || !ADVANCED_ONLY_SETTINGS_TABS.has(tab)
         const words = [title(tab), text(id), ...settingsSearchTerms[tab]]
         if (tab === "general") words.push(text("chat_draft_completion"), text("experience_mode_94057abe"))
         if (tab === "system") words.push(...settingsSearchTerms.advancedSystem, "后端连接", "服务地址", "Bamboo")
@@ -90,4 +90,17 @@ export async function checkOwner(base: string, observe?: (caps: string[]) => voi
   )
   if (admitted && typeof data.server.version === "string") version?.(data.server.version)
   return admitted
+}
+
+// Create a guard per operation. Both reads and receipts must still belong to
+// the same visible service and owner when they reach the UI.
+export function ownerGuard(base: string, current: () => boolean) {
+  let serviceVersion: string | undefined
+  return async () => {
+    if (!current()) return false
+    let version = ""
+    const allowed = await checkOwner(base, undefined, value => { version = value })
+    serviceVersion ??= version
+    return current() && allowed && version === serviceVersion
+  }
 }

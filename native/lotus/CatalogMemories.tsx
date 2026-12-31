@@ -1,7 +1,6 @@
 import { Button, Card, Modal, SelectField, TextField } from "../lotus-kit"
 import { cleanup, signal, View, Text, windowSize } from "nsh"
 import {
-  MemoryService,
   JianduMemoryApiError,
   sameJianduProjectContext,
   normalizeCreateProjectMemoryInput,
@@ -17,7 +16,8 @@ import {
 import { CatalogDialog } from "./CatalogDialog"
 import { same, type Values, type Action } from "./CatalogActions"
 import { ensure, SettingError } from "./ProviderAPI"
-import { sendRequest } from "./BambooSession"
+import { memoryClient } from "./CatalogMemory"
+import { sameAuthorization } from "./Transport"
 
 const labels = { project: "项目", feedback: "反馈", reference: "参考", user: "用户" }
 const statuses = { active: "有效", archived: "已归档", contradicted: "有冲突", stale: "已过期", superseded: "已替代" }
@@ -68,6 +68,7 @@ export function ProjectMemories(props: {
   onChange: () => void
 }) {
   const { base, sessionId } = props
+  const account = sameAuthorization(base)
   const context = signal<JianduProjectContext | null>(null),
     page = signal<JianduMemoryPage | null>(null),
     items = signal<JianduMemoryListItem[]>([])
@@ -86,37 +87,33 @@ export function ProjectMemories(props: {
   cleanup(() => {
     alive = false
     if (creating()) props.onDirty(false)
+    if (writing()) props.onWriting(false)
   })
-  const current = () => alive && props.sessionId === sessionId && base === props.base
+  const current = () => alive && props.sessionId === sessionId && base === props.base && account()
   const busy = () => props.busy || loading() || writing()
-  async function call(path: string, body?: unknown) {
-    ensure(current() && !/^(sessions\/)(?:\.|\.\.)$/.test(path))
-    const result = await sendRequest(
-      base + "/api/v1/" + path,
-      body
-        ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
-        : undefined,
-      30000,
-    )
-    ensure(current())
-    if (!result.ok) throw result.status
-    return result.json()
+  const api = memoryClient(base, current)
+  function forget() {
+    close()
+    context.set(null)
+    detail.set(null)
+    page.set(null)
+    items.set([])
+    query.set("")
+    notice.set("")
   }
-  const api = new MemoryService({
-    get: (path) => call(path),
-    post: call,
-    status: (e) => (typeof e === "number" ? e : undefined),
-  })
+  function revoked(e: unknown) {
+    if (!(e instanceof JianduMemoryApiError) || !["access_denied", "context_unavailable"].includes(e.code)) return false
+    forget()
+    error.set(reason(e))
+    return true
+  }
   async function scope() {
     ensure(sessionId && sessionId !== "." && sessionId !== ".." && !/[\\/]/.test(sessionId), "请先选择项目会话。")
     ensure((!creating() && !archiving()) || context(), "请重新打开记忆管理并确认项目。")
     const resolved = await api.resolveProjectContext(sessionId)
     ensure(current())
     if (context() && !sameJianduProjectContext(resolved, context()!)) {
-      context.set(null)
-      detail.set(null)
-      page.set(null)
-      items.set([])
+      forget()
       throw new SettingError("会话所属项目已改变，请重新打开记忆管理。")
     }
     return resolved
@@ -153,7 +150,7 @@ export function ProjectMemories(props: {
       page.set(result)
       items.set(Array.from(new Map([...items(), ...result.items].map((r) => [r.id, r])).values()))
     } catch (e) {
-      if (current()) error.set(reason(e))
+      if (current() && !revoked(e)) error.set(reason(e))
     } finally {
       if (current()) loading.set(false)
     }
@@ -171,7 +168,7 @@ export function ProjectMemories(props: {
       const next = await api.getProjectMemory(await scope(), item.id)
       if (current()) detail.set(next)
     } catch (e) {
-      if (current()) error.set(reason(e))
+      if (current() && !revoked(e)) error.set(reason(e))
     } finally {
       if (current()) loading.set(false)
     }
@@ -194,6 +191,7 @@ export function ProjectMemories(props: {
           : "未找到相似记忆。")
       )
     } catch (e) {
+      if (current() && !revoked(e) && !context()) error.set(reason(e))
       throw new SettingError(reason(e))
     }
   }
@@ -226,10 +224,14 @@ export function ProjectMemories(props: {
       }
       done = true
     } catch (e) {
-      if (current()) error.set(sent ? "无法确认写入结果，请先刷新核对。" : reason(e))
+      if (!current() || revoked(e)) return
+      // Rechecking the session can fail before create is ever attempted.
+      // Keep the original editor only while its project is still bound.
+      if (values && !sent && context()) throw new SettingError(reason(e))
+      error.set(sent ? "无法确认写入结果，请先刷新核对。" : reason(e))
     } finally {
       if (current()) {
-        close()
+        if (sent || !values || !context()) close()
         writing.set(false)
         props.onWriting(false)
         if (sent) {

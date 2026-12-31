@@ -1,15 +1,20 @@
 import { catalog } from "./locales/catalog"
+import { jianduText } from "./locales/jiandu"
+import { text } from "./preferences"
+import { jianduClipboard, jianduInspection } from "./CatalogJiandu"
 import { Button } from "../lotus-kit"
-import { Text, View, Clipboard, signal, cleanup } from "nsh"
-import { parseJianduSetup, parseNovaAppSetup } from "../../src/services/plugin/setupValidation"
+import { Text, View, signal, cleanup } from "nsh"
+import { parseNovaAppSetup } from "../../src/services/plugin/setupValidation"
 import { compareStableTarget, officialSource } from "../../src/lib/settings/officialPlugins"
 import { ensure, conflict, unconfirmed } from "./ProviderAPI"
 import { get, loadCatalog, original, pathId } from "./CatalogService"
 import { fresh, post, same, type Action, type Context } from "./CatalogActions"
 import { versionPattern } from "./CatalogPlugins"
+import { sameAuthorization } from "./Transport"
 
 type Report = { message: string; actions: Action[] }
-const jiandu = async (base: string) => parseJianduSetup(await get(base, "plugins/jiandu/setup"))
+type Caption = string | (() => string)
+const caption = (value: Caption) => typeof value === "function" ? value() : value
 const nova = async (base: string) => parseNovaAppSetup(await get(base, "plugins/nova/app"))
 const path = "plugins/official/"
 async function release(base: string, id: string) {
@@ -17,81 +22,145 @@ async function release(base: string, id: string) {
   ensure(result.id === id && typeof result.version === "string" && versionPattern.test(result.version))
   return result.version
 }
-export async function officialActions(ctx: Context, id: string): Promise<Report> {
+async function officialActions(
+  ctx: Context,
+  id: string,
+  current: () => boolean,
+  retry: (message: () => string) => void,
+): Promise<Report> {
   const { base, tab } = ctx
+  const jiandu = id === "jiandu" ? await jianduInspection(ctx, current) : undefined
   const actions: Action[] = []
-  const add = (key: string, title: string, warning: string, run: (active: () => boolean) => Promise<string>) => {
+  const add = (
+    key: string,
+    title: Caption,
+    warning: Caption,
+    run: (active: () => boolean) => Promise<string | { recheck: () => string }>,
+  ) => {
     actions.push({
       id: key,
-      title,
+      get title() { return caption(title) },
       fields: [],
       danger: key !== "copy",
-      action: title,
-      review: () => warning,
+      get action() { return this.title },
+      review: () => caption(warning),
       apply: async (_, active) => {
         const notice = await run(active)
         ensure(active(), unconfirmed)
-        return { page: await loadCatalog(base, tab), notice }
+        if (typeof notice !== "string") {
+          ensure(current(), conflict)
+          retry(notice.recheck)
+          return { page: ctx.page, notice: "" }
+        }
+        // The command may already have succeeded. A late inventory belongs
+        // to this review only while its original owner and page are current.
+        ensure(current(), unconfirmed)
+        const page = await loadCatalog(base, tab)
+        if (jiandu) {
+          ensure(page.memoryIssue !== "access_denied", unconfirmed)
+          await jiandu.allowed(active, unconfirmed)
+        }
+        ensure(active() && current(), unconfirmed)
+        return { page, notice }
       },
     })
   }
-  if (id === "jiandu") {
-    const report = await jiandu(base)
+  if (jiandu) {
+    const { guided, report, recheck, receipt, allowed } = jiandu
+    const step = report.installed.state
+    // The desktop app is optional. A ready or unverified connector cannot
+    // explain failed totals and must not grant actions via this fallback.
+    if (guided && step !== "missing" && step !== "installing")
+      return { actions, get message() { return jianduText("unknown") } }
+
+    const retrySetup = (reason: "changed" | "unavailable") => ({
+      recheck: () => reason === "changed" ? jianduText("changed") : catalog("configUnavailable"),
+    })
     const trust = report.trust_action
     if (trust?.available)
       add(
         "trust",
-        "信任发布者",
-        "将允许此发布者签名的插件在 Bamboo 上安装。请核对发布者 " +
-          trust.publisher.label +
-          " 和 Ed25519 公钥。\n" +
-          trust.publisher.public_key,
+        () => text("plugin_jiandu_review_trust"),
+        () => [text("plugin_jiandu_trust_description"), text("plugin_jiandu_trust_publisher") + "  " +
+          trust.publisher.label, text("plugin_jiandu_trust_key"), trust.publisher.public_key].join("\n"),
         async (active) => {
-          const latest = await jiandu(base)
-          ensure(active() && same(latest.trust_action, trust), conflict)
+          const latest = await recheck(active)
+          if (typeof latest === "string") return retrySetup(latest)
+          ensure(active() && current() && same(latest.trust_action, trust), conflict)
           await post(base, path + "jiandu/trust", "POST", {
             expected_revision: trust.expected_revision,
             expected_public_key: trust.publisher.public_key,
           })
           ensure(active(), unconfirmed)
-          const fresh = await jiandu(base)
+          const fresh = await receipt(active)
           ensure(fresh.trust.trusted, unconfirmed)
-          return "已确认发布者信任设置，请重新检查安装条件。"
+          return jianduText("trusted")
         },
       )
+    // setup.release is the host's bundled floor. The installer accepts only
+    // the signed npm target returned by discovery at the time of the write.
+    const target = async (active: () => boolean) => {
+      ensure(active() && current(), conflict)
+      const version = await release(base, id).catch(() => null)
+      await allowed(active)
+      if (!version || !report.release) return null
+      const order = compareStableTarget(report.release.version, version)
+      return order === 0 || order === 1 ? version : null
+    }
     if (report.install.available && report.release) {
-      const version = report.release.version
+      const version = await target(current)
+      if (!version) return {
+        actions: [],
+        get message() {
+          return (guided ? jianduText("missing") + " " : "") + text("plugin_release_unknown")
+        },
+      }
       add(
         "install",
-        "安装 Jiandu",
-        "将通过 Bamboo 安装官方 Jiandu " + version + " 并注册记忆服务。",
+        () => text("plugin_jiandu_install"),
+        () => "Jiandu · " + text("plugin_release_version").replace("{{version}}", () => version) +
+          "\n" + text("plugin_install_location"),
         async (active) => {
-          const latest = await jiandu(base)
-          ensure(active() && latest.install.available && same(latest.release, report.release), conflict)
+          const latest = await recheck(active)
+          if (typeof latest === "string") return retrySetup(latest)
+          ensure(active() && current() && latest.install.available, conflict)
+          const next = await target(active)
+          if (next !== version) return { recheck: () => next ? jianduText("changed") : text("plugin_release_unknown") }
+          ensure(active() && current(), conflict)
           await post(base, path + "jiandu/install", "POST", { version }, 180000)
           ensure(active(), unconfirmed)
-          const confirmed = await jiandu(base)
+          const confirmed = await receipt(active)
           ensure(confirmed.installed.state === "ready" && confirmed.installed.version === version, unconfirmed)
-          return "Jiandu 已安装并通过检查。"
+          return jianduText("installed")
         },
       )
     }
     if (report.installed.state === "ready" && report.external_client)
       add("copy", "复制 MCP 配置", "将 Bamboo 主机的 Jiandu 启动命令和数据目录复制到系统剪贴板。", async (active) => {
-        const fresh = await jiandu(base)
+        const fresh = await recheck(active)
+        if (typeof fresh === "string") return retrySetup(fresh)
         ensure(
-          active() &&
+          active() && current() &&
             fresh.installed.state === "ready" &&
             fresh.external_client &&
             same(fresh.external_client, report.external_client),
           conflict,
         )
-        const result = await Clipboard.writeText(
+        const result = await jianduClipboard.writeText(
           JSON.stringify({ mcpServers: { jiandu: fresh.external_client } }, null, 2),
         )
         ensure(result !== "failed", "未能复制配置。")
         return result === "written" ? "已复制 MCP 配置" : "已请求复制 MCP 配置"
       })
+    if (guided) return {
+      actions,
+      get message() {
+        if (step === "installing") return jianduText("installing")
+        const reason = !report.host.supported ? text("plugin_jiandu_unsupported") :
+          !actions.length ? jianduText("disabled") : ""
+        return [jianduText("missing"), reason].filter(Boolean).join(" ")
+      },
+    }
     const state = { ready: "已就绪", missing: "尚未安装", installing: "正在安装", unverified: "未通过验证" }[
       report.installed.state
     ]
@@ -205,9 +274,12 @@ export function OfficialControls(props: {
   busy: boolean
   choose: (action: Action) => void
 }) {
-  const report = signal<Report | null>(null),
-    pending = signal(false),
-    error = signal(false)
+  const checked = signal<{ page: Context["page"]; data: Report | null } | undefined>(undefined)
+  const pending = signal(false)
+  const report = () => {
+    const result = checked()
+    return result && result.page === props.context.page ? result.data : undefined
+  }
   let live = true
   cleanup(() => {
     live = false
@@ -215,27 +287,39 @@ export function OfficialControls(props: {
   async function load() {
     if (props.busy || pending()) return
     pending.set(true)
-    error.set(false)
-    report.set(null)
+    checked.set(undefined)
     const { context, id } = props
+    const current = () => live && context.base === props.context.base && id === props.id &&
+      context.page === props.context.page
     try {
-      const result = await officialActions(context, id)
-      if (live && context.page === props.context.page) report.set(result)
+      const retry = (message: () => string) => {
+        if (current()) checked.set({ page: context.page, data: { actions: [], get message() { return message() } } })
+      }
+      const sameAccount = sameAuthorization(context.base)
+      const data = await officialActions(context, id, () => current() && sameAccount(), retry)
+      if (current()) checked.set({ page: context.page, data: sameAccount() ? data : null })
     } catch {
-      if (live) error.set(true)
+      if (current()) checked.set({ page: context.page, data: null })
     } finally {
       if (live) pending.set(false)
     }
   }
+  const guided = () => props.context.page?.memoryIssue === "request_failed"
   return (
     <View class="gap-2">
+      <If when={guided()}>
+        <Text class="text-sm text-foreground">{report()?.message ?? jianduText("unavailable")}</Text>
+      </If>
+      <If when={props.id === "jiandu"}>
+        <Text class="text-xs text-muted-foreground">{jianduText("network")}</Text>
+      </If>
       <View class="flex-row flex-wrap gap-2">
         <Button
           compact
           label={
             pending()
               ? catalog("checking")
-              : catalog("checkConfig").replace("{{name}}", props.id === "nova" ? "Nova" : "Jiandu")
+              : props.id === "jiandu" ? jianduText("check") : catalog("checkConfig").replace("{{name}}", "Nova")
           }
           id={"catalog-setup-" + props.id}
           disabled={props.busy || pending()}
@@ -250,17 +334,18 @@ export function OfficialControls(props: {
               disabled={props.busy}
               onPress={() => {
                 const action = a()
-                report.set(null)
+                if (props.busy || !report()?.actions.includes(action)) return
+                checked.set(undefined)
                 props.choose(action)
               }}
             />
           )}
         </Each>
       </View>
-      <If when={error()}>
+      <If when={report() === null}>
         <Text class="text-xs text-destructive">{catalog("configUnavailable")}</Text>
       </If>
-      <If when={!!report()}>
+      <If when={!!report() && !guided()}>
         <Text class="text-xs text-muted-foreground">{report()?.message}</Text>
       </If>
     </View>

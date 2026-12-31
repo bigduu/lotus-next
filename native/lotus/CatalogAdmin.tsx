@@ -11,8 +11,8 @@ import {
 import { parseNpmSource, sameNpmSource } from "../../src/services/plugin/npmSource"
 import { parseState, type MiniLMState } from "../../src/services/plugin/localModelValidation"
 import { text } from "./preferences"
-import { get, loadCatalog } from "./CatalogService"
-import { post, same, type Action, type Field, type Values } from "./CatalogActions"
+import { catalogDenied, get, loadCatalog } from "./CatalogService"
+import { post, readBeforeChange, same, type Action, type Field, type Values } from "./CatalogActions"
 import { ensure, unconfirmed, conflict } from "./ProviderAPI"
 
 const publisherPath = "plugins/publishers"
@@ -68,11 +68,13 @@ function publisherAction(
     },
     async apply(v, active) {
       const change = getChange(v)
-      const latest = await readPolicy(base)
+      const latest = await readBeforeChange(readPolicy(base))
       ensure(active() && same(policy, latest), conflict)
       const body = publisherPayload(policy, change)
       // Some versions return an empty acknowledgement. Only a fresh signed-key inventory counts.
-      await post(base, publisherPath, "POST", body).catch(() => null)
+      await post(base, publisherPath, "POST", body).catch(error => {
+        if (catalogDenied(error)) throw error
+      })
       ensure(active(), unconfirmed)
       const fresh = await readPolicy(base)
       ensure(active() && publisherChangeConfirmed(policy, change, fresh), unconfirmed)

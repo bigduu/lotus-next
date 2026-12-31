@@ -6,7 +6,8 @@ import {
 } from "../../src/services/mcp/types"
 import { credentialChange, type CredentialChange } from "../../src/lib/maskedSettingsValue"
 import { object, ensure, safeEndpoint, unconfirmed, conflict } from "./ProviderAPI"
-import { original, pathId, loadCatalog, type Entry } from "./CatalogService"
+import { original, pathId, loadCatalog, sameServer, type Entry } from "./CatalogService"
+import type { createMcpEdits } from "./McpReceipts"
 import {
   fresh,
   numberIn,
@@ -60,7 +61,7 @@ function credentials(raw: string, env: boolean) {
   return entries
 }
 
-export function mcpEditor(ctx: Context): Action {
+export function mcpEditor(ctx: Context, edits: ReturnType<typeof createMcpEdits>): Action {
   const row = ctx.row
   const source = row ? original(row) : {}
   const transport = object(source.transport) ? source.transport : {}
@@ -201,33 +202,9 @@ export function mcpEditor(ctx: Context): Action {
       )
     },
     async apply(v, active) {
-      const data = build(v),
-        id = data.config.id
-      const inventory = await fresh(ctx, active)
-      ensure(row || !inventory.rows.some((item) => item.id === id), "服务 ID 已存在，请改用编辑。")
-      const reply = await post(ctx.base, "mcp/servers" + (row ? "/" + pathId(id) : ""), row ? "PUT" : "POST", data)
-      ensure(active() && reply.server_id === id, unconfirmed)
-      const page = await loadCatalog(ctx.base, ctx.tab)
-      const saved = page.rows.find((r) => r.id === id)
-      ensure(saved && saved.toggle?.enabled === data.config.enabled, unconfirmed)
-      const now = original(saved),
-        actual = now.transport,
-        expected = data.config.transport
-      ensure(object(actual) && (!data.config.name || now.name === data.config.name), unconfirmed)
-      if (expected.type === "stdio")
-        ensure(
-          actual.command === expected.command &&
-            same(actual.args ?? [], expected.args) &&
-            str(actual.cwd) === str(expected.cwd),
-          unconfirmed,
-        )
-      else ensure(actual.url === expected.url, unconfirmed)
+      const data = build(v)
       const changed = { ...data.credential_changes.env, ...data.credential_changes.headers }
-      const keys = Object.keys(changed)
-        .filter((key) => changed[key].action !== "clear")
-        .sort()
-      ensure(same(keys, actual.keys), unconfirmed)
-      return { page }
+      return edits.save(ctx, data, changed, active)
     },
   }
 }
@@ -243,10 +220,12 @@ export function mcpOperation(ctx: Context, row: Entry, refresh: boolean): Action
     async apply(_, active) {
       ensure(row.toggle?.enabled, conflict)
       await fresh(ctx, active)
+      ensure(active(), conflict)
       const reply = await post(ctx.base, "mcp/servers/" + pathId(row.id) + (refresh ? "/refresh" : "/connect"), "POST")
       ensure(active() && reply.server_id === row.id, unconfirmed)
       const page = await loadCatalog(ctx.base, ctx.tab)
-      ensure(page.rows.find((r) => r.id === row.id)?.toggle?.enabled, unconfirmed)
+      const after = page.rows.find(r => r.id === row.id)
+      ensure(active() && after?.toggle?.enabled && sameServer(row, after), unconfirmed)
       return { page, notice: refresh ? "已刷新工具列表" : "已提交重连请求，请核对服务状态。" }
     },
   }

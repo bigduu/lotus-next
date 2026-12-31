@@ -1,6 +1,7 @@
 import { ImageDialog, IconButton } from "../lotus-kit"
 import { Image, Scroll, Text, View, signal } from "nsh"
 import { attachmentSource, imageTypeForName, type Attachment } from "./attachments"
+import { ImagePrivacy } from "./ImagePrivacy"
 import type { Conversation } from "./conversation"
 import { localize as l } from "./preferences"
 
@@ -80,6 +81,7 @@ export function AttachmentStrip(props: { chat: Conversation }) {
           </Text>
         </If>
       </If>
+      <ImagePrivacy chat={c} />
       <If when={!!active()}>
         <ImageDialog
           title={active() ? label(active()!) : "图片预览"}
