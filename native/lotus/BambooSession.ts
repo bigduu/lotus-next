@@ -129,10 +129,15 @@ export async function readGroups(connection: Connection): Promise<ModelGroup[]> 
 }
 
 export async function readSession(connection: Connection): Promise<SessionSnapshot> {
-  const response = await request(sessionURL(connection))
+  return (await decodeSession(connection, await request(sessionURL(connection)))).snapshot
+}
+
+export class SessionIdentityError extends Error {}
+
+export async function decodeSession(connection: Connection, response: Response) {
   const { session } = await response.json()
   if (session?.id !== connection.session)
-    throw new Error(
+    throw new SessionIdentityError(
       localize(
         "Bamboo 返回了另一个会话",
         "Bamboo returned a different session.",
@@ -217,7 +222,7 @@ export async function readSession(connection: Connection): Promise<SessionSnapsh
       : null
   const dialogueRoot = session.kind === "root" && !session.parent_session_id &&
     (!session.root_session_id || session.root_session_id === connection.session)
-  return {
+  const snapshot: SessionSnapshot = {
     etag,
     dialogueRoot,
     assistantTitleVersion: dialogueRoot && !session.project_id &&
@@ -270,6 +275,7 @@ export async function readSession(connection: Connection): Promise<SessionSnapsh
     model: session.model_ref?.model ?? session.model ?? "",
     provider: session.model_ref?.provider ?? session.provider,
   }
+  return { snapshot, raw: session as unknown }
 }
 
 export type SessionLifetime = Pick<SessionSnapshot, "birth" | "created">
@@ -412,55 +418,6 @@ export async function saveSession(
         "मौजूदा सेटिंग अनुरोध से अलग हैं।",
       ),
     )
-  return fresh
-}
-
-export type SidebarEdit = { title: string } | { pinned: boolean }
-
-export async function editSidebar(
-  connection: Connection,
-  edit: SidebarEdit,
-  expected: SessionLifetime | undefined,
-  listedCreation: string | undefined,
-  current: () => boolean,
-) {
-  // A list row can omit the birth token. Only the first detail read can
-  // supply it. A previously opened editor always needs an exact match.
-  const before = await readSession(connection)
-  if (!current() || (expected && !matchesLifetime(expected, before)) ||
-      (listedCreation !== undefined && listedCreation !== before.created) || !validRevision(before.etag))
-    throw new Error(
-      localize(
-        "当前会话身份或版本已变化",
-        "The session identity or version changed.",
-        "目前工作階段的身分或版本已變更。",
-        "現在のセッションの識別情報またはバージョンが変わりました。",
-        "L’identité ou la version de la session a changé.",
-        "सत्र की पहचान या संस्करण बदल गया है।",
-      ),
-    )
-  await request(sessionURL(connection), {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json", "If-Match": before.etag },
-    body: JSON.stringify(edit),
-  })
-  const fresh = await readSession(connection)
-  if (
-    !current() ||
-    !matchesLifetime(before, fresh) ||
-    ("title" in edit ? fresh.title !== edit.title : fresh.pinned !== edit.pinned)
-  ) {
-    throw new Error(
-      localize(
-        "会话已更改，请核对最新状态",
-        "The session changed. Check its current state.",
-        "工作階段已變更，請確認最新狀態。",
-        "セッションが変更されました。最新の状態を確認してください。",
-        "La session a changé. Vérifiez son état actuel.",
-        "सत्र बदल गया है। ताज़ा स्थिति जाँचें।",
-      ),
-    )
-  }
   return fresh
 }
 

@@ -74,7 +74,7 @@ for (const scenario of ["search", "side", "tail", "refine", "queued"]) {
 }
 
 for (const scenario of [
-  "actor", "duplicate", "changed", "replace", "reject", "never", "empty", "missing", "hidden",
+  "actor", "revoke", "duplicate", "changed", "replace", "reject", "never", "empty", "missing", "hidden",
 ]) {
   test("lazy transcript lookup discards stale and unreachable targets · " + scenario, async () => {
     const a = await start(scenario)

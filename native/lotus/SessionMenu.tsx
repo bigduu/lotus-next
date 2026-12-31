@@ -18,6 +18,7 @@ type Pending = { target: BatchItem | null; kind: Operation; base: string; sid: s
 
 async function apply(c: Conversation, task: Pending) {
   const { base, sid: id, kind: action, target } = task
+  if (c.sidebarChecks?.has(id)) return
   if (c.busy() || c.connecting() || c.peerLocked?.() || base !== c.base() || !c.list().some((s) => s.id === id)) return
   const url = sessionURL({ base, session: id })
   c.busy.set(true)
@@ -25,7 +26,7 @@ async function apply(c: Conversation, task: Pending) {
   try {
     if (action !== "generate") {
       const stillCurrent = () => {
-        if (!target || !task.current() || c.base() !== base || c.connecting() || c.peerLocked?.()) return false
+        if (!target || !task.current() || c.sidebarChecks?.has(id) || c.base() !== base || c.connecting() || c.peerLocked?.()) return false
         if (action === "delete" && c.hasDetachedDraft?.(id)) return false
         const rows = c.list().filter((s) => s.id === id)
         if (rows.length !== 1 || rows[0].is_running || rows[0].thinking_mode === "ultra") return false
@@ -63,7 +64,7 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
   const title = () => props.session.title || shell("untitled")
   const active = () => id() === c.selected()
   const open = signal(false),
-    editing = signal(false),
+    editing = signal<ReturnType<Conversation["beginRename"]> | null>(null),
     name = signal("")
   const placement = signal<{ origin: Origin; title: string; kind: "section" | "category" } | null>(null)
   const quick = signal("")
@@ -80,12 +81,14 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
   const ongoing = () => props.session.is_running || (active() && c.running())
   const restricted = () =>
     !history() || ongoing() || props.session.thinking_mode === "ultra" || (active() && c.info()?.mode === "ultra")
+  // Keep navigation and copying available while an edit is unresolved.
+  const awaitingEdit = () => !!c.sidebarChecks?.has(id())
   const blocked = (key: string) => restricted() || (key === "delete" && c.hasDetachedDraft?.(id()))
   function canConfirm(task: Pending | null) {
     return (
       !!task &&
       task.current() &&
-      !locked() &&
+      !locked() && !awaitingEdit() &&
       task.base === c.base() &&
       task.sid === id() &&
       task.title === title() &&
@@ -96,11 +99,11 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
     id: key,
     label,
     danger,
-    disabled: danger && blocked(key),
+    disabled: (danger && blocked(key)) || (key !== "copy" && awaitingEdit()),
     glyph: <Icon name={icon} color={token(danger ? "destructive" : "muted-foreground")} />,
   })
   function choose(key: string) {
-    if (locked() || (local() && key !== "copy" && !(key === "delete" && history()))) return
+    if (locked() || (key !== "copy" && awaitingEdit()) || (local() && key !== "copy" && !(key === "delete" && history()))) return
     if (key === "category" || key === "section") {
       const selected = origin()
       if (selected && (key === "category" ? supported() : selected.project))
@@ -111,7 +114,7 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
     if (key === "pin") void c.pin(id(), !props.session.pinned)
     if (key === "rename") {
       name.set(title())
-      editing.set(true)
+      editing.set(c.beginRename(id()))
     }
     if (key === "copy")
       void Clipboard.writeText(id())
@@ -140,7 +143,7 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
       style={{ borderLeftWidth: 2, borderColor: active() ? token("foreground") : "transparent" }}
     >
       <If
-        when={editing()}
+        when={!!editing()}
         else={
           <>
             <View
@@ -222,7 +225,7 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
                                   dreamRunning(c) ? text("project_dream_running") : text("project_dream_run"),
                                   "stars",
                                 ),
-                                disabled: dreamRunning(c),
+                                disabled: awaitingEdit() || dreamRunning(c),
                               },
                             ]
                           : []),
@@ -248,13 +251,14 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
           variant="compact"
           class="h-8 flex-1 px-2"
           onKeyDown={(e) => {
-            if (e.key === "Escape") editing.set(false)
+            if (e.key === "Escape") editing.set(null)
           }}
-          onBlur={() => editing.set(false)}
+          onBlur={() => editing.set(null)}
           onSubmit={() => {
-            if (name().trim())
-              void c.rename(id(), name()).then((ok) => {
-                if (ok) editing.set(false)
+            const save = editing()
+            if (save && name().trim())
+              void save(name()).then((ok) => {
+                if (ok && editing() === save) editing.set(null)
               })
           }}
         />

@@ -12,6 +12,7 @@ import { FollowupLink } from "./followups/Page"
 import type { Ledger } from "./ledger/Controller"
 import { LedgerLink } from "./ledger/Page"
 import { SessionList } from "./SessionList"
+import { SidebarRecheck } from "./SidebarRecheck"
 
 export function Navigation(props: { chat: Conversation; ledger: Ledger; followups: Followups; width?: number; close: () => void; collapse: () => void }) {
   const c = props.chat,
@@ -334,6 +335,7 @@ export function Navigation(props: { chat: Conversation; ledger: Ledger; followup
           </If>
         </View>
       </View>
+      <SidebarRecheck checks={c.sidebarChecks} />
       <SessionList chat={c} query={query()} close={props.close} />
 
       <View class="h-[52px] flex-row items-center border-t border-border pr-3">

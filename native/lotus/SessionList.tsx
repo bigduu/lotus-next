@@ -242,7 +242,9 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
     else closed.add(id)
     folds.set(closed)
   }
-  const candidate = (item: Listed) => member(c.base(), item, c.historyLifetimes?.(item.id))
+  // Selection and the final preflight must agree if a receipt became uncertain.
+  const candidate = (item: Listed) => c.sidebarChecks?.has(item.id)
+    ? null : member(c.base(), item, c.historyLifetimes?.(item.id))
   const protectedItem = (item: Listed) =>
     !candidate(item) || c.list().filter((s) => s.id === item.id).length !== 1
   const picked = (item: Listed) => selection()?.targets.some((t) => sameTarget(candidate(item), t)) ?? false

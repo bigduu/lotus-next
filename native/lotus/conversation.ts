@@ -19,7 +19,7 @@ import { commandWait, canCancelCommand, cancelCommand } from "./CommandObservati
 import { createDock } from "./WorkbenchLayout"
 import { pendingImports } from "./PendingImports"
 import { isLocalTextChatId, loopback, observeLocalTurn } from "./LocalChat"
-import { connectionAuthorization, isBundledEngine, managedOrigin, sameAuthorization, signIn, signOut, type SignIn } from "./Transport"
+import { connectionAuthorization, isBundledEngine, managedOrigin, sameAuthorization, signIn, signOut, watchAuthorization, type SignIn } from "./Transport"
 import { exceedsChatLimit } from "../../src/lib/chatImagePolicy"
 import { imageAdmission, reviewImages } from "./ImageAdmission"
 import { imageDraft, type Attachment } from "./attachments"
@@ -51,10 +51,11 @@ import {
   type TranscriptRow,
 } from "./messageProjection"
 import type { ModelGroup, PickerModelRef, PickerSelection, OrdinaryEffort } from "./modelEffort"
+import { editSidebar, SidebarChanged, sidebarTarget, verifySidebarVersion, type SidebarCheck, type SidebarEdit, type SidebarView } from "./SidebarReceipt"
+import { createSidebarChecks } from "./SidebarRecheck"
+import { sameTarget } from "./SessionBatch"
 import {
   BambooResponseError,
-  editSidebar,
-  type SidebarEdit,
   type PermissionMode,
   readGroups,
   readSession,
@@ -122,6 +123,7 @@ export interface AutomationActions {
   loopTitle(): string
 }
 interface Companion {
+  sidebarView(sid: string): SidebarView
   base(): string
   busy(): boolean
   connecting(): boolean
@@ -335,11 +337,15 @@ export function createConversation(primary: Primary | false = false, restoreBack
     if (sid === selected() && activeLifetime) return activeLifetime
     return drafts.get(draftKey(sid))?.lifetime
   }
+  // Menus and pending sidebar checks must react to a newly loaded detail.
+  // Otherwise retain the last known lifetime, even while a read is pending.
+  const visibleLifetime = (sid: string): SessionLifetime | undefined =>
+    (sid === selected() ? info() : null) ?? observedLifetime(sid) ?? sidebarChecks.previous(sid, list())
   // Deleting a row also drops parked edits and the split pane's copy.
   // Only share their witnesses, never the drafts themselves.
   function historyLifetimes(sid: string): SessionLifetime[] {
     const known = peer()?.historyLifetimes(sid) ?? []
-    const seen = (sid === selected() ? info() : null) ?? observedLifetime(sid)
+    const seen = visibleLifetime(sid)
     if (seen) known.push({ birth: seen.birth, created: seen.created })
     return known
   }
@@ -832,8 +838,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
   async function loadOlder(more?: (window: HistoryWindow) => boolean) {
     const start = lines().window
     if (!start?.before) return
-    const ref = target(), g = generation, wasOwner = owner()
-    const authorized = () => valid(g) && !connecting() && base() === ref.base && owner() === wasOwner
+    const ref = target(), authorized = sidebarView(ref.session).authorized
     if (!authorized()) return
     const page = await readHistoryPrefix(start, cursor => api.history(ref, cursor), edge => {
       const current = lines().window
@@ -1030,6 +1035,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
   function forgetSession(sid: string, deleted: SessionLifetime) {
     peer()?.forgetSession(sid, deleted)
     if (!base() || !sid || destroyed) return
+    sidebarChecks.forget(sid)
     const key = draftKey(sid)
     drafts.delete(key)
     // A single confirmed deletion names one lifetime. An unbound local
@@ -1050,6 +1056,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     if (ids) {
       const gone = new Set(ids)
       for (const sid of gone) {
+        sidebarChecks.forget(sid)
         drafts.delete(draftKey(sid))
         recovery.forget(base(), sid)
         retention.forget(base(), sid)
@@ -1154,6 +1161,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     magpieConnection.set(null)
     magpieReview.set(null)
     serviceGeneration++
+    sidebarChecks.reset()
     ++defaultsRead
     if (interrupted) {
       // The host may stay alive while this particular account loses access.
@@ -1340,6 +1348,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
         retention.forget(origin)
       }
       serviceGeneration++
+      sidebarChecks.reset()
       serviceVersion = version
       defaultModel = defaults?.model
       defaultUltra = provider?.ultra ?? false
@@ -2103,50 +2112,98 @@ export function createConversation(primary: Primary | false = false, restoreBack
     draftPermission.set(mode)
     return true
   }
-  async function sidebar(sid: string, edit: SidebarEdit) {
+  function sidebarRow(sid: string) {
+    return sidebarTarget(base(), list(), sid, visibleLifetime(sid))
+  }
+  function sidebarView(sid: string): SidebarView {
+    // Drafts can survive a new visit to the same profile. Bind edits and
+    // their receipts to the live authorization at the start of this visit.
+    const g = generation, service = serviceGeneration, origin = base(), wasOwner = owner()
+    const indexAtStart = listRead, detailAtStart = infoRead
+    const visit = profileVisit(origin), sameAccount = watchAuthorization(origin)
+    const connected = () => sameService(service) && base() === origin && owner() === wasOwner &&
+      admittedHere() && sameAccount() && (!visit || visit.current())
+    const authorized = () => valid(g) && !connecting() && connected()
+    const target = sidebarRow(sid)
+    return {
+      target,
+      participates: !!target || sid === selected() || !!visibleLifetime(sid) || list().some(row => row.id === sid),
+      connected,
+      authorized,
+      detail: () => sid === selected() ? info() : null,
+      current: () => {
+        // Only supersede a read issued before this operation. A later index or
+        // selected detail may still reveal a replacement, even if it is slow.
+        if (!authorized() || indexAtStart !== listRead || (sid === selected() && detailAtStart !== infoRead)) return false
+        const latest = sidebarRow(sid)
+        return sameTarget(target, latest) && target?.witnessed === latest?.witnessed &&
+          target?.title_version === latest?.title_version &&
+          target?.title_generated === latest?.title_generated
+      },
+      publish: ({ snapshot, fields }, readOnly) => {
+        sidebarChecks.remember(sid, snapshot, connected)
+        // Keep loaded pages. An older index request must not undo the confirmed row.
+        ++listRead
+        list.update((items) => items.map((s) => (s.id === sid ? { ...s, ...fields } : s)))
+        if (sid !== selected()) return
+        if (info() && activeLifetime) {
+          ++infoRead
+          activeLifetime = { birth: snapshot.birth, created: snapshot.created }
+          info.set(snapshot)
+        } else if (!readOnly) {
+          // An edit receipt cannot validate a restored draft or pending mode
+          // recovery. A manual check must never initiate a recovery POST.
+          void refreshInfo(g)
+        }
+      },
+    }
+  }
+  function sidebarPeer(sid: string) {
+    const other = peer()?.sidebarView(sid)
+    return other?.participates ? other : undefined
+  }
+  const sidebarChecks = createSidebarChecks({
+    view: sidebarView, peer: sidebarPeer, target: sidebarRow,
+    offPage: ({ session, birth, created }) => {
+      if (list().length >= total() || list().some(row => row.id === session)) return false
+      const seen = visibleLifetime(session)
+      return !seen || (seen.birth === birth && seen.created === created)
+    },
+    blocked: () => busy() || connecting() || peerLocked(),
+  })
+  async function sidebar(sid: string, edit: SidebarEdit, view = sidebarView(sid)) {
     const g = generation
-    if (busy() || connecting() || !base() || !list().some((s) => s.id === sid)) return false
+    if (busy() || peerLocked() || !base() || !view.authorized() || sidebarChecks.has(sid)) return false
+    const split = sidebarPeer(sid), detailAtStart = infoRead
+    let submitted: SidebarCheck | undefined
     sessionBusy.set(true)
     notice.set("")
     try {
-      const listed = list().find((item) => item.id === sid)
-      const seen = observedLifetime(sid)
-      const fresh = await editSidebar(
-        { base: base(), session: sid },
-        edit,
-        seen,
-        listed?.created_at,
-        () => valid(g),
-      )
-      if (!valid(g)) return false
-      if (sid === selected()) {
-        if (info() && activeLifetime) {
-          ++infoRead
-          activeLifetime = { birth: fresh.birth, created: fresh.created }
-          info.set(fresh)
-        } else {
-          // A sidebar receipt cannot validate a restored draft or replace a pending mode recovery.
-          await refreshInfo(g)
-          if (!valid(g)) return false
-        }
-      }
-      list.update((items) => items.map((s) => (s.id === sid ? { ...s, ...edit } : s)))
-      if (peer()?.selected() === sid) peer()?.refreshCurrent()
-      else void peer()?.refreshList()
-      void refreshList()
+      const receipt = await editSidebar(view, split, edit, check => { submitted = check })
+      verifySidebarVersion(receipt, view, split)
+      batch(() => {
+        view.publish(receipt)
+        split?.publish(receipt)
+      })
       return true
     } catch (e) {
-      if (valid(g)) {
-        notice.set(messageOf(e))
-        if (sid === selected()) await refreshInfo(g)
+      if (view.authorized()) {
+        const message = messageOf(e)
+        notice.set(message)
+        if (submitted) sidebarChecks.add(submitted, view, () => {
+          if (valid(g) && notice() === message) notice.set("")
+        })
+        if (e instanceof SidebarChanged && sid === selected() && infoRead === detailAtStart) await refreshInfo(g)
       }
       return false
     } finally {
       if (valid(g)) sessionBusy.set(false)
     }
   }
-  const rename = (sid: string, title: string) =>
-    title.trim() ? sidebar(sid, { title: title.trim() }) : Promise.resolve(false)
+  const beginRename = (sid: string) => {
+    const view = sidebarView(sid)
+    return (name: string) => name.trim() ? sidebar(sid, { title: name.trim() }, view) : Promise.resolve(false)
+  }
   const pin = (sid: string, pinned: boolean) => sidebar(sid, { pinned })
   function chooseModel(model: PickerModelRef) {
     if (selected()) void save({ model })
@@ -2312,7 +2369,9 @@ export function createConversation(primary: Primary | false = false, restoreBack
     forgetSession,
     historyLifetimes,
     hasDetachedDraft,
-    rename,
+    beginRename,
+    sidebarView,
+    sidebarChecks,
     pin,
     permission,
     choosePermission,

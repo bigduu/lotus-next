@@ -13,7 +13,7 @@ const ids = rows.map(row => row.id)
 if (scenario === "hidden") ids.push("row-400")
 const notice = signal("")
 const searchJump = signal<ReturnType<Conversation["searchJump"]>>(null)
-const show = signal(true), actor = signal("original")
+const show = signal(true), authorized = signal(true), actor = signal("original")
 const approached = signal(0), reads = signal(0)
 const externalKey = signal("")
 const jump = (index: number) => searchJump.set({
@@ -22,7 +22,7 @@ const jump = (index: number) => searchJump.set({
 const chat = {
   base: () => "fixture", selected: () => "history",
   info: () => ({ birth: actor(), created: "time" }),
-  sideTarget: () => "scope",
+  owner: authorized, sidebarView: () => ({ authorized }), sideTarget: () => "scope",
   rows: () => rows, loading: () => false, notice, searchJump,
   lines: () => ({ window: { before: start ? "earlier" : null, start, ids } }),
   async loadOlder() { reads.update(n => n + 1) },
@@ -48,10 +48,11 @@ function Pane() {
     timer = setTimeout(() => exposed.set(true), scenario === "manual" || scenario === "page" ? 300 : 30)
   }
   function anchor(index: number, ref: ViewRef) {
-    if (index === 80 && ["duplicate", "actor", "changed", "reject"].includes(String(scenario))) {
+    if (index === 80 && ["revoke", "duplicate", "actor", "changed", "reject"].includes(String(scenario))) {
       const real = ref
       ref = { measure: async () => {
         const result = await real.measure()
+        if (scenario === "revoke") authorized.set(false)
         if (scenario === "duplicate") ids[54] = ids[80]
         if (scenario === "changed") ids[80] = "other"
         if (scenario === "actor") actor.set("replacement")

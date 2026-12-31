@@ -291,7 +291,8 @@ export function createTranscriptScroll(c: Conversation) {
 
   function pageRequest(initial: SessionLifetime | undefined) {
     const epoch = visit, token = revision
-    const sameSession = () => session() === current && matchesLifetime(initial ?? {}, c.info() ?? {})
+    const authorized = c.sidebarView?.(c.selected()).authorized
+    const sameSession = () => session() === current && matchesLifetime(initial ?? {}, c.info() ?? {}) && authorized?.() !== false
     function published(start: number) {
       // Returning to latest cancels the reading position or search, but the
       // in-flight page is still prepended. Pin its new end in this commit,
