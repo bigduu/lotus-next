@@ -1,10 +1,13 @@
-import { request, type PermissionMode } from "./BambooSession"
+import { BambooResponseError, request, type PermissionMode } from "./BambooSession"
+import { sameAuthorization } from "./Transport"
+import { memoryClient, overviewIssue, type OverviewIssue } from "./CatalogMemory"
+import { MCP_SERVER_ID_PATTERN } from "../../src/services/mcp/types"
+import { connection, parseStatus, statusLabels, type Connection } from "../../src/services/mcp/connection"
 import { permissionModes } from "../../src/shared/i18n/permissionModes"
 import { catalog } from "./locales/catalog"
 import { text as tr, localize as l } from "./preferences"
 
 export type Data = Record<string, unknown>
-type Rule = { pattern: string; match_type: string; enabled: boolean }
 type Policy = { revision: number; mode: PermissionMode; handoff?: boolean }
 export type Entry = {
   id: string
@@ -12,35 +15,33 @@ export type Entry = {
   summary: string
   category: string
   details: string[]
+  connections?: { id: string; server?: Entry }[]
+  connectionState?: Connection
   fraction?: number
   rename?: boolean
   toggle?: { enabled: boolean; stamp?: string }
 }
 export type Page = {
+  memoryIssue?: OverviewIssue
   rows: Entry[]
   summary?: string
   policy?: Policy
   ask?: string[]
-  rules?: Rule[]
 }
 export type Change =
-  | { type: "toggle"; entry: Entry }
+  | { type: "toggle"; entry: Entry; plugin?: Entry }
   | { type: "ask"; rule: string }
   | { type: "rename"; entry: Entry; name: string }
   | { type: "mode"; value: string }
   | { type: "handoff"; value: boolean }
-  | { type: "mask"; pattern: string; match: string }
   | { type: "prompt"; name: string; content: string }
 
 const endpoints: Record<string, string> = {
   mcp: "mcp/servers",
   plugins: "plugins",
-  skills: "skills?include_disabled=true&include_management=true&refresh=true",
   prompts: "prompt-presets",
   schedules: "schedules",
-  jiandu: "metrics/memory/summary",
   permissions: "bamboo/permission/default-session-mode",
-  masking: "bamboo/keyword-masking",
 }
 const url = (base: string, path: string) => base + "/api/v1/" + path
 function check(value: unknown): asserts value {
@@ -68,10 +69,12 @@ function bool(value: unknown) {
 }
 const enabledLabel = (enabled: boolean) => catalog(enabled ? "active" : "disabled")
 function label(value: unknown) {
-  const text = string(value)
+  return catalogText(string(value), "内容已隐藏")
+}
+export function catalogText(text = "", hidden = tr("share_hidden_value")) {
   // No raw URLs, launch arguments, error strings, rule bodies or credentials in cards.
   return /:\/\/|(?:bearer\s|password|token\s*[:=]|api[_-]?key\s*[:=]|sk-[a-z0-9_-]{8,})/i.test(text)
-    ? "内容已隐藏"
+    ? hidden
     : text
 }
 function date(value: unknown) {
@@ -79,6 +82,9 @@ function date(value: unknown) {
   const d = new Date(string(value))
   check(Number.isFinite(d.getTime()))
   return d.toLocaleString()
+}
+export function catalogDenied(error: unknown) {
+  return error instanceof BambooResponseError && [401, 403].includes(error.status)
 }
 export async function get(base: string, path: string) {
   return object(await (await request(url(base, path), { cache: "no-store" })).json())
@@ -117,28 +123,26 @@ const breakdownLabels: Record<string, string> = {
   contradicted: "存在冲突",
   archived: "已归档",
 }
-function overview(data: Data): Page {
-  check(data.scope == null && data.project_key == null)
-  const total = count(data.total_memories),
-    projects = count(data.project_count)
-  function breakdown(name: string, source: unknown, keys: string[]) {
-    const values = object(source)
-    check(Object.keys(values).every((k) => keys.includes(k)))
-    const items = keys.map((k) => count(values[k] === undefined ? 0 : values[k]))
-    check(items.reduce((a, b) => a + b, 0) === total)
-    return keys.map((key, i) => ({
+async function overview(base: string): Promise<Page> {
+  const data = await memoryClient(base).getOverview().catch(overviewIssue)
+  // A failed aggregate is not an empty inventory. The page can still host
+  // the explicit setup check and its separately confirmed actions.
+  if (typeof data === "string") return { rows: [], memoryIssue: data }
+  const total = data.totalMemories
+  function breakdown(name: string, values: Record<string, number>) {
+    return Object.entries(values).map(([key, n]) => ({
       id: name + key,
       title: breakdownLabels[key],
       category: name,
-      summary: items[i] + " 条",
-      fraction: total ? items[i] / total : 0,
-      details: ["占记忆总数 " + (total ? ((100 * items[i]) / total).toFixed(1) : 0) + "%"],
+      summary: n + " 条",
+      fraction: total ? n / total : 0,
+      details: ["占记忆总数 " + (total ? ((100 * n) / total).toFixed(1) : 0) + "%"],
     }))
   }
   const rows = [
-    ...breakdown("范围", data.by_scope, ["global", "project"]),
-    ...breakdown("类型", data.by_type, ["user", "feedback", "project", "reference"]),
-    ...breakdown("状态", data.by_status, ["active", "stale", "superseded", "contradicted", "archived"]),
+    ...breakdown("范围", { global: data.globalMemories, project: data.projectMemories }),
+    ...breakdown("类型", data.byType),
+    ...breakdown("状态", data.byStatus),
   ]
   return {
     rows: total ? rows : [],
@@ -146,11 +150,11 @@ function overview(data: Data): Page {
       "共 " +
       total +
       " 条记忆 · " +
-      projects +
+      data.projectCount +
       " 个项目\n最近索引  " +
-      date(data.last_reindex_at) +
+      date(data.lastReindexAt) +
       "    最近整理  " +
-      date(data.last_dream_at),
+      date(data.lastDreamAt),
   }
 }
 function policy(data: Data): Policy {
@@ -166,29 +170,33 @@ function policy(data: Data): Policy {
         : bool(data.supervisor_approval_handoff_enabled),
   }
 }
-function readRules(data: Data): Rule[] {
-  return list(data.entries).map((raw) => {
-    const x = object(raw)
-    check(x.match_type === "exact" || x.match_type === "regex")
-    return { pattern: string(x.pattern), match_type: x.match_type, enabled: bool(x.enabled) }
-  })
-}
 const degraded = () => l("服务降级", "Degraded", "服務降級", "機能制限中", "Service dégradé", "सेवा सीमित है")
-function mcpStatus(state: string) {
-  switch (state) {
-    case "ready":
-      return tr("plugin_connected")
-    case "connecting":
-      return tr("connecting_a898478b")
-    case "degraded":
-      return degraded()
-    case "error":
-      return l("连接异常", "Connection error", "連線異常", "接続エラー", "Erreur de connexion", "कनेक्शन में त्रुटि")
-    case "stopped":
-      return tr("stopped_f006455e")
-    default:
-      return l("状态未知", "Unknown status", "狀態未知", "状態不明", "État inconnu", "स्थिति अज्ञात")
+function mcpObservation(item: Data, enabled: boolean) {
+  // Older inventories flattened runtime fields onto the server. Newer hosts
+  // supply them under runtime, sometimes with only the counters at top level.
+  const runtime = object(item.runtime ?? item)
+  function history(key: string) {
+    const value = runtime[key] ?? item[key]
+    check(value == null || typeof value === "string")
+    return value ?? undefined
   }
+  const toolCount = count(runtime.tool_count ?? item.tool_count ?? 0)
+  const restartCount = count(runtime.restart_count ?? item.restart_count ?? 0)
+  const lastPing = history("last_ping_at")
+  const state = connection({
+    enabled,
+    runtime: {
+      status: parseStatus(runtime.status ?? item.status),
+      tool_count: toolCount,
+      restart_count: restartCount,
+      last_ping_at: lastPing,
+      connected_at: history("connected_at"),
+      disconnected_at: history("disconnected_at"),
+      last_error: history("last_error"),
+    },
+  }, true)
+  // Keep diagnostic text out of both the rendered row and its search index.
+  return { state, toolCount, restartCount, lastChecked: lastPing == null ? undefined : date(lastPing) } as const
 }
 function pluginStatus(state: string) {
   switch (state) {
@@ -302,11 +310,6 @@ function schedule(trigger: Data) {
     )
   return tag
 }
-function skillConfig(data: Data) {
-  const skills = data.skills === undefined ? {} : object(data.skills)
-  const disabled = new Set(skills.disabled === undefined ? [] : list(skills.disabled).map((v) => string(v).trim()))
-  return { skills, disabled }
-}
 // A display label can be redacted or shared. Only compare original names
 // when checking the service state before and after a rename.
 const entryNames = new WeakMap<Entry, string>()
@@ -336,6 +339,14 @@ function promptPage(data: Data): Page {
 // Keep the private launch arguments out of renderable entries. Do not connect
 // a replacement command or URL that appeared while the dialog was open.
 const launchTargets = new WeakMap<Entry, string>()
+// Retain the install source for equality only. It may contain a private path,
+// registry or URL that must not be exposed to the card or its edit form.
+const pluginSources = new WeakMap<Entry, string>()
+function sourceIdentity(value: Data) {
+  return JSON.stringify(value, (_, part) =>
+    part && typeof part === "object" && !Array.isArray(part)
+      ? Object.fromEntries(Object.keys(part).sort().map(key => [key, part[key]])) : part)
+}
 // Editing data stays out of list rows, accessibility labels and search.
 const originals = new WeakMap<Entry, Data>()
 export function original(row: Entry) {
@@ -396,13 +407,28 @@ function editData(tab: string, item: Data): Data {
     task_tools,
   } = config
   const { command, args, cwd, url, connect_timeout_ms, startup_timeout_ms } = transport
-  const keys =
-    transport.type === "stdio"
-      ? Object.keys(object(transport.env ?? {}))
-      : list(transport.headers ?? []).map((h) => string(object(h).name))
+  const keys: string[] = [], unconfigured: string[] = []
+  if (transport.type === "stdio") {
+    for (const [name, value] of Object.entries(object(transport.env ?? {}))) {
+      check(value === true || typeof value === "string")
+      keys.push(name)
+      if (typeof value === "string" && !value.trim()) unconfigured.push(name)
+    }
+  } else {
+    for (const raw of list(transport.headers ?? [])) {
+      const header = object(raw), key = string(header.name)
+      check(header.configured === undefined || typeof header.configured === "boolean")
+      keys.push(key)
+      // A legacy name-only header can still be kept, but cannot establish
+      // that a newly supplied credential was actually configured.
+      const configured = header.configured ?? (typeof header.value === "string" && !!header.value.trim())
+      if (!configured) unconfigured.push(key)
+    }
+  }
   return {
     id: id ?? item.id,
     name: name ?? item.name,
+    registrationName: item.name ?? name ?? item.id,
     enabled: enabled ?? item.enabled,
     request_timeout_ms,
     healthcheck_interval_ms,
@@ -419,12 +445,16 @@ function editData(tab: string, item: Data): Data {
       connect_timeout_ms,
       startup_timeout_ms,
       keys: keys.sort(),
+      unconfigured: unconfigured.sort(),
     },
   }
 }
 export async function loadCatalog(base: string, tab: string): Promise<Page> {
+  if (base && tab === "jiandu") return overview(base)
   check(base && Object.prototype.hasOwnProperty.call(endpoints, tab))
+  const account = sameAuthorization(base)
   const data = await get(base, endpoints[tab])
+  check(account())
   const page = await readCatalog(base, tab, data)
   const inventory: Record<string, string> = {
     mcp: "servers",
@@ -434,10 +464,84 @@ export async function loadCatalog(base: string, tab: string): Promise<Page> {
   }
   if (inventory[tab]) {
     const records = list(data[inventory[tab]])
-    page.rows.forEach((row, index) => originals.set(row, editData(tab, object(records[index]))))
+    page.rows.forEach((row, index) => {
+      const item = object(records[index])
+      originals.set(row, editData(tab, item))
+      if (tab === "plugins") pluginSources.set(row, sourceIdentity(object(item.source)))
+    })
   }
+  if (tab === "plugins") {
+    check(account())
+    await attachConnections(base, page)
+  }
+  check(account())
   return page
 }
+
+// Registration is the only link between an app and an MCP server. A matching
+// display name or a healthy plugin process says nothing about its connections.
+async function attachConnections(base: string, page: Page) {
+  const pending = new Map<Entry, string[]>()
+  const claims = new Map<string, number>()
+  for (const app of page.rows) {
+    const data = original(app)
+    const ids = object(data.registered ?? {}).mcp_server_ids ?? []
+    if (Array.isArray(ids)) {
+      if (!ids.length) continue
+      for (const id of ids)
+        if (typeof id === "string") claims.set(id, (claims.get(id) ?? 0) + 1)
+    }
+    const valid = (id: unknown): id is string =>
+      typeof id === "string" && MCP_SERVER_ID_PATTERN.test(id) && label(id) === id
+    if (data.status !== "installed" || !Array.isArray(ids) || !ids.every(valid) || new Set(ids).size !== ids.length) {
+      app.connections = []
+      continue
+    }
+    pending.set(app, ids)
+  }
+  if (!pending.size) return
+  const servers = new Map<string, Entry>()
+  try {
+    for (const row of (await loadCatalog(base, "mcp")).rows) servers.set(row.id, row)
+  } catch {
+    // The Apps inventory is still useful. Never reuse a previous server snapshot.
+  }
+  for (const [app, ids] of pending)
+    app.connections = ids.map(id => ({ id, server: claims.get(id) === 1 ? servers.get(id) : undefined }))
+}
+
+export function samePlugin(plugin: Entry, current: Entry) {
+  return current.id === plugin.id && current.title === plugin.title && equal(original(current), original(plugin)) &&
+    pluginSources.has(plugin) && pluginSources.get(current) === pluginSources.get(plugin)
+}
+
+export function matchesPluginSource(row: Entry, source: Data) {
+  return pluginSources.get(row) === sourceIdentity(source)
+}
+
+function linkedServer(page: Page, plugin: Entry, id: string) {
+  const app = page.rows.find(item => item.id === plugin.id)
+  check(app && samePlugin(plugin, app))
+  const server = app.connections?.find(item => item.id === id)?.server
+  check(server?.toggle && server.connectionState !== "unknown")
+  return server
+}
+
+export function sameServer(row: Entry, current: Entry) {
+  // A successful switch changes only enabled. Inventory may report new runtime
+  // counters, but authority, launch target and configuration must still match.
+  return row.id === current.id && row.title === current.title &&
+    launchTargets.has(row) && launchTargets.get(row) === launchTargets.get(current) &&
+    equal({ ...original(row), enabled: undefined }, { ...original(current), enabled: undefined })
+}
+
+async function changeServer(base: string, row: Entry, current: Entry, enabled: boolean) {
+  check(sameServer(row, current) && current.toggle?.enabled === !enabled)
+  const path = endpoints.mcp + "/" + pathId(row.id) + (enabled ? "/connect" : "/disconnect")
+  const reply = await write(base, path, "POST")
+  check(reply.server_id === row.id)
+}
+
 async function readCatalog(base: string, tab: string, data: Data): Promise<Page> {
   switch (tab) {
     case "mcp":
@@ -445,13 +549,11 @@ async function readCatalog(base: string, tab: string, data: Data): Promise<Page>
         rows: records(data.servers).map(({ id, item, title }) => {
           const config = object(item.config),
             transport = object(config.transport),
-            runtime = object(item.runtime ?? item),
             enabled = bool(item.enabled)
           check(config.id === undefined || config.id === id)
           const type = string(transport.type)
           check(config.enabled === undefined || config.enabled === enabled)
           check(["stdio", "streamablehttp", "streamable_http"].includes(type))
-          const status = string(runtime.status).toLowerCase()
           const channel = () =>
             type === "stdio"
               ? l(
@@ -467,15 +569,15 @@ async function readCatalog(base: string, tab: string, data: Data): Promise<Page>
             string(transport.command)
             check(transport.args === undefined || list(transport.args).every((a) => typeof a === "string"))
           } else string(transport.url)
-          const toolCount = count(runtime.tool_count ?? 0),
-            restartCount = count(runtime.restart_count ?? 0),
-            lastPing = date(runtime.last_ping_at)
+          const { state, toolCount, restartCount, lastChecked } = mcpObservation(item, enabled)
           const row: Entry = {
             id,
             title,
-            category: enabledLabel(enabled),
+            get category() {
+              return enabledLabel(enabled)
+            },
             get summary() {
-              return channel() + " · " + mcpStatus(status)
+              return channel() + " · " + (state === "degraded" ? degraded() : tr(statusLabels[state]))
             },
             get details() {
               return [
@@ -490,9 +592,10 @@ async function readCatalog(base: string, tab: string, data: Data): Promise<Page>
                 ).replace("{{n}}", String(restartCount)),
                 l("上次检查", "Last checked", "上次檢查", "最終確認", "Dernière vérification", "पिछली जाँच") +
                   "  " +
-                  lastPing,
+                  (lastChecked ?? tr("none_yet_b336a174")),
               ]
             },
+            connectionState: state,
             toggle: { enabled, stamp: type },
           }
           launchTargets.set(row, JSON.stringify([transport.command, transport.args, transport.cwd, transport.url]))
@@ -507,7 +610,8 @@ async function readCatalog(base: string, tab: string, data: Data): Promise<Page>
           check(item.status === "installed" || item.status === "installing")
           const origin = sourceNames[string(source.type)] ?? "其他来源"
           const amount = (key: string) => list(resources[key] ?? []).length
-          const serverCount = amount("mcp_server_ids"),
+          const serverIds = resources.mcp_server_ids ?? [],
+            serverCount = Array.isArray(serverIds) ? serverIds.length : "—",
             skillCount = amount("skill_dirs"),
             promptCount = amount("preset_ids"),
             workflowCount = amount("workflow_filenames")
@@ -549,44 +653,6 @@ async function readCatalog(base: string, tab: string, data: Data): Promise<Page>
           }
         }),
       }
-    case "skills": {
-      const { disabled } = skillConfig(await get(base, "bamboo/config"))
-      const definitions = new Map(records(data.skills).map((r) => [r.id, r.item]))
-      const managed = data.management != null
-      return {
-        rows: records(managed ? object(data.management).entries : data.skills).map(({ id, item, title }) => {
-          const definition = definitions.get(id)
-          const editable =
-            Boolean(definition) && (!managed || item.availability === "ready" || item.availability === "retained")
-          const enabled = !disabled.has(id),
-            quality = object(item.quality ?? {})
-          const score =
-            quality.state === "rated" &&
-            quality.score_version === 1 &&
-            typeof quality.score === "number" &&
-            quality.score <= 100
-              ? count(quality.score) + " / 100"
-              : "暂无评分"
-          return {
-            id,
-            title,
-            category: editable ? enabledLabel(enabled) : "仅查看",
-            summary: item.availability === "retained" ? "保留的版本" : label(id),
-            details: [
-              item.description ? label(item.description) : "暂无说明",
-              "质量评分  " + score,
-              ...(definition?.license ? ["许可  " + label(definition.license)] : []),
-              ...(definition?.compatibility ? ["兼容性  " + label(definition.compatibility)] : []),
-              "关联工具  " +
-                (list(definition?.tool_refs ?? [])
-                  .map((t) => label(t))
-                  .join("、") || "无"),
-            ],
-            toggle: editable ? { enabled } : undefined,
-          }
-        }),
-      }
-    }
     case "prompts":
       return promptPage(data)
     case "schedules":
@@ -633,8 +699,6 @@ async function readCatalog(base: string, tab: string, data: Data): Promise<Page>
           )
         }),
       }
-    case "jiandu":
-      return overview(data)
     case "permissions": {
       const response = await get(base, "bamboo/permission/ask-rules")
       const rules = list(response.rules).map(string)
@@ -654,20 +718,6 @@ async function readCatalog(base: string, tab: string, data: Data): Promise<Page>
             details: [catalog("ruleName") + " " + (i + 1) + " · " + catalog("hidden"), catalog("skipHint")],
           }
         }),
-      }
-    }
-    case "masking": {
-      const rules = readRules(data)
-      return {
-        rules,
-        summary: tr("settings_hint_masking"),
-        rows: rules.map((r, i) => ({
-          id: String(i),
-          title: catalog("ruleName") + " " + (i + 1),
-          category: enabledLabel(r.enabled),
-          summary: catalog(r.match_type === "exact" ? "exact" : "regex"),
-          details: [catalog("hidden")],
-        })),
       }
     }
     default:
@@ -749,22 +799,20 @@ export async function saveCatalog(
     check(stored?.name === name && stored.content === content && stored.is_default === false)
     return promptPage(data)
   }
-  if (change.type === "mask") {
-    check(tab === "masking" && seen.rules && ["exact", "regex"].includes(change.match))
-    const pattern = string(change.pattern)
-    check(!seen.rules.some((r) => r.pattern === pattern && r.match_type === change.match))
-    const next = [...seen.rules, { pattern, match_type: change.match, enabled: true }]
-    const validation = await write(base, path + "/validate", "POST", next)
-    check(validation.valid === true && active())
-    const current = readRules(await get(base, path))
-    check(equal(current, seen.rules) && active())
-    check(equal(readRules(await write(base, path, "POST", next)), next))
+  const { entry: row, plugin } = change
+  if (plugin) {
+    check(tab === "plugins" && seen.rows.includes(plugin) && linkedServer(seen, plugin, row.id) === row && row.toggle)
+    const before = linkedServer(await loadCatalog(base, tab), plugin, row.id)
+    const enabled = !row.toggle.enabled
+    check(active())
+    await changeServer(base, row, before, enabled)
+    check(active())
     const refreshed = await loadCatalog(base, tab)
-    check(equal(refreshed.rules, next))
+    const after = linkedServer(refreshed, plugin, row.id)
+    check(active() && sameServer(row, after) && after.toggle?.enabled === enabled)
     return refreshed
   }
-  const row = change.entry
-  check(row.toggle && seen.rows.includes(row) && ["skills", "mcp", "schedules"].includes(tab))
+  check(row.toggle && seen.rows.includes(row) && ["mcp", "schedules"].includes(tab))
   const id = pathId(row.id),
     enabled = !row.toggle.enabled
   const current = (await loadCatalog(base, tab)).rows.find((r) => r.id === row.id)
@@ -773,25 +821,13 @@ export async function saveCatalog(
     check(entryNames.get(current) === entryNames.get(row) && equal(original(current), original(row)))
     const reply = await write(base, path + "/" + id, "PATCH", { enabled })
     check(reply.id === row.id && reply.enabled === enabled)
-  } else if (tab === "mcp") {
-    check(launchTargets.has(row) && launchTargets.get(row) === launchTargets.get(current))
-    const reply = await write(base, path + "/" + id + (enabled ? "/connect" : "/disconnect"), "POST")
-    check(reply.server_id === row.id)
   } else {
-    const config = await get(base, "bamboo/config")
-    const { skills, disabled } = skillConfig(config)
-    check(disabled.has(row.id) === enabled && active())
-    if (enabled) disabled.delete(row.id)
-    else disabled.add(row.id)
-    // Preserve model limits for compatibility with older Bamboo versions.
-    // Never replay the rest of a redacted Bamboo config.
-    await write(base, "bamboo/config", "POST", {
-      skills: { ...skills, disabled: [...disabled].sort() },
-      model_limits: config.model_limits,
-    })
+    await changeServer(base, row, current, enabled)
   }
+  check(active())
   const refreshed = await loadCatalog(base, tab)
-  check(refreshed.rows.find((r) => r.id === row.id)?.toggle?.enabled === enabled)
+  const after = refreshed.rows.find((r) => r.id === row.id)
+  check(active() && after?.toggle?.enabled === enabled && (tab !== "mcp" || sameServer(row, after)))
   return refreshed
 }
 

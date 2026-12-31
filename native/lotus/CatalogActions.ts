@@ -1,6 +1,7 @@
 import { request } from "./BambooSession"
-import { loadCatalog, original, pathId, type Page, type Entry, type Data } from "./CatalogService"
-import { ensure, object, conflict, unconfirmed } from "./ProviderAPI"
+import { catalogDenied, loadCatalog, original, pathId, samePlugin, type Page, type Entry, type Data } from "./CatalogService"
+import { ensure, object, conflict, unconfirmed, SettingError } from "./ProviderAPI"
+import { catalog } from "./locales/catalog"
 
 export type Values = Record<string, string>
 export type Field = {
@@ -61,12 +62,22 @@ export async function post(base: string, path: string, method: string, body?: un
   ensure(object(result), unconfirmed)
   return result
 }
+// Use only for reads preceding a mutation. Preserve the editor on a
+// temporary failure. Denial retires the whole selection.
+export function readBeforeChange<T>(request: Promise<T>) {
+  return request.catch(error => {
+    if (catalogDenied(error)) throw error
+    throw new SettingError(catalog("loadError"))
+  })
+}
 export async function fresh(ctx: Context, active: () => boolean) {
-  const page = await loadCatalog(ctx.base, ctx.tab)
+  ensure(active(), conflict)
+  const request = loadCatalog(ctx.base, ctx.tab)
+  const page = await (ctx.tab === "plugins" || ctx.tab === "mcp" ? readBeforeChange(request) : request)
   ensure(active(), conflict)
   if (ctx.row) {
     const current = page.rows.find((r) => r.id === ctx.row!.id)
-    ensure(current && same(original(current), original(ctx.row)), conflict)
+    ensure(current && (ctx.tab === "plugins" ? samePlugin(ctx.row, current) : same(original(current), original(ctx.row))), conflict)
   }
   return page
 }
@@ -94,6 +105,7 @@ export function removeItem(context: Context, row: Entry): Action {
     async apply(_, active) {
       ensure(paths[tab] && (tab !== "prompts" || row.rename))
       await fresh(context, active)
+      ensure(active(), conflict)
       const reply = await post(base, paths[tab] + "/" + pathId(row.id), "DELETE")
       const valid =
         tab === "mcp"
@@ -147,36 +159,12 @@ export function promptAction(ctx: Context, row: Entry): Action {
   }
 }
 export function ruleAction(ctx: Context, row: Entry, remove: boolean): Action {
-  const index = Number(row.id),
-    mask = ctx.tab === "masking"
-  const rules = ctx.page.rules ?? [],
-    ask = ctx.page.ask ?? []
-  const saved = rules[index]
-  const old = mask ? saved?.pattern : ask[index]
+  const index = Number(row.id)
+  const ask = ctx.page.ask ?? []
+  const old = ask[index]
   const fields: Field[] = remove
     ? []
-    : [
-        {
-          key: "pattern",
-          label: mask ? "替换匹配内容" : "替换审批规则",
-          masked: true,
-          placeholder: mask ? "留空保留当前内容" : "输入完整新规则",
-        },
-        ...(mask
-          ? [
-              {
-                key: "match",
-                label: "匹配方式",
-                value: saved.match_type,
-                options: [
-                  { value: "exact", label: "精确匹配" },
-                  { value: "regex", label: "正则表达式" },
-                ],
-              },
-              bool("enabled", "启用", saved.enabled),
-            ]
-          : []),
-      ]
+    : [{ key: "pattern", label: "替换审批规则", masked: true, placeholder: "输入完整新规则" }]
   return {
     id: remove ? "remove" : "edit",
     title: remove ? "删除规则" : "编辑规则",
@@ -185,36 +173,10 @@ export function ruleAction(ctx: Context, row: Entry, remove: boolean): Action {
     action: remove ? "删除" : "保存",
     review(v) {
       ensure(old && Number.isInteger(index))
-      if (!remove && !mask) required(v.pattern, "新规则")
-      return (
-        (remove ? "删除" : "更新") +
-        "第 " +
-        (index + 1) +
-        " 条" +
-        (mask ? "脱敏规则，可能影响发给模型的文本，无法保证日志脱敏。" : "强制审批规则，可能改变后续工具调用的确认要求。")
-      )
+      if (!remove) required(v.pattern, "新规则")
+      return (remove ? "删除" : "更新") + "第 " + (index + 1) + " 条强制审批规则，可能改变后续工具调用的确认要求。"
     },
     async apply(v, active) {
-      if (mask) {
-        const pattern = v.pattern || old
-        const next = remove
-          ? rules.filter((_, i) => i !== index)
-          : rules.map((r, i) => (i === index ? { pattern, match_type: v.match, enabled: v.enabled === "yes" } : r))
-        ensure(
-          remove || !rules.some((r, i) => i !== index && r.pattern === pattern && r.match_type === v.match),
-          "此规则已存在。",
-        )
-        const path = "bamboo/keyword-masking"
-        const check = await post(ctx.base, path + "/validate", "POST", next)
-        ensure(active() && check.valid === true, "请检查规则格式。")
-        const current = await loadCatalog(ctx.base, ctx.tab)
-        ensure(active() && same(current.rules, rules), conflict)
-        await post(ctx.base, path, "POST", next)
-        ensure(active(), unconfirmed)
-        const page = await loadCatalog(ctx.base, ctx.tab)
-        ensure(same(page.rules, next), unconfirmed)
-        return { page }
-      }
       ensure(ctx.page.ask && ctx.page.policy)
       const next = remove ? ask.filter((_, i) => i !== index) : ask.map((r, i) => (i === index ? v.pattern.trim() : r))
       ensure(new Set(next).size === next.length, "此规则已存在。")

@@ -1,11 +1,18 @@
 import { Button, Card, focusRing, Icon, IconButton, Modal, SelectField, TextField } from "../lotus-kit"
 import { CatalogAdmin } from "./CatalogAdmin"
+import { PluginConnections } from "./PluginConnections"
+import { SkillSettings } from "./SkillSettings"
+import { MaskingSettings } from "./MaskingSettings"
+import type { Conversation } from "./conversation"
 import { mcpImport } from "./CatalogMcpImport"
 import { ProjectMemories } from "./CatalogMemories"
 import { SettingError, object, unconfirmed } from "./ProviderAPI"
 import { OfficialControls } from "./CatalogOfficial"
 import { CatalogDialog } from "./CatalogDialog"
 import { mcpEditor, mcpOperation } from "./CatalogMcp"
+import { createMcpEdits, McpReceiptError } from "./McpReceipts"
+import { CatalogVisit, claimCatalogWrite, type CatalogGrant } from "./CatalogVisit"
+import { sameAuthorization } from "./Transport"
 import { pluginEditor } from "./CatalogPlugins"
 import { scheduleEditor, runSchedule, workflowScheduleEditor, cancelRun, ordinarySchedule } from "./CatalogSchedule"
 import { promptAction, ruleAction, removeItem, type Context, type Action, type Values } from "./CatalogActions"
@@ -14,9 +21,11 @@ import { cleanup, computed, effect, signal, Text, untracked, View, windowSize } 
 import { text, localize as l } from "./preferences"
 import { nativeText } from "./locales/native"
 import { catalog } from "./locales/catalog"
+import { jianduText } from "./locales/jiandu"
 import { permissionModes } from "../../src/shared/i18n/permissionModes"
 import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
 import {
+  catalogDenied,
   inspectCatalog,
   loadCatalog,
   loadRuns,
@@ -29,6 +38,10 @@ import {
 } from "./CatalogService"
 
 interface CatalogProps {
+  grant?: CatalogGrant
+  chat?: Conversation
+  secondary?: Conversation
+  onMcp?: () => void
   sessionId?: string
   tab: string
   base: string
@@ -41,20 +54,14 @@ const modes = () => permissionModes.map(({ value, label, hint }) => ({ value, la
 const labels: Record<string, () => string> = {
   mcp: () => catalog("mcp"),
   plugins: () => catalog("plugins"),
-  skills: () => text("skills_99aea2f9"),
   prompts: () => text("system_prompt_0894b78b"),
   schedules: () => text("scheduled_tasks_3c39e9bd"),
   jiandu: () => text("settings_group_tasks"),
   permissions: () => catalog("rules"),
-  masking: () => text("keyword_masking_62e701d9"),
 }
 const choices = () => [
   { value: "on", label: text("supervisor_approval_handoff_on") },
   { value: "off", label: text("supervisor_approval_handoff_off") },
-]
-const matchTypes = () => [
-  { value: "exact", label: catalog("exact") },
-  { value: "regex", label: catalog("regex") },
 ]
 const operation = (tab: string, row: Entry) =>
   tab === "mcp"
@@ -72,18 +79,19 @@ const handoff = () => text("supervisor_approval_handoff_description")
 const confirmation = (tab: string, change: Change | null) => {
   if (!change) return ""
   if (change.type === "toggle") {
-    const action = operation(tab, change.entry)
+    const target = change.plugin ? "mcp" : tab
+    const action = operation(target, change.entry)
     const impact =
-      tab === "mcp"
+      target === "mcp"
         ? change.entry.toggle?.enabled
           ? catalog("mcpStop")
           : catalog("mcpStart")
-        : tab === "schedules"
-          ? change.entry.toggle?.enabled
-            ? catalog("pauseHint")
-            : catalog("resumeHint") + "\n" + change.entry.summary
-          : catalog("skillChange")
-    const name = change.entry.title
+        : change.entry.toggle?.enabled
+          ? catalog("pauseHint")
+          : catalog("resumeHint") + "\n" + change.entry.summary
+    const name = change.plugin
+      ? change.plugin.title + " · " + change.entry.title + " (" + change.entry.id + ")"
+      : change.entry.title
     return (
       l(
         action + "「" + name + "」？",
@@ -107,8 +115,6 @@ const confirmation = (tab: string, change: Change | null) => {
     )
   }
   if (change.type === "handoff") return change.value ? l("开启后，", "", "開啟後，") + handoff() : catalog("handoffOff")
-  if (change.type === "mask")
-    return catalog("maskChange").replace("{{value}}", () => catalog(change.match === "regex" ? "regex" : "exact"))
   return catalog("promptChange").replace("{{value}}", () => change.name)
 }
 function MoreInfo(props: {
@@ -192,8 +198,32 @@ function MoreInfo(props: {
     </View>
   )
 }
-const saving = new Set<string>()
 export function CatalogSettings(props: CatalogProps) {
+  return (
+    <If when={props.tab === "skills"} else={
+      <Each of={[props.base]} key={base => base}>
+        {base => (
+          <CatalogVisit origin={base()} grant={props.grant} render={() => (
+            <If when={props.tab === "masking"} else={<GenericCatalog {...props} />}>
+              <MaskingSettings base={base()} advanced={props.chat?.preferences.prefs().advanced ?? true}
+                onAdvanced={() => props.chat?.preferences.change({ advanced: true })} onWriting={props.onWriting}
+                onDirty={props.onDirty} />
+            </If>
+          )} />
+        )}
+      </Each>
+    }>
+      <SkillSettings base={props.base} chat={props.chat} secondary={props.secondary} onWriting={props.onWriting}
+        onDirty={props.onDirty} onMcp={props.onMcp} />
+    </If>
+  )
+}
+
+function GenericCatalog(props: CatalogProps) {
+  const origin = props.base, account = sameAuthorization(origin)
+  let mounted = true
+  const current = () => mounted && props.base === origin && account()
+  const mcp = signal<ReturnType<typeof createMcpEdits> | null>(null)
   const page = signal<Page | null>(null),
     loading = signal(false),
     writing = signal(false)
@@ -209,8 +239,7 @@ export function CatalogSettings(props: CatalogProps) {
   const rename = signal<Entry | null>(null)
   const editing = signal(false),
     name = signal(""),
-    content = signal(""),
-    match = signal("exact")
+    content = signal("")
   const compact = () => windowSize().width < 740 || (windowSize().width >= 768 && windowSize().width < 870)
   const options = computed(() => [
     { label: catalog("all"), value: "all" },
@@ -231,13 +260,8 @@ export function CatalogSettings(props: CatalogProps) {
   const dirty = () =>
     commandDirty() || (editing() && Boolean(name() || content())) || Boolean(rename() && name() !== rename()?.title)
   const busy = () => loading() || writing()
-  const addTitle = () =>
-    props.tab === "prompts"
-      ? catalog("newPrompt")
-      : props.tab === "permissions"
-        ? catalog("newApproval")
-        : catalog("newRule")
-  const canAdd = () => props.tab === "prompts" || props.tab === "masking" || Boolean(page()?.ask)
+  const addTitle = () => catalog(props.tab === "prompts" ? "newPrompt" : "newApproval")
+  const canAdd = () => props.tab === "prompts" || Boolean(page()?.ask)
   const startEdit = () => {
     resetDraft()
     editing.set(true)
@@ -245,7 +269,6 @@ export function CatalogSettings(props: CatalogProps) {
   function submit() {
     if (props.tab === "permissions") propose({ type: "ask", rule: content() })
     else if (props.tab === "prompts") propose({ type: "prompt", name: name().trim(), content: content() })
-    else if (props.tab === "masking") propose({ type: "mask", pattern: content(), match: match() })
   }
   const title = () => labels[props.tab]()
   const searchHint = () =>
@@ -264,7 +287,6 @@ export function CatalogSettings(props: CatalogProps) {
     editing.set(false)
     name.set("")
     content.set("")
-    match.set("exact")
   }
   function resetFilter() {
     category.set("")
@@ -278,6 +300,7 @@ export function CatalogSettings(props: CatalogProps) {
     expanded.set("")
   }
   async function refresh(base = props.base, tab = props.tab) {
+    if (!current()) return
     const seq = ++generation
     loading.set(true)
     page.set(null)
@@ -286,13 +309,17 @@ export function CatalogSettings(props: CatalogProps) {
     error.set("")
     resetFilter()
     try {
-      const result = await loadCatalog(base, tab)
-      if (seq === generation) {
+      if (tab === "mcp" && !mcp()?.current()) mcp.set(createMcpEdits(base, props.grant?.onDenied()))
+      const result = tab === "mcp"
+        ? await mcp()!.read(() => seq === generation && current())
+        : { page: await loadCatalog(base, tab), notice: "" }
+      if (seq === generation && current()) {
         loadedTab = tab
-        page.set(result)
+        page.set(result.page)
+        notice.set(result.notice)
       }
-    } catch {
-      if (seq === generation) error.set(catalog("loadError"))
+    } catch (failure) {
+      if (seq === generation) error.set(failure instanceof McpReceiptError ? failure.message : catalog("loadError"))
     } finally {
       if (seq === generation) loading.set(false)
     }
@@ -300,6 +327,7 @@ export function CatalogSettings(props: CatalogProps) {
   effect(() => {
     const { base, tab } = props
     untracked(() => {
+      mcp.set(null)
       command.set(null)
       commandDirty.set(false)
       resetDraft()
@@ -309,7 +337,9 @@ export function CatalogSettings(props: CatalogProps) {
   })
   effect(() => props.onDirty?.(dirty() || writing()))
   cleanup(() => {
+    mounted = false
     ++generation
+    if (writing()) props.onWriting?.(false)
     props.onDirty?.(false)
   })
   async function updateMemoryCounts() {
@@ -359,13 +389,11 @@ export function CatalogSettings(props: CatalogProps) {
         return row.rename ? [promptAction(ctx, row), removeItem(ctx, row)] : []
       case "permissions":
         return page()?.ask ? [ruleAction(ctx, row, false), ruleAction(ctx, row, true)] : []
-      case "masking":
-        return [ruleAction(ctx, row, false), ruleAction(ctx, row, true)]
       case "plugins":
         return [pluginEditor(ctx), removeItem(ctx, row)]
       case "mcp":
         return [
-          mcpEditor(ctx),
+          mcpEditor(ctx, mcp()!),
           ...(row.toggle?.enabled ? [mcpOperation(ctx, row, true), mcpOperation(ctx, row, false)] : []),
           removeItem(ctx, row),
         ]
@@ -384,10 +412,10 @@ export function CatalogSettings(props: CatalogProps) {
       seq = generation,
       base = props.base,
       tab = props.tab
-    const key = base + "/" + tab
-    if (!task || busy() || saving.has(key)) return
-    const active = () => seq === generation && base === props.base && tab === props.tab
-    saving.add(key)
+    if (!task || busy() || !current()) return
+    const active = () => seq === generation && tab === props.tab && current()
+    const release = claimCatalogWrite(base, tab)
+    if (!release) throw new SettingError(catalog("pending"))
     writing.set(true)
     props.onWriting?.(true)
     error.set("")
@@ -395,6 +423,7 @@ export function CatalogSettings(props: CatalogProps) {
     try {
       const result = await task.apply(values, active)
       if (!active()) return
+      if (tab === "mcp" && task.id === "remove") mcp()?.forget(expanded())
       closeCommand()
       resetFilter()
       page.set(result.page)
@@ -406,9 +435,10 @@ export function CatalogSettings(props: CatalogProps) {
       // Never replay a possibly accepted mutation. Require a fresh inventory first.
       closeCommand()
       page.set(null)
-      error.set(unconfirmed)
+      if (catalogDenied(failure)) mcp.set(null)
+      error.set(failure instanceof McpReceiptError ? failure.message : unconfirmed)
     } finally {
-      saving.delete(key)
+      release()
       if (active()) {
         writing.set(false)
         props.onWriting?.(false)
@@ -425,15 +455,14 @@ export function CatalogSettings(props: CatalogProps) {
       seq = generation,
       base = props.base,
       tab = props.tab
-    if (!task || !seen || busy()) return
+    if (!task || !seen || busy() || !current()) return
     pending.set(null)
-    const key = base + "/" + tab
-    if (saving.has(key)) {
+    const release = claimCatalogWrite(base, tab)
+    if (!release) {
       error.set(catalog("pending"))
       return
     }
-    saving.add(key)
-    const active = () => seq === generation && base === props.base && tab === props.tab
+    const active = () => seq === generation && tab === props.tab && current()
     props.onWriting?.(true)
     writing.set(true)
     notice.set("")
@@ -447,14 +476,15 @@ export function CatalogSettings(props: CatalogProps) {
         notice.set(catalog("saveSuccess"))
         if (result.policy) props.onSaved?.(result.policy.mode)
       }
-    } catch {
+    } catch (failure) {
       if (active()) {
         if (task.type === "mode") props.onPolicyUnknown?.()
         page.set(null)
+        if (catalogDenied(failure)) mcp.set(null)
         error.set(catalog("unconfirmed"))
       }
     } finally {
-      saving.delete(key)
+      release()
       if (active()) {
         writing.set(false)
         props.onWriting?.(false)
@@ -505,7 +535,7 @@ export function CatalogSettings(props: CatalogProps) {
             onPress={() =>
               command.set(
                 props.tab === "mcp"
-                  ? mcpEditor(context())
+                  ? mcpEditor(context(), mcp()!)
                   : props.tab === "plugins"
                     ? pluginEditor(context())
                     : scheduleEditor(context()),
@@ -521,6 +551,9 @@ export function CatalogSettings(props: CatalogProps) {
           onPress={() => void refresh()}
         />
       </View>
+      <If when={!!mcp()?.warning()}>
+        <Text testID="mcp-receipt" class="text-sm text-destructive">{mcp()?.warning()}</Text>
+      </If>
       <If when={Boolean(error())}>
         <Text testID="catalog-error" class="text-sm text-destructive">
           {error()}
@@ -530,6 +563,26 @@ export function CatalogSettings(props: CatalogProps) {
         <Text class="text-sm text-muted-foreground">
           {loading() ? catalog("loading") : writing() ? text("supervisor_sessions_saving") : notice()}
         </Text>
+      </If>
+      <If when={props.tab === "jiandu" && !!page()}>
+        <Each of={[JSON.stringify([props.base, props.sessionId])]} key={(key) => key}>
+          {() => (
+            <View class="items-start gap-2">
+              <If when={page()?.memoryIssue && page()?.memoryIssue !== "request_failed"}>
+                <Text class="text-sm text-destructive" testID="catalog-error">
+                  {page()?.memoryIssue === "access_denied" ? jianduText("access_denied") :
+                    page()?.memoryIssue === "malformed_response" ? jianduText("malformed_response") : jianduText("unavailable")}
+                </Text>
+              </If>
+              <If when={!page()?.memoryIssue || page()?.memoryIssue === "request_failed"}>
+                <OfficialControls context={context()} id="jiandu" busy={busy()} choose={(action) => command.set(action)} />
+              </If>
+              <If when={!!page()?.memoryIssue}>
+                <Button compact id="memory-retry" label={jianduText("retry")} disabled={busy()} onPress={() => void refresh()} />
+              </If>
+            </View>
+          )}
+        </Each>
       </If>
       <If when={props.tab === "jiandu"}>
         <Each of={[JSON.stringify([props.base, props.sessionId])]} key={(key) => key}>
@@ -548,10 +601,7 @@ export function CatalogSettings(props: CatalogProps) {
           )}
         </Each>
       </If>
-      <If when={Boolean(page())}>
-        <If when={props.tab === "jiandu"}>
-          <OfficialControls context={context()} id="jiandu" busy={busy()} choose={(action) => command.set(action)} />
-        </If>
+      <If when={Boolean(page()) && !page()?.memoryIssue}>
         <If when={props.tab === "plugins"}>
           <CatalogAdmin base={props.base} busy={busy()} choose={(action) => command.set(action)} />
           <View class={windowSize().width >= 1030 ? "flex-row gap-3" : "gap-3"}>
@@ -630,42 +680,15 @@ export function CatalogSettings(props: CatalogProps) {
             <If
               when={props.tab === "prompts"}
               else={
-                <>
-                  <If
-                    when={props.tab === "masking"}
-                    else={
-                      <TextField
-                        testID="catalog-rule"
-                        accessibilityLabel={catalog("rule")}
-                        placeholder={catalog("ruleExample")}
-                        value={content()}
-                        disabled={busy()}
-                        onChange={(e) => content.set(e.value)}
-                        focusStyle={focusRing()}
-                      />
-                    }
-                  >
-                    <Text class="text-xs text-muted-foreground">{catalog("matchType")}</Text>
-                    <SelectField
-                      id="catalog-match"
-                      label={catalog("matchType")}
-                      value={match()}
-                      options={matchTypes()}
-                      disabled={busy()}
-                      onChange={match.set}
-                    />
-                    <TextField
-                      masked
-                      testID="catalog-pattern"
-                      accessibilityLabel={catalog("pattern")}
-                      placeholder={catalog("maskHint")}
-                      value={content()}
-                      disabled={busy()}
-                      onChange={(e) => content.set(e.value)}
-                      focusStyle={focusRing()}
-                    />
-                  </If>
-                </>
+                <TextField
+                  testID="catalog-rule"
+                  accessibilityLabel={catalog("rule")}
+                  placeholder={catalog("ruleExample")}
+                  value={content()}
+                  disabled={busy()}
+                  onChange={(e) => content.set(e.value)}
+                  focusStyle={focusRing()}
+                />
               }
             >
               <TextField
@@ -782,7 +805,7 @@ export function CatalogSettings(props: CatalogProps) {
                     role="button"
                     accessible
                     focusable
-                    accessibilityLabel={row().title}
+                    accessibilityLabel={props.tab === "mcp" ? row().title + " · " + row().summary : row().title}
                     accessibilityState={{ expanded: expanded() === row().id }}
                     onPress={() => expanded.set(expanded() === row().id ? "" : row().id)}
                     focusVisibleStyle={focusRing()}
@@ -790,7 +813,9 @@ export function CatalogSettings(props: CatalogProps) {
                   >
                     <View class="min-w-0 flex-1 gap-1">
                       <Text class="truncate text-sm font-medium text-foreground">{row().title}</Text>
-                      <Text class="truncate text-xs text-muted-foreground">{row().summary}</Text>
+                      <Text class={props.tab === "mcp" ? "text-xs text-muted-foreground" : "truncate text-xs text-muted-foreground"}>
+                        {row().summary}
+                      </Text>
                       <If when={row().fraction !== undefined}>
                         <View class="mt-1 h-1 rounded-full bg-secondary">
                           <View
@@ -808,6 +833,13 @@ export function CatalogSettings(props: CatalogProps) {
                   <If when={expanded() === row().id}>
                     <View testID="catalog-detail" class="gap-2 border-t border-border px-4 py-3">
                       <Text class="text-sm leading-5 text-muted-foreground">{row().details.join("\n")}</Text>
+                      <If when={props.tab === "plugins" && !!row().connections}>
+                        <PluginConnections
+                          app={row()}
+                          disabled={busy() || !!pending()}
+                          onChange={(entry) => propose({ type: "toggle", entry, plugin: row() })}
+                        />
+                      </If>
                       <If
                         when={
                           props.tab === "mcp" ||
@@ -935,7 +967,7 @@ export function CatalogSettings(props: CatalogProps) {
           description={confirmation(props.tab, pending())}
           cancel={() => pending.set(null)}
           action={catalog("confirmSave")}
-          danger={pending()?.type !== "prompt" && pending()?.type !== "mask"}
+          danger={pending()?.type !== "prompt"}
           disabled={busy()}
           confirm={() => void apply()}
         />
