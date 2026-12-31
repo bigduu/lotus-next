@@ -17,7 +17,7 @@ import type { OpenWorkSession } from "./WorkDetails"
 
 type Facts = NonNullable<ReturnType<typeof deliveryFacts>>
 type Session = NonNullable<Facts["session"]>
-type Change = ReturnType<typeof projectChanges>[number]
+type Change = ReturnType<typeof projectChanges<ProjectBoardTicket>>[number]
 const states = { satisfied: "delivery_pass", failed: "org_failed", pending: "org_pending", unknown: "org_unavailable" } as const
 
 function Result(props: { title: string; state: CheckResult }) {

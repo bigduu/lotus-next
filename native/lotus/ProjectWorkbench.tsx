@@ -211,6 +211,10 @@ function Work(props: WorkProps & { visit: SupervisorVisit }) {
         </View>
         <ProjectWork
           api={api}
+          delivery={project()?.project_manager_session_id === id ? {
+            manager: { id, created_at: c.info()!.created!, root_mode_birth_token: c.info()?.birth },
+            select: target => { if (current() && !c.busy()) c.select(target) },
+          } : undefined}
           patrolScope={() => patrolAccess(c)}
           origin={base}
           sessionId={id}

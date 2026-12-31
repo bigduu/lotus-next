@@ -52,6 +52,7 @@ interface Props {
   reference?: (request: { work_id: string; id: string; title: string }) => void
   managerReplies?: ReplyVisit
   initialTicketId?: string
+  delivery?: { select: (id: string) => void; manager?: Pick<ProjectSession, "id" | "created_at" | "root_mode_birth_token"> }
   locked: boolean
   lock: (v: boolean) => void
 }
@@ -119,6 +120,16 @@ export function ProjectWork(props: Props) {
   const activeVisit = () => alive && account()
   const ready = () => (!props.patrolScope || canReadPatrol()) && network().kind !== "none" && (!profile || profile.current())
   const reports = { selection, allowed: () => alive && account() && ready() && api.admitted(), revoke: clearAccess }
+  function delivery() {
+    const host = props.delivery, board = page(), status = scope()
+    if (!host || !board || !status || p.status !== "active") return
+    return {
+      source: { base: props.origin, project: p, page: board, scope: status, manager: host.manager, observeScope },
+      allowed: () => reports.allowed() && page() === board && scope() === status && !selected(),
+      revoke: clearAccess,
+      select: host.select,
+    }
+  }
   let interrupted = 0
   const confirmedRun = () => message() === "runSent" || message() === "assignmentFailed"
   const currentStream = () => {
@@ -640,6 +651,7 @@ export function ProjectWork(props: Props) {
       </If>
       <If when={!!page() && !selected() && !sprintMode()}>
         <ProjectBoard
+          delivery={delivery()}
           page={page()!}
           project={p}
           sprints={sprints()}
