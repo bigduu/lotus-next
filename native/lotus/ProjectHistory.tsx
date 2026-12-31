@@ -25,7 +25,7 @@ export function ProjectHistory(props: {
   origin: string
   disabled: boolean
   replyAllowed: (request: RequestDecision["request"]) => boolean
-  respond: (decision: RequestDecision) => Promise<"retry" | undefined> | void
+  respond: (decision: RequestDecision) => Promise<"retry" | undefined>
   reference?: (request: { work_id: string; id: string; title: string }) => void
 }) {
   const view = () => props.data

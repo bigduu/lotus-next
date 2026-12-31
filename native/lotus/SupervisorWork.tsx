@@ -11,7 +11,7 @@ import { workColor } from "./ProjectBoard"
 import { ProjectHistory } from "./ProjectHistory"
 import { WorkLink } from "./WorkLink"
 import { reviewable } from "./ProjectReview"
-import { projectError, type ProjectClient } from "./ProjectService"
+import { projectError, projectErrorKey, type ProjectClient } from "./ProjectService"
 import { projectText } from "./locales/project"
 import type { TicketScope } from "./ProjectTickets"
 import { SupervisorBudget } from "./SupervisorBudget"
@@ -133,7 +133,7 @@ export function SupervisorWork(props: Props) {
     props.focused(!!selected())
     if (first && selected()) follow(selected(), "")
   }
-  async function run(action: () => Promise<void>, writing = false) {
+  async function run(action: () => Promise<void>, writing = () => false) {
     if (!live || unavailable()) return
     opened.set(true)
     error.set("")
@@ -150,7 +150,7 @@ export function SupervisorWork(props: Props) {
           receipt.set("")
           clearReplyTexts(visit)
         }
-        error.set(disabled ? projectText("scopeOff") : projectError(e, writing && !receipt()))
+        error.set(disabled ? projectText("scopeOff") : projectError(e, writing() && !receipt()))
       }
     } finally {
       if (live) {
@@ -159,23 +159,39 @@ export function SupervisorWork(props: Props) {
       }
     }
   }
-  function save(action: () => Promise<string>) {
+  function save(action: () => Promise<string | undefined>, writing = () => true) {
     if (!editable()) return
-    void run(async () => {
+    return run(async () => {
       const text = await action()
-      if (!live) return
+      if (!live || text === undefined) return
       receipt.set(text)
       await load()
-    }, true)
+    }, writing)
   }
-  function review(item: Inspection, decision: Review) {
+  async function review(item: Inspection, decision: Review): Promise<"retry" | undefined> {
     const current = scope()
-    if (!current || !rows().includes(item) || partial()) return
-    save(async () => {
-      const seq = await service.review(props.origin, current, item, decision)
+    const active = () => live && scope() === current && rows().includes(item) && !partial() && props.api.admitted()
+    if (!current || !active()) return
+    let sent = false, retry = false
+    await save(async () => {
+      let send: () => Promise<number>
+      try {
+        send = await service.prepareReview(props.origin, current, item, decision)
+      } catch (e) {
+        if (active() && !accessDenied(e) && !(e instanceof Error && e.message === "scopeOff") &&
+            projectErrorKey(e) === "loadFailed") {
+          retry = true
+          return
+        }
+        throw e
+      }
+      if (!active()) return
+      sent = true
+      const seq = await send()
       committed = seq
       return labels.processed + " " + item.view.ticket.id + " · " + labels.sequence + " " + seq
-    })
+    }, () => sent)
+    return retry ? "retry" : undefined
   }
   async function readIngress() {
     if (selected()) return
@@ -376,7 +392,7 @@ function WorkCard(props: {
   target: (ref: ViewRef) => void
   focus: () => void
   replyAllowed: (req: Inspection["view"]["requests"][number]) => boolean
-  review: (decision: Review) => void
+  review: (decision: Review) => Promise<"retry" | undefined>
   reference?: Props["reference"]
 }) {
   const t = () => props.data.view.ticket
@@ -396,18 +412,30 @@ function WorkCard(props: {
     ].filter(Boolean).join("\n")
   })
   const verdict = signal<"accept" | "reject" | null>(null),
-    reason = signal("")
+    reason = signal(""),
+    submitting = signal(false),
+    readFailed = signal(false)
   const canDecide = (op: string) => props.editable && props.data.grants.includes(op)
   const valid = () =>
     !props.disabled &&
+    !submitting() &&
     !!verdict() &&
     canDecide(verdict()!) &&
     (verdict() === "accept" || (reason().trim().length > 0 && reason().trim().length <= 512))
-  function submit() {
+  function dismiss() {
+    if (submitting()) return
+    verdict.set(null)
+    readFailed.set(false)
+  }
+  async function submit() {
     const op = verdict()
     if (!op || !valid()) return
-    verdict.set(null)
-    props.review({ op, reason: reason() })
+    submitting.set(true)
+    readFailed.set(false)
+    const result = await props.review({ op, reason: reason() })
+    if (result === "retry") readFailed.set(true)
+    else verdict.set(null)
+    submitting.set(false)
   }
   return (
     <Card>
@@ -492,17 +520,23 @@ function WorkCard(props: {
           action={labels.confirm}
           subject={t().contract.title}
           description={labels.submission + " · " + t().current_submission}
-          cancel={() => verdict.set(null)}
-          confirm={submit}
+          cancel={dismiss}
+          busy={submitting()}
+          confirm={() => void submit()}
           disabled={!valid()}
         >
+          <If when={submitting()}><Text role="status" class={muted}>{tr("followups_saving")}</Text></If>
+          <If when={readFailed()}>
+            <Text class="text-sm text-destructive" accessibilityLiveRegion="polite">{projectText("loadFailed")}</Text>
+          </If>
           <If when={verdict() === "reject"}>
             <TextField
               testID="global-reason"
+              disabled={submitting()}
               accessibilityLabel={labels.reason}
               placeholder={labels.reasonHint}
               value={reason()}
-              onChange={(e) => reason.set(e.value)}
+              onChange={(e) => { if (!submitting()) reason.set(e.value) }}
             />
           </If>
         </Modal>

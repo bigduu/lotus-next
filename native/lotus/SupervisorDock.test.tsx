@@ -1,6 +1,6 @@
 import { expect, open, test, type OpenOptions } from "nsh/test"
 import { bootstrap } from "./ProjectGoalFixture"
-import { api, approvals, envelope, inspection, owner, request, row, scope, session, snapshot, view, work } from "./ProjectParityNetwork"
+import { api, approvals, envelope, inspection, owner, permission, request, row, runner, scope, session, snapshot, view, work, worker } from "./ProjectParityNetwork"
 
 async function start(extra: Exclude<OpenOptions["network"], string | null | undefined> = {}) {
   const app = await open("./SupervisorDockFixture.tsx", {
@@ -325,11 +325,15 @@ for (const denial of ["401", "403", "scope"]) {
   })
 }
 
-for (const change of ["read-only", "epoch"]) {
+for (const change of ["read-only", "epoch", "withdrawn", "capabilities", "unreadable"]) {
   test("Supervisor reply gap during final authority verification clears edits on " + change, async () => {
     let changed = false
     const app = await start({
-      [work + "scope"]: () => ({ body: !changed ? scope : change === "read-only"
+      [work + "scope"]: () => ({ body: !changed ? scope : change === "withdrawn"
+        ? { ...scope, mutation_enabled: false, capabilities: {} }
+        : change === "capabilities" ? { ...scope, capabilities: { ...scope.capabilities, ticket_scope_v1: false } }
+        : change === "unreadable" ? { ...scope, mutation_enabled: false, readable: false }
+        : change === "read-only"
         ? { ...scope, mutation_enabled: false }
         : { ...scope, overview: { ...scope.overview, snapshot: { ...snapshot, authority_epoch: 3 } } } }),
     })
@@ -491,3 +495,159 @@ for (const stage of ["confirm", "refresh", "reconnect", "network", "unknown"]) {
     readOnly(app)
   })
 }
+
+const card = { title: "Review one", session_id: "one", created_at: runner.created_at, pending: permission }
+const pendingURL = api + "respond/one/pending"
+const answerURL = worker + "/permission-decisions"
+
+async function replaceLogin(app: Awaited<ReturnType<typeof start>>) {
+  await app.keyboard.press("meta+i")
+  await app.waitFor("id:replaced-login")
+}
+
+for (const state of ["list", "confirmation", "receipt", "ticket"]) {
+  test("Supervisor retires the old inbox on a replacement login · " + state, async () => {
+    let replaced = false
+    const app = await start({
+      [approvals]: () => ({ body: { approvals: [replaced ? { ...card, title: "Review two" } : card] } }),
+      [worker]: { body: { session: runner } },
+      [pendingURL]: { body: permission },
+      ["POST " + answerURL]: r => ({ body: {
+        success: true, replayed: false,
+        receipt: { session_id: "one", decision: JSON.parse(r.body!) },
+        resume: { success: true, auto_resume_status: "started" }, auto_resume_status: "started",
+      } }),
+    })
+    await app.waitFor("id:inbox-one-deny_once")
+    if (state === "confirmation" || state === "receipt") {
+      await app.press("id:inbox-one-deny_once")
+      await app.waitFor("id:confirm")
+    }
+    if (state === "receipt") {
+      await app.press("id:confirm")
+      await app.waitFor("id:inbox-receipt-one")
+      await app.waitUntil(() => app.enabled("id:inbox-refresh"))
+    } else if (state === "ticket") {
+      await app.press("id:stream")
+      await app.waitFor("id:decision-w")
+    }
+    const reads = () => app.requests().filter(r => r.url === approvals).length
+    const count = reads()
+    replaced = true
+    await replaceLogin(app)
+    for (const id of ["confirm", "decision-w", "inbox-receipt-one", "inbox-one-deny_once", "inbox-refresh"]) {
+      expect(app.count("id:" + id)).toBe(0)
+    }
+    expect(reads()).toBe(count)
+    await app.press("id:supervisor-reconnect")
+    await app.waitFor("text:Review two")
+    expect(reads()).toBe(count + 1)
+    expect(app.requests().filter(r => r.url === answerURL).length).toBe(state === "receipt" ? 1 : 0)
+  })
+}
+
+test("Supervisor abandons an approval being rechecked on a replacement login", async () => {
+  let release!: () => void, responding = false
+  const hold = new Promise<void>(resolve => { release = resolve })
+  const app = await start({
+    [approvals]: { body: { approvals: [card] } },
+    [worker]: { body: { session: runner } },
+    [pendingURL]: async () => {
+      await hold
+      responding = true
+      return { body: permission }
+    },
+  })
+  try {
+    await app.press("id:inbox-one-deny_once")
+    await app.press("id:confirm")
+    await app.waitUntil(() => app.requests().some(r => r.url === pendingURL))
+    await replaceLogin(app)
+  } finally {
+    release()
+  }
+  await app.waitUntil(() => responding && (app.shows("id:supervisor-reconnect") ||
+    app.requests().some(r => r.url === answerURL) || app.shows("id:inbox-error")))
+  expect(app.requests().filter(r => r.url === answerURL).length).toBe(0)
+  await app.press("id:supervisor-reconnect")
+  await app.waitFor("id:inbox-one-deny_once")
+  expect(app.requests().filter(r => r.url === answerURL)).toEqual([])
+})
+
+test("a late Supervisor shortcut cannot open work after a replacement login", async () => {
+  let release!: () => void, opening = false, returned = false
+  const hold = new Promise<void>(resolve => { release = resolve })
+  const app = await start({
+    ["POST " + work + "inspect"]: async () => {
+      if (opening && !returned) {
+        await hold
+        returned = true
+      }
+      return { body: inspection }
+    },
+  })
+  await app.press("id:stream")
+  await app.waitFor("id:decision-w")
+  const count = () => app.requests().filter(r => r.url === work + "inspect").length
+  const before = count()
+  try {
+    opening = true
+    await app.press("id:decision-w")
+    await app.waitUntil(() => count() > before)
+    await replaceLogin(app)
+  } finally {
+    release()
+  }
+  await app.waitUntil(() => returned)
+  expect(app.count("id:decision-w")).toBe(0)
+  await app.press("id:supervisor-reconnect")
+  await app.waitFor("id:decision-w")
+  expect(app.count("id:right-panel")).toBe(0)
+  await app.press("id:decision-w")
+  await app.waitFor("id:work-answer-r")
+  readOnly(app)
+})
+
+for (const [stage, shortcut] of [["owner", "o"], ["connection", "b"], ["session", "m"]]) {
+  test("a replacement login while the Supervisor has no " + stage + " requires fresh entry", async () => {
+    const app = await start()
+    const toggle = () => app.keyboard.press("meta+shift+" + shortcut)
+    const reads = () => app.requests().filter(r => r.url === approvals).length
+    await toggle()
+    await app.waitUntil(() => !app.count("id:inbox-refresh"))
+    const before = reads()
+    await replaceLogin(app)
+    expect(app.count("id:supervisor-reconnect")).toBe(0)
+    await toggle()
+    await app.waitUntil(() => app.shows("id:supervisor-reconnect") || reads() > before)
+    expect(reads()).toBe(before)
+    expect(app.count("id:inbox-refresh")).toBe(0)
+    await app.press("id:supervisor-reconnect")
+    await app.waitUntil(() => app.shows("id:inbox-refresh") && app.enabled("id:inbox-refresh"))
+    expect(reads()).toBe(before + 1)
+    readOnly(app)
+  })
+}
+
+test("Supervisor waits for first admission and resumes same-account refreshes without extra prompts", async () => {
+  const app = await start()
+  const reads = () => app.requests().filter(r => r.url === approvals).length
+  const visible = () => app.shows("id:inbox-refresh") && app.enabled("id:inbox-refresh")
+  await app.keyboard.press("meta+shift+k")
+  await app.waitUntil(() => !app.count("id:inbox-refresh"))
+  await app.keyboard.press("meta+shift+o")
+  await app.keyboard.press("meta+shift+k")
+  const before = reads()
+  await replaceLogin(app)
+  expect(reads()).toBe(before)
+  expect(app.count("id:supervisor-reconnect")).toBe(0)
+  await app.keyboard.press("meta+shift+o")
+  await app.waitUntil(visible)
+  expect(reads()).toBe(before + 1)
+  await app.keyboard.press("meta+shift+b")
+  await app.waitUntil(() => !app.count("id:inbox-refresh"))
+  await app.keyboard.press("meta+shift+b")
+  await app.waitUntil(visible)
+  expect(reads()).toBe(before + 2)
+  readOnly(app)
+})

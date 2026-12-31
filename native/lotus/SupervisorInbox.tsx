@@ -1,6 +1,8 @@
 import { PersonalHome, type PersonalActions } from "./PersonalAssistant"
 import { SupervisorDecision, type DecisionHost } from "./SupervisorDecision"
 import { nativeProfileScope } from "./ProfileIdentity"
+import { ProjectAccount } from "./ProjectAccount"
+import { sameAuthorization } from "./Transport"
 import { supervisorLabels as labels } from "./SupervisorLabels"
 import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh"
 import { Button, Card, Modal, typography } from "../lotus-kit"
@@ -53,24 +55,33 @@ export async function readSupervisorApprovals(api: ProjectClient) {
 export function SupervisorInbox(props: { chat: Host; personal?: PersonalActions }) {
   const c = props.chat
   return (
-    <If when={c.owner() && c.selected() === supervisorId && !c.connecting() && !!c.base() && !!c.info()?.created}>
-      <Each of={[JSON.stringify([c.base(), nativeProfileScope(c.base()), c.info()?.created, c.info()?.birth])]} key={(k) => k}>
-        {() => <Inbox chat={c} personal={props.personal} />}
-      </Each>
-    </If>
+    <Each of={c.selected() === supervisorId && c.base() ? [c.base()] : []} key={base => base}>
+      {base => (
+        <ProjectAccount origin={base()} id="supervisor-reconnect"
+          available={c.owner?.() === true && !c.connecting() && !!c.info()?.created}
+          render={() => (
+            <Each of={[JSON.stringify([nativeProfileScope(base()), c.info()?.created, c.info()?.birth])]} key={k => k}>
+              {() => <Inbox chat={c} personal={props.personal} />}
+            </Each>
+          )} />
+      )}
+    </Each>
   )
 }
 
 function Inbox(props: { chat: Host; personal?: PersonalActions }) {
   const c = props.chat
-  const base = c.base()
-  const created = c.info()?.created
+  const base = c.base(), account = sameAuthorization(base), profile = nativeProfileScope(base)
+  const created = c.info()?.created, birth = c.info()?.birth
   let live = true
   cleanup(() => {
     live = false
   })
   const current = () =>
     live &&
+    account() &&
+    profile === nativeProfileScope(base) &&
+    birth === c.info()?.birth &&
     c.base() === base &&
     c.owner() &&
     !c.connecting() &&

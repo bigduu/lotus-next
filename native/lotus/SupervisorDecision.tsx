@@ -1,6 +1,7 @@
 import { cleanup, computed, effect, signal, Text, untracked } from "nsh"
 import { WORK_SESSION_BINDING_FEATURE } from "../../src/services/tickets/types"
 import { nativeProfileScope } from "./ProfileIdentity"
+import { sameAuthorization } from "./Transport"
 import { text } from "./preferences"
 import { projectText } from "./locales/project"
 import { reviewable } from "./ProjectReview"
@@ -60,6 +61,7 @@ export function SupervisorDecision(props: Props) {
 
 function Shortcut(props: Props) {
   const c = props.chat, origin = c.base(), profile = nativeProfileScope(origin)
+  const account = sameAuthorization(origin)
   const { created, birth } = c.info()!
   let live = true, reading = false, queued = false
   let settled: ReturnType<typeof setTimeout> | undefined
@@ -67,7 +69,7 @@ function Shortcut(props: Props) {
     live = false
     clearTimeout(settled)
   })
-  const current = () => live && available(c) && origin === c.base() && profile === nativeProfileScope(origin) &&
+  const current = () => live && account() && available(c) && origin === c.base() && profile === nativeProfileScope(origin) &&
     created === c.info()?.created && birth === c.info()?.birth
   const api = projectClient(origin, current), service = supervisorTickets(api)
   const decision = signal<{ scope: WorkScope; item: Inspection } | null>(null)

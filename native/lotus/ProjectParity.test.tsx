@@ -5,7 +5,7 @@ import type { Inspection } from "./SupervisorTickets"
 import { test, expect } from "nsh/test"
 import { localClaim, validDeadline, validOutputs } from "./ProjectDelivery"
 import {
-  api, work, owner, approvals, manager, worker, created_at, session, managed, runner,
+  api, work, owner, approvals, manager, worker, created_at, session, managed, runner, permission,
   snapshot, envelope, binding, overview, scope, row, ticket, request, view, inspection, openAccess, start,
 } from "./ProjectParityNetwork"
 
@@ -668,26 +668,6 @@ for (const stale of [true, false])
       await app.waitUntil(() => app.requests().some((r) => r.url === worker) && app.enabled("id:manager-worker-one"))
     await app.waitFor(stale ? "text:session manager" : "text:session one")
   })
-const permission = {
-  has_pending_question: true,
-  interaction_kind: "permission",
-  tool_call_id: "call",
-  question: "Approve?",
-  options: [],
-  allow_custom: false,
-  permission_request: {
-    request_id: "call",
-    session_id: "one",
-    request_generation: "g",
-    policy_revision: 7,
-    tool_name: "read",
-    permission_type: "read",
-    operation_summary: "读取文本",
-    resource: "a.txt",
-    allowed_decisions: ["allow_once", "deny_once", "allow_session"],
-    suggested_matchers: [{ kind: "exact_resource", id: "exact_resource" }],
-  },
-}
 
 for (const stale of [false, true])
   test("central approval checks the target lifetime and exact receipt, stale=" + stale, async () => {

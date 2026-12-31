@@ -1,4 +1,4 @@
-import { checkReplyAuthority, postReply, rememberTicketCommit, sameBinding, type ReplyVisit } from "./TicketReplies"
+import { checkReplyAuthority, clearReplyTexts, postReply, rememberTicketCommit, sameBinding, type ReplyVisit } from "./TicketReplies"
 import type { Cursor, IngressPreview } from "../../src/services/tickets/types"
 import { validActions, type ScopedAction } from "../../src/services/scopedActions"
 import { ensure, safeId, type ProjectClient } from "./ProjectService"
@@ -7,12 +7,13 @@ import {
   matching,
   valid,
   validTicket,
+  replyScopeRevoked,
   workUnavailableKey,
   type Details,
   type Envelope,
   type TicketScope,
 } from "./ProjectTickets"
-import { provenSubmission, reviewCommand, type RequestDecision } from "./ProjectReview"
+import { provenSubmission, reviewable, reviewCommand, type RequestDecision } from "./ProjectReview"
 
 export type WorkScope = TicketScope & Required<Pick<TicketScope, "overview" | "binding">>
 export type Summary = { id: string; kind: string; state?: string }
@@ -53,7 +54,9 @@ export const writable = (scope: TicketScope) => scope.mutation_enabled === true 
 export function supervisorTickets(api: ProjectClient, visit?: ReplyVisit) {
   async function read() {
     await api.owner()
-    return verifyScope(await api.call<TicketScope>("tickets/scope"))
+    const scope = await api.call<TicketScope>("tickets/scope")
+    if (replyScopeRevoked(scope)) clearReplyTexts(visit)
+    return verifyScope(scope)
   }
   async function authority(prior: WorkScope) {
     const current = await read()
@@ -268,11 +271,14 @@ export function supervisorTickets(api: ProjectClient, visit?: ReplyVisit) {
     )
     ensure(receipt.message_id === latest.message_id)
   }
-  async function review(origin: string, scope: WorkScope, before: Inspection, decision: Review) {
+  // Inspection uses POST but cannot commit a decision. Only the returned
+  // function writes, after the workbench confirms this visit is still live.
+  async function prepareReview(origin: string, scope: WorkScope, before: Inspection, decision: Review) {
     const current = await authority(scope)
     const { binding, overview } = current,
       { snapshot } = overview
     const t = before.view.ticket
+    if ("request" in decision) ensure(reviewable(current, t, decision.request))
     const { view, grants } = await inspect(current, t)
     ensure(
       t.record_revision === view.ticket.record_revision &&
@@ -281,7 +287,7 @@ export function supervisorTickets(api: ProjectClient, visit?: ReplyVisit) {
     )
     if ("request" in decision) {
       const answer = reviewCommand(overview, binding, view, current, decision)
-      return postReply(api, origin, decision.request, answer, visit)
+      return () => postReply(api, origin, decision.request, answer, visit)
     }
     const { op, reason } = decision
     const submission = provenSubmission(t, before.view)
@@ -308,18 +314,20 @@ export function supervisorTickets(api: ProjectClient, visit?: ReplyVisit) {
         },
       ],
     }
-    const receipt = await api.call<{ operation_id: string; principal?: string; committed_seq: number }>(
-      "tickets/update",
-      "POST",
-      command,
-    )
-    ensure(
-      receipt.operation_id === command.operation_id &&
-        valid(receipt.committed_seq, snapshot.seq + 1) &&
-        receipt.principal?.startsWith("user:") && !!receipt.principal.slice(5).trim(),
-    )
-    rememberTicketCommit(origin, binding, snapshot.authority_epoch, receipt.committed_seq)
-    return receipt.committed_seq
+    return async () => {
+      const receipt = await api.call<{ operation_id: string; principal?: string; committed_seq: number }>(
+        "tickets/update",
+        "POST",
+        command,
+      )
+      ensure(
+        receipt.operation_id === command.operation_id &&
+          valid(receipt.committed_seq, snapshot.seq + 1) &&
+          receipt.principal?.startsWith("user:") && !!receipt.principal.slice(5).trim(),
+      )
+      rememberTicketCommit(origin, binding, snapshot.authority_epoch, receipt.committed_seq)
+      return receipt.committed_seq
+    }
   }
-  return { read, authority, search, inspect, inspections, ingress, dismiss, review }
+  return { read, authority, search, inspect, inspections, ingress, dismiss, prepareReview }
 }

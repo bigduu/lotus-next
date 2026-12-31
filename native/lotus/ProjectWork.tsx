@@ -29,6 +29,7 @@ import {
   legacyBoard,
   projectTickets,
   ticketActions,
+  replyScopeRevoked,
   workUnavailableKey,
   type TicketScope,
   type Command,
@@ -839,7 +840,7 @@ function Supervisor(props: Props) {
           )
             scope.set(s)
           else {
-            if (unavailable === "scopeOff" || s.availability?.kind === "forbidden") clearReplyTexts(props.visit)
+            if (replyScopeRevoked(s, unavailable)) clearReplyTexts(props.visit)
             eligible.set(initialization(s))
             error.set(eligible() ? "uninitialized" : unavailable || "incomplete")
           }
