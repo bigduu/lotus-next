@@ -108,6 +108,70 @@ test("leaving during an explicit retry invalidates its read even after returning
   expect(app.value(input)).toBe("")
 })
 
+test("a first split after login shares the pending Supervisor delivery", async () => {
+  const app = await composerApp(supervisor, {
+    ...supervisorRoutes(true, scope), ...knownImageRoute, [post]: { status: 503 },
+  }, {}, "./SupervisorSendFixture.tsx", "a7".repeat(16))
+  await connected(app)
+  await app.press("id:replace")
+  await app.waitFor("text:replaced")
+  await app.waitUntil(() => !app.shows("text:Supervisor"))
+  await app.press("id:connect")
+  await connected(app)
+  await submit(app)
+  await ready(app, retry)
+  await app.press("id:away")
+  await app.waitFor("text:First session")
+  await app.press("id:peer")
+  await app.waitFor("text:split pane")
+  await connected(app)
+  await app.type(input, "Next draft")
+  expect(app.enabled(send)).toBe(false)
+  await ready(app, retry)
+  const attempts = () => app.requests().filter(r => r.method === "POST" && r.url.endsWith("/chat"))
+  expect(attempts().length).toBe(1)
+  await app.press(retry)
+  await ready(app, retry)
+  expect(attempts().length).toBe(2)
+  expect(attempts()[1].body).toBe(attempts()[0].body)
+  expect(app.value(input)).toBe("Next draft")
+})
+
+for (const replay of [false, true])
+  test("a changed image route during the last Supervisor read prevents a POST · replay=" + replay, async () => {
+    let hold = false, changed = false
+    const settings = api + "bamboo/settings/provider-instances"
+    const config = knownImageRoute[settings].body
+    const session = { ...root, id: supervisor, title: "Supervisor", root_orchestration_only: true, thinking_mode: "ultra" }
+    const app = await start({
+      [settings]: () => ({ body: !changed ? config : {
+        ...config, instances: config.instances.map(item => ({
+          ...item, config: { ...item.config, target_provider: "changed" },
+        })),
+      } }),
+      [info]: () => ({ headers: { etag: '"1"', ...(hold ? held : {}) }, body: { session } }),
+      [post]: { status: 503 },
+    })
+    await app.paste(input, { files: ["./fixtures/icon.png"] })
+    await app.waitFor("id:photo-0")
+    hold = !replay
+    await submit(app)
+    if (replay) {
+      await ready(app, retry)
+      hold = true
+      await app.press(retry)
+    }
+    await app.waitFor("text:held")
+    changed = true
+    await app.press("id:reload-route")
+    await app.waitFor("text:route updated")
+    await release(app)
+    await app.waitUntil(() => calls(app).length > Number(replay) || app.shows("text:无法确认图片发送目标。草稿已保留，请核对模型后再发送。"))
+    expect(calls(app).length).toBe(Number(replay))
+    expect(app.value(input)).toBe("Original request")
+    expect(app.shows("id:photo-0")).toBe(true)
+  })
+
 test("a split pane may write its own next draft but shares delivery admission", async () => {
   const app = await start({ [post]: req => ({ body: received(JSON.parse(req.body!).message_id), headers: held }) })
   await submit(app)

@@ -123,6 +123,46 @@ for (const state of ["cleared", "stored", "edited", "parked", "text"]) {
   })
 }
 
+for (const kind of ["side", "detached"] as const) {
+  test("quit protects a separate draft in the active and parked session · " + kind, async () => {
+    let replaced = false
+    const app = await start("one", {
+      [api + "sessions?kind=root&limit=60&offset=0"]: { body: { sessions: [root], total: 1, features: ["session_side_chat"] } },
+      [api + "sessions/one"]: () => ({ headers: { etag: '"1"' },
+        body: { session: replaced ? { ...root, root_mode_birth_token: "52".repeat(32) } : root } }),
+    })
+    if (kind === "side") {
+      await app.type(input, "/side " + text)
+      await ready(app, "id:send")
+      await app.press("id:send")
+      await app.waitUntil(() => app.value(input) === "")
+    } else {
+      await app.type(input, text)
+      replaced = true
+      await app.press("id:refresh")
+      await app.waitFor("id:copy-detached")
+    }
+    await warn(app)
+    await app.keyboard.press("escape")
+    await app.waitUntil(() => !app.shows("id:modal"))
+    await app.press("id:back")
+    await app.waitFor("text:Supervisor")
+    await warn(app)
+    expect(app.texts().some(label => label.includes(text))).toBe(false)
+    await app.keyboard.press("escape")
+    await app.waitUntil(() => !app.shows("id:modal"))
+    await app.press("id:away")
+    await app.waitFor("text:First session")
+    if (kind === "detached") {
+      await ready(app, "id:drop-detached")
+      await app.press("id:drop-detached")
+      await app.waitUntil(() => !app.shows("id:drop-detached"))
+      await quit(app)
+    } else await warn(app)
+    expect(sent(app).length).toBe(0)
+  })
+}
+
 test("a quit confirmation cannot cover an edit in another pane or a replacement while flushing", () => {
   const first = Symbol(), second = Symbol()
   let marks = [first, second]

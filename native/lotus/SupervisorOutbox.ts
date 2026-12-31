@@ -2,6 +2,7 @@ import { batch, cleanup, computed, effect, signal, untracked } from "nsh"
 import {
   limitPreviews, receivedPreview, type Delivery, type Outgoing, type Submission, type WorkPosition,
 } from "./SupervisorPreviews"
+import { reviewImages } from "./ImageAdmission"
 import { rememberPositions, timeline } from "./SupervisorOrder"
 import type { HistoryWindow, TranscriptRow } from "./messageProjection"
 import { localize as l } from "./preferences"
@@ -38,6 +39,7 @@ type Context = {
   ordinaryOnly(): boolean
   runningTarget(): string
   destination(): string
+  imageRoute(): string | undefined
   history(): TranscriptRow[]
   control(): object | null
   editor(): object
@@ -202,6 +204,10 @@ export function supervisorOutbox(ctx: Context, store = supervisorStore()) {
       const payload = prepareIngress(message)
       await ctx.verify(message, active)
       if (!active()) throw Error()
+      // The model can stay unchanged while a provider refresh redirects
+      // photos during the final session read. Check again at admission.
+      if (message.options.images?.length && (!message.route || message.route !== ctx.imageRoute()))
+        throw new IngressProblem(reviewImages())
       const take = !previous || (inEditor(previous) && draft === ctx.editor())
       const row: Outgoing = {
         ...message, owner, origin: ctx.origin(), binding, current: currentGrant, state: "sending", restored: undefined,

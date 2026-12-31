@@ -10,6 +10,7 @@ import { Transcript } from "./ChatView"
 import { admitEngine, managedOrigin, revokeEngine, signIn } from "./Transport"
 import { bindProfile, stopManagedProfile } from "./ProfileIdentity"
 import { supervisorId } from "./ProjectService"
+import { loadSnapshot } from "./ProviderAPI"
 import { desktopDrafts, desktopQuit } from "./DesktopUpdates"
 import { DesktopExitDialog } from "./DesktopExitDialog"
 
@@ -54,6 +55,10 @@ function Fixture() {
     await signIn(origin, { method: "device", remote: false, secret: "" })
     login.set("replaced")
   }
+  async function reloadRoute() {
+    await c.refreshDefaults(await loadSnapshot(c.base()))
+    stage.set("route updated")
+  }
   async function showPeer() {
     if (!peer.base()) await peer.connect(c.base(), supervisorId)
     second.set(!second())
@@ -64,6 +69,7 @@ function Fixture() {
         <Button id="away" label="Away" onPress={() => c.select("one")} />
         <Button id="back" label="Back" onPress={() => c.select(supervisorId)} />
         <Button id="refresh" label="Refresh" onPress={c.refreshCurrent} />
+        <Button id="reload-route" label="Reload route" onPress={() => void reloadRoute()} />
         <Button id="release" label="Release" onPress={() => release?.()} />
         <Button id="peer" label="Split" disabled={peer.connecting()} onPress={() => void showPeer()} />
         <If when={!!profile}>

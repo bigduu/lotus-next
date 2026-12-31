@@ -95,6 +95,7 @@ type DraftMark = {
 }
 type Draft = {
   quitMark?: DraftMark
+  separateMark?: DraftMark
   firstDelivery?: FirstDelivery
   photo?: { from: PhotoOrigin; before: Draft }
   refusedPhotos?: boolean
@@ -158,6 +159,7 @@ interface Companion {
 interface Primary {
   base(): string
   recoverableProfile(): string | undefined
+  supervisorKey(origin: string): string | undefined
   supervisor: ReturnType<typeof supervisorOutbox>
 }
 interface CredentialReview {
@@ -406,9 +408,9 @@ export function createConversation(primary: Primary | false = false, restoreBack
     const current = info()
     return current?.provider && current.model ? { provider: current.provider, model: current.model } : null
   })
-  const fileTarget = (seen = info()) =>
+  const fileTarget = (seen = info(), key = draftKey()) =>
     JSON.stringify([
-      draftKey(), seen?.birth, seen?.created, seen?.projectId, seen?.workspace,
+      key, seen?.birth, seen?.created, seen?.projectId, seen?.workspace,
       selected() ? seen?.provider : draftModel()?.provider, selected() ? seen?.model : draftModel()?.model,
       seen?.expectedRootMode, selected() ? seen?.mode : draftUltra(),
       selected() ? seen?.permission : draftPermission(), selected() ? seen?.dispatchInherits : undefined,
@@ -593,6 +595,13 @@ export function createConversation(primary: Primary | false = false, restoreBack
     const copy = retention.matches() && !retention.memoryOnly() ? retention.current()?.value.revision : undefined
     return { token: editToken(), copy }
   }
+  // Independent editors are never covered by the main draft's saved copy.
+  // Read every source so a second edit also invalidates a pending decision.
+  const separateMark = computed(() => {
+    const side = sideQuestion(), intent = sideIntent(), quote = sideQuote()
+    const original = detachedDraft(), withdrawn = withdrawals.items()
+    return side || intent || quote || original || withdrawn.length ? { token: Symbol() } : undefined
+  })
   function draftMarks() {
     if (!admission() || !base() || !admittedHere()) return []
     const prefix = draftPrefix(), active = draftKey()
@@ -601,10 +610,14 @@ export function createConversation(primary: Primary | false = false, restoreBack
       if (mark && (!mark.copy || !retention.rows().some(row => row.value.revision === mark.copy))) marks.push(mark)
     }
     collect(draftMark())
+    collect(separateMark())
     // Only scan parked editors at a quit/update check. A copy that expired
     // or was removed while its session was hidden no longer covers it.
-    for (const [key, item] of drafts)
-      if (key !== active && key.startsWith(prefix)) collect(item.quitMark)
+    for (const [key, item] of drafts) {
+      if (key === active || !key.startsWith(prefix)) continue
+      collect(item.quitMark)
+      collect(item.separateMark)
+    }
     return marks
   }
   function temporaryDrafts(saved?: ReadonlySet<symbol>) {
@@ -629,9 +642,16 @@ export function createConversation(primary: Primary | false = false, restoreBack
     }
     return saved
   }
-  const supervisorAccess = () => selected() === DEFAULT_SUPERVISOR_SESSION_ID && owner() && admittedHere() && sessionAccess()
-  const supervisorOwner = (seen = info()) => seen?.dialogueRoot && supervisorAccess() ? authority(selected(), seen) : ""
-  const workTarget = (seen = info()) => JSON.stringify([fileTarget(seen), seen?.rootMode])
+  // A split can join after several primary logins. Use the verified primary
+  // visit for shared delivery, while keeping each pane's draft keys local.
+  const supervisorKey = (origin: string) => origin === base() && owner() && admittedHere() && sessionAccess()
+    ? draftKey(DEFAULT_SUPERVISOR_SESSION_ID) : undefined
+  const workKey = () => primary ? primary.supervisorKey(base()) : supervisorKey(base())
+  const workOwner = (seen: SessionLifetime) => JSON.stringify([workKey(), seen.birth, seen.created])
+  const supervisorAccess = () => selected() === DEFAULT_SUPERVISOR_SESSION_ID && owner() && admittedHere() &&
+    sessionAccess() && !!workKey()
+  const supervisorOwner = (seen = info()) => seen?.dialogueRoot && supervisorAccess() ? workOwner(seen) : ""
+  const workTarget = (seen = info()) => JSON.stringify([fileTarget(seen, workKey()), seen?.rootMode])
   const runningTarget = () => running() && supervisorOwner() && online() && info()?.executionAllowed &&
     info()?.running && !info()?.waiting && !executionBlocked() ? JSON.stringify([generation, workTarget()]) : ""
   supervisor = supervisorOutbox({
@@ -653,6 +673,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     ordinaryOnly: () => protectedDraft() || !!retention.current() || !!files.items().length,
     runningTarget,
     destination: workTarget,
+    imageRoute: vision.routeKey,
     history: () => lines().history,
     control: editor.ready,
     editor: workEditor,
@@ -761,13 +782,16 @@ export function createConversation(primary: Primary | false = false, restoreBack
     if (photo && !suspending && !firstDelivery() && !retention.current() && matchesContext() && !files.items().length &&
       (!photoMismatch() || !hasDraftContent())) {
       if (photoMismatch()) drafts.delete(key)
-      else drafts.set(key, { ...photo.before, text: draft(), images: images.items(), quitMark: draftMark() })
+      else drafts.set(key, {
+        ...photo.before, text: draft(), images: images.items(), quitMark: draftMark(), separateMark: separateMark(),
+      })
       return
     }
     const submitted = supervisor.restored(suspending)
     drafts.set(key, {
       ...old,
       quitMark: submitted ? undefined : draftMark(),
+      separateMark: separateMark(),
       firstDelivery: firstDelivery() ?? old?.firstDelivery,
       photo: photoReview(),
       refusedPhotos: refusedPhotos(),
@@ -903,7 +927,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       if (!valid(g) || seq !== infoRead) return
       const previous = observedLifetime(ref.session)
       if (previous && !matchesLifetime(previous, value)) {
-        if (ref.session === DEFAULT_SUPERVISOR_SESSION_ID) supervisor.forget(base(), authority(ref.session, previous))
+        if (ref.session === DEFAULT_SUPERVISOR_SESSION_ID) supervisor.forget(base(), workOwner(previous))
         // A recycled ID must not inherit a reply, pending command, stream, attachment or send token.
         // Preserve the old text outside the active composer until explicitly copied or dismissed.
         const original = separateDraft(
@@ -1209,7 +1233,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     if (sid === selected()) remember()
     const previous = drafts.get(key)
     if (cleared && sid === DEFAULT_SUPERVISOR_SESSION_ID && previous?.lifetime)
-      supervisor.forget(base(), authority(sid, previous.lifetime))
+      supervisor.forget(base(), workOwner(previous.lifetime))
     if (cleared && previous) drafts.set(key, { ...previous, id: undefined, signature: undefined })
     if (sid === selected()) {
       if (cleared) forgetGoals()
@@ -1219,7 +1243,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
   function forgetSession(sid: string, deleted: SessionLifetime) {
     peer()?.forgetSession(sid, deleted)
     if (!base() || !sid || destroyed) return
-    if (sid === DEFAULT_SUPERVISOR_SESSION_ID) supervisor.forget(base(), authority(sid, deleted))
+    if (sid === DEFAULT_SUPERVISOR_SESSION_ID) supervisor.forget(base(), workOwner(deleted))
     sidebarChecks.forget(sid)
     const key = draftKey(sid)
     drafts.delete(key)
@@ -2502,6 +2526,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     resumeProfile,
     reviewCredentials,
     recoverableProfile,
+    supervisorKey,
     forgetSuspended,
     interruptions,
     temporaryDrafts,
