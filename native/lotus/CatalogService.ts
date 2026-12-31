@@ -1,4 +1,5 @@
 import { request, type PermissionMode } from "./BambooSession"
+import { memoryClient, overviewIssue, type OverviewIssue } from "./CatalogMemory"
 import { MCP_SERVER_ID_PATTERN } from "../../src/services/mcp/types"
 import { connection, parseStatus, statusLabels, type Connection } from "../../src/services/mcp/connection"
 import { permissionModes } from "../../src/shared/i18n/permissionModes"
@@ -21,6 +22,7 @@ export type Entry = {
   toggle?: { enabled: boolean; stamp?: string }
 }
 export type Page = {
+  memoryIssue?: OverviewIssue
   rows: Entry[]
   summary?: string
   policy?: Policy
@@ -41,7 +43,6 @@ const endpoints: Record<string, string> = {
   plugins: "plugins",
   prompts: "prompt-presets",
   schedules: "schedules",
-  jiandu: "metrics/memory/summary",
   permissions: "bamboo/permission/default-session-mode",
   masking: "bamboo/keyword-masking",
 }
@@ -122,28 +123,26 @@ const breakdownLabels: Record<string, string> = {
   contradicted: "存在冲突",
   archived: "已归档",
 }
-function overview(data: Data): Page {
-  check(data.scope == null && data.project_key == null)
-  const total = count(data.total_memories),
-    projects = count(data.project_count)
-  function breakdown(name: string, source: unknown, keys: string[]) {
-    const values = object(source)
-    check(Object.keys(values).every((k) => keys.includes(k)))
-    const items = keys.map((k) => count(values[k] === undefined ? 0 : values[k]))
-    check(items.reduce((a, b) => a + b, 0) === total)
-    return keys.map((key, i) => ({
+async function overview(base: string): Promise<Page> {
+  const data = await memoryClient(base).getOverview().catch(overviewIssue)
+  // A failed aggregate is not an empty inventory. The page can still host
+  // the explicit setup check and its separately confirmed actions.
+  if (typeof data === "string") return { rows: [], memoryIssue: data }
+  const total = data.totalMemories
+  function breakdown(name: string, values: Record<string, number>) {
+    return Object.entries(values).map(([key, n]) => ({
       id: name + key,
       title: breakdownLabels[key],
       category: name,
-      summary: items[i] + " 条",
-      fraction: total ? items[i] / total : 0,
-      details: ["占记忆总数 " + (total ? ((100 * items[i]) / total).toFixed(1) : 0) + "%"],
+      summary: n + " 条",
+      fraction: total ? n / total : 0,
+      details: ["占记忆总数 " + (total ? ((100 * n) / total).toFixed(1) : 0) + "%"],
     }))
   }
   const rows = [
-    ...breakdown("范围", data.by_scope, ["global", "project"]),
-    ...breakdown("类型", data.by_type, ["user", "feedback", "project", "reference"]),
-    ...breakdown("状态", data.by_status, ["active", "stale", "superseded", "contradicted", "archived"]),
+    ...breakdown("范围", { global: data.globalMemories, project: data.projectMemories }),
+    ...breakdown("类型", data.byType),
+    ...breakdown("状态", data.byStatus),
   ]
   return {
     rows: total ? rows : [],
@@ -151,11 +150,11 @@ function overview(data: Data): Page {
       "共 " +
       total +
       " 条记忆 · " +
-      projects +
+      data.projectCount +
       " 个项目\n最近索引  " +
-      date(data.last_reindex_at) +
+      date(data.lastReindexAt) +
       "    最近整理  " +
-      date(data.last_dream_at),
+      date(data.lastDreamAt),
   }
 }
 function policy(data: Data): Policy {
@@ -442,6 +441,7 @@ function editData(tab: string, item: Data): Data {
   }
 }
 export async function loadCatalog(base: string, tab: string): Promise<Page> {
+  if (base && tab === "jiandu") return overview(base)
   check(base && Object.prototype.hasOwnProperty.call(endpoints, tab))
   const data = await get(base, endpoints[tab])
   const page = await readCatalog(base, tab, data)
@@ -676,8 +676,6 @@ async function readCatalog(base: string, tab: string, data: Data): Promise<Page>
           )
         }),
       }
-    case "jiandu":
-      return overview(data)
     case "permissions": {
       const response = await get(base, "bamboo/permission/ask-rules")
       const rules = list(response.rules).map(string)

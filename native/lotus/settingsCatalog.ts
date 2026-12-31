@@ -91,3 +91,16 @@ export async function checkOwner(base: string, observe?: (caps: string[]) => voi
   if (admitted && typeof data.server.version === "string") version?.(data.server.version)
   return admitted
 }
+
+// Create a guard per operation. Both reads and receipts must still belong to
+// the same visible service and owner when they reach the UI.
+export function ownerGuard(base: string, current: () => boolean) {
+  let serviceVersion: string | undefined
+  return async () => {
+    if (!current()) return false
+    let version = ""
+    const allowed = await checkOwner(base, undefined, value => { version = value })
+    serviceVersion ??= version
+    return current() && allowed && version === serviceVersion
+  }
+}

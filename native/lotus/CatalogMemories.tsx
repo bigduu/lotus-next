@@ -1,7 +1,6 @@
 import { Button, Card, Modal, SelectField, TextField } from "../lotus-kit"
 import { cleanup, signal, View, Text, windowSize } from "nsh"
 import {
-  MemoryService,
   JianduMemoryApiError,
   sameJianduProjectContext,
   normalizeCreateProjectMemoryInput,
@@ -17,7 +16,7 @@ import {
 import { CatalogDialog } from "./CatalogDialog"
 import { same, type Values, type Action } from "./CatalogActions"
 import { ensure, SettingError } from "./ProviderAPI"
-import { sendRequest } from "./BambooSession"
+import { memoryClient } from "./CatalogMemory"
 
 const labels = { project: "项目", feedback: "反馈", reference: "参考", user: "用户" }
 const statuses = { active: "有效", archived: "已归档", contradicted: "有冲突", stale: "已过期", superseded: "已替代" }
@@ -89,24 +88,7 @@ export function ProjectMemories(props: {
   })
   const current = () => alive && props.sessionId === sessionId && base === props.base
   const busy = () => props.busy || loading() || writing()
-  async function call(path: string, body?: unknown) {
-    ensure(current() && !/^(sessions\/)(?:\.|\.\.)$/.test(path))
-    const result = await sendRequest(
-      base + "/api/v1/" + path,
-      body
-        ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
-        : undefined,
-      30000,
-    )
-    ensure(current())
-    if (!result.ok) throw result.status
-    return result.json()
-  }
-  const api = new MemoryService({
-    get: (path) => call(path),
-    post: call,
-    status: (e) => (typeof e === "number" ? e : undefined),
-  })
+  const api = memoryClient(base, current)
   async function scope() {
     ensure(sessionId && sessionId !== "." && sessionId !== ".." && !/[\\/]/.test(sessionId), "请先选择项目会话。")
     ensure((!creating() && !archiving()) || context(), "请重新打开记忆管理并确认项目。")

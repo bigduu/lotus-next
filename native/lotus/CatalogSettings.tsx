@@ -17,6 +17,7 @@ import { cleanup, computed, effect, signal, Text, untracked, View, windowSize } 
 import { text, localize as l } from "./preferences"
 import { nativeText } from "./locales/native"
 import { catalog } from "./locales/catalog"
+import { jianduText } from "./locales/jiandu"
 import { permissionModes } from "../../src/shared/i18n/permissionModes"
 import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
 import {
@@ -546,6 +547,26 @@ function GenericCatalog(props: CatalogProps) {
           {loading() ? catalog("loading") : writing() ? text("supervisor_sessions_saving") : notice()}
         </Text>
       </If>
+      <If when={props.tab === "jiandu" && !!page()}>
+        <Each of={[JSON.stringify([props.base, props.sessionId])]} key={(key) => key}>
+          {() => (
+            <View class="items-start gap-2">
+              <If when={page()?.memoryIssue && page()?.memoryIssue !== "request_failed"}>
+                <Text class="text-sm text-destructive" testID="catalog-error">
+                  {page()?.memoryIssue === "access_denied" ? jianduText("access_denied") :
+                    page()?.memoryIssue === "malformed_response" ? jianduText("malformed_response") : jianduText("unavailable")}
+                </Text>
+              </If>
+              <If when={!page()?.memoryIssue || page()?.memoryIssue === "request_failed"}>
+                <OfficialControls context={context()} id="jiandu" busy={busy()} choose={(action) => command.set(action)} />
+              </If>
+              <If when={!!page()?.memoryIssue}>
+                <Button compact id="memory-retry" label={jianduText("retry")} disabled={busy()} onPress={() => void refresh()} />
+              </If>
+            </View>
+          )}
+        </Each>
+      </If>
       <If when={props.tab === "jiandu"}>
         <Each of={[JSON.stringify([props.base, props.sessionId])]} key={(key) => key}>
           {() => (
@@ -563,10 +584,7 @@ function GenericCatalog(props: CatalogProps) {
           )}
         </Each>
       </If>
-      <If when={Boolean(page())}>
-        <If when={props.tab === "jiandu"}>
-          <OfficialControls context={context()} id="jiandu" busy={busy()} choose={(action) => command.set(action)} />
-        </If>
+      <If when={Boolean(page()) && !page()?.memoryIssue}>
         <If when={props.tab === "plugins"}>
           <CatalogAdmin base={props.base} busy={busy()} choose={(action) => command.set(action)} />
           <View class={windowSize().width >= 1030 ? "flex-row gap-3" : "gap-3"}>
