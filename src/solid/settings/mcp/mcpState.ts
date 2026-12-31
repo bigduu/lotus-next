@@ -1,27 +1,12 @@
 import { getApiErrorCode, isApiError } from "@services/api/errors"
-import { ServerStatus, type McpServer, type McpServerConfig } from "@services/mcp"
-import { observableMcpConfig } from "@services/mcp/importConfig"
+import { ServerStatus, type McpServer } from "@services/mcp"
 import { isMcpServerPathId } from "@services/mcp/types"
 import type { Connection } from "@services/mcp/connection"
 
 export { connection, statusLabels, type AppAction, type Connection } from "@services/mcp/connection"
+export { acknowledgedEdit, editMatches } from "@services/mcp/editReceipt"
 
 export class UnconfirmedEdit extends Error {}
-
-function editSettings(config: McpServerConfig) {
-  // The Host omits empty task permissions. Edits preserve these even though imports don't accept them.
-  return JSON.stringify({ ...observableMcpConfig(config), task_tools: [...new Set(config.task_tools)].sort() })
-}
-
-export function acknowledgedEdit(config: McpServerConfig) {
-  return { id: config.id, name: config.name ?? config.id, enabled: config.enabled, expected: editSettings(config) }
-}
-
-export function editMatches(edit: ReturnType<typeof acknowledgedEdit>, servers: McpServer[]) {
-  const app = servers.find((row) => row.id === edit.id)
-  return app?.name === edit.name && app.enabled === edit.enabled &&
-    editSettings(app.config) === edit.expected
-}
 
 export function canReconnect(server: McpServer) {
   const status = server.runtime?.status

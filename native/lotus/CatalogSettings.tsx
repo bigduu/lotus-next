@@ -9,6 +9,7 @@ import { SettingError, object, unconfirmed } from "./ProviderAPI"
 import { OfficialControls } from "./CatalogOfficial"
 import { CatalogDialog } from "./CatalogDialog"
 import { mcpEditor, mcpOperation } from "./CatalogMcp"
+import { createMcpEdits, McpReceiptError } from "./McpReceipts"
 import { pluginEditor } from "./CatalogPlugins"
 import { scheduleEditor, runSchedule, workflowScheduleEditor, cancelRun, ordinarySchedule } from "./CatalogSchedule"
 import { promptAction, ruleAction, removeItem, type Context, type Action, type Values } from "./CatalogActions"
@@ -210,6 +211,7 @@ export function CatalogSettings(props: CatalogProps) {
 }
 
 function GenericCatalog(props: CatalogProps) {
+  const mcp = signal<ReturnType<typeof createMcpEdits> | null>(null)
   const page = signal<Page | null>(null),
     loading = signal(false),
     writing = signal(false)
@@ -302,13 +304,17 @@ function GenericCatalog(props: CatalogProps) {
     error.set("")
     resetFilter()
     try {
-      const result = await loadCatalog(base, tab)
+      if (tab === "mcp" && !mcp()?.current()) mcp.set(createMcpEdits(base))
+      const result = tab === "mcp"
+        ? await mcp()!.read(() => seq === generation)
+        : { page: await loadCatalog(base, tab), notice: "" }
       if (seq === generation) {
         loadedTab = tab
-        page.set(result)
+        page.set(result.page)
+        notice.set(result.notice)
       }
-    } catch {
-      if (seq === generation) error.set(catalog("loadError"))
+    } catch (failure) {
+      if (seq === generation) error.set(failure instanceof McpReceiptError ? failure.message : catalog("loadError"))
     } finally {
       if (seq === generation) loading.set(false)
     }
@@ -316,6 +322,7 @@ function GenericCatalog(props: CatalogProps) {
   effect(() => {
     const { base, tab } = props
     untracked(() => {
+      mcp.set(null)
       command.set(null)
       commandDirty.set(false)
       resetDraft()
@@ -381,7 +388,7 @@ function GenericCatalog(props: CatalogProps) {
         return [pluginEditor(ctx), removeItem(ctx, row)]
       case "mcp":
         return [
-          mcpEditor(ctx),
+          mcpEditor(ctx, mcp()!),
           ...(row.toggle?.enabled ? [mcpOperation(ctx, row, true), mcpOperation(ctx, row, false)] : []),
           removeItem(ctx, row),
         ]
@@ -411,6 +418,7 @@ function GenericCatalog(props: CatalogProps) {
     try {
       const result = await task.apply(values, active)
       if (!active()) return
+      if (tab === "mcp" && task.id === "remove") mcp()?.forget(expanded())
       closeCommand()
       resetFilter()
       page.set(result.page)
@@ -422,7 +430,7 @@ function GenericCatalog(props: CatalogProps) {
       // Never replay a possibly accepted mutation. Require a fresh inventory first.
       closeCommand()
       page.set(null)
-      error.set(unconfirmed)
+      error.set(failure instanceof McpReceiptError ? failure.message : unconfirmed)
     } finally {
       saving.delete(key)
       if (active()) {
@@ -521,7 +529,7 @@ function GenericCatalog(props: CatalogProps) {
             onPress={() =>
               command.set(
                 props.tab === "mcp"
-                  ? mcpEditor(context())
+                  ? mcpEditor(context(), mcp()!)
                   : props.tab === "plugins"
                     ? pluginEditor(context())
                     : scheduleEditor(context()),
@@ -537,6 +545,9 @@ function GenericCatalog(props: CatalogProps) {
           onPress={() => void refresh()}
         />
       </View>
+      <If when={!!mcp()?.warning()}>
+        <Text testID="mcp-receipt" class="text-sm text-destructive">{mcp()?.warning()}</Text>
+      </If>
       <If when={Boolean(error())}>
         <Text testID="catalog-error" class="text-sm text-destructive">
           {error()}

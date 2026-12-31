@@ -414,13 +414,28 @@ function editData(tab: string, item: Data): Data {
     task_tools,
   } = config
   const { command, args, cwd, url, connect_timeout_ms, startup_timeout_ms } = transport
-  const keys =
-    transport.type === "stdio"
-      ? Object.keys(object(transport.env ?? {}))
-      : list(transport.headers ?? []).map((h) => string(object(h).name))
+  const keys: string[] = [], unconfigured: string[] = []
+  if (transport.type === "stdio") {
+    for (const [name, value] of Object.entries(object(transport.env ?? {}))) {
+      check(value === true || typeof value === "string")
+      keys.push(name)
+      if (typeof value === "string" && !value.trim()) unconfigured.push(name)
+    }
+  } else {
+    for (const raw of list(transport.headers ?? [])) {
+      const header = object(raw), key = string(header.name)
+      check(header.configured === undefined || typeof header.configured === "boolean")
+      keys.push(key)
+      // A legacy name-only header can still be kept, but cannot establish
+      // that a newly supplied credential was actually configured.
+      const configured = header.configured ?? (typeof header.value === "string" && !!header.value.trim())
+      if (!configured) unconfigured.push(key)
+    }
+  }
   return {
     id: id ?? item.id,
     name: name ?? item.name,
+    registrationName: item.name ?? name ?? item.id,
     enabled: enabled ?? item.enabled,
     request_timeout_ms,
     healthcheck_interval_ms,
@@ -437,6 +452,7 @@ function editData(tab: string, item: Data): Data {
       connect_timeout_ms,
       startup_timeout_ms,
       keys: keys.sort(),
+      unconfigured: unconfigured.sort(),
     },
   }
 }
