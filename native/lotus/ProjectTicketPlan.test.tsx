@@ -874,6 +874,100 @@ const ask = {
   prompt_revision: 1, updated_seq: 4, kind: { kind: "question" }, prompt: "Which build?", status: "open",
 }
 
+for (const loss of ["owner", "scope", "disabled", "temporary", "none"]) {
+  test("project reply privacy after refreshing an unconfirmed answer · " + loss, async () => {
+    let probing = false, checked = false
+    const app = await personal({
+      [api + "bootstrap"]: () => {
+        if (probing && loss === "owner") { checked = true; return { status: 403 } }
+        return { body: bootstrap }
+      },
+      [ticketApi + "scope"]: () => {
+        if (probing) {
+          checked = true
+          if (loss === "temporary") return { status: 503 }
+          if (loss === "scope" || loss === "disabled") return { body: {
+            available: false, readable: false, availability: loss === "scope" ? { kind: "forbidden" }
+              : { kind: "disabled", reason_code: "ticket_mutation_disabled" },
+          } }
+        }
+        return { body: {
+          ...board[ticketApi + "scope"].body, overview: state, health: "writable", mutation_enabled: true,
+          capabilities: { ticket_scope_v1: true, multi_pending_v1: true, precise_request_response_v1: true },
+        } }
+      },
+      ["POST " + ticketApi + "inspect"]: { body: { ...state, data: [{ ...delivery, requests: [ask] }] } },
+      ["POST " + ticketApi + "requests/respond"]: { status: 503 },
+    })
+    await app.press(card)
+    await app.waitFor("id:work-answer-q")
+    await app.press("id:work-answer-q")
+    await app.type("id:work-answer", "private reply")
+    await app.press("id:confirm")
+    await app.waitFor("id:work-error")
+    probing = true
+    await app.press("id:work-refresh")
+    await app.waitUntil(() => checked && app.enabled("id:work-refresh"))
+    probing = false
+    await app.press("id:work-refresh")
+    await app.waitFor("id:ticket-win-test")
+    await app.press("id:ticket-win-test")
+    await app.waitFor("id:work-uncertain-q")
+    expect(app.count("id:work-answer-q")).toBe(0)
+    if (loss === "temporary" || loss === "none") {
+      await app.press("id:work-retry-q")
+      await app.waitFor("id:work-retry-answer")
+      expect(app.texts()).toContain("private reply")
+    } else {
+      expect(app.count("id:work-retry-q")).toBe(0)
+      expect(app.texts().join(" ").includes("private reply")).toBe(false)
+    }
+    expect(app.requests().filter(r => r.url === ticketApi + "requests/respond").length).toBe(1)
+  })
+}
+
+for (const failure of ["http", "body"]) {
+  test("a concurrent revocation erases a reply before an unreadable receipt · " + failure, async () => {
+    let sent = false, denied = false
+    const receipt = deferredResponse()
+    const app = await preview({
+      ...board,
+      [api + "bootstrap"]: () => {
+        if (sent && !denied) { denied = true; return { status: 401 } }
+        return { body: bootstrap }
+      },
+      [ticketApi + "scope"]: { body: {
+        ...board[ticketApi + "scope"].body, overview: state, health: "writable", mutation_enabled: true,
+        capabilities: { ticket_scope_v1: true, multi_pending_v1: true, precise_request_response_v1: true },
+      } },
+      ["POST " + ticketApi + "inspect"]: { body: { ...state, data: [{ ...delivery, requests: [ask] }] } },
+      ["POST " + ticketApi + "requests/respond"]: async () => {
+        sent = true
+        await receipt.wait
+        return { status: failure === "http" ? 503 : 200, body: "{" }
+      },
+    }, 940, manager, "zh-CN", "./ProjectReplyFixture.tsx")
+    await app.waitFor("id:work-answer-q")
+    await app.press("id:work-answer-q")
+    await app.type("id:work-answer", "private reply")
+    try {
+      await app.press("id:confirm")
+      await app.waitUntil(() => sent)
+      await app.keyboard.press("mod+j")
+      await app.waitFor("id:revoked")
+      expect(denied).toBe(true)
+    } finally { receipt.release() }
+    await app.waitFor("id:work-error")
+    await app.waitUntil(() => app.enabled("id:work-refresh"))
+    await app.press("id:work-refresh")
+    await app.waitFor("id:ticket-win-test")
+    await app.press("id:ticket-win-test")
+    await app.waitFor("id:work-uncertain-q")
+    expect(app.count("id:work-retry-q") + app.count("id:work-answer-q")).toBe(0)
+    expect(app.requests().filter(r => r.url === ticketApi + "requests/respond").length).toBe(1)
+  })
+}
+
 test("an older artifact owner denial cannot discard a later user reply receipt", async () => {
   let checking = false, checks = 0, sent = false
   const next = { ...state, snapshot: { ...state.snapshot, seq: 5, commit: "B" }, index_seq: 5 }

@@ -204,6 +204,8 @@ export function projectClient(base: string, alive: () => boolean, capability?: s
         throw Error("context_budget_exceeded")
     }
     if ([400, 422].includes(response.status)) throw Error("rejected")
+    if (path === "tickets/project-run" && response.status >= 400 && response.status < 500 && response.status !== 408)
+      throw Error([404, 405].includes(response.status) ? "unsupported" : "rejected")
     if (!response.ok) throw Error("request")
     const result: T = await response.json()
     valid()
@@ -408,10 +410,11 @@ export function projectClient(base: string, alive: () => boolean, capability?: s
     )
     return data.approvals.map(({ session_id, created_at, title }) => ({ session_id, created_at, title }))
   }
-  async function pending(id: string, birth: string) {
+  async function pending(id: string, birth: string, token?: string) {
     ensure(safeId(id) && Number.isFinite(Date.parse(birth)))
     const { session } = await call<{ session: ProjectSession }>("sessions/" + encodeURIComponent(id))
     ensure(session.id === id && session.created_at === birth && session.kind === "root")
+    if (token) ensure(session.root_mode_birth_token === token)
     return id
   }
   return {

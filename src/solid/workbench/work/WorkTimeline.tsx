@@ -2,6 +2,7 @@ import ArrowUpRight from "@lucide/solid/icons/arrow-up-right"
 import ChevronRight from "@lucide/solid/icons/chevron-right"
 import MessageSquareQuote from "@lucide/solid/icons/message-square-quote"
 import { createMemo, createSignal, For, onSettled, Show } from "solid-js"
+import { stages, timelineStage, type Stage } from "@services/tickets/workTimeline"
 import { effectiveStatus, type TicketState } from "@services/tickets/state"
 import { executionLabels, ticketWorkStatusLabel, workExecutionRecord } from "@services/tickets/ticketWorkLabels"
 import type { PendingRequest, WorkView } from "@services/tickets/types"
@@ -66,17 +67,6 @@ function WorkRecord(props: { view: WorkView; focused: boolean; controller: Ticke
   </>
 }
 
-const stages = {
-  pending: "ticket_pending_999a459c",
-  submitted: "ticket_awaiting_acceptance_3aabdf81",
-  blocked: "ticket_blocked_9059acb4",
-  waiting: "supervisor_timeline_waiting",
-  active: "supervisor_timeline_execution",
-  accepted: "supervisor_timeline_delivered",
-  cancelled: "cancelled_a37778f1",
-} as const
-
-type Stage = keyof typeof stages
 type Row = { view: WorkView; requests: PendingRequest[] }
 interface TimelineProps {
   state: TicketState
@@ -109,8 +99,7 @@ function buildTimeline(state: TicketState, linkGoal: boolean) {
   for (const view of views) {
     if (view === goal) continue
     const requests = pending.get(view.ticket.id) ?? []
-    const status = view.ticket.state
-    const stage = requests.length ? "pending" : status === "ready" || status === "draft" ? "waiting" : status
+    const stage = timelineStage(view.ticket.state, requests.length > 0)
     buckets.get(stage)!.push({ view, requests })
   }
   const groups = Array.from(buckets, ([stage, rows]) => ({ stage, count: rows.length })).filter(group => group.count)

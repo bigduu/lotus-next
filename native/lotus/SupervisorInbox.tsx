@@ -1,19 +1,17 @@
 import { PersonalHome, type PersonalActions } from "./PersonalAssistant"
+import { SupervisorDecision, type DecisionHost } from "./SupervisorDecision"
+import { nativeProfileScope } from "./ProfileIdentity"
+import { ProjectAccount } from "./ProjectAccount"
+import { sameAuthorization } from "./Transport"
 import { supervisorLabels as labels } from "./SupervisorLabels"
 import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh"
 import { Button, Card, Modal, typography } from "../lotus-kit"
 import { pendingQuestion, sessionActions, type Choice, type Question } from "./SessionActions"
 import { ensure, projectClient, safeId, supervisorId, type ProjectClient } from "./ProjectService"
 
-interface Host {
-  base(): string
-  selected(): string
-  info(): { created?: string } | null
+interface Host extends DecisionHost {
   list(): { id: string; has_pending_question?: boolean; created_at?: string; updated_at?: string }[]
   select(id: string): void
-  owner(): boolean
-  connecting(): boolean
-  busy(): boolean
   refreshList(): unknown
 }
 
@@ -57,24 +55,33 @@ export async function readSupervisorApprovals(api: ProjectClient) {
 export function SupervisorInbox(props: { chat: Host; personal?: PersonalActions }) {
   const c = props.chat
   return (
-    <If when={c.owner() && c.selected() === supervisorId && !c.connecting() && !!c.base() && !!c.info()?.created}>
-      <Each of={[JSON.stringify([c.base(), c.info()?.created])]} key={(k) => k}>
-        {() => <Inbox chat={c} personal={props.personal} />}
-      </Each>
-    </If>
+    <Each of={c.selected() === supervisorId && c.base() ? [c.base()] : []} key={base => base}>
+      {base => (
+        <ProjectAccount origin={base()} id="supervisor-reconnect"
+          available={c.owner?.() === true && !c.connecting() && !!c.info()?.created}
+          render={() => (
+            <Each of={[JSON.stringify([nativeProfileScope(base()), c.info()?.created, c.info()?.birth])]} key={k => k}>
+              {() => <Inbox chat={c} personal={props.personal} />}
+            </Each>
+          )} />
+      )}
+    </Each>
   )
 }
 
 function Inbox(props: { chat: Host; personal?: PersonalActions }) {
   const c = props.chat
-  const base = c.base()
-  const created = c.info()?.created
+  const base = c.base(), account = sameAuthorization(base), profile = nativeProfileScope(base)
+  const created = c.info()?.created, birth = c.info()?.birth
   let live = true
   cleanup(() => {
     live = false
   })
   const current = () =>
     live &&
+    account() &&
+    profile === nativeProfileScope(base) &&
+    birth === c.info()?.birth &&
     c.base() === base &&
     c.owner() &&
     !c.connecting() &&
@@ -86,6 +93,7 @@ function Inbox(props: { chat: Host; personal?: PersonalActions }) {
   const verifying = signal<Decision | null>(null)
   const error = signal("")
   const busy = signal(false)
+  const decisionVisit = signal(0)
   const unavailable = () => busy() || c.busy() || !current()
   const observe = computed(() =>
     JSON.stringify(
@@ -96,7 +104,7 @@ function Inbox(props: { chat: Host; personal?: PersonalActions }) {
     ),
   )
   let changed = false
-  async function refresh() {
+  async function refresh(manual = false) {
     if (!current()) return
     if (busy()) {
       changed = true
@@ -106,10 +114,15 @@ function Inbox(props: { chat: Host; personal?: PersonalActions }) {
     busy.set(true)
     verifying.set(null)
     cards.set([])
+    if (error()) decisionVisit.set(0)
     error.set("")
     try {
       const items = await readSupervisorApprovals(api)
-      if (current()) cards.set(items.filter((item) => !receipts().some((r) => r.key === item.key)))
+      if (!current()) return
+      cards.set(items.filter((item) => !receipts().some((r) => r.key === item.key)))
+      // Changes to another session's permissions must not restart the work
+      // search. An explicit Refresh still requests a complete new decision.
+      if (manual || !decisionVisit()) decisionVisit.update(n => n + 1)
     } catch {
       receipts.set([])
       if (current()) error.set(labels.approvalError)
@@ -180,9 +193,12 @@ function Inbox(props: { chat: Host; personal?: PersonalActions }) {
           compact
           label={labels.refresh}
           disabled={unavailable()}
-          onPress={() => void refresh()}
+          onPress={() => void refresh(true)}
         />
       </View>
+      <Each of={!error() && decisionVisit() ? [decisionVisit()] : []} key={n => n}>
+        {() => <SupervisorDecision chat={c} paused={busy()} />}
+      </Each>
       <If when={!!props.personal && !busy() && !error() && !cards().length && !receipts().length}>
         <PersonalHome state={props.personal!} />
       </If>

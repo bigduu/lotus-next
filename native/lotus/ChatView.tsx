@@ -254,7 +254,7 @@ export function Transcript(props: { chat: InteractiveConversation; personal?: Pe
               {l("正在生成…", "Generating…", "正在產生…", "生成中…", "Génération en cours…", "जवाब तैयार हो रहा है…")}
             </Text>
           </If>
-          <If when={c.selected() === "bamboo-default-supervisor" && c.owner?.()}>
+          <If when={c.selected() === "bamboo-default-supervisor"}>
             <SupervisorInbox chat={c} personal={props.personal} />
           </If>
           <ResumeTurn chat={c} />
