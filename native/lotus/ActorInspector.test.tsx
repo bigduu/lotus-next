@@ -1,7 +1,7 @@
 import { open, test, expect, type OpenOptions } from "nsh/test"
 import { actorSnapshotFixture, actorSnapshotV2Fixture } from "../../src/test/fixtures/actorSnapshot"
 import { ACTOR_SNAPSHOT_ACCEPT, ACTOR_SNAPSHOT_V2_MEDIA_TYPE, actorExpiry, parsePublicActorSnapshot } from "../../src/services/chat/publicActorSnapshot"
-import { start as openDock } from "./ProjectParityNetwork"
+import { manager, managed, start as openDock } from "./ProjectParityNetwork"
 import { actorRows } from "./ActorList"
 import { watchActorChanges, type ActorChange } from "./ActorEvents"
 import type { StreamSocket } from "./Transport"
@@ -64,6 +64,38 @@ test("an open inspector retires its snapshot on same-server login replacement, i
   expect(app.requests().filter(r => r.url === url).length).toBe(1)
   expect(app.count("id:actor-manual")).toBe(0)
 })
+
+for (const dialog of [false, true]) {
+  test("an established child approval cannot be read again on a replacement login · dialog " + dialog, async () => {
+    const url = api + "subagents/snapshot"
+    const approval = {
+      parent_session_id: "manager", child_session_id: "actor-0", request_id: "review", child_attempt: 1,
+      version: 37, tool_name: "Write", permission: "edit", resource: "example.txt", state: "pending",
+    }
+    const app = await openDock({
+      [url]: { body: { schema_version: 1, approvals: [approval] } },
+      [manager]: { body: { session: { ...managed, root_mode_birth_token: "original" } } },
+      [manager + "/loop"]: { body: { session_id: "manager", loop: null } },
+      [manager + "/guidance"]: { body: { messages: [] } },
+    }, "zh-CN", 1000, "./ProjectVisitDockFixture.tsx")
+    const id = "id:approve-" + JSON.stringify(["manager", "actor-0", 1, "review"])
+    await app.waitFor("id:show-approvals")
+    await app.press("id:show-approvals")
+    await app.waitFor(id)
+    if (dialog) {
+      await app.press(id)
+      await app.waitFor("id:confirm")
+    }
+    await app.keyboard.press("mod+j")
+    await app.waitFor("text:Replaced")
+    expect(app.count("id:confirm") + app.count(id)).toBe(0)
+    await app.press("id:rollback")
+    await app.waitFor("text:Replaced", { state: "gone" })
+    expect(app.count(id)).toBe(0)
+    expect(app.requests().filter(r => r.url === url).length).toBe(1)
+    expect(app.requests().every(r => r.method === "GET")).toBe(true)
+  })
+}
 
 test("older hosts retain manual refresh without an event cursor", async () => {
   const app = await start({ [path()]: { headers: json, body: actorSnapshotFixture("root", 1) } })

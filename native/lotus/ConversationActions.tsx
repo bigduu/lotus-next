@@ -30,7 +30,8 @@ function context(c: InteractiveConversation) {
     alive = false
   })
   const active = () =>
-    alive && c.base() === target.base && c.selected() === target.session && (!birth || birth === info()?.birth)
+    alive && c.sessionAccess?.() !== false && c.base() === target.base && c.selected() === target.session &&
+    (!birth || birth === info()?.birth)
   const api = sessionActions(target, active)
   const revision = signal(0),
     error = signal("")
@@ -97,7 +98,7 @@ function Questions(props: { ctx: ActionContext }) {
         const open = confirmation()
         if (open && "child" in open) confirmation.set(null)
       }
-      if (!active()) return
+      if (!scope || !active()) return
       // An older response cannot restore a resolved approval after a stream
       // update. No event carries sufficient authority to approve on its own.
       void api
@@ -718,6 +719,16 @@ function GuidancePanel(props: { ctx: ActionContext }) {
 }
 
 export function ConversationActions(props: { chat: InteractiveConversation }) {
+  // The transcript may stay mounted across a login in another window.
+  // Drop the previous account's dialogs and subscriptions as one unit.
+  return (
+    <If when={props.chat.sessionAccess?.() !== false}>
+      <ActiveActions chat={props.chat} />
+    </If>
+  )
+}
+
+function ActiveActions(props: { chat: InteractiveConversation }) {
   const c = props.chat
   const ctx = context(c)
   const tools = computed(() => {

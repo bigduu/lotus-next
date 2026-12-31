@@ -551,6 +551,7 @@ export function Settings(props: {
                 >
                   <If when={provider.includes(current())}>
                     <ProviderSettings
+                      owner={owner() && c.owner() && !c.connecting()}
                       capabilities={c.capabilities()}
                       reviewMagpie={reviewMagpie}
                       magpie={c.capabilities().includes("magpie.handoff.v1")}
