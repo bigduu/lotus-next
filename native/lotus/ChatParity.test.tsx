@@ -588,6 +588,7 @@ test("distant replies keep their readable text and menu until a search reveals t
   await app.waitUntil(() => visible(app, "id:assistant-a17"))
   expect(app.count("id:transcript-text-a17")).toBe(0)
   await app.press("id:message-actions-a17")
+  await app.waitFor("id:message-menu-a17-copy")
   await app.press("id:message-menu-a17-copy")
   const raw = "第 17 组数据\n\n~~~ts\nconst value = 17\n~~~\n\n**核对完成**"
   await app.waitUntil(() => app.clipboard() === raw)

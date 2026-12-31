@@ -19,6 +19,15 @@ test("a side reference accepts displayed assistant text across Markdown and reje
   expect(sideReference(answer, ids)?.text).toBe(answer.content)
 })
 
+async function askAbout(app: App, message: string) {
+  const trigger = "id:message-actions-" + message
+  const action = "id:message-menu-" + message + "-side"
+  await app.waitUntil(() => app.enabled(trigger))
+  await app.press(trigger)
+  await app.waitFor(action)
+  await app.press(action)
+}
+
 const words = "原文的引用\n/goal stay quoted"
 const turn = {
   id: "t", message: "问题", answer: words, status: "completed",
@@ -147,8 +156,7 @@ for (const change of ["body", "index", "role", "scope", "clear", "control", "sav
     await app.waitFor("id:side-question")
     await app.type(editor, "未发送")
     if (!saved) {
-      await app.press("id:message-actions-m")
-      await app.press("id:message-menu-m-side")
+      await askAbout(app, "m")
     }
     const reveal = saved ? locate : "id:side-reveal-pending"
     await app.waitFor(reveal)
@@ -350,9 +358,7 @@ test("an explicit side-chat question can quote a message outside the recent pick
   await app.waitFor("id:side-question")
   await app.type("id:side-question", "保留问题")
   await app.press("id:close-panel")
-  await app.waitFor("id:message-actions-m0")
-  await app.press("id:message-actions-m0")
-  await app.press("id:message-menu-m0-side")
+  await askAbout(app, "m0")
   await app.waitFor("id:side-reference")
   expect(app.value("id:side-question")).toBe("保留问题")
   expect(app.value(editor)).toBe("主草稿")
@@ -422,8 +428,7 @@ test("long quotes share the exact visible UTF-8 prefix and never submit without 
   }, 1280)
   await app.waitFor(quote)
   await app.press("id:close-panel")
-  await app.press("id:message-actions-m")
-  await app.press("id:message-menu-m-side")
+  await askAbout(app, "m")
   await app.waitFor("id:side-quote-prefix")
   const expected = message.content.slice(0, -2)
   expect(app.texts().includes(expected)).toBe(true)
@@ -949,8 +954,7 @@ test("a visible quote that ends in a space at the byte limit is still exactly se
   }, 1280)
   await app.waitFor(quote)
   await app.press("id:close-panel")
-  await app.press("id:message-actions-m")
-  await app.press("id:message-menu-m-side")
+  await askAbout(app, "m")
   await app.waitFor("id:side-quote-prefix")
   await app.waitFor("id:side-reveal-pending")
   await app.type("id:side-question", "提问")

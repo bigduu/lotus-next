@@ -58,6 +58,7 @@ export type IconButtonProps = {
   id: string
   label: string
   icon: Glyph
+  focusRef?: (ref: ViewRef) => void
   primary?: boolean
   placement?: "top" | "bottom"
   disabled?: boolean
@@ -71,6 +72,7 @@ export function IconButton(props: IconButtonProps) {
   return (
     <View
       testID={props.id}
+      ref={props.focusRef}
       role="button"
       accessible
       focusable

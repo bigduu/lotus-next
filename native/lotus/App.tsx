@@ -3,9 +3,9 @@ import { startUpdates, type DesktopUpdates } from "./DesktopUpdates"
 import { UpdateNotice } from "./UpdateCard"
 import { installRenderers } from "./MediaRenderer"
 import { EngineNotice, managed, startDesktop } from "./DesktopEngine"
-import { ResizeHandle, Button, Icon, IconButton, SelectField } from "../lotus-kit"
+import { ResizeHandle, Button, Icon, IconButton, SelectField, SideSheet } from "../lotus-kit"
 import { text as tr, localize as l } from "./preferences"
-import { Text, View, mount, signal, windowSize, effect, token } from "nsh"
+import { Text, View, mount, signal, windowSize, effect, token, type ViewRef } from "nsh"
 import { PersonalTitle, createPersonalAssistant, type PersonalActions } from "./PersonalAssistant"
 import { Commands } from "./CommandPalette"
 import { createManagerGoals, type ManagerGoals } from "./ProjectGoalController"
@@ -267,10 +267,20 @@ function Chat(props: {
         : 474
   const rightMax = () => (canDock() ? available() - 412 : windowSize().width)
   const paneWidth = () => (expanded() ? windowSize().width : clampWidth(prefs.right() || preferred(), 340, rightMax()))
+  let launcher: ViewRef | undefined
   const closeNav = () => nav.set(false)
+  const focusLauncher = () => requestAnimationFrame(() => {
+    if (!docked() && !nav()) launcher?.focus()
+  })
+  const dismiss = () => {
+    closeNav()
+    focusLauncher()
+  }
+  effect(() => { if (canDockNav()) closeNav() })
   const toggle = () => {
     if (canDockNav()) {
       collapsed.set(!collapsed())
+      if (collapsed()) focusLauncher()
       prefs.commit()
     } else {
       c.panel.set(null)
@@ -309,6 +319,7 @@ function Chat(props: {
           <If when={!docked()}>
             <IconButton
               id="toggle-nav"
+              focusRef={ref => { launcher = ref }}
               label={l(
                 "打开侧栏",
                 "Open sidebar",
@@ -503,22 +514,11 @@ function Chat(props: {
         </View>
       </If>
       <If when={!canDockNav() && nav()}>
-        <View class="absolute inset-0 flex-row">
-          <View
-            role="button"
-            accessibilityLabel={l(
-              "关闭会话栏",
-              "Close sidebar",
-              "關閉工作階段欄",
-              "サイドバーを閉じる",
-              "Fermer la barre latérale",
-              "साइडबार बंद करें",
-            )}
-            onPress={closeNav}
-            class="absolute inset-0 bg-black/25"
-          />
-          <Navigation chat={c} ledger={personal.ledger} followups={personal.followups} close={closeNav} collapse={closeNav} />
-        </View>
+        <SideSheet title={l("会话侧栏", "Session sidebar", "工作階段側欄", "セッションサイドバー",
+          "Liste des sessions", "सत्र साइडबार")} width={Math.min(289, windowSize().width)} dismiss={dismiss}>
+          <Navigation chat={c} ledger={personal.ledger} followups={personal.followups} close={closeNav}
+            width={Math.min(289, windowSize().width)} collapse={dismiss} />
+        </SideSheet>
       </If>
       <If when={secondGoals.opened() && !!secondGoals.entry()}>
         <ProjectGoalPanel scope={secondGoals.entry()!} close={secondGoals.close} />

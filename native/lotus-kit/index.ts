@@ -12,7 +12,7 @@ export { TrendChart, type TrendChartProps, type TrendPoint, type TrendSeries } f
 export { hint } from "./Hint"
 export { Floating, type FloatingProps } from "./Floating"
 export { Menu, type MenuProps, type Choice } from "./Menu"
-export { DialogFrame, Modal, type DialogFrameProps, type ModalProps } from "./Dialog"
+export { DialogFrame, Modal, SideSheet, type DialogFrameProps, type ModalProps } from "./Dialog"
 export { Markdown, type MarkdownProps, type MarkdownSelection } from "./Markdown"
 export { parseMarkdown, markdownText } from "./markdownDocument"
 export { PaneHeading, type PaneHeadingProps } from "./PaneHeading"

@@ -4,6 +4,8 @@ import { cleanup, computed, effect, Scroll, signal, Text, untracked, View } from
 import { text as tr, localize as l } from "./preferences"
 import type { Conversation } from "./conversation"
 import { createSessionActivity, ActivityFilters } from "./SessionActivity"
+import { scheduleGroups, type ScheduleGroup } from "./SessionInbox"
+import { profileVisit } from "./ProfileIdentity"
 import { SessionRow } from "./SessionMenu"
 import {
   historyOwner,
@@ -18,7 +20,7 @@ import {
 } from "./SessionBatch"
 type Tab = "recent" | "pin" | "project"
 type Entry =
-  { type: "row"; item: Listed } | { type: "heading"; id: string; title: string; count: number; nested: boolean }
+  { type: "row"; item: Listed; group?: ScheduleGroup } | { type: "heading"; id: string; title: string; count: number; nested: boolean }
 type Selection = { base: string; targets: BatchItem[]; sameOwner(): boolean }
 
 const untitled = () => shell("untitled")
@@ -186,9 +188,42 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
           )
         : l("最近会话", "Recent sessions", "最近的工作階段", "最近のセッション", "Sessions récentes", "हाल के सत्र")
   }
-  const entries = computed<Entry[]>(() =>
-    tab() === "project" ? grouped(items(), groups(), folds(), query()) : items().map((item) => ({ type: "row", item })),
-  )
+  const histories = signal(new Set<string>()), held = signal("")
+  function hold(id: string) {
+    held.set(id)
+    return () => held.update(current => current === id ? "" : current)
+  }
+  // A new occurrence can become the head while an older row still owns a dialog or editor.
+  const showing = (group?: ScheduleGroup) =>
+    !!group && (histories().has(group.id) || group.members.some(member => member.id === held()))
+  const entries = computed<Entry[]>(() => {
+    const all: Entry[] = tab() === "project" ? grouped(items(), groups(), folds(), query())
+      : items().map((item) => ({ type: "row", item }))
+    if (query() || selection() || activity.selected() || tab() === "pin") return all
+    const output: Entry[] = []
+    // Keep manually assigned project sections intact. Never move a row to another heading.
+    let section: Listed[] = []
+    const flush = () => {
+      const { heads, children } = scheduleGroups(section, c.selected(), s => activity.status(s) === "unread")
+      for (const item of section) {
+        if (children.has(item.id)) continue
+        const group = heads.get(item.id)
+        output.push({ type: "row", item, group })
+        if (group && showing(group))
+          for (const member of group.members) output.push({ type: "row", item: member })
+      }
+      section = []
+    }
+    for (const e of all) {
+      if (e.type === "row") section.push(e.item)
+      else {
+        flush()
+        output.push(e)
+      }
+    }
+    flush()
+    return output
+  })
   const busy = () => c.busy() || c.connecting() || !!c.peerLocked?.()
   let alive = true,
     request = 0
@@ -213,7 +248,8 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
     }
   }
   effect(() => {
-    c.base()
+    profileVisit(c.base())
+    histories.set(new Set())
     selection.set(null)
     review.set(null)
     result.set(null)
@@ -241,6 +277,12 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
     if (closed.has(id)) closed.delete(id)
     else closed.add(id)
     folds.set(closed)
+  }
+  function showHistory(id: string) {
+    const next = new Set(histories())
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    histories.set(next)
   }
   // Selection and the final preflight must agree if a receipt became uncertain.
   const candidate = (item: Listed) => c.sidebarChecks?.has(item.id)
@@ -529,6 +571,10 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
                 const e = entry()
                 return e.type === "row" ? e.item : null
               }
+              const group = () => {
+                const e = entry()
+                return e.type === "row" ? e.group : undefined
+              }
               return (
                 <If
                   when={!!row()}
@@ -554,7 +600,11 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
                     </View>
                   }
                 >
-                  <If when={!!selection()} else={<SessionRow chat={c} session={row()!} close={props.close} />}>
+                  <If when={!!selection()} else={
+                    <SessionRow chat={c} session={row()!} close={props.close}
+                      hold={hold} groupSize={(group()?.members.length ?? 0) + 1} expanded={showing(group())}
+                      toggleHistory={() => { if (group()) showHistory(group()!.id) }} />
+                  }>
                     <View
                       class={
                         picked(row()!)

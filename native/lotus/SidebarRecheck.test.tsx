@@ -30,6 +30,7 @@ type Pane = "active" | "inactive" | "split" | "paged" | "drawer"
 
 async function chooseRowAction(app: App, id: string, key: "rename" | "pin" | "delete") {
   const action = "id:actions-" + id + "-" + key
+  await app.waitUntil(() => app.enabled("id:more-" + id))
   await app.press("id:more-" + id)
   // AppKit mounts the popover content separately from the trigger press.
   await app.waitFor(action)
@@ -89,6 +90,7 @@ async function start(op: Operation, pane: Pane, patch: "lost" | "ok" | "denied" 
   await app.waitUntil(() => app.enabled("id:permission"))
   if (pane === "split") {
     await app.press("id:more-chat")
+    await app.waitFor("id:chat-menu-split")
     await app.press("id:chat-menu-split")
     await app.waitFor("text:two 正文")
   } else {

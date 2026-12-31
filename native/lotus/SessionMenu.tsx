@@ -1,4 +1,4 @@
-import { hint, Icon, Menu, Modal, TextField, type Glyph } from "../lotus-kit"
+import { focusRing, hint, Icon, Menu, Modal, TextField, type Glyph } from "../lotus-kit"
 import { isLocalTextChatId } from "./LocalChat"
 import { originOf, type Origin } from "./SessionPlacement"
 import { canDream, dreamRunning, runProjectDream } from "./ProjectDream"
@@ -6,8 +6,9 @@ import { PlacementDialog } from "./PlacementDialog"
 import { QuickTaskDialog } from "./QuickTaskDialog"
 import { text } from "./preferences"
 import { shell } from "./locales/shell"
-import { Clipboard, Text, View, signal, token } from "nsh"
+import { Clipboard, Text, View, cleanup, effect, signal, token, untracked } from "nsh"
 import type { SessionItem } from "./BambooChat"
+import { failedSchedule } from "./SessionInbox"
 import { changeHistory, historyOwner, historyTarget, sameTarget, type BatchItem } from "./SessionBatch"
 import { request, sessionURL } from "./BambooSession"
 import type { Conversation } from "./conversation"
@@ -58,7 +59,11 @@ async function apply(c: Conversation, task: Pending) {
   }
 }
 
-export function SessionRow(props: { session: SessionItem; chat: Conversation; close: () => void }) {
+export function SessionRow(props: {
+  session: SessionItem; chat: Conversation; close: () => void
+  groupSize?: number; expanded?: boolean; toggleHistory?: () => void
+  hold?: (id: string) => () => void
+}) {
   const c = props.chat
   const id = () => props.session.id
   const title = () => props.session.title || shell("untitled")
@@ -75,6 +80,12 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
   const local = () => props.session.chat_transport === "local-jsonl" || isLocalTextChatId(id())
   const history = () => historyTarget(c.base(), props.session, active() ? c.info()?.birth : undefined, c.historyLifetimes?.(id()))
   const pending = signal<Pending | null>(null)
+  const hold = props.hold
+  if (hold) effect(() => {
+    // Holding a row changes the list projection. Only observe the editor's own lifecycle.
+    if (open() || editing() || placement() || quick() || pending())
+      untracked(() => { if (props.session.created_by_schedule_id) cleanup(hold(id())) })
+  })
   const remove = () => pending()?.kind === "delete"
   const generate = () => pending()?.kind === "generate"
   const locked = () => c.busy() || c.connecting() || !!c.peerLocked?.()
@@ -167,17 +178,27 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
                       ? "help"
                       : props.session.is_running
                         ? "bolt"
-                        : props.session.last_run_status === "error"
+                          : props.session.last_run_status === "error" || failedSchedule(props.session)
                           ? "alert"
                           : "chat"
                 }
                 size={14}
                 color={
-                  props.session.last_run_status === "error" && !props.session.pinned ? token("destructive") : undefined
+                  (props.session.last_run_status === "error" || failedSchedule(props.session)) && !props.session.pinned
+                    ? token("destructive") : undefined
                 }
               />
               <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{title()}</Text>
             </View>
+            <If when={(props.groupSize ?? 0) > 1}>
+              <View testID={"schedule-group-" + id()} accessibilityLabel={text("schedule_history") + " " + props.groupSize}
+                accessible focusable role="button" accessibilityState={{ expanded: props.expanded }}
+                onPress={props.toggleHistory} focusVisibleStyle={focusRing()}
+                class="h-7 flex-row items-center gap-1 rounded-lg px-1 hover:bg-card">
+                <Icon name={props.expanded ? "down" : "next"} size={12} />
+                <Text class="text-xs text-muted-foreground">{props.groupSize}</Text>
+              </View>
+            </If>
             <Menu
               id={"actions-" + id()}
               open={open()}
