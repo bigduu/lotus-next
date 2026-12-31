@@ -19,7 +19,7 @@ import { ActorAvatar } from "./ActorAvatar"
 import { branchSummaries, subagentList, type SubagentFilter } from "@services/chat/subagentList"
 import "./subagents.css"
 import { ActorTree, ActorStatus, actorPlacement, createActorOrder, type UpdateExpansion } from "./ActorTree"
-import { actorLifecycleLabel, actorTitle } from "./actorLabels"
+import { actorLifecycleLabel, actorTitle, agentDisplayName } from "./actorLabels"
 import { createActorSnapshot } from "./createActorSnapshot"
 import { SubagentTranscriptPane, type SubagentTranscriptPaneProps } from "./SubagentTranscriptPane"
 
@@ -56,7 +56,7 @@ function SubagentPicker(props: {
       setOpen(next)
     }}>
       <PopoverTrigger as={Button} variant="ghost" size="sm" class="subagent-switch min-w-0 shrink gap-1" aria-label={text("switch_subagent")}>
-        <span class="truncate text-lg font-semibold" title={actorTitle(props.child, text)}>{actorTitle(props.child, text)}</span>
+        <span class="truncate text-lg font-semibold" title={actorTitle(props.child, text)}>{agentDisplayName(actorTitle(props.child, text))}</span>
         <ChevronDown />
       </PopoverTrigger>
       <PopoverContent aria-label={text("switch_subagent")}
@@ -270,7 +270,7 @@ export function SubagentsPane(props: SubagentsPaneProps) {
           <div class="flex shrink-0 items-center gap-1 px-3 pt-2">
             <Show when={searching() && hasChildren()} fallback={
               <div class="flex min-w-0 flex-1 items-center gap-2">
-                <h2 class="truncate text-base font-semibold">{text("subagent_workbench_tab")}</h2>
+                <h2 class="truncate text-base font-semibold">{text("subagent_session_title")}</h2>
                 <Show when={snapshot()}>{confirmed =>
                   <span class="rounded-md bg-muted px-1.5 text-xs tabular-nums text-muted-foreground">{confirmed().nodes.length - 1}</span>
                 }</Show>
@@ -321,7 +321,19 @@ export function SubagentsPane(props: SubagentsPaneProps) {
               }}</For>
             </div>
           </Show>
-          <Show when={snapshot()}>
+          <Show when={hasChildren() && (list().counts.other > 0 || filter() === "other")}>
+            <div class="mx-3 flex shrink-0 flex-wrap items-center gap-x-2 pt-2 text-xs text-muted-foreground">
+              <button type="button" data-subagents-filter="other" aria-pressed={filter() === "other" ? "true" : "false"}
+                class="rounded-lg bg-muted px-2 py-1 font-medium text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => setFilter(filter() === "other" ? "all" : "other")}>
+                {text("subagent_other_states", { count: list().counts.other })}
+              </button>
+              <Show when={list().unavailable}>
+                <span class="min-w-0 flex-1 basis-44">{text("subagent_status_help", { count: list().unavailable })}</span>
+              </Show>
+            </div>
+          </Show>
+          <Show when={snapshot() && !list().counts.other}>
             <p data-subagents-hint={hasChildren() ? "" : undefined} class="px-4 pt-2 text-xs text-muted-foreground">
               {hasChildren() ? text("select_a_subagent_to_load_its_message_history_d73b4879") : text("no_subagents_in_session")}
             </p>
@@ -392,6 +404,12 @@ export function SubagentsPane(props: SubagentsPaneProps) {
                     <SubagentPicker child={selected()} approvalId={approvalId()} topology={topology()} onSelect={navigate} />
                     <ActorStatus node={selected()} pending={selected().actorId === approvalId()} unconfirmed={!statusReady()} pill />
                   </div>
+                  <Show when={agentDisplayName(selected().title) !== selected().title}>
+                    <details data-subagent-instructions="" class="text-xs">
+                      <summary class="cursor-pointer text-muted-foreground">{text("subagent_task_details")}</summary>
+                      <p class="max-h-24 overflow-auto whitespace-pre-wrap wrap-anywhere">{selected().title}</p>
+                    </details>
+                  </Show>
                   <span class="flex items-center gap-1.5 text-xs text-muted-foreground">
                     <Monitor class="size-3.5 shrink-0" /><span class="truncate">{actorPlacement(selected(), text)}</span>
                   </span>

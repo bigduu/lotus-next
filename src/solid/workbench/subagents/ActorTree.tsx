@@ -16,7 +16,7 @@ import { createStatusMotion } from "../../ui/statusMotion"
 import { Button } from "../../ui/button"
 
 import { ActorAvatar } from "./ActorAvatar"
-import { actorLifecycleLabel, actorTitle } from "./actorLabels"
+import { actorLifecycleLabel, actorTitle, agentDisplayName } from "./actorLabels"
 import type { BranchSummary } from "@services/chat/subagentList"
 
 const ROW_HEIGHT = 54
@@ -644,15 +644,17 @@ function WorkbenchRow(props: {
         <ActorAvatar id={node().actorId} root={root()} class="size-8" />
         <span class="min-w-0 flex-1">
           <span class="flex items-center justify-between gap-1.5">
-            <span data-actor-title="" class="truncate font-semibold" title={title()}>{title()}</span>
+            <span data-actor-title="" class="truncate font-semibold" title={title()}>{root() ? title() : agentDisplayName(title())}</span>
             <Show when={!root()} fallback={<Show when={props.entry.hasChildren}>{disclosure()}</Show>}>
               <ActorStatus node={node()} pending={props.pending} unconfirmed={props.unconfirmed} />
             </Show>
           </span>
-          <span class="mt-0.5 block truncate text-xs text-muted-foreground"
-            title={subtitle() || props.description} data-actor-placement={subtitle() ? undefined : ""}>
-            {subtitle() || (root() ? text("subagent_root") : actorPlacement(node(), text))}
-          </span>
+          <Show when={subtitle() || root() || node().placement !== "unknown"}>
+            <span class="mt-0.5 block truncate text-xs text-muted-foreground"
+              title={subtitle() || props.description} data-actor-placement={subtitle() ? undefined : ""}>
+              {subtitle() || (root() ? text("subagent_root") : actorPlacement(node(), text))}
+            </span>
+          </Show>
         </span>
       </span>
     </>

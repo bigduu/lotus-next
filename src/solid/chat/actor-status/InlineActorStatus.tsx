@@ -10,6 +10,7 @@ import { createUiText } from "../../shell/uiText"
 import { createStatusMotion } from "../../ui/statusMotion"
 import { Badge } from "../../ui/badge"
 import { Button } from "../../ui/button"
+import { agentDisplayName } from "../../workbench/subagents/actorLabels"
 import { statusLabel, statusOf } from "./actorStatusLabel"
 import type { createInlineActorStatus } from "./createInlineActorStatus"
 
@@ -66,7 +67,7 @@ function InlineActorCard(props: {
           </Switch>
         </span>
         <Bot class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <span title={title()} class="actor-title min-w-0 flex-1 truncate text-sm font-medium">{title()}</span>
+        <span title={title()} class="actor-title min-w-0 flex-1 truncate text-sm font-medium">{agentDisplayName(title())}</span>
         <span id={metadataId} class="actor-meta flex shrink-0 items-center gap-2">
           <Show when={props.actor.placement?.host ? props.actor.placement : undefined}>
             {(placement) => <Placement placement={placement()} />}
@@ -133,7 +134,9 @@ export function InlineActorGroup(props: {
           onFocusOut={(event) => {
             if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) showPage(page())
           }}>
-          <div class="text-xs font-medium text-muted-foreground">{text("subagents_76d97a95")}{ids().length})</div>
+          <div class="text-xs font-medium text-muted-foreground">
+            {props.originUnconfirmed ? text("subagent_count", { count: ids().length }) : text("subagent_delegation", { count: ids().length })}
+          </div>
           <Show when={props.originUnconfirmed}><p class="text-xs text-muted-foreground">{text("subagent_origin_unknown")}</p></Show>
           <Show when={pageCount() > 1}>
             <nav aria-label={text("subagent_finished_pages")} class="flex flex-wrap items-center gap-1 text-xs text-muted-foreground" data-subagent-pages="">
@@ -158,8 +161,21 @@ export function InlineActorGroup(props: {
 export function InlineActorPrefix(props: { status: InlineActorStatus; onOpen?: (id: string) => void }) {
   const text = createUiText()
   const [expanded, setExpanded] = createSignal(false)
+  const [showRecords, setShowRecords] = createSignal(false)
   const group = () => props.status.groups()
   const count = createMemo(() => Object.keys(group().folded).length)
+  // Do not infer an origin from a missing execution status. Only tuck
+  // unavailable records away when there is an anchored delegation to show.
+  const unplaced = createMemo(() => {
+    const visible: Record<string, SubAgentCard> = Object.create(null)
+    const history: Record<string, SubAgentCard> = Object.create(null)
+    const current = group()
+    for (const [id, actor] of Object.entries(current.unplaced)) {
+      if (current.byOrigin.size && actor.status === "unconfirmed") history[id] = actor
+      else visible[id] = actor
+    }
+    return { visible, history, count: Object.keys(history).length }
+  })
   return (
     <div class="flex w-full flex-col gap-2 empty:hidden">
       <Show when={count() > 0}>
@@ -175,7 +191,17 @@ export function InlineActorPrefix(props: { status: InlineActorStatus; onOpen?: (
           <Show when={expanded()}><InlineActorGroup agents={group().folded} onOpen={props.onOpen} unconfirmed={!props.status.motionReady()} originUnconfirmed /></Show>
         </div>
       </Show>
-      <InlineActorGroup agents={group().unplaced} onOpen={props.onOpen} unconfirmed={!props.status.motionReady()} originUnconfirmed />
+      <InlineActorGroup agents={unplaced().visible} onOpen={props.onOpen} unconfirmed={!props.status.motionReady()} originUnconfirmed />
+      <Show when={unplaced().count > 0}>
+        <details data-subagent-records="" onToggle={event => setShowRecords(event.currentTarget.open)}>
+          <summary class="cursor-pointer rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-accent/50">
+            {text("subagent_other_records", { count: unplaced().count })}
+          </summary>
+          <Show when={showRecords()}>
+            <InlineActorGroup agents={unplaced().history} onOpen={props.onOpen} unconfirmed={!props.status.motionReady()} originUnconfirmed />
+          </Show>
+        </details>
+      </Show>
     </div>
   )
 }
