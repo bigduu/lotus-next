@@ -6,7 +6,7 @@ import type { ActorTreeData } from "@services/chat/actorTreeView"
 import { createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
 import { ActorSnapshotNotice } from "../subagents/ActorSnapshotNotice"
-import { branchSummaries, subagentList, type SubagentFilter } from "../subagents/subagentList"
+import { branchSummaries, subagentList, type SubagentFilter } from "@services/chat/subagentList"
 import { ActorTree, createActorOrder } from "../subagents/ActorTree"
 import { createActorSnapshot } from "../subagents/createActorSnapshot"
 

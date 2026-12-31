@@ -16,11 +16,12 @@ import {
 import { ProviderMagpie } from "./ProviderMagpie"
 import { localMagpieOrigin, magpieBindingChanged, type MagpieHandoff } from "../../src/services/config/magpieProtocol"
 import { ProviderForm } from "./ProviderForm"
+import { SubagentHelp } from "./SubagentHelp"
 import { text } from "./preferences"
 import { removeProvider } from "./ProviderOperations"
 import { saveFirstModel } from "./FirstModel"
 import { modelPending, readVerification } from "./ModelVerification"
-import { cleanup, effect, signal, Text, View, type JSX } from "nsh"
+import { cleanup, effect, signal, Text, View, type JSX, type ViewRef } from "nsh"
 import { effortLabels, ORDINARY_EFFORTS, type OrdinaryEffort } from "./modelEffort"
 import {
   emptyRoute,
@@ -50,6 +51,7 @@ import {
 } from "./ModelSettings"
 
 type Props = {
+  owner: boolean
   capabilities?: readonly string[]
   magpie?: boolean
   reviewMagpie?: boolean
@@ -213,6 +215,8 @@ const efforts = (chat: boolean) => [
 
 function Role(props: {
   name: string
+  base: string
+  owner: boolean
   instances: Instance[]
   value: Route
   ultra: boolean
@@ -220,9 +224,12 @@ function Role(props: {
   change: (value: Route, ultra?: boolean) => void
 }) {
   const chat = props.name === "chat"
-  const label = purposes[props.name as keyof typeof purposes] ?? props.name.slice("subagent:".length)
+  const custom = props.name.startsWith("subagent:")
+  const agent = props.name === "sub_agent" || custom
+  const help = signal<ViewRef | undefined>(undefined)
+  const label = () => purposes[props.name as keyof typeof purposes] ?? props.name.slice("subagent:".length)
   const providers = () => [
-    ...(chat || props.name.startsWith("subagent:") ? [] : [{ value: "", label: text("follow_defaults_a44f9f9f") }]),
+    ...(chat || custom ? [] : [{ value: "", label: text("follow_defaults_a44f9f9f") }]),
     ...props.instances.map((i) => ({ value: i.id, label: i.label || i.type, disabled: !i.enabled })),
   ]
   const models = (provider: string) => props.instances.find((i) => i.id === provider && i.enabled)?.models ?? []
@@ -233,14 +240,14 @@ function Role(props: {
   return (
     <View class={chat ? "gap-1" : "gap-2 border-t border-border pt-3"}>
       <If when={!chat}>
-        <Text class="text-sm font-medium text-foreground">{label}</Text>
+        <Text class="text-sm font-medium text-foreground">{label()}</Text>
       </If>
       <FieldGroup>
         <Field label={text("provider_9e218722")}>
           <SelectField
             compact
             id={props.name + "-provider"}
-            label={label + text("provider_9e218722")}
+            label={label() + text("provider_9e218722")}
             options={providers()}
             value={props.value.provider}
             disabled={props.disabled}
@@ -251,7 +258,7 @@ function Role(props: {
           <SelectField
             compact
             id={props.name + "-model"}
-            label={label + text("model_c98e118e")}
+            label={label() + text("model_c98e118e")}
             searchable
             options={choices(models(props.value.provider))}
             value={props.value.model}
@@ -264,7 +271,10 @@ function Role(props: {
           <SelectField
             compact
             id={props.name + "-effort"}
-            label={label + text("reasoning_level_c8c14507")}
+            label={agent
+              ? text(custom ? "subagent_reasoning_level_f14c2262" : "reasoning_level_fab1021c").replace("{{v0}}", label)
+              : label() + text("reasoning_level_c8c14507")}
+            describedBy={help()}
             options={efforts(chat)}
             value={chat && props.ultra ? "ultra" : props.value.effort}
             disabled={props.disabled || !props.value.model}
@@ -277,6 +287,9 @@ function Role(props: {
           />
         </Field>
       </FieldGroup>
+      <If when={agent && props.owner}>
+        <SubagentHelp name={props.name} label={label()} base={props.base} describe={help.set} />
+      </If>
     </View>
   )
 }
@@ -444,6 +457,8 @@ function Providers(props: Props) {
             {(key) => (
               <Role
                 name={key()}
+                base={props.base}
+                owner={props.owner}
                 instances={form.current().instances}
                 value={form.draft().routes[key()]}
                 ultra={form.draft().ultra}

@@ -81,3 +81,46 @@ export function parseActorChannelFrame(value: unknown, actorId: string): ActorCh
   }
   return null
 }
+
+export interface ActorTreeCursor {
+  scope: string
+  revision: number
+}
+
+/** Preserve the producer's canonical scope digest and safe revision exactly. */
+export function parseActorTreeCursor(value: unknown): ActorTreeCursor | null {
+  if (typeof value !== "string") return null
+  const parts = /^at1-([0-9a-f]{64})-([1-9][0-9]*)$/.exec(value)
+  if (!parts) return null
+  const revision = Number(parts[2])
+  return Number.isSafeInteger(revision) && revision > 0 ? { scope: parts[1], revision } : null
+}
+
+/** One REST snapshot covers a tree directive only within the same durable scope. */
+export function actorTreeCursorCovers(snapshot: string | null, required: string | null): boolean {
+  const observed = parseActorTreeCursor(snapshot)
+  const gap = parseActorTreeCursor(required)
+  return observed !== null && gap !== null && observed.scope === gap.scope && observed.revision >= gap.revision
+}
+
+export interface ActorTreeSnapshotRequired {
+  type: "actor_snapshot_required"
+  reason: "initial" | "gap" | "changed" | "unavailable"
+  cursor: string | null
+}
+
+export const parseActorTreeFrame = (frame: unknown, rootId: string): ActorTreeSnapshotRequired | null => {
+  if (!record(frame) || !exact(frame, ["ch", "seq", "control"]) || frame.ch !== `tree.${rootId}`
+    || !record(frame.control) || !exact(frame.control, ["type", "reason", "cursor"])
+    || frame.control.type !== "actor_snapshot_required") return null
+  const reason = frame.control.reason
+  if (reason !== "initial" && reason !== "gap" && reason !== "changed" && reason !== "unavailable") return null
+  const cursor = frame.control.cursor
+  if (cursor === null) {
+    if (frame.seq !== 0 || reason === "changed") return null
+  } else {
+    const parsed = parseActorTreeCursor(cursor)
+    if (!parsed || frame.seq !== parsed.revision || reason === "unavailable") return null
+  }
+  return { type: "actor_snapshot_required", reason, cursor: cursor as string | null }
+}

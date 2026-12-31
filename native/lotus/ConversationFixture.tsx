@@ -26,6 +26,7 @@ function Fixture() {
   const c = {
     base: () => target.base,
     selected,
+    owner: () => true,
     draft,
     command,
     showAutomation: signal(true),
@@ -118,6 +119,12 @@ function Fixture() {
       />
       <Text>{"images " + images().length}</Text>
       <View class="flex-row">
+        <Button id="child-scope" label="更换范围" onPress={() => setTimeout(() => {
+          info.set({ ...(info() as object), projectId: "replacement" })
+        }, 900)} />
+        <If when={(info() as { projectId?: string } | null)?.projectId === "replacement"}>
+          <Text>scope replaced</Text>
+        </If>
         <Button id="child-request" label="子任务请求" onPress={() => event("child_approval_requested")} />
         <Button id="next-delta" label="追加片段" onPress={append} />
         <Button
