@@ -1768,7 +1768,9 @@ test("draft transfer never predicts imported text or captions and resumes for a 
   await editor.fill("Edited private text")
   await page.clock.runFor(900)
   expect.soft(predictions).toEqual([])
-  await editor.fill("")
+  // Two fills can become a single protected replacement. Confirm that
+  // ProseMirror received the deletion before starting an ordinary draft.
+  await clearComposerDraft(editor, "Edited private text")
   await editor.fill("Ordinary again")
   await page.clock.runFor(900)
   await expect.poll(() => predictions).toContain("Ordinary again")
