@@ -3,14 +3,31 @@ import { ticketSnapshot } from "../src/services/tickets/testFixtures.js"
 import { installArtifactRuntime, secureRemoteScenario, standaloneScenario } from "./support/artifactRuntime.js"
 import { expectComposerText } from "./support/composer.js"
 
-for (const requestState of ["unauthenticated", "local_bypass", "authenticated"] as const) {
-  test(`ticket negotiation respects admitted ${requestState} access on the built artifact`, async ({ page }) => {
+const supervisorIngress = "tickets.default_supervisor_ingress.v1"
+
+function legacyDecision(session: string) {
+  return {
+    operation_id: "original", binding: { supervisor_session_id: session, scope_id: "old", binding_revision: 1 },
+    expected_seq: 1, expected_epoch: 1, decision: { kind: "question", answer: "saved" },
+    target: { request_id: "q-A", work_id: "work-A", assignment_id: null, generation: 1, contract_revision: 1, prompt_revision: 1 },
+  }
+}
+
+for (const [requestState, supervisorOnly] of [
+  ["unauthenticated", false], ["local_bypass", false], ["authenticated", false],
+  ["local_bypass", true], ["authenticated", true],
+] as const) {
+  test(`ticket negotiation respects admitted ${requestState} access on the built artifact (${supervisorOnly ? "Supervisor only" : "legacy"})`, async ({ page }) => {
     const scenario = requestState === "local_bypass" ? standaloneScenario : secureRemoteScenario
-    await page.addInitScript(() => {
+    await page.addInitScript(other => {
       localStorage.setItem("bodhi_onboarded_v1", "1")
       localStorage.setItem("lotus_next_last_session", "all-surface-session")
+      sessionStorage.setItem("lotus-next.ticket-decision.all-surface-session.other.q-A", JSON.stringify(other))
+      sessionStorage.setItem("lotus-next.ticket-human.all-surface-session.other", "unreadable")
+    }, legacyDecision("all-surface-session.other"))
+    const observation = await installArtifactRuntime(page, scenario, [], {
+      bootstrapRequestState: requestState, bootstrapCapabilities: supervisorOnly ? [supervisorIngress] : [],
     })
-    const observation = await installArtifactRuntime(page, scenario, [], { bootstrapRequestState: requestState })
     const sessionId = "all-surface-session"
     const text = "ordinary chat remains available"
     const chats: Array<Record<string, unknown>> = []
@@ -21,9 +38,10 @@ for (const requestState of ["unauthenticated", "local_bypass", "authenticated"] 
       requestUrls.push(request.url())
       if (new URL(request.url()).pathname.startsWith("/api/v1/tickets/")) ticketRequests.push(request.url())
     })
-    // A remote open bootstrap is not owner admission. Keep the actual 403
-    // boundary so an accidental negotiation cannot look like an absent scope.
-    if (requestState === "unauthenticated") {
+    // A remote open bootstrap grants no owner access. On a Supervisor-only
+    // host a failing Work store must also leave ordinary owners free to chat.
+    const expectNegotiation = requestState !== "unauthenticated" && !supervisorOnly
+    if (!expectNegotiation) {
       await page.route("**/api/v1/tickets/**", (route) => route.fulfill({ status: 403, json: { error: "owner access required" } }))
     }
     let acknowledge!: () => void
@@ -47,7 +65,7 @@ for (const requestState of ["unauthenticated", "local_bypass", "authenticated"] 
     await composer.fill(text)
     const send = page.getByRole("button", { name: "发送消息", exact: true })
     await expect(send).toBeEnabled()
-    if (requestState !== "unauthenticated") {
+    if (expectNegotiation) {
       await expect.poll(() => observation.httpRequests.filter((request) =>
         new URL(request.url).pathname === "/api/v1/tickets/scope").length).toBeGreaterThan(0)
     }
@@ -76,7 +94,7 @@ for (const requestState of ["unauthenticated", "local_bypass", "authenticated"] 
       events.dispatchEvent(new Event("online"))
     })
     await page.waitForTimeout(2_800)
-    if (requestState === "unauthenticated") {
+    if (!expectNegotiation) {
       expect(ticketRequests).toEqual([])
     }
     expect(ticketRequests.every((url) => new URL(url).pathname === "/api/v1/tickets/scope")).toBe(true)
@@ -93,6 +111,33 @@ for (const requestState of ["unauthenticated", "local_bypass", "authenticated"] 
   })
 }
 
+for (const receipt of ["human", "decision"] as const) {
+  test(`a legacy ${receipt} receipt keeps its original recovery path after a host upgrade`, async ({ page }, info) => {
+    test.skip(info.project.name !== "desktop-chromium", "one recovery journey per receipt type")
+    const session = "all-surface-session"
+    const key = receipt === "human" ? `lotus-next.ticket-human.${session}` : `lotus-next.ticket-decision.${session}.q-A`
+    const value = JSON.stringify(receipt === "human"
+      ? { id: "original", fingerprint: "a".repeat(64), references: { thread_id: "work-A" } }
+      : legacyDecision(session))
+    await page.addInitScript(({ session, key, value }) => {
+      localStorage.setItem("bodhi_onboarded_v1", "1")
+      localStorage.setItem("lotus_next_last_session", session)
+      sessionStorage.setItem(key, value)
+    }, { session, key, value })
+    const runtime = await installArtifactRuntime(page, standaloneScenario, [], { bootstrapCapabilities: [supervisorIngress] })
+    await page.goto(standaloneScenario.entryUrl)
+    const composer = page.getByRole("textbox", { name: "消息", exact: true })
+    await composer.fill("Do not resend the old request")
+    await expect.poll(() => runtime.apiUrls.some(url => url.endsWith("/tickets/scope"))).toBe(true)
+    const send = page.getByRole("button", { name: "发送消息", exact: true })
+    if (receipt === "human") await expect(send).toBeDisabled()
+    else await expect(send).toBeEnabled()
+    expect(await page.evaluate(key => sessionStorage.getItem(key), key)).toBe(value)
+    expect(runtime.httpRequests.filter(({ method, url }) => method === "POST" && /\/(chat|tickets\/requests\/respond)$/.test(url))).toEqual([])
+    expect(runtime.pageErrors).toEqual([])
+  })
+}
+
 async function installSupervisor(page: Page) {
   const sessionId = "bamboo-default-supervisor"
   await page.addInitScript((sessionId) => {
@@ -100,7 +145,9 @@ async function installSupervisor(page: Page) {
     localStorage.setItem("lotus_next_last_session", sessionId)
   }, sessionId)
   const history: unknown[] = []
-  const runtime = await installArtifactRuntime(page, standaloneScenario, history, { bootstrapRequestState: "local_bypass", sessionId })
+  const runtime = await installArtifactRuntime(page, standaloneScenario, history, {
+    bootstrapRequestState: "local_bypass", sessionId, bootstrapCapabilities: [supervisorIngress],
+  })
   const { scope } = ticketSnapshot()
   scope.binding.supervisor_session_id = sessionId
   scope.overview.data = { ticket_count: 0, work_count: 0, states: {}, open_questions: 0, open_approvals: 0, needs_acceptance: 0 }

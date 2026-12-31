@@ -4,20 +4,31 @@ import type { ResponseCommand } from "./types"
 const prefix = (session: string) => `lotus-next.ticket-decision.${encodeURIComponent(session)}.`
 const key = (session: string, request: string) => prefix(session) + encodeURIComponent(request)
 
+/** An unreadable receipt still needs the existing recovery path. */
+export function hasPendingTicketDecision(session: string): boolean {
+  try {
+    return Object.keys(readDecisionReceipts(session)).length > 0
+  } catch {
+    return true
+  }
+}
+
 // Store the exact bounded command before delivery so navigation or reload
 // cannot turn an unknown approval into a new, possibly opposite decision.
 export function readDecisionReceipts(session: string): Record<string, ResponseCommand> {
-  const result: Record<string, ResponseCommand> = {}
-  for (const name of Object.keys(sessionStorage).filter((name) => name.startsWith(prefix(session)))) {
+  const result: Record<string, ResponseCommand> = Object.create(null)
+  const start = prefix(session)
+  for (const name of Object.keys(sessionStorage).filter((name) => name.startsWith(start))) {
     const raw = sessionStorage.getItem(name)
     if (!raw || raw.length > 32768) throw new Error(uiText("ticket_request_receipts_could_not_be_verified_answer_4dfb4150"))
     const command = JSON.parse(raw) as ResponseCommand
+    const owner = command?.binding?.supervisor_session_id
     const identity = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0 && value.length <= 512
     const revision = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 1
     if (!command || typeof command !== "object" || Array.isArray(command)
-      || !identity(command.operation_id) || command.binding?.supervisor_session_id !== session
+      || !identity(command.operation_id) || !identity(owner)
       || !identity(command.binding?.scope_id) || !revision(command.binding?.binding_revision)
-      || !identity(command.target?.request_id) || name !== key(session, command.target.request_id)
+      || !identity(command.target?.request_id) || name !== key(owner, command.target.request_id)
       || !identity(command.target?.work_id)
       || !(command.target?.assignment_id === null || identity(command.target?.assignment_id))
       || !revision(command.target?.generation) || !revision(command.target?.contract_revision) || !revision(command.target?.prompt_revision)
@@ -26,7 +37,9 @@ export function readDecisionReceipts(session: string): Record<string, ResponseCo
         || command.decision?.kind === "approval" && identity(command.decision.fingerprint) && typeof command.decision.approve === "boolean")) {
       throw new Error(uiText("ticket_request_receipts_could_not_be_verified_answer_4dfb4150"))
     }
-    result[command.target.request_id] = command
+    // Dots in either ID survive encodeURIComponent. Only a fully validated
+    // command with its exact storage key can prove the receipt belongs elsewhere.
+    if (owner === session) result[command.target.request_id] = command
   }
   return result
 }

@@ -69,7 +69,10 @@ async function installProjectManagerWork(page: Page, entryUrl: string, owner = t
   }, owner ? ordinaryId : managerId)
   const observation = await installArtifactRuntime(page, {
     ...standaloneScenario, origin: new URL(entryUrl).origin, entryUrl,
-  }, [], { serveStaticFromLocalServer: true, bootstrapRequestState: owner ? "local_bypass" : "unauthenticated" })
+  }, [], {
+    serveStaticFromLocalServer: true, bootstrapRequestState: owner ? "local_bypass" : "unauthenticated",
+    bootstrapCapabilities: ["tickets.default_supervisor_ingress.v1"],
+  })
 
   await page.route("**/api/v1/projects", (route) => route.fulfill({ json: { projects: [docs, empty] } }))
   for (const project of [docs, empty]) {
@@ -324,6 +327,10 @@ test("the docked Work board resizes by dragging and remembers its width without 
 })
 
 test("the filtered Project Manager header opens Work for its current project", async ({ page, baseURL, isMobile }, info) => {
+  const scopes: string[] = []
+  page.on("request", request => {
+    if (new URL(request.url()).pathname === "/api/v1/tickets/scope") scopes.push(request.url())
+  })
   const fixture = await installProjectManagerWork(page, new URL("/", baseURL).href)
   const banner = page.getByRole("banner")
   const workButton = banner.getByRole("button", { name: "工单", exact: true })
@@ -340,6 +347,7 @@ test("the filtered Project Manager header opens Work for its current project", a
   await expect(page.getByText(`History for ${managerId}`, { exact: true })).toBeVisible()
 
   await expect(workButton).toBeVisible()
+  expect(scopes).toEqual([])
   await workButton.click()
   await expect(pane.getByRole("heading", { name: /工单看板.*Documentation/ })).toBeVisible()
   await expect(board.getByTestId(`project-work-${projectTicket.id}`)).toBeVisible()
@@ -365,6 +373,7 @@ test("the filtered Project Manager header opens Work for its current project", a
   await expect(workbenchPanel(page).getByTestId("ticket-work-overview")).toContainText(supervisorTicket.contract.title)
   await expect(pane).toHaveCount(0)
   expect(fixture.supervisorReads).toContain("supervisor-snapshot")
+  expect(scopes.length).toBeGreaterThan(0)
   expect(new Set(fixture.boardReads)).toEqual(new Set([docsId]))
   expect(fixture.observation.pageErrors).toEqual([])
 })
