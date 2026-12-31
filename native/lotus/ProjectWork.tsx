@@ -110,7 +110,10 @@ export function ProjectWork(props: Props) {
     consent = signal(false),
     command = signal(""),
     plan = signal<RunOptions | null>(null)
-  const selection = () => ({ base: props.origin, project: p, page: page()!, scope: scope()!, ticket: row()!, details: view()! })
+  const selection = () => ({
+    base: props.origin, project: p, page: page()!, scope: scope()!, ticket: row()!, details: view()!,
+    observeScope,
+  })
   const account = sameAuthorization(props.origin), watch = watchAuthorization(props.origin), profile = profileVisit(props.origin)
   const activeVisit = () => alive && account()
   const ready = () => (!props.patrolScope || canReadPatrol()) && network().kind !== "none" && (!profile || profile.current())
@@ -138,6 +141,11 @@ export function ProjectWork(props: Props) {
     scope()?.mutation_enabled === true &&
     !!row() &&
     reviewable(scope()!, row()!, req)
+  function observeScope(next: TicketScope) {
+    // A reply dialog may already hold its own copy. Withdraw the old
+    // controls with it, without denying a board opened for reading only.
+    if (service.observeScope(next) && view()?.requests.some(replyAllowed)) throw Error("forbidden")
+  }
   async function sendReply(decision: RequestDecision): Promise<"retry" | undefined> {
     const current = currentReview()
     if (!view() || disabled() || !replyAllowed(decision.request)) return
@@ -193,9 +201,10 @@ export function ProjectWork(props: Props) {
       await work()
     } catch (e) {
       if (activeVisit()) {
-        if (write || (e instanceof Error && e.message === "forbidden")) {
-          hideBoard()
-        }
+        // Coding preflight uses a separate client. Its denial cannot reach
+        // this board's owner listener, even when both inspect the same scope.
+        if (write === "coding" && e instanceof Error && e.message === "forbidden") clearAccess()
+        else if (write || (e instanceof Error && e.message === "forbidden")) hideBoard()
         error.set(e instanceof UnconfirmedCodingRun ? "codingUnconfirmed" : projectErrorKey(e, write === true && !confirmedRun()))
       }
     } finally {
@@ -589,9 +598,7 @@ export function ProjectWork(props: Props) {
         </If>
         <If when={!!view()}>
           <If when={!!props.patrolScope && !!row() && !!scope() && !!page() && !disabled() && !action() && !command()}>
-            <ProjectPatrolPanel allowed={canReadPatrol}
-              selection={{ base: props.origin, project: p, page: page()!, scope: scope()!, ticket: row()!, details: view()! }}
-              revoke={clearAccess} />
+            <ProjectPatrolPanel allowed={canReadPatrol} selection={selection()} revoke={clearAccess} />
           </If>
           <Card>
             <Text class={title}>{projectText("runHistory")}</Text>

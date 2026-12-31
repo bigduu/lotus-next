@@ -1,4 +1,5 @@
 import { expect, open, test, type App, type OpenOptions } from "nsh/test"
+import { request as question } from "./ProjectParityNetwork"
 
 type Routes = Exclude<NonNullable<OpenOptions["network"]>, string>
 const api = "http://127.0.0.1:19321/api/v1/", work = api + "tickets/"
@@ -524,3 +525,202 @@ test("an offline chat stream keeps an owner-verified ordinary run available with
   expect(sent(app).length).toBe(1)
   expect(sent(app)[0].start.coding).toBe(undefined)
 })
+
+// Keep the only private text on Q. The unrelated work item W has its own
+// temporary reader for coding, patrol and report checks.
+const responding = work + "requests/respond", originalAnswer = "Private reply on the other ticket"
+const canAnswer = { ...status, capabilities: {
+  ...status.capabilities, multi_pending_v1: true, precise_request_response_v1: true,
+}, overview: { ...envelope, data: { work_count: 2, open_questions: 1 } } }
+
+async function replyBoard(extra: Routes, withReport = false) {
+  const q = { ...ticket, id: "q", contract: { ...ticket.contract, title: "Questions" } }
+  const w = withReport ? { ...ticket, generation: 1, state: "submitted", current_submission: submission.id } : ticket
+  const rows = [{ ticket: q, stage: "todo" }, { ticket: w, stage: withReport ? "testing" : "todo" }]
+  const counts = { ...page.data.counts, total: 2, todo: withReport ? 1 : 2, testing: withReport ? 1 : 0 }
+  return launch({
+    [scope]: { body: canAnswer },
+    [board]: { body: { ...page, data: { ...page.data, rows, counts } } },
+    [inspect]: req => ({ body: { ...envelope, data: [JSON.parse(req.body!).ids[0] === q.id
+      ? { ...details, ticket: q, requests: [{ ...question, work_id: q.id }] }
+      : { ...details, ticket: w, submissions: withReport ? [submission] : [] }] } }),
+    ["POST " + responding]: { status: 503 },
+    [reportUrl]: { body: report },
+    ...extra,
+  })
+}
+
+async function pressReady(app: App, id: string) {
+  await app.waitUntil(() => app.shows(id) && app.enabled(id))
+  await app.press(id)
+}
+async function loseReply(app: App) {
+  await pressReady(app, "id:ticket-q")
+  await pressReady(app, "id:work-answer-r")
+  await app.type("id:work-answer", originalAnswer)
+  await pressReady(app, confirm)
+  await app.waitFor("id:work-error")
+}
+
+async function verifyReply(app: App, retained: boolean) {
+  await pressReady(app, "id:work-refresh")
+  await pressReady(app, "id:ticket-q")
+  await app.waitFor("id:work-uncertain-r")
+  expect(app.count("id:work-answer-r")).toBe(0)
+  expect(app.count("id:work-retry-r")).toBe(retained ? 1 : 0)
+  if (retained) {
+    await pressReady(app, "id:work-retry-r")
+    await app.waitFor("id:work-retry-answer")
+  }
+  expect(app.texts().includes(originalAnswer)).toBe(retained)
+  expect(app.requests().filter(r => r.url === responding).length).toBe(1)
+}
+
+for (const [via, result] of [
+  ["coding", "owner"], ["coding", "scope"], ["coding", "disabled"], ["coding", "read-only"],
+  ["coding", "receipt"], ["coding", "offline"], ["patrol", "disabled"], ["patrol", "read-only"],
+  ["patrol", "offline"], ["report", "disabled"], ["report", "read-only"], ["report", "offline"],
+]) {
+  test("reply privacy after an independent " + via + " check · " + result, async () => {
+    let checking = false, observed = false
+    const app = await replyBoard({
+      [bootstrap]: () => {
+        if (checking && result === "owner") { observed = true; return { status: 403 } }
+        return { body: owner }
+      },
+      [scope]: () => {
+        if (!checking) return { body: canAnswer }
+        observed = true
+        if (result === "scope") return { status: 401 }
+        if (result === "offline") return { status: 503 }
+        if (result === "disabled") return { body: { available: false, readable: false,
+          availability: { kind: "disabled", reason_code: "ticket_mutation_disabled" } } }
+        if (result === "read-only") return { body: { ...canAnswer, mutation_enabled: false, dispatch_enabled: false } }
+        return { body: canAnswer }
+      },
+      [dispatch]: req => JSON.parse(req.body!).start ? { status: 403 } : { body: offer },
+    }, via === "report")
+    await pressReady(app, "id:work-back")
+    await loseReply(app)
+    await pressReady(app, "id:work-refresh")
+    await pressReady(app, "id:ticket-w")
+    await ready(app)
+    if (via === "coding") await choose(app)
+    const before = app.requests().length
+    checking = true
+    await pressReady(app, via === "coding" ? confirm : via === "patrol" ? "id:patrol-toggle" : read)
+    await app.waitUntil(() => observed && app.enabled("id:work-refresh") && (
+      app.shows("id:work-error") || app.shows("id:patrol-error") || app.shows("id:patrol-report") ||
+      app.shows(shown) || app.shows("text:成果暂时无法读取，请刷新后重试。")))
+    checking = false
+    const reads = app.requests().slice(before)
+    const checks = result === "owner" ? 0 : via !== "coding" && result === "read-only" ? 2 : 1
+    expect(reads.filter(r => r.url === scope).length).toBe(checks)
+    expect(reads.filter(r => r.url === manifest).length).toBe(checks)
+    expect(calls(app).length).toBe(via !== "coding" ? 0 : result === "owner" ? 1 : result === "receipt" ? 3 : 2)
+    expect(sent(app).length).toBe(result === "receipt" ? 1 : 0)
+    expect(app.requests().filter(r => r.url === reportUrl).length).toBe(via === "report" && result === "read-only" ? 1 : 0)
+    await verifyReply(app, result === "offline")
+  })
+}
+
+for (const via of ["patrol", "report"]) {
+  test("a superseded " + via + " denial cannot remove a later answer", async () => {
+    let release!: () => void, armed = false, held = false, returned = false
+    const hold = new Promise<void>(resolve => { release = resolve })
+    const app = await replyBoard({
+      [scope]: async () => {
+        if (!armed || held) return { body: canAnswer }
+        held = true
+        await hold
+        returned = true
+        return { body: { available: false, readable: false,
+          availability: { kind: "disabled", reason_code: "ticket_mutation_disabled" } } }
+      },
+    }, via === "report")
+    armed = true
+    try {
+      await pressReady(app, via === "patrol" ? "id:patrol-toggle" : read)
+      await app.waitUntil(() => held)
+      await pressReady(app, "id:work-refresh")
+      await loseReply(app)
+    } finally { release() }
+    await app.waitUntil(() => returned)
+    await verifyReply(app, true)
+  })
+}
+
+for (const loss of ["read-only", "capability", "disabled", "epoch", "network"]) {
+  test("an active patrol check retires an already-open reply · " + loss, async () => {
+    let armed = false, held = false, release!: () => void
+    const wait = new Promise<void>(resolve => { release = resolve })
+    const app = await replyBoard({
+      [scope]: async () => {
+        if (!armed) return { body: canAnswer }
+        held = true
+        await wait
+        if (loss === "network") return { status: 503 }
+        if (loss === "epoch") return { body: { ...canAnswer, overview: {
+          ...canAnswer.overview, snapshot: { ...snapshot, authority_epoch: 6 },
+        } } }
+        if (loss === "disabled") return { body: { available: false, readable: false,
+          availability: { kind: "disabled", reason_code: "ticket_mutation_disabled" } } }
+        return { body: loss === "read-only" ? { ...canAnswer, mutation_enabled: false }
+          : { ...canAnswer, capabilities: status.capabilities } }
+      },
+    })
+    await pressReady(app, "id:work-back")
+    await loseReply(app)
+    await pressReady(app, "id:work-refresh")
+    await pressReady(app, "id:ticket-q")
+    await app.waitFor("id:work-retry-r")
+    armed = true
+    try {
+      await pressReady(app, "id:patrol-toggle")
+      await app.waitUntil(() => held)
+      await pressReady(app, "id:work-retry-r")
+      await app.waitFor("id:work-retry-answer")
+    } finally { release() }
+    await app.waitUntil(() => app.shows("id:work-error") || app.shows("id:patrol-error") || app.shows("id:patrol-report"))
+    expect(app.texts().includes(originalAnswer)).toBe(loss === "network")
+    expect(app.count("id:work-answer")).toBe(0)
+    expect(app.shows(confirm)).toBe(loss === "network")
+    expect(app.requests().filter(r => r.url === responding).length).toBe(1)
+  })
+}
+
+for (const entry of ["work", "projects"]) {
+  test("a replacement login closes the old board until an explicit new admission: " + entry, async () => {
+    const app = await launch({
+      [api + "projects"]: { body: { projects: [project] } },
+      [manifest + "/session-categories"]: { body: { categories: [] } },
+      [api + "sessions?kind=root&project_id=p1&limit=60&offset=0"]: { body: { sessions: [], total: 0 } },
+    })
+    if (entry === "projects") {
+      await app.press("id:projects")
+      await app.waitFor("id:project-tab-work")
+      await app.waitUntil(() => app.enabled("id:project-tab-work"))
+      await app.press("id:project-tab-work")
+      await app.waitFor("id:ticket-w")
+    }
+    const reads = () => app.requests().filter(r => r.url.startsWith(work) || r.url === manifest).length
+    const before = reads()
+    await app.press("id:login")
+    await app.waitFor("text:online 1")
+    expect(app.count("id:work-refresh") + app.count("id:ticket-w") + app.count("text:Lotus")).toBe(0)
+    expect(reads()).toBe(before)
+    await app.press("id:project-reconnect")
+    if (entry === "projects") {
+      await app.waitUntil(() => app.enabled("id:project-tab-work"))
+      await app.press("id:project-tab-work")
+      await app.waitFor("id:ticket-w")
+      await app.press("id:ticket-w")
+    }
+    await ready(app)
+    expect(reads() > before).toBe(true)
+    await choose(app)
+    await app.press(confirm)
+    await app.waitFor("text:已提交执行请求")
+    expect(sent(app).length).toBe(1)
+  })
+}

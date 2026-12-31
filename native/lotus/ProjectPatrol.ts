@@ -34,12 +34,14 @@ export interface PatrolSelection {
   page: BoardPage
   ticket: Ticket
   details: Details
+  observeScope?(scope: TicketScope): void
 }
 
 function verifyScope(selection: PatrolSelection, scope: TicketScope) {
   const { ticket, page } = selection
-  if (scope?.availability?.kind === "forbidden") throw Error("forbidden")
-  if (workUnavailableKey(scope) || !scope.overview) throw Error("unsupported")
+  const unavailable = workUnavailableKey(scope)
+  if (scope.availability?.kind === "forbidden" || unavailable === "scopeOff") throw Error("forbidden")
+  if (unavailable || !scope.overview) throw Error("unsupported")
   if (scope.binding?.scope_id !== ticket.scope_id || !valid(scope.binding.binding_revision, 1)
     || scope.binding.binding_revision !== selection.scope.binding?.binding_revision
     || !matching(scope.overview.snapshot, page.snapshot) || !complete(scope.overview)) throw Error("conflict")
@@ -89,8 +91,11 @@ export function projectSelectionAccess(selection: PatrolSelection, current: () =
       || fresh.created_at !== project.created_at || fresh.project_path !== project.project_path
       || fresh.project_manager_session_id !== project.project_manager_session_id) throw Error("conflict")
     const scope = await api.call<TicketScope>("tickets/scope")
-    verifyScope(selection, scope)
     ensure(current())
+    // A read-only tool can observe the loss of reply authority. Retire
+    // private edits before rejecting a disabled or replaced scope.
+    selection.observeScope?.(scope)
+    verifyScope(selection, scope)
     return scope
   }
   return { api, verify }

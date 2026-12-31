@@ -453,10 +453,13 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
     if (replyScopeRevoked(scope, state)) {
       clearReplyTexts(visit)
       observed = undefined
+      return true
     } else if (!state) {
-      checkReplyAuthority(visit, observed, scope)
+      const retired = checkReplyAuthority(visit, observed, scope)
       observed = scope
+      return retired
     }
+    return false
   }
   const read = projectBoardReader(api.call, p.id, api.version)
   async function inspect(page: Board, t: Ticket) {
