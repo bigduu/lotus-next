@@ -75,9 +75,9 @@ const preview = {
   files: [{ action: "restore_modified", path: "test.txt" }],
 }
 type Network = Exclude<NonNullable<OpenOptions["network"]>, string>
-function run(routes: Network = {}, session = {}, delta?: string) {
+function run(routes: Network = {}, session = {}, delta?: string | string[]) {
   return open("./ConversationFixture.tsx", {
-    host: delta ? { params: { delta } } : undefined,
+    host: Array.isArray(delta) ? { params: { parts: JSON.stringify(delta) } } : delta ? { params: { delta } } : undefined,
     width: 880,
     height: 830,
     platform: "macos",
@@ -552,6 +552,51 @@ test("a streaming Markdown reply follows the end, holds the reading position, th
 const longReply = Array.from({ length: 12 }, (_, i) =>
   "第 " + (i + 1) + " 段\n\n~~~ts\nconst n = " + (i + 1) + "\n~~~\n\n已完成 " + (i + 1) + "\n\n",
 ).join("")
+test("typing and a paused reader survive a growing linked table and its saved reply", async () => {
+  const parts = [
+    "[进度](https://example.test/summary)\n\n~~~text\nsummary\n~~~\n\n|项目|说明|\n|---|---|\n" +
+      Array.from({ length: 80 }, (_, i) => "|项目 " + i + "|复核输入与输出|\n").join(""),
+    "|新增|",
+    "已验证|\n\n检查结束。",
+  ]
+  let committed = false
+  const saved = { ...assistant, id: "live", content: parts.join("") }
+  const app = await run({ [history]: () => ({ body: page(committed ? [...historyRows, saved] : historyRows) }) }, {}, parts)
+  const reply = "id:assistant-live", field = "id:guide-text"
+  await app.waitFor("id:assistant-h23")
+  await app.keyboard.press("mod+j")
+  await app.waitFor("text:项目 79")
+  await app.waitUntil(() => endVisible(app, reply))
+  await app.scroll(area, -320)
+  await app.waitFor(latest)
+  await app.type(field, "草稿a")
+  const offset = () => app.layout(reply)!.y - app.layout(area)!.y
+  const y = offset()
+  expect(y < 0).toBe(true)
+  await app.keyboard.press("mod+j")
+  await app.waitFor("text:新增")
+  await app.keyboard.press("backspace")
+  expect(app.value(field)).toBe("草稿")
+  await app.keyboard.press("mod+j")
+  await app.waitFor("text:检查结束。")
+  await app.waitFor("text:已验证")
+  expect(Math.abs(offset() - y) < 2).toBe(true)
+  committed = true
+  await app.keyboard.press("mod+k")
+  await app.waitFor("text:refresh 1")
+  await app.waitUntil(() => Math.abs(offset() - y) < 2)
+  await app.waitFor("text:已验证")
+  expect(app.count("text:项目 79")).toBe(1)
+  expect(app.texts().join(" ").includes("summary")).toBe(true)
+  expect(app.texts().join(" ").includes("进度")).toBe(true)
+  expect(app.shows(latest)).toBe(true)
+  expect(app.value(field)).toBe("草稿")
+  await app.keyboard.press("backspace")
+  expect(app.value(field)).toBe("草")
+  expect(app.requests().some(r => r.method !== "GET")).toBe(false)
+  expect(app.openedUrls()).toEqual([])
+}, 30000)
+
 test("a reader inside a streaming reply returns to the same offset after history commits", async () => {
   let committed = false
   const saved = { ...assistant, id: "live", content: longReply }
@@ -768,6 +813,14 @@ const childRow = {
 const childSnapshot = api + "subagents/snapshot"
 const childId = JSON.stringify(["one", "child", 2, "request"])
 const snapshot = (...approvals: unknown[]) => ({ body: { schema_version: 1, approvals } })
+function waitForChildAction(app: App, id: string) {
+  return app.waitUntil(() => app.shows(id) && app.enabled(id))
+}
+async function openChildConfirmation(app: App, id: string) {
+  await app.press(id)
+  await waitForChildAction(app, "id:confirm")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+}
 test("child approvals require unique pending authority and complete identity", () => {
   const rows = [
     childRow,
@@ -795,9 +848,8 @@ for (const approved of [false, true])
       ["POST " + api + "child-approval/child"]: { body: { delivered: true } },
     })
     const id = "id:" + (approved ? "approve-" : "decline-") + childId
-    await app.waitFor(id)
-    await app.press(id)
-    expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+    await waitForChildAction(app, id)
+    await openChildConfirmation(app, id)
     await app.press("id:confirm")
     await app.waitFor("text:refresh 1")
     const writes = app.requests().filter((r) => r.method === "POST")
@@ -826,8 +878,8 @@ for (const change of [
     let edited = false
     const app = await run({ [childSnapshot]: () => snapshot(edited ? { ...childRow, ...change } : childRow) })
     const id = "id:approve-" + childId
-    await app.waitFor(id)
-    await app.press(id)
+    await waitForChildAction(app, id)
+    await openChildConfirmation(app, id)
     edited = true
     await app.press("id:confirm")
     await app.waitFor("text:refresh 1")
@@ -882,4 +934,39 @@ test("shell permission displays command, directory and exact resource, and detec
   await app.press("id:confirm")
   await app.waitFor("text:refresh 1")
   expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+})
+
+test("a child approval cannot survive replacement of the same Root scope", async () => {
+  let reads = 0
+  const app = await run({
+    [childSnapshot]: () => ++reads === 1 ? snapshot(childRow) : { ...snapshot(), delay: 500 },
+  })
+  const id = "id:approve-" + childId
+  await app.waitFor(id)
+  await app.press("id:child-scope")
+  await app.press(id)
+  await app.waitFor("id:confirm")
+  await app.waitFor("text:scope replaced")
+  expect(app.count("id:confirm")).toBe(0)
+  expect(app.count(id)).toBe(0)
+  await app.waitUntil(() => reads === 2)
+  expect(app.requests().some(r => r.method === "POST")).toBe(false)
+})
+
+test("replacing a Root scope during an approval recheck blocks the previous write", async () => {
+  let reads = 0
+  const app = await run({
+    [childSnapshot]: () => ++reads === 2 ? { ...snapshot(childRow), delay: 1600 } :
+      reads === 1 ? snapshot(childRow) : snapshot(),
+    ["POST " + api + "child-approval/child"]: { body: { delivered: true } },
+  })
+  const id = "id:approve-" + childId
+  await waitForChildAction(app, id)
+  await app.press("id:child-scope")
+  await openChildConfirmation(app, id)
+  await app.press("id:confirm")
+  await app.waitFor("text:scope replaced")
+  await app.waitFor("text:refresh 1")
+  expect(app.count(id)).toBe(0)
+  expect(app.requests().some(r => r.method === "POST")).toBe(false)
 })

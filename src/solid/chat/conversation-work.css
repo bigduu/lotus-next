@@ -76,6 +76,7 @@
   .progress-track { display: none; }
 }
 .progress-heading { position: relative; gap: .375rem; padding-inline: .625rem .25rem; }
+.progress-scope { font-size: .75rem; }
 .progress-title, .progress-count > span { text-overflow: ellipsis; overflow: hidden; }
 .progress-count { gap: .25rem; color: var(--foreground); font-weight: 500; overflow: hidden; }
 .progress-count:not(:has(span)) { flex: none; }
@@ -114,6 +115,17 @@
 }
 @container composer-status (max-width: 30rem) {
   .progress-title, .progress-count > span { display: none; }
+  .progress-heading:has(.progress-scope) {
+    display: grid;
+    grid-template-columns: auto auto;
+    column-gap: .25rem;
+    row-gap: 0;
+    line-height: 1.1;
+  }
+  .progress-heading:has(.progress-scope) > svg { grid-row: 1 / 3; }
+  .progress-scope { font-size: .6875rem; }
+  .progress-scope ~ .progress-count { grid-column: 2; justify-content: center; }
+  .progress-scope ~ .progress-symbol { grid-area: 1 / 3 / 3 / 4; }
   .progress-heading { gap: .25rem; padding-inline: .25rem; }
   .progress-count { word-spacing: -.15rem; }
   .progress-toggle { width: 1.5rem; }

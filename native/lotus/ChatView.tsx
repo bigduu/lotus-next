@@ -1,5 +1,6 @@
-import { Button, IconButton, markdownText } from "../lotus-kit"
+import { Button, IconButton, markdownText, type MarkdownSelection } from "../lotus-kit"
 import { createTranscriptScroll, rowKey } from "./transcriptScroll"
+import { createExcerpt, ExcerptAction } from "./ExcerptAction"
 import { isPlainReply } from "./transcriptWindow"
 import { SessionMigration } from "./SessionMigration"
 import { BackgroundCommand } from "./BackgroundCommand"
@@ -8,6 +9,8 @@ import { LinkedMarkdown } from "./LinkActions"
 import { text as localized, localize as l } from "./preferences"
 import type { PersonalActions } from "./PersonalAssistant"
 import { SupervisorInbox } from "./SupervisorInbox"
+import { SupervisorDelivery } from "./SupervisorDelivery"
+import type { Delivery } from "./SupervisorPreviews"
 import { MessageActions, ResumeTurn } from "./MessageActions"
 import {
   Scroll,
@@ -27,7 +30,8 @@ import type { Connection } from "./BambooSession"
 import { ConversationActions } from "./ConversationActions"
 import { createReplyReveal } from "./replyReveal"
 
-function AssistantText(props: { chat: InteractiveConversation; content: string; live: boolean; id: string }) {
+type PickExcerpt = (event: MarkdownSelection) => void
+function AssistantText(props: { chat: InteractiveConversation; content: string; live: boolean; id: string; notice: boolean; select: PickExcerpt }) {
   const visible = signal(props.live ? "" : props.content)
   const reveal = createReplyReveal(visible.set)
   effect(() => reveal.update(props.content, props.live && !reduceMotion()))
@@ -37,12 +41,14 @@ function AssistantText(props: { chat: InteractiveConversation; content: string; 
       chat={props.chat}
       allowImages
       id={"assistant-" + props.id}
+      onSelectionChange={props.select}
       content={visible()}
       streaming={props.live}
+      answers={!props.live && !props.notice && props.content === visible() ? props.chat : undefined}
     />
   )
 }
-function Row(props: { chat: InteractiveConversation; row: TranscriptRow; live: boolean; target: Connection }) {
+function Row(props: { chat: InteractiveConversation; row: TranscriptRow; live: boolean; target: Connection; select: PickExcerpt }) {
   return (
     <If
       when={props.row.role === "user"}
@@ -58,7 +64,8 @@ function Row(props: { chat: InteractiveConversation; row: TranscriptRow; live: b
             <BackgroundCommand chat={props.chat} row={props.row} />
           </If>
           <If when={!!props.row.content && !commandNotice(props.row)}>
-            <AssistantText chat={props.chat} id={props.row.id} content={props.row.content} live={props.live} />
+            <AssistantText chat={props.chat} id={props.row.id} content={props.row.content} live={props.live}
+              select={props.select} notice={!!props.row.runtimeNotice} />
           </If>
           <If when={!!props.row.images?.length}>
             <Attachments images={props.row.images!} />
@@ -83,6 +90,7 @@ function Row(props: { chat: InteractiveConversation; row: TranscriptRow; live: b
         </If>
         <View
           selectable
+          onSelectionChange={props.select}
           class="self-end gap-2 rounded-2xl px-3.5 py-2.5"
           style={{ maxWidth: "85%", backgroundColor: token("user-message-background") }}
         >
@@ -134,6 +142,7 @@ function MeasuredRow(props: {
   row: TranscriptRow
   chat: InteractiveConversation
   pane: ReturnType<typeof createTranscriptScroll>
+  excerpt: ReturnType<typeof createExcerpt>
 }) {
   const key = rowKey(props.row),
     c = props.chat
@@ -141,6 +150,13 @@ function MeasuredRow(props: {
   const eligible = () => isPlainReply(props.row) && !live() && !commandNotice(props.row)
   const cell = eligible() ? props.pane.cell(key) : undefined
   const state = () => cell?.state() && eligible() ? cell.state() : null
+  function select(event: MarkdownSelection) {
+    const row = props.row, scope = c.sideTarget?.()
+    props.excerpt.select(key, event, !scope || c.sideIntent() || live() || row.historyIndex === undefined
+      ? undefined : text => {
+        if (c.sideTarget() === scope) c.askInSide(row, text)
+      })
+  }
   let anchor: ViewRef | undefined
   cleanup(() => { if (anchor) props.pane.forget(key, anchor) })
   return (
@@ -163,6 +179,7 @@ function MeasuredRow(props: {
           row={props.row}
           target={{ base: c.base(), session: c.selected() }}
           live={live()}
+          select={select}
         />
       </If>
       <If when={props.row.role === "assistant" && !!props.row.content}>
@@ -174,14 +191,16 @@ function MeasuredRow(props: {
 export function Transcript(props: { chat: InteractiveConversation; personal?: PersonalActions }) {
   const c = props.chat
   const pane = createTranscriptScroll(c)
+  const excerpt = createExcerpt()
+  const timeline = () => c.supervisor?.display(c.rows(), c.lines().window) ?? c.rows()
   return (
     <View class="min-h-0 flex-1">
       <Scroll
         ref={pane.bind}
         testID="transcript"
         class="min-h-0 flex-1"
-        onLayout={pane.align}
-        onScroll={pane.onScroll}
+        onLayout={({ bounds }) => pane.viewportLayout(bounds.size.height)}
+        onScroll={e => { excerpt.close(); pane.onScroll(e) }}
         onScrollDragStart={pane.beginGesture}
         onScrollDragEnd={pane.endGesture}
         onMomentumStart={pane.beginGesture}
@@ -230,15 +249,19 @@ export function Transcript(props: { chat: InteractiveConversation; personal?: Pe
               <Text class="text-xs text-muted-foreground">{timeLabel(c.rows()[0]?.created_at)}</Text>
             </View>
           </If>
-          <Each of={c.rows()} key={(row) => JSON.stringify([c.base(), c.selected(), rowKey(row)])}>
-            {(row) => <MeasuredRow row={row()} chat={c} pane={pane} />}
+          <Each of={timeline()} key={row => JSON.stringify("role" in row
+            ? [c.base(), c.selected(), rowKey(row)] : [c.base(), c.selected(), "delivery", row.id])}>
+            {row => {
+              if (!("role" in row())) return <SupervisorDelivery row={row() as Delivery} />
+              return <MeasuredRow row={row() as TranscriptRow} chat={c} pane={pane} excerpt={excerpt} />
+            }}
           </Each>
           <If when={c.running() && !c.lines().live.some((m) => Boolean(m.content))}>
             <Text class="text-sm text-muted-foreground">
               {l("正在生成…", "Generating…", "正在產生…", "生成中…", "Génération en cours…", "जवाब तैयार हो रहा है…")}
             </Text>
           </If>
-          <If when={c.selected() === "bamboo-default-supervisor" && c.owner?.()}>
+          <If when={c.selected() === "bamboo-default-supervisor"}>
             <SupervisorInbox chat={c} personal={props.personal} />
           </If>
           <ResumeTurn chat={c} />
@@ -266,6 +289,7 @@ export function Transcript(props: { chat: InteractiveConversation; personal?: Pe
           </Each>
         </View>
       </Scroll>
+      <ExcerptAction id="side-ask-selected" label={localized("side_chat_ask_selection")} selection={excerpt} />
       <If when={!pane.following() && !!c.rows().length}>
         <View class="absolute bottom-3 right-4">
           <IconButton

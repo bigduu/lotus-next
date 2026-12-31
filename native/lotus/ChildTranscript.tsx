@@ -2,6 +2,7 @@ import { LinkedMarkdown } from "./LinkActions"
 import { cleanup, computed, signal, View, Text } from "nsh"
 import { PaneHeading, typography } from "../lotus-kit"
 import { watchMessages } from "./BambooChat"
+import { BambooResponseError } from "./BambooSession"
 import type { Conversation } from "./conversation"
 import {
   applyMessageChannelControl,
@@ -15,7 +16,8 @@ import { PanelError, withPanel, safeId } from "./WorkbenchParts"
 import { localize as l, text as tr } from "./preferences"
 
 /** Mounted only for a child in the current Root's validated actor tree. */
-export function ChildTranscript(p: { chat: Conversation; id: string; title: string }) {
+export function ChildTranscript(p: { chat: Conversation; id: string; title: string;
+  revoked: (error: BambooResponseError) => void; watch?: typeof watchMessages }) {
   const io = withPanel(p.chat),
     session = p.id
   const state = signal(emptyMessageTranscript()),
@@ -37,6 +39,9 @@ export function ChildTranscript(p: { chat: Conversation; id: string; title: stri
         const rev = state().reconcileRevision
         const raw = await io.read<unknown>(io.root + "sessions/" + safeId(session) + "/history?projection=messages", {
           cache: "no-store",
+        }).catch(error => {
+          if (alive() && error instanceof BambooResponseError && [401, 403, 404].includes(error.status)) p.revoked(error)
+          throw error
         })
         if (!alive()) return
         let page: ReturnType<typeof parseMessageHistory>
@@ -60,7 +65,7 @@ export function ChildTranscript(p: { chat: Conversation; id: string; title: stri
       })
     } while (alive() && again)
   }
-  const unsubscribe = watchMessages(
+  const unsubscribe = (p.watch ?? watchMessages)(
     { ...io.ref, session },
     {
       event: (e) => {

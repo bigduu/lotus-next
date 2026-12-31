@@ -14,6 +14,7 @@ import type { Conversation } from "./conversation"
 import { shell, type ShellKey } from "./locales/shell"
 import { text } from "./preferences"
 import { roomFeature } from "./DiscussionService"
+import { ScheduleHistory, scheduledRoot } from "./ScheduleHistory"
 
 type Match = { session_id: string; message_id: string; session_title: string; content_preview: string }
 export function validMatches(data: unknown): Match[] {
@@ -161,6 +162,7 @@ function Search(p: { chat: Conversation; close: () => void; commands: () => Choi
 export function Commands(p: { chat: Conversation; goals: ManagerGoals; secondaryGoals: ManagerGoals; reports: ReturnType<typeof createPersonalReports>; split: boolean; toggleSplit: () => void }) {
   const c = p.chat,
     open = signal(false),
+    history = signal(false),
     search = c.palette,
     exporting = signal(false)
   const goals = p.goals
@@ -174,6 +176,8 @@ export function Commands(p: { chat: Conversation; goals: ManagerGoals; secondary
     ...(loopback(c.base()) ? [{ id: "local", label: shell("newLocal"), disabled: locked() }] : []),
     { id: "context", label: shell("context"), disabled: c.localText() || !c.owner() || locked() },
     { id: "projects", label: shell("projects"), disabled: !c.base() || locked() },
+    ...(scheduledRoot(c) ? [{ id: "schedule-history", label: text("schedule_history"),
+      disabled: locked() || c.loading() || c.peerLocked() }] : []),
     ...(goals.entry() ? [{ id: "project-goals", label: text("goals_title"), disabled: locked() }] : []),
     ...(reports.entry() ? [{ id: "project-reports", label: reportLabel(), disabled: locked() }] : []),
     ...(c.owner() && c.features().includes(roomFeature)
@@ -238,10 +242,13 @@ export function Commands(p: { chat: Conversation; goals: ManagerGoals; secondary
   }
   const run = (key: string) => {
     if (p.secondaryGoals.opened()) return
-    if (goals.opened() || reports.opened()) return
+    if (goals.opened() || reports.opened() || history()) return
     if (!options().some((v) => v.id === key && !v.disabled)) return
     close()
     switch (key) {
+      case "schedule-history":
+        history.set(true)
+        break
       case "project-goals":
         goals.open()
         break
@@ -340,6 +347,9 @@ export function Commands(p: { chat: Conversation; goals: ManagerGoals; secondary
       />
       <If when={search()}>
         <Search chat={c} close={close} commands={() => options().filter((o) => o.id !== "search")} run={run} />
+      </If>
+      <If when={history()}>
+        <ScheduleHistory chat={c} close={() => history.set(false)} />
       </If>
       <If when={goals.opened() && !!goals.entry()}>
         <ProjectGoalPanel scope={goals.entry()!} close={goals.close} />

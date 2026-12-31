@@ -71,6 +71,32 @@ describe("provider-independent stream timeout diagnostics", () => {
     expect(decodeRunDiagnostic(receipt, sid, matchingText)).toBeNull()
   })
 
+  it.each(["transport_marker", "empty_delta", "usage", "protocol", "semantic", "unknown"])(
+    "keeps %s evidence only with its exact live and saved error", (last_activity) => {
+      const receipt = { ...timeoutDiagnosticFixture(sid), last_activity }
+      const message = timeoutError.replace(". Diagnostic ID:", ", last_activity=" + last_activity + ". Diagnostic ID:")
+      expect(decodeRunDiagnostic(receipt, sid, message)).toEqual(receipt)
+      expect(decodeRunDiagnostic(receipt, sid, timeoutError)).toBeNull()
+      expect(decodeRunDiagnostic(timeoutDiagnosticFixture(sid), sid, message)).toBeNull()
+      const saved = { id:sid, last_run_status:"error", last_run_error:message, last_run_diagnostic:receipt }
+      expect(inspectCanonicalDiagnostic(saved, sid, message).diagnostic).toEqual(receipt)
+    },
+  )
+
+  it.each(["heartbeat", "PRIVATE_EVENT", "", null, 1, { payload:"raw" }])("rejects non-canonical activity %j", (last_activity) => {
+    const receipt = { ...timeoutDiagnosticFixture(sid), last_activity }
+    const message = generatedDiagnosticError(receipt as PublicStreamTimeoutDiagnostic)
+    expect(decodeRunDiagnostic(receipt, sid, message)).toBeNull()
+  })
+
+  it("rejects observed activity before stream establishment or semantic activity without output", () => {
+    for (const phase of ["bootstrap", "first_semantic"] as const) {
+      const receipt = { ...timeoutDiagnosticFixture(sid), phase, last_semantic_ms_ago:null, semantic_output_started:false,
+        last_activity:phase === "bootstrap" ? "usage" as const : "semantic" as const }
+      expect(decodeRunDiagnostic(receipt, sid, generatedDiagnosticError(receipt))).toBeNull()
+    }
+  })
+
   it("preserves the 600 second semantic threshold independently of the transport threshold", () => {
     const receipt = { ...timeoutDiagnosticFixture(sid), phase:"semantic_idle" as const,
       deadline_ms:600000, last_transport_ms_ago:3, last_semantic_ms_ago:600002 }

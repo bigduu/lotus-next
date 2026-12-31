@@ -3,7 +3,7 @@ import { spawn } from "process"
 import { Button } from "../lotus-kit"
 import { handoffController } from "./HandoffController"
 import { profileProtocol, serveArgs } from "./ProfileHandoff"
-import { bindLegacyHost, bindProfile } from "./ProfileIdentity"
+import { bindLegacyHost, bindProfile, stopManagedProfile } from "./ProfileIdentity"
 import type { Conversation } from "./conversation"
 import { desktopText as t, type DesktopTextKey } from "./locales/desktopText"
 import { browserBridge } from "./BrowserBridge"
@@ -60,8 +60,9 @@ export function startDesktop(c: Conversation) {
   let timer: ReturnType<typeof setTimeout> | undefined
 
   const handoff = handoffController(profileProtocol(), { launch: serve, stop, release })
-  function revoke() {
-    bindProfile()
+  function revoke(reason?: "shutdown") {
+    if (reason === "shutdown") stopManagedProfile()
+    else bindProfile()
     revokeEngine()
   }
   function fail(key: DesktopTextKey) {
@@ -193,7 +194,7 @@ export function startDesktop(c: Conversation) {
     stopping = true
     control.set(false)
     status.set("stopping")
-    revoke()
+    revoke("shutdown")
     const host = child
     return (
       (await shutdownHost({

@@ -1,4 +1,5 @@
-import type { SideChatTurn, SideChatSource, SideChatTurnRequest, SideChatQuote } from "../../src/services/chat/sideChatProtocol"
+import type { SideChatTurn, SideChatSource, SideChatTurnRequest } from "../../src/services/chat/sideChatProtocol"
+import type { SideReference } from "./SideReference"
 import { requireRecord } from "./WorkbenchParts"
 
 export function verifySource(s: SideChatSource) {
@@ -17,27 +18,39 @@ export function verifySource(s: SideChatSource) {
   return s
 }
 
+export function unchanged(a: SideChatTurn, b: SideChatTurn | undefined) {
+  return b && a.status === b.status && a.message === b.message && a.answer === b.answer &&
+    a.quote?.message_id === b.quote?.message_id && a.quote?.text === b.quote?.text
+}
+
 export type SideIntent = {
   signature: string
   request: SideChatTurnRequest
-  quote?: SideChatQuote
+  quote?: SideReference
+  retry?: SideChatTurn
 }
 
-export function sideRequest(s: SideChatSource, question: string, quote?: SideChatQuote) {
+// An explicit retry addresses the failed tail. Sending its question again
+// would create a second turn and could consume an unrelated input draft.
+export function sideRequest(s: SideChatSource, question: string, quote?: SideReference, retry?: SideChatTurn) {
   return {
     source_generation: s.source_generation,
     expected_chat_id: s.side_chat?.id ?? null,
     previous_turn_id: s.side_chat?.turns.at(-1)?.id ?? null,
-    message: question,
-    quote,
+    message: retry ? undefined : question,
+    quote: !retry && quote ? { message_id: quote.message_id, text: quote.text } : undefined,
   }
 }
 
 export function matchesReceipt(turn: SideChatTurn, sent: SideIntent) {
-  const quote = sent.quote
+  const quote = sent.retry ? sent.retry.quote : sent.quote
   return turn.id === sent.request.id &&
     (turn.previous_turn_id === undefined || turn.previous_turn_id === sent.request.previous_turn_id) &&
-    (turn.retry === undefined || turn.retry === false) &&
-    turn.message === sent.request.message &&
+    (turn.retry === undefined || turn.retry === !!sent.retry) &&
+    turn.message === (sent.retry?.message ?? sent.request.message) &&
     turn.quote?.message_id === quote?.message_id && turn.quote?.text === quote?.text
+}
+
+export function canRetry(turn: SideChatTurn | undefined) {
+  return turn?.status === "failed" || turn?.status === "stopped" || turn?.status === "interrupted"
 }

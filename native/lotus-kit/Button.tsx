@@ -10,10 +10,16 @@ export interface ButtonProps {
   disabled?: boolean
   variant?: "outline" | "primary" | "danger"
   compact?: boolean
+  /** Let a long label wrap and increase the height in a narrow row. */
+  wrapLabel?: boolean
   focusRef?: (ref: ViewRef) => void
 }
 
 export function Button(props: ButtonProps) {
+  const size = () => {
+    if (props.wrapLabel) return props.compact ? "min-h-8 shrink px-3 py-1" : "min-h-9 shrink px-4 py-1"
+    return props.compact ? "h-8 px-3" : "h-9 px-4"
+  }
   const filled = () => props.variant === "primary" || props.variant === "danger"
   return (
     <View
@@ -25,11 +31,7 @@ export function Button(props: ButtonProps) {
       accessibilityLabel={props.label}
       onPress={props.onPress}
       disabled={props.disabled}
-      class={
-        props.compact
-          ? "h-8 items-center justify-center rounded-[10px] px-3 hover:opacity-80 disabled:opacity-50"
-          : "h-9 items-center justify-center rounded-[10px] px-4 hover:opacity-80 disabled:opacity-50"
-      }
+      class={size() + " items-center justify-center rounded-[10px] hover:opacity-80 disabled:opacity-50"}
       focusStyle={focusRing()}
       style={{
         backgroundColor: token(
@@ -58,6 +60,7 @@ export type IconButtonProps = {
   id: string
   label: string
   icon: Glyph
+  focusRef?: (ref: ViewRef) => void
   primary?: boolean
   placement?: "top" | "bottom"
   disabled?: boolean
@@ -71,6 +74,7 @@ export function IconButton(props: IconButtonProps) {
   return (
     <View
       testID={props.id}
+      ref={props.focusRef}
       role="button"
       accessible
       focusable

@@ -6,9 +6,14 @@ import { ProjectWorkbench, ManagerInspector } from "./ProjectWorkbench"
 import { runProjectDream } from "./ProjectDream"
 import { supervisorId } from "./ProjectService"
 import { SupervisorInbox } from "./SupervisorInbox"
+import { createPreferences } from "./preferences"
 
 function Fixture() {
+  createPreferences()
   const action = signal("")
+  const online = signal(true)
+  const running = signal(false), busy = signal(false), pending = signal(false)
+  const birth = signal<string | undefined>(undefined)
   const selected = signal(supervisorId)
   const focus = signal("")
   const reply = signal("")
@@ -16,11 +21,12 @@ function Fixture() {
   const chat = {
     selected,
     base: () => "http://127.0.0.1:19321",
-    info: () => ({ created: "2026-01-01T00:00:00.000Z", projectId: selected() === supervisorId ? "" : "p1" }),
+    info: () => ({ created: "2026-01-01T00:00:00.000Z", birth: birth(), projectId: selected() === supervisorId ? "" : "p1" }),
     owner: () => true,
     connecting: () => false,
-    busy: () => false,
-    features: () => ["work_session_binding"],
+    busy, running,
+    online,
+    features: () => action() === "inbox" ? [] : ["work_session_binding"],
     workFocus: focus,
     referenceWork: (request: { id: string; work_id: string }) => reply.set(request.work_id + "/" + request.id),
     select: selected.set,
@@ -28,7 +34,7 @@ function Fixture() {
       focus.set(id)
       action.set("work")
     },
-    list: () => [],
+    list: () => pending() ? [{ id: "one", has_pending_question: true }] : [],
     refreshList: () => undefined,
     notice,
   }
@@ -58,6 +64,7 @@ function Fixture() {
           }}
         />
         <Button id="approvals" label="集中审批" onPress={() => action.set("inbox")} />
+        <Button id="decisions" label="待决定工单" onPress={() => action.set("decisions")} />
         <Button id="permission" label="权限变更" onPress={() => void permission()} />
         <Button
           id="dream"
@@ -69,13 +76,24 @@ function Fixture() {
         />
       </If>
       <If when={action() === "work"}>
-        <ProjectWorkbench chat={chat} />
+        <View class="flex-1">
+          <Button id="exit-work" label="关闭" onPress={() => { focus.set(""); selected.set(supervisorId); action.set("") }} />
+          <Button id="work-offline" label="离线" onPress={() => online.set(false)} />
+          <ProjectWorkbench chat={chat} />
+        </View>
       </If>
       <If when={action() === "manager"}>
         <ManagerInspector chat={chat} />
       </If>
-      <If when={action() === "inbox"}>
+      <If when={action() === "inbox" || action() === "decisions"}>
         <SupervisorInbox chat={chat} />
+        <Button id="running" label="切换运行" onPress={() => running.set(!running())} />
+        <Button id="busy" label="切换忙碌" onPress={() => busy.set(!busy())} />
+        <Button id="pending" label="其他审批" onPress={() => pending.set(!pending())} />
+        <Button id="leave" label="离开" onPress={() => selected.set("manager")} />
+        <Button id="all" label="手动看板" onPress={() => chat.openWork()} />
+        <Button id="disconnect" label="切换连接" onPress={() => online.set(!online())} />
+        <Button id="replace" label="更换会话" onPress={() => birth.set("f".repeat(64))} />
       </If>
     </View>
   )

@@ -23,7 +23,10 @@ export interface PublicRequestDiagnostic {
   upstream_outcome: "unknown" | "response_received"
 }
 export type StreamTimeoutPhase = "bootstrap" | "transport_idle" | "first_semantic" | "semantic_idle"
+const streamActivities = ["transport_marker", "empty_delta", "usage", "protocol", "semantic", "unknown"] as const
+type StreamActivity = typeof streamActivities[number]
 export interface PublicStreamTimeoutDiagnostic {
+  last_activity?: StreamActivity
   schema_version: 1; kind: "stream_timeout"; diagnostic_id: string; error_id: string
   observed_at: string; provider: string | null; model: string | null; session_hash: string; run_id: string | null
   phase: StreamTimeoutPhase; deadline_ms: number; last_transport_ms_ago: number; last_semantic_ms_ago: number | null
@@ -59,6 +62,7 @@ export function generatedDiagnosticError(d: PublicRunDiagnostic): string {
       + ", last_transport_ms_ago=" + d.last_transport_ms_ago + ", last_semantic_ms_ago="
       + (d.last_semantic_ms_ago === null ? "never" : d.last_semantic_ms_ago + "ms")
       + ", semantic_output_started=" + d.semantic_output_started + ", retry_safe=" + d.retry_safe
+      + (d.last_activity === undefined ? "" : ", last_activity=" + d.last_activity)
       + (d.last_http_status === null ? "" : ", last_http_status=" + d.last_http_status + ", retry_delay_ms=" + d.retry_delay_ms)
       + ". Diagnostic ID: " + d.diagnostic_id + "."
   }
@@ -72,7 +76,9 @@ export function generatedDiagnosticError(d: PublicRunDiagnostic): string {
 export function decodeRunDiagnostic(value: unknown, sessionId: string, error: string): Readonly<PublicRunDiagnostic> | null {
   try {
     const v = record(value), keys = Object.keys(v)
-    const allowed = v.kind === "stream_timeout" ? timeoutFields : v.retry_mode === "until_cancelled" ? [...fields,"retry_mode"] : fields
+    const allowed = v.kind === "stream_timeout"
+      ? keys.includes("last_activity") ? [...timeoutFields, "last_activity"] : timeoutFields
+      : v.retry_mode === "until_cancelled" ? [...fields,"retry_mode"] : fields
     if (keys.length !== allowed.length || keys.some((k) => !allowed.includes(k))) return null
     if (v.schema_version !== 1) return null
     if (typeof v.diagnostic_id !== "string" || !budgetUuid.test(v.diagnostic_id)
@@ -133,11 +139,15 @@ function decodeStreamTimeout(v: Record<string, unknown>, error: string): Readonl
     || v.phase === "semantic_idle" && !v.semantic_output_started) return null
   if (v.last_http_status === null ? v.retry_delay_ms !== null
     : v.phase !== "bootstrap" || !nat(v.last_http_status) || v.last_http_status < 100 || v.last_http_status > 599 || !nat(v.retry_delay_ms)) return null
+  if ("last_activity" in v && (!Object.hasOwn(v, "last_activity") || !streamActivities.includes(v.last_activity as StreamActivity)
+    || v.phase === "bootstrap"
+    || v.last_activity === "semantic" && v.last_transport_ms_ago !== v.last_semantic_ms_ago)) return null
   const d = v as unknown as PublicStreamTimeoutDiagnostic
   if (error !== generatedDiagnosticError(d)) return null
   return Object.freeze({
     schema_version:1, kind:"stream_timeout", diagnostic_id:d.diagnostic_id, error_id:d.error_id,
     observed_at:d.observed_at, provider:d.provider, model:d.model, session_hash:d.session_hash, run_id:d.run_id,
+    ...(d.last_activity === undefined ? {} : { last_activity:d.last_activity }),
     phase:d.phase, deadline_ms:d.deadline_ms, last_transport_ms_ago:d.last_transport_ms_ago,
     last_semantic_ms_ago:d.last_semantic_ms_ago, semantic_output_started:d.semantic_output_started, retry_safe:d.retry_safe,
     last_http_status:d.last_http_status, retry_delay_ms:d.retry_delay_ms,

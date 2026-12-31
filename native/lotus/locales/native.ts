@@ -3,6 +3,14 @@ import { localize } from "../preferences"
 // Native-only strings in the same order as localize(). Use the shared
 // Lotus dictionary directly for strings that also exist in the web client.
 const strings = {
+  connectionReplaced: [
+    "登录状态已变化。请核对服务地址，再重新连接。",
+    "Your sign-in changed. Check the server address and reconnect.",
+    "登入狀態已變更。請核對服務位址，再重新連線。",
+    "ログイン状態が変わりました。サーバーのアドレスを確認して再接続してください。",
+    "Votre connexion a changé. Vérifiez l’adresse du serveur et reconnectez-vous.",
+    "साइन-इन बदल गया है। सर्वर का पता जाँचें और फिर से कनेक्ट करें।",
+  ],
   ownerCheckUnavailable: [
     "暂时无法核实权限，未提交操作。请稍后重试。",
     "We couldn’t verify your access. Nothing was submitted. Try again later.",

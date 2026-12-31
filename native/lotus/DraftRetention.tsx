@@ -9,6 +9,9 @@ import { checkOwner } from "./settingsCatalog"
 
 type Decision = { kind: "remove" | "replace" | "restart"; entry: Retained }
 
+// Let the action buttons wrap before they can squeeze the warning into a column.
+const statusWidth = { flexBasis: 200 }
+
 // A change to read-only access hides the text. The same visit still needs
 // a deliberate way to discard its in-memory copies before desktop handoff.
 function ReadOnlyWithdrawals(props: { chat: Conversation }) {
@@ -30,7 +33,7 @@ function ReadOnlyWithdrawals(props: { chat: Conversation }) {
   }
   return (
     <View class="flex-row flex-wrap items-center gap-2 px-2 py-1">
-      <Button id="forget-disabled-withdrawals" label={label()} compact disabled={!ready()} onPress={ask} />
+      <Button wrapLabel id="forget-disabled-withdrawals" label={label()} compact disabled={!ready()} onPress={ask} />
       <If when={!!decision()}>
         <Modal title={label()} action={label()} danger disabled={!decision()?.current()}
           description={l("当前权限下无法恢复。丢弃后，所有已撤回消息的本机副本都无法找回。",
@@ -51,8 +54,8 @@ function FirstDeliveryNotice(props: { chat: Conversation }) {
   const discard = () => l("放弃核对", "Discard receipt", "放棄核對", "確認を取りやめる", "Abandonner la vérification", "पुष्टि छोड़ें")
   const blocked = () => c.retention.busy() || c.firstDelivery() !== attempt
   return (
-    <View class="flex-row items-center gap-2 px-2 py-1">
-      <Text testID="first-delivery" class="min-w-0 flex-1 text-xs text-muted-foreground">
+    <View class="flex-row flex-wrap items-center gap-2 px-2 py-1">
+      <Text testID="first-delivery" style={statusWidth} class="min-w-0 grow shrink text-xs text-muted-foreground">
         {c.firstBlocked() ? l(
           "首条消息可能已送达。请先查看会话记录，放弃核对后才能重新发送。",
           "The first message may have arrived. Check your chat history before discarding the receipt and sending again.",
@@ -69,7 +72,7 @@ function FirstDeliveryNotice(props: { chat: Conversation }) {
           "चैट इतिहास देखें। पहला संदेश पहुँच चुका हो सकता है। बिना बदलाव के फिर से भेजने पर वही संदेश ID रहेगी।",
         )}
       </Text>
-      <Button compact id="discard-first-delivery" label={discard()} disabled={blocked()} onPress={() => confirming.set(true)} />
+      <Button wrapLabel compact id="discard-first-delivery" label={discard()} disabled={blocked()} onPress={() => confirming.set(true)} />
       <If when={confirming()}>
         <Modal title={discard()} danger action={discard()} disabled={blocked()} description={l(
           "当前输入会保留。再次发送将使用新消息 ID，可能产生重复消息。请先检查会话记录。",
@@ -174,11 +177,11 @@ export function DraftRetention(props: { chat: Conversation; save?: typeof saveFi
         <EarlierText chat={c} />
       </If>
       <If when={r.unavailable()}>
-        <View class="flex-row items-center gap-2 px-2">
-          <Text class="min-w-0 flex-1 text-xs text-destructive">
+        <View class="flex-row flex-wrap items-center gap-2 px-2">
+          <Text style={statusWidth} class="min-w-0 grow shrink text-xs text-destructive">
             {l("暂时无法读取本机草稿。", "Local drafts are unavailable.")}
           </Text>
-          <Button id="reload-drafts" compact label={tr("desktop_retry")} onPress={() => void r.reload()} />
+          <Button wrapLabel id="reload-drafts" compact label={tr("desktop_retry")} onPress={() => void r.reload()} />
         </View>
       </If>
       <If when={!!r.issue()}>
@@ -187,55 +190,55 @@ export function DraftRetention(props: { chat: Conversation; save?: typeof saveFi
       <If when={canOffer() || r.rows().length > 0 || c.waitingDrafts().length > 0}>
         <View testID="draft-retention" class="flex-row flex-wrap items-center gap-2 px-2 py-1">
           <If when={canOffer()}>
-            <Text testID="draft-status" class="min-w-0 flex-1 text-xs text-muted-foreground">{label()}</Text>
+            <Text testID="draft-status" style={statusWidth} class="min-w-0 grow shrink text-xs text-muted-foreground">{label()}</Text>
             <If when={!r.uncertain() && !r.matches() && r.occupied()}>
-              <Button compact id="save-draft" label={r.current() ? l("更新本机副本", "Replace saved draft") : tr("desktop_save")}
+              <Button wrapLabel compact id="save-draft" label={r.current() ? l("更新本机副本", "Replace saved draft") : tr("desktop_save")}
                 disabled={!r.canSave()}
                 onPress={() => r.current() ? decide("replace", r.current()!) : void r.save()} />
             </If>
             <If when={!!r.current() && !r.occupied() && (!r.uncertain() || !!r.current()?.value.delivery?.guidance)}>
-              <Button compact id="restore-draft" label={tr("desktop_restore")} disabled={r.busy()} onPress={r.restore} />
+              <Button wrapLabel compact id="restore-draft" label={tr("desktop_restore")} disabled={r.busy()} onPress={r.restore} />
             </If>
             <If when={r.uncertain()}>
-              <Button compact id="check-delivery" label={tr("desktop_check")} disabled={r.busy()} onPress={() => void r.check()} />
-              <Button compact id="restart-draft" label={tr("desktop_new_draft")} disabled={r.busy() || (r.occupied() && !r.matches())}
+              <Button wrapLabel compact id="check-delivery" label={tr("desktop_check")} disabled={r.busy()} onPress={() => void r.check()} />
+              <Button wrapLabel compact id="restart-draft" label={tr("desktop_new_draft")} disabled={r.busy() || (r.occupied() && !r.matches())}
                 onPress={() => decide("restart", r.current()!)} />
             </If>
             <If when={!!r.current()}>
-              <Button compact id="forget-draft" label={forget(r.current())} disabled={r.busy()}
+              <Button wrapLabel compact id="forget-draft" label={forget(r.current())} disabled={r.busy()}
                 onPress={() => decide("remove", r.current()!)} />
             </If>
             <If when={r.occupied() && (!!r.issue() || c.textSaveFailed() || r.unavailable())}>
-              <Button compact id="export-draft" label={l("导出完整草稿", "Export draft")} disabled={exporting() || r.busy()}
+              <Button wrapLabel compact id="export-draft" label={l("导出完整草稿", "Export draft")} disabled={exporting() || r.busy()}
                 onPress={() => void backup()} />
             </If>
           </If>
           <If when={r.rows().length > (r.current() ? 1 : 0) || c.waitingDrafts().length > 0}>
-            <Button id="manage-drafts" compact label={manageLabel()} onPress={() => managing.set(true)} />
+            <Button wrapLabel id="manage-drafts" compact label={manageLabel()} onPress={() => managing.set(true)} />
           </If>
         </View>
       </If>
       <If when={!!c.info()?.birth && c.info()?.executionAllowed === true && !!w.items().length}>
         <View class="flex-row flex-wrap items-center gap-2 px-2 py-1">
-          <Text class="min-w-0 flex-1 text-xs text-muted-foreground">
+          <Text style={statusWidth} class="min-w-0 grow shrink text-xs text-muted-foreground">
             {l("已撤回", "Withdrawn", "已撤回", "取り消し済み", "Retiré", "वापस लिया") +
               " · " + (position() + 1) + "/" + w.items().length + " · " +
               (selected()?.text.slice(0, 60) || tr("add_images_9f0d4e46"))}
           </Text>
           <If when={w.items().length > 1}>
-            <Button id="next-withdrawn" compact disabled={locked()}
+            <Button wrapLabel id="next-withdrawn" compact disabled={locked()}
               label={l("下一条", "Next", "下一則", "次の項目", "Suivant", "अगला")}
               onPress={() => index.set(position() + 1)} />
           </If>
-          <Button id="restore-withdrawn" compact label={tr("composer_restore_previous_draft")}
+          <Button wrapLabel id="restore-withdrawn" compact label={tr("composer_restore_previous_draft")}
             disabled={r.busy() || r.occupied() || !!r.current() || locked()}
             onPress={() => void w.restore(selected())} />
           <If when={!!selected()?.text && (!!selected()?.images.length || !!selected()?.incomplete)}>
-            <Button id="restore-withdrawn-text" compact label={tr("analysis_keep")}
+            <Button wrapLabel id="restore-withdrawn-text" compact label={tr("analysis_keep")}
               disabled={r.busy() || r.occupied() || !!r.current() || locked()}
               onPress={() => void w.restore(selected(), true)} />
           </If>
-          <Button id="drop-withdrawn" compact label={tr("remove_6135d415")} disabled={locked()} onPress={() => w.drop(selected())} />
+          <Button wrapLabel id="drop-withdrawn" compact label={tr("remove_6135d415")} disabled={locked()} onPress={() => w.drop(selected())} />
         </View>
       </If>
       <If when={w.discardOnly()}>

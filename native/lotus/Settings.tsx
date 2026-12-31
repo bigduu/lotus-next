@@ -10,6 +10,7 @@ import { checkOwner, groups, glyph, title, filterGroups, hintFor } from "./setti
 import type { DesktopUpdates } from "./DesktopUpdates"
 import type { startDesktop } from "./DesktopEngine"
 import { SwitchBack } from "./HandoffScreen"
+import { workExitWarning } from "./SupervisorDelivery"
 import { GeneralSettings } from "./GeneralSettings"
 import { ProviderSettings } from "./ProviderSettings"
 import { CatalogSettings } from "./CatalogSettings"
@@ -49,7 +50,7 @@ function ConnectionSettings(props: {
   const method = signal<"password" | "device">("password"),
     secret = signal("")
   const locked = () => props.writing || c.busy() || c.connecting() || c.peerLocked()
-  type Change = { action: "connect" | "disconnect"; requested: string; review?: ReturnType<Conversation["reviewCredentials"]> }
+  type Change = { action: "connect" | "disconnect"; current(): boolean; review?: ReturnType<Conversation["reviewCredentials"]> }
   const leaving = signal<Change | null>(null)
   function cancel() {
     leaving()?.review?.cancel()
@@ -57,9 +58,11 @@ function ConnectionSettings(props: {
     secret.set("")
   }
   cleanup(() => leaving()?.review?.cancel())
+  let formOrigin = c.base()
   effect(() => {
-    const change = leaving()
-    if (change?.review && (!change.review.current() || change.requested !== c.address())) cancel()
+    const change = leaving(), origin = c.base()
+    if (origin !== formOrigin || (change && !change.current())) cancel()
+    formOrigin = origin
   })
   function change(action: Change["action"], confirmed?: Change) {
     if (locked()) return
@@ -67,10 +70,14 @@ function ConnectionSettings(props: {
     if (!confirmed) {
       const review = action === "connect" && (secret() || remote()) ? c.reviewCredentials(requested, remote()) : undefined
       if (c.base() || review) {
-        leaving.set({ action, requested, review })
+        const account = c.captureAccount()
+        leaving.set({
+          action, review,
+          current: () => account() && requested === c.address() && (!review || review.current()),
+        })
         return
       }
-    } else if (confirmed.review && (!confirmed.review.current() || confirmed.requested !== requested)) {
+    } else if (!confirmed.current()) {
       return cancel()
     }
     const input = { remote: remote(), method: method(), secret: secret() }
@@ -178,7 +185,10 @@ function ConnectionSettings(props: {
           <Modal
             title={leaving()?.action === "connect" ? nativeText("reconnectTitle") : nativeText("disconnectTitle")}
             description={leaving()?.review ? nativeText("credentialReviewWarning") : nativeText("disconnectWarning")}
-            detail={leaving()?.review && !leaving()?.review?.suspend && c.base() ? nativeText("disconnectWarning") : undefined}
+            detail={[
+              leaving()?.review && !leaving()?.review?.suspend && c.base() ? nativeText("disconnectWarning") : "",
+              c.supervisor?.unsaved() ? workExitWarning() : "",
+            ].filter(Boolean).join("\n")}
             action={leaving()?.review ? nativeText("credentialReviewAction") :
               leaving()?.action === "connect" ? nativeText("reconnect") : nativeText("confirmDisconnect")}
             danger
@@ -551,6 +561,7 @@ export function Settings(props: {
                 >
                   <If when={provider.includes(current())}>
                     <ProviderSettings
+                      owner={owner() && c.owner() && !c.connecting()}
                       capabilities={c.capabilities()}
                       reviewMagpie={reviewMagpie}
                       magpie={c.capabilities().includes("magpie.handoff.v1")}

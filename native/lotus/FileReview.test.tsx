@@ -381,7 +381,11 @@ for (const [state, scope] of [
     availability: { kind: "disabled", reason_code: "ticket_mutation_disabled" } }],
 ] as const) {
   test("an Ultra Supervisor with " + state + " ticket scope keeps reviewed files local", async () => {
-    const a = await composerApp(supervisor, supervisorRoutes(true, scope))
+    let repaired = false
+    const a = await composerApp(supervisor, {
+      ...supervisorRoutes(true, scope),
+      [api + "tickets/scope"]: () => ({ body: repaired ? bound : scope }),
+    })
     await a.waitFor("text:Supervisor")
     await attach(a)
     await a.type("id:message-input", "Read this")
@@ -393,9 +397,20 @@ for (const [state, scope] of [
     expect(a.value("id:message-input")).toBe("Read this")
     await a.press("id:remove-file-0")
     expect(a.shows("id:file-0")).toBe(false)
+    if (state === "inconsistent") {
+      // Removing a file does not resolve a disabled but still bound ticket target.
+      await a.press("id:send")
+      await a.waitFor("text:无法确认工单发送目标。请核对会话和工单后重试。")
+      expect(writes(a).length).toBe(0)
+      expect(a.value("id:message-input")).toBe("Read this")
+      repaired = true
+    }
     await a.press("id:send")
     await a.waitUntil(() => writes(a).length === 1)
-    expect(JSON.parse(writes(a)[0].body!).expected_root_mode).toBe(undefined)
+    const sent = JSON.parse(writes(a)[0].body!)
+    expect(sent.expected_root_mode).toBe(undefined)
+    expect(sent.message).toBe("Read this")
+    expect(JSON.stringify(a.requests()).includes("secret")).toBe(false)
   })
 }
 

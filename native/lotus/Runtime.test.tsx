@@ -1,5 +1,7 @@
+import { chooseSplit } from "./chatMenuHarness"
 import { trustedLink } from "./RuntimeAccess"
-import { open, expect, test, type OpenOptions } from "nsh/test"
+import { open, expect, test, type App, type OpenOptions } from "nsh/test"
+import { pressWhenReady } from "./settingsTestActions"
 const base = "http://127.0.0.1:19321/api/v1/",
   env = base + "bamboo/env-vars"
 const openTab = async (tab: string, network: OpenOptions["network"], stateFirst = false) => {
@@ -152,6 +154,17 @@ test("notification write preserves unrelated choices and rechecks authority", as
   expect(prefs.on_run_failed).toBe(false)
   expect(app.texts().join().includes("never-render")).toBe(false)
 })
+
+async function confirmShareExport(app: App, selected: number) {
+  const copy = "id:runtime-copy"
+  const confirm = "id:modal >> id:confirm"
+  await app.waitUntil(() => app.shows("text:导出 (" + selected + ")") && app.shows(copy) && app.enabled(copy))
+  await pressWhenReady(app, copy)
+  await app.waitUntil(() => app.shows("id:modal >> id:export-secrets") && app.shows(confirm) && app.enabled(confirm))
+  expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
+  await pressWhenReady(app, confirm)
+}
+
 test("share export excludes all credentials, endpoints and values", async () => {
   const app = await openTab("config-share", {
     [env]: { body: { revision: 3, entries } },
@@ -193,8 +206,7 @@ test("share export excludes all credentials, endpoints and values", async () => 
   await app.waitFor("text:Sample")
   await app.press("id:runtime-provider:demo")
   await app.press("id:runtime-env:APP_TOKEN")
-  await app.press("id:runtime-copy")
-  await app.press("id:confirm")
+  await confirmShareExport(app, 2)
   await app.waitUntil(() => app.texts().some((t) => t === "分享码已复制" || t === "已请求复制分享码"))
   const body = JSON.parse(app.requests().find((r) => r.method === "POST")!.body!)
   expect(body).toEqual({
@@ -277,8 +289,7 @@ test("unverified share exports are withheld", async () => {
   })
   await app.waitFor("text:APP_TOKEN")
   await app.press("id:runtime-env:APP_TOKEN")
-  await app.press("id:runtime-copy")
-  await app.press("id:confirm")
+  await confirmShareExport(app, 1)
   await app.waitFor("text:无法安全导出或复制分享码，请刷新后重试。")
   expect(app.texts().join().includes("never-render")).toBe(false)
 })
@@ -761,12 +772,15 @@ test("pending imports suspend model completion, side chat and both panes, includ
   await app.type("id:side-question", "请勿发送")
   expect(app.enabled("id:side-send")).toBe(false)
   await app.press("id:close-panel")
-  await app.press("id:more-chat")
-  await app.press("id:chat-menu-split")
+  await chooseSplit(app)
   await app.waitUntil(() => app.count("id:pending-import") === 2)
 })
 const fabricPath = base + "bamboo/config/sections/cluster-fabric"
 const settingsPath = base + "bamboo/settings/"
+const clusterOwner = { body: {
+  schema_version: 1, api: { canonical_base_path: "/api/v1" }, server: { product: "bamboo" },
+  auth: { policy: "open", password_enabled: false, device_auth_enabled: false, request_state: "local_bypass" },
+} }
 const localNode = {
   id: "local-1",
   label: "本机测试",
@@ -779,6 +793,7 @@ test("cluster member edit and deletion carry the latest fabric revision and pres
   let rev = 2,
     clusters = [{ name: "design", description: "原说明", node_ids: ["local-1"] }]
   const app = await openTab("clusters", {
+    [base + "bootstrap"]: clusterOwner,
     [fabricPath]: () => ({ body: { revision: rev, data: { nodes: [localNode], clusters } } }),
     ["PUT " + settingsPath + "clusters/design"]: (r) => {
       const body = JSON.parse(r.body!)
@@ -807,6 +822,7 @@ test("local node lifecycle uses the revision query for preflight and deletion", 
   let rev = 1,
     nodes: (typeof localNode)[] = []
   const app = await openTab("clusters", {
+    [base + "bootstrap"]: clusterOwner,
     [fabricPath]: () => ({ body: { revision: rev, data: { nodes } } }),
     ["POST " + settingsPath + "nodes"]: (r) => {
       const body = JSON.parse(r.body!)
@@ -820,9 +836,9 @@ test("local node lifecycle uses the revision query for preflight and deletion", 
       return { body: { revision: ++rev, node_id: localNode.id } }
     },
     ["POST " + settingsPath + "nodes/local-1/test?expected_revision=2"]: () => ({
-      body: { id: localNode.id, ok: true, revision: ++rev },
+      body: { id: localNode.id, ok: true, revision: rev, preflight: "ok" },
     }),
-    ["DELETE " + settingsPath + "nodes/local-1?expected_revision=3"]: () => {
+    ["DELETE " + settingsPath + "nodes/local-1?expected_revision=2"]: () => {
       nodes = []
       return { body: { node_id: localNode.id, revision: ++rev } }
     },
@@ -835,10 +851,10 @@ test("local node lifecycle uses the revision query for preflight and deletion", 
   await app.waitFor("text:更改已保存")
   await app.press("id:runtime-test-local-1")
   await app.press("id:confirm")
-  await app.waitUntil(() => rev === 3 && app.shows("text:更改已保存"))
+  await app.waitUntil(() => rev === 2 && app.texts().join("").includes("连接正常。未启动 Worker。"))
   await app.press("id:runtime-delete-local-1")
   await app.press("id:confirm")
-  await app.waitUntil(() => rev === 4 && !app.shows("text:本机测试"))
+  await app.waitUntil(() => rev === 3 && !app.shows("text:本机测试"))
 })
 test("SSH credential retention cannot silently follow a different target", async () => {
   const app = await openTab("clusters", {
@@ -1174,7 +1190,7 @@ test("usage, memory timeline and forwarding counters never include upstream erro
           model: "test",
           endpoint: "/chat?token=never-render",
           error: "never-render",
-          started_at: "2026-12-01T00:00:00Z",
+          started_at: end + "T00:00:00Z",
           status_code: 500,
         },
       ],
@@ -1185,6 +1201,8 @@ test("usage, memory timeline and forwarding counters never include upstream erro
   })
   await app.waitFor("text:native-ui")
   await app.waitFor("text:本周记忆")
+  await app.press("id:metric-forward")
+  await app.waitFor("id:metric-request-0")
   expect(app.texts().join().includes("never-render")).toBe(false)
 })
 

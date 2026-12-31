@@ -2,7 +2,18 @@ import { expect, it } from "vitest"
 import type { Orchestration, Receipt } from "@services/chat/orchestration"
 import type { BoardWorkView, ProjectBoardRow, ProjectBoardTicket } from "@services/tickets/projectBoard"
 import type { ProjectWorktrees } from "@services/workspace/WorktreeService"
-import { deliveryFacts, deliveryOrder, nextExpiry, projectChanges, repositoryFor } from "./delivery"
+import { deliveryFacts, deliveryOrder, nextExpiry, projectChanges, repositoryFor, reportReviewLinks } from "./delivery"
+
+it("treats Worker review URLs as a bounded list of destinations, never as proof", () => {
+  const github = "https://github.com/team/repo/pull/7"
+  const gitlab = "https://lab.example.org/forge/team/repo/-/merge_requests/8"
+  expect(reportReviewLinks([
+    "[details](" + github + ")", github, gitlab, "https://git.example/team/repo/pulls/5/",
+    "http://example.org/org/repo/pull/12", "https://user:secret@lab.example/repo/pull/9",
+    "https://github.com/team/repo/issues/7", "https://github.com/team/repo/pull/7/checks",
+  ].join("\n"))).toEqual([github, gitlab, "https://git.example/team/repo/pulls/5/"])
+  expect(reportReviewLinks(Array.from({ length: 12 }, (_, i) => github + i).join("\n"))).toHaveLength(6)
+})
 
 function row(id: string, depends_on: string[] = [], state: ProjectBoardTicket["state"] = "ready"): ProjectBoardRow {
   return { ticket: {
@@ -48,6 +59,13 @@ it("requires one current, complete assignment and submission, and only links a m
     { submissions: [{ ...submission, runtime: { ...runtime, run_id: "old" } }] },
     { managed_admissions: { a: { ...view.managed_admissions!.a, target_session_id: "another" } } },
   ]) expect(deliveryFacts(ticket, { ...view, ...change }, 3)).toBeUndefined()
+})
+
+it("does not grant Worker access using coercible non-string creation times", () => {
+  for (const malformed of [0, 1, [2000]]) {
+    const a = { ...view.managed_admissions!.a, target_created_at: malformed as unknown as string }
+    expect(deliveryFacts(ticket, { ...view, managed_admissions: { a } }, 3)).toBeUndefined()
+  }
 })
 
 it("accepts a paused Ticket before first dispatch without conferring any execution link", () => {

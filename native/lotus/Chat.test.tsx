@@ -172,6 +172,75 @@ function revealFixture() {
   return { ...reveal, frames, paints, tick }
 }
 
+const table = "[进度](https://example.test)\n\n~~~text\nsummary\n~~~\n\n|项目|说明|\n|:---|---:|\n" +
+  "|当前|正在复核输入与输出。|\n".repeat(80)
+
+test("an existing long table appears whole and pending fragments paint together on the next eligible frame", () => {
+  const { update, frames, tick, paints } = revealFixture()
+  update(table, true)
+  expect(paints).toEqual([table])
+  expect(frames.size).toBe(0)
+  let value = table
+  for (const ch of "|新增|**链接** 🧑🏿‍🔧|\n") {
+    value += ch
+    update(value, true)
+  }
+  expect(paints.length).toBe(1)
+  expect(frames.size).toBe(1)
+  tick(30)
+  expect(paints).toEqual([table, value])
+  expect(frames.size).toBe(0)
+  update(value + "|", true)
+  tick(40)
+  expect(paints.length).toBe(2)
+  update(value + "|a|b|", true)
+  tick(56)
+  expect(paints[2]).toBe(value + "|a|b|")
+  expect(frames.size).toBe(0)
+  update(value + "|a|b|\n\n后文", true)
+  expect(paints[3]).toBe(value + "|a|b|\n\n后文")
+})
+
+test("do not defer table edits, completion or reduced motion, or publish queued rows after unmount", () => {
+  for (const action of ["rewrite", "commit", "reduce", "close"]) {
+    const { update, frames, stop, paints } = revealFixture()
+    update(table, false)
+    update(table + "|待定", true)
+    expect(frames.size).toBe(1)
+    const pending = frames.get(1)!
+    const final = action === "rewrite" ? table + "|更正|" :
+      action === "reduce" ? table + "|待定" : table + "|待定|完成|"
+    if (action === "close") stop()
+    else update(final, action === "rewrite")
+    pending(75)
+    expect(frames.size).toBe(0)
+    expect(paints).toEqual(action === "close" ? [table] : [table, final])
+  }
+})
+
+test("a small table and ordinary text after a large table keep short updates immediate", () => {
+  const { update, paints, frames } = revealFixture()
+  const text = "|a|b|\n|---|---|\n"
+  update(text, true)
+  update(text + "|一|二|", true)
+  expect(paints[1]).toBe(text + "|一|二|")
+  update(table, false)
+  update(table + "\n说明。", true)
+  expect(paints[3]).toBe(table + "\n说明。")
+  expect(frames.size).toBe(0)
+})
+
+test("a queued prose update can finish as a table without painting extra partial rows", () => {
+  const { update, paints, frames, tick } = revealFixture()
+  const preamble = "先核对以下项目。\n".repeat(12)
+  update(preamble, true)
+  expect(frames.size).toBe(1)
+  update(preamble + table, true)
+  tick(40)
+  expect(paints[1]).toBe(preamble + table)
+  expect(frames.size).toBe(0)
+})
+
 test("paint short appends immediately and coalesce a long backlog into a single frame chain", () => {
   const { update, frames, paints, tick } = revealFixture()
   update("LotusNine", true)

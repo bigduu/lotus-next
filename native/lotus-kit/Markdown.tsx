@@ -1,6 +1,6 @@
 import { InlineImage, Diagram } from "./Media"
-import { Text, View, token } from "nsh"
-import { TextView, type TextViewCodeBlock } from "nsh/base"
+import { Text, View, token, type JSX } from "nsh"
+import { TextView, type TextViewCodeBlock, type TextViewDocument, type TextViewSelectionEvent } from "nsh/base"
 import { labels } from "./labels"
 
 function FencedCode(props: { block: TextViewCodeBlock }) {
@@ -28,12 +28,19 @@ function FencedCode(props: { block: TextViewCodeBlock }) {
   )
 }
 
+export type MarkdownSelection = TextViewSelectionEvent
+
 export interface MarkdownProps {
   id?: string
   content: string
   streaming?: boolean
   allowImages?: boolean
   onLink?: (url: string) => void
+  enhanced?: {
+    document: TextViewDocument
+    render: (block: TextViewCodeBlock, fallback: () => JSX.Element) => JSX.Element
+  }
+  onSelectionChange?: (event: MarkdownSelection) => void
 }
 
 /** No HTML. Remote image loads require an explicit choice in an enabled context. */
@@ -43,7 +50,9 @@ export function Markdown(props: MarkdownProps) {
       testID={props.id}
       class="w-full min-w-0"
       selectable
-      markdown={props.content}
+      onSelectionChange={props.onSelectionChange}
+      markdown={props.enhanced ? undefined : props.content}
+      document={props.enhanced?.document}
       options={{ streaming: !!props.streaming, html: false, images: !!props.allowImages }}
       links="report"
       onLinkPress={(e) => props.onLink?.(e.url)}
@@ -62,6 +71,8 @@ export function Markdown(props: MarkdownProps) {
       renderCodeBlock={(block) =>
         block.language?.toLowerCase() === "mermaid" ? (
           <Diagram code={block.code} streaming={props.streaming} fallback={() => <FencedCode block={block} />} />
+        ) : block.id && props.enhanced ? (
+          props.enhanced.render(block, () => <FencedCode block={block} />)
         ) : (
           <FencedCode block={block} />
         )

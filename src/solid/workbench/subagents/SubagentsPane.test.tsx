@@ -8,7 +8,8 @@ import { metricsService } from "@services/metrics"
 import { actorSnapshotFixture } from "@/test/fixtures/actorSnapshot"
 import { actorSnapshotTree } from "@services/chat/actorSnapshot"
 import { SubagentsPane } from "./SubagentsPane"
-import { subagentList } from "./subagentList"
+import { agentDisplayName } from "./actorLabels"
+import { subagentList } from "@services/chat/subagentList"
 
 vi.mock("@lucide/solid", () => {
   const Icon = () => <svg aria-hidden="true" />
@@ -80,12 +81,37 @@ it("retains authorized ancestors for a match without including them in filtered 
   const tree = actorSnapshotTree(fixture)
   const filtered = subagentList(tree, " NESTED ", "attention", "actor-8")
   expect(filtered.matches.map(node => node.actorId)).toEqual(["actor-8"])
-  expect(filtered.counts).toEqual({ all: 1, running: 0, attention: 1, completed: 0 })
+  expect(filtered.counts).toEqual({ all: 1, running: 0, attention: 1, completed: 0, other: 0 })
   expect(filtered.tree.childrenById.root).toEqual(["actor-0"])
   expect(filtered.tree.childrenById["actor-0"]).toEqual(["actor-8"])
   expect(tree.childrenById.root).toHaveLength(8)
   expect(subagentList(tree, "", "attention").matches).toHaveLength(0)
   expect(subagentList(tree, "", "running").matches.map(node => node.actorId)).toEqual(["actor-0", "actor-8"])
+})
+
+it("accounts for the whole session without treating queued or cancelled records as missing", () => {
+  const source = actorSnapshotFixture("root", 10)
+  source.nodes[2].logical_state = "failed"
+  source.nodes[3].logical_state = "cold"
+  source.nodes[3].activation = { ...source.nodes[1].activation!, status: "cancelled" }
+  source.nodes[4].logical_state = "active"
+  source.nodes[4].activation = { ...source.nodes[1].activation!, status: "reserved" }
+  source.nodes[5].logical_state = "cold"
+  source.nodes[5].activation = { ...source.nodes[1].activation!, status: "succeeded" }
+  source.nodes[9].revision.actor_directory_revision = 2
+  const title = "Count blue sheets. Check the earlier ledger for duplicate entries and report all discrepancies."
+  source.nodes[9].title = title
+  const tree = actorSnapshotTree(source)
+  const other = subagentList(tree, "", "other")
+  expect(other.counts).toEqual({ all: 10, running: 1, attention: 1, completed: 1, other: 7 })
+  expect(other.unavailable).toBe(5)
+  expect(other.matches).toHaveLength(7)
+  expect(agentDisplayName(title)).toBe("Count blue sheets")
+  expect(agentDisplayName("Report v2.1")).toBe("Report v2.1")
+  const result = subagentList(tree, "duplicate entries", "other")
+  expect(result.matches.map(node => node.actorId)).toEqual(["actor-8"])
+  expect(result.tree.childrenById.root).toEqual(["actor-0"])
+  expect(result.tree.childrenById["actor-0"]).toEqual(["actor-8"])
 })
 
 const branch = '[data-actor-id="actor-0"]'

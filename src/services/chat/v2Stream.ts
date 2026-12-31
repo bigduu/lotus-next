@@ -47,7 +47,12 @@ import { getRuntimeConfig } from "@/runtime/runtimeConfig";
 import { debugLog, isApiV2MsgpackEnabled } from "@shared/utils/debugFlags";
 import { decode as msgpackDecode, encode as msgpackEncode } from "@msgpack/msgpack";
 import { parseChildActivity, type ChildActivity } from "./childActivity";
-import { parseActorChannelFrame, validActorId, type ActorChangedEvent, type ActorSnapshotRequired } from "./actorChannel";
+import {
+  parseActorChannelFrame, validActorId, type ActorChangedEvent, type ActorSnapshotRequired,
+  parseActorTreeFrame as treeControlFromFrame, parseActorTreeCursor as treeCursor,
+  actorTreeCursorCovers as treeCursorCovers, type ActorTreeSnapshotRequired,
+} from "./actorChannel";
+export type { ActorTreeSnapshotRequired } from "./actorChannel";
 
 /** Subscription handle returned by a shared v2 channel. */
 export interface FeedSubscription {
@@ -95,12 +100,6 @@ export interface ActorChannelHandlers {
   onEvent: (event: ActorChangedEvent, seq: number) => void;
   onControl: (control: ActorSnapshotRequired) => void;
   onGap: () => void;
-}
-
-export interface ActorTreeSnapshotRequired {
-  type: "actor_snapshot_required";
-  reason: "initial" | "gap" | "changed" | "unavailable";
-  cursor: string | null;
 }
 
 export interface ActorTreeChannelHandlers {
@@ -213,21 +212,6 @@ const hasExactKeys = (value: Record<string, unknown>, keys: readonly string[]): 
 
 const isSafeNonNegativeInteger = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-
-// Keep the WebSocket boundary free of the REST client module and its runtime
-// setup. Both boundaries accept the same canonical Bamboo tree token shape.
-const treeCursor = (value: unknown): { scope: string; revision: number } | null => {
-  if (typeof value !== "string") return null;
-  const parts = /^at1-([0-9a-f]{64})-([1-9][0-9]*)$/.exec(value);
-  if (!parts) return null;
-  const revision = Number(parts[2]);
-  return Number.isSafeInteger(revision) && revision > 0 ? { scope: parts[1], revision } : null;
-};
-const treeCursorCovers = (observed: string | null, required: string | null): boolean => {
-  const latest = treeCursor(observed);
-  const gap = treeCursor(required);
-  return latest !== null && gap !== null && latest.scope === gap.scope && latest.revision >= gap.revision;
-};
 
 const isTerminalReason = (value: unknown): value is MessageTerminalReason =>
   value === "complete" || value === "cancelled" || value === "error";
@@ -494,22 +478,6 @@ const hasSubscriptions = (): boolean =>
   activityChannels.size > 0 ||
   actorChannels.size > 0 ||
   actorTreeChannels.size > 0;
-
-const treeControlFromFrame = (frame: ServerFrame, rootId: string): ActorTreeSnapshotRequired | null => {
-  if (!isRecord(frame) || !hasExactKeys(frame, ["ch", "seq", "control"]) || frame.ch !== actorTreeCh(rootId)
-    || !isRecord(frame.control) || !hasExactKeys(frame.control, ["type", "reason", "cursor"])
-    || frame.control.type !== "actor_snapshot_required") return null;
-  const reason = frame.control.reason;
-  if (reason !== "initial" && reason !== "gap" && reason !== "changed" && reason !== "unavailable") return null;
-  const cursor = frame.control.cursor;
-  if (cursor === null) {
-    if (frame.seq !== 0 || reason === "changed") return null;
-  } else {
-    const parsed = treeCursor(cursor);
-    if (!parsed || frame.seq !== parsed.revision || reason === "unavailable") return null;
-  }
-  return { type: "actor_snapshot_required", reason, cursor: cursor as string | null };
-};
 
 /**
  * Whether the LIVE socket negotiated the MessagePack subprotocol. Decided from

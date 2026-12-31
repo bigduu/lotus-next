@@ -1,9 +1,10 @@
-import { Floating, Tabs, Icon, IconButton, SelectField } from "../lotus-kit"
+import { Button, Floating, Tabs, Icon, IconButton, SelectField } from "../lotus-kit"
 import { text as tr, localize as l } from "./preferences"
 import { effect, signal, Scroll, Text, View } from "nsh"
 import type { Conversation, InspectorTab } from "./conversation"
 import { InspectorTools } from "./InspectorTools"
-import { Stats, Files, SideChat, Actors } from "./WorkViews"
+import { Stats, Files, Actors } from "./WorkViews"
+import { SideChat } from "./SideChat"
 import { WorkflowPanel } from "./WorkflowPanel"
 import { BrowserPanel } from "./BrowserPanel"
 import { ChangeReview } from "./ChangeReview"
@@ -106,7 +107,7 @@ function WorkbenchMenu(p: { chat: Conversation; items: ReturnType<typeof panes>;
   )
 }
 
-export function SidePanel(props: { chat: Conversation; goals: ManagerGoals; width: number }) {
+export function SidePanel(props: { chat: Conversation; goals: ManagerGoals; width: number; floating?: boolean }) {
   const c = props.chat
   const work = () =>
     c.owner() && !!c.selected() && (c.selected() === "bamboo-default-supervisor" || !!c.info()?.projectId)
@@ -144,7 +145,8 @@ export function SidePanel(props: { chat: Conversation; goals: ManagerGoals; widt
           />
         </If>
       </If>
-      <Each of={[c.base() + "|" + c.selected() + "|" + c.inspectorTab()]} key={(v) => v}>
+      <Each of={[JSON.stringify([c.base(), c.selected(), c.inspectorTab(),
+        c.inspectorTab() === "side" ? [c.owner(), c.sideTarget()] : null])]} key={(v) => v}>
         {() => (
           <If
             when={browser()}
@@ -257,7 +259,18 @@ export function SidePanel(props: { chat: Conversation; goals: ManagerGoals; widt
                 <If when={!!c.selected() && c.inspectorTab() !== "details"}>
                   <View class="gap-3 p-4">
                     <If when={c.inspectorTab() === "side"}>
-                      <SideChat chat={c} />
+                      <If when={!!c.info() && !c.connecting()} else={
+                        <View class="gap-2">
+                          <Text testID="side-loading" class="text-sm text-muted-foreground">
+                            {tr(c.loading() || c.connecting() ? "side_chat_loading" : "side_chat_read_failed")}
+                          </Text>
+                          <If when={!c.loading() && !c.connecting()}>
+                            <Button id="side-recheck" label={tr("retry_b8784c8d")} onPress={c.refreshCurrent} />
+                          </If>
+                        </View>
+                      }>
+                        <SideChat chat={c} floating={props.floating} />
+                      </If>
                     </If>
                     <If when={c.inspectorTab() === "tasks"}>
                       <TaskGraph chat={c} />

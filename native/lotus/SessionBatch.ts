@@ -6,7 +6,7 @@ import { isRecord } from "./messageProjection"
 import { checkOwner } from "./settingsCatalog"
 import { sessionActions } from "./SessionActions"
 import { profileVisit } from "./ProfileIdentity"
-import { sameAuthorization } from "./Transport"
+import { watchAuthorization } from "./Transport"
 export type BatchKind = "pin" | "unpin" | "delete"
 export type BatchItem = Origin & { pinned: boolean; title: string; birth?: string }
 export type BatchResult = "saved" | "changed" | "uncertain" | { deleted: SessionLifetime }
@@ -25,7 +25,7 @@ export type Listed = SessionItem & {
 }
 
 export function historyOwner(base: string) {
-  const visit = profileVisit(base), account = sameAuthorization(base)
+  const visit = profileVisit(base), account = watchAuthorization(base)
   return () => account() && (!visit || visit.current())
 }
 
@@ -50,7 +50,7 @@ export function historyTarget(base: string, item: Listed, birth?: string, known:
     birth = seen.birth
   }
   if (local && (birth !== undefined || item.root_mode_birth_token != null)) return null
-  if (birth && item.root_mode_birth_token !== undefined && item.root_mode_birth_token !== birth) return null
+  if (birth && item.root_mode_birth_token != null && item.root_mode_birth_token !== birth) return null
   if (!origin || item.parent_session_id || typeof item.pinned !== "boolean" || typeof item.title !== "string")
     return null
   return { ...origin, pinned: item.pinned, title: item.title, birth: item.root_mode_birth_token ?? birth }
