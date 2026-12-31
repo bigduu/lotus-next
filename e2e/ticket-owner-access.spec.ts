@@ -103,9 +103,12 @@ for (const [requestState, supervisorOnly] of [
       artifactFilesForModule("src/solid/workbench/work/ChatTicketWork.tsx"),
       artifactFilesForModule("src/solid/workbench/work/createTicketWork.ts"),
       artifactFilesForModule("src/services/tickets/client.ts"),
+      artifactFilesForModule("src/solid/workbench/work/conversationTicket.ts"),
     ])
-    for (const file of workFiles.flat()) {
-      expect(requestUrls.some(url => new URL(url).pathname.endsWith("/" + file)), file).toBe(expectNegotiation)
+    for (const files of workFiles) {
+      const requested = files.filter(file => requestUrls.some(url => new URL(url).pathname.endsWith("/" + file)))
+      // The Project panel owns separate code and must not load for chat.
+      expect(requested).toEqual(expectNegotiation ? workFiles[0] : [])
     }
     expect(ticketRequests.every((url) => new URL(url).pathname === "/api/v1/tickets/scope")).toBe(true)
     expect(chats).toHaveLength(1)
