@@ -1,8 +1,8 @@
+import { behindReply, clearReplyTexts, reconcileReplies, type ReplyVisit } from "./TicketReplies"
 import { ticketSummary, projectText, type ProjectMessage } from "./locales/project"
 import { supervisorLabels } from "./SupervisorLabels"
 import { text } from "./preferences"
 import { SupervisorWork } from "./SupervisorWork"
-import { clearReplyTexts, reconcileReplies, type ReplyVisit } from "./TicketReplies"
 import { ProjectHistory } from "./ProjectHistory"
 import { Button, Card, Checkbox, Modal, SelectField, TextField } from "../lotus-kit"
 import { localClaim, outputPaths, registeredPaths, validDeadline, validOutputs } from "./ProjectDelivery"
@@ -228,7 +228,15 @@ export function ProjectWork(props: Props) {
       return
     }
     if (alive && !more) await loadSprints(next.snapshot)
-    if (alive) page.set(next)
+    if (!alive) return
+    const current = scope()
+    if (current && (behindReply(props.origin, current, next.snapshot) ||
+      (current.overview && behindReply(props.origin, current, current.overview.snapshot)))) {
+      hideBoard()
+      message.set("refreshResult")
+      return
+    }
+    page.set(next)
   }
   // Follow only this board's verified cursor. Leave the visible rows usable
   // between pages and yield the selection and busy state to a manual action.
@@ -294,8 +302,7 @@ export function ProjectWork(props: Props) {
       }
     }
     if (alive) {
-      const current = scope()
-      if (current) reconcileReplies(props.origin, current, result.requests)
+      if (scope()) reconcileReplies(props.origin, scope()!, result.requests)
       view.set(result)
     }
   }
@@ -533,12 +540,12 @@ export function ProjectWork(props: Props) {
           <Card>
             <Text class={title}>{projectText("runHistory")}</Text>
             <ProjectHistory
-              scope={scope()}
               visit={replies}
               data={view()!}
               api={api}
               origin={props.origin}
               disabled={disabled()}
+              scope={scope()}
               replyAllowed={replyAllowed}
               respond={sendReply}
             />
@@ -730,6 +737,7 @@ export function ProjectWork(props: Props) {
 }
 
 function Supervisor(props: Props) {
+  const focused = signal(!!props.initialTicketId)
   const approvals = signal<Awaited<ReturnType<ProjectClient["approvals"]>> | null>(null)
   const scope = signal<TicketScope | null>(null),
     loading = signal(true),
@@ -801,70 +809,72 @@ function Supervisor(props: Props) {
   )
   return (
     <View class="gap-2">
-      <Card>
-        <If when={!!approvals()?.length}>
-          <Text class={title}>{projectText("pendingSessions")}</Text>
-          <Each of={approvals() ?? []} key={(item) => item.session_id}>
-            {(item) => (
-              <Button
-                id={"pending-" + item().session_id}
-                disabled={props.locked}
-                label={item().title || projectText("unnamed")}
-                onPress={() => props.pending?.(item().session_id, item().created_at)}
-              />
-            )}
-          </Each>
-        </If>
-        <Text class={title}>{projectText("overview")}</Text>
-        <If when={!!eligible()}>
-          <Button
-            id="scope-initialize"
-            label={projectText("initScope")}
-            disabled={loading() || props.locked}
-            onPress={() => confirm.set(true)}
-          />
-          <If when={confirm()}>
-            <Modal
-              title={projectText("initSupervisor")}
-              description={projectText("initHint")}
-              action={projectText("confirmInit")}
-              danger
-              cancel={() => confirm.set(false)}
-              confirm={() => void initialize()}
-              disabled={loading() || props.locked}
-            >
-              <Text class={muted}>{projectText("supervisorId") + " · " + eligible()?.incarnation_id}</Text>
-              <Text class={muted}>{projectText("bindingRevision") + " · " + eligible()?.binding_revision}</Text>
-            </Modal>
+      <If when={!focused() || !scope()}>
+        <Card>
+          <If when={!!approvals()?.length}>
+            <Text class={title}>{projectText("pendingSessions")}</Text>
+            <Each of={approvals() ?? []} key={(item) => item.session_id}>
+              {(item) => (
+                <Button
+                  id={"pending-" + item().session_id}
+                  disabled={props.locked}
+                  label={item().title || projectText("unnamed")}
+                  onPress={() => props.pending?.(item().session_id, item().created_at)}
+                />
+              )}
+            </Each>
           </If>
-        </If>
-        <If
-          when={!!stats()}
-          else={<Text class={muted}>{loading() ? projectText("loading") : projectText(error())}</Text>}
-        >
-          <Text class={muted}>
-            {text("project_work_title") +
-              " " +
-              stats()?.work_count +
-              " · " +
-              supervisorLabels.submitted +
-              " " +
-              stats()?.needs_acceptance}
-          </Text>
-          <Text class={muted}>
-            {projectText("pendingAnswer") +
-              " " +
-              stats()?.open_questions +
-              " · " +
-              text("project_work_approval") +
-              " " +
-              stats()?.open_approvals}
-          </Text>
-          <Text class={muted}>
-            {scope()?.dispatch_enabled ? projectText("dispatchOn") : projectText("dispatchOff")}
-          </Text>
-        </If>
-      </Card>
+          <Text class={title}>{projectText("overview")}</Text>
+          <If when={!!eligible()}>
+            <Button
+              id="scope-initialize"
+              label={projectText("initScope")}
+              disabled={loading() || props.locked}
+              onPress={() => confirm.set(true)}
+            />
+            <If when={confirm()}>
+              <Modal
+                title={projectText("initSupervisor")}
+                description={projectText("initHint")}
+                action={projectText("confirmInit")}
+                danger
+                cancel={() => confirm.set(false)}
+                confirm={() => void initialize()}
+                disabled={loading() || props.locked}
+              >
+                <Text class={muted}>{projectText("supervisorId") + " · " + eligible()?.incarnation_id}</Text>
+                <Text class={muted}>{projectText("bindingRevision") + " · " + eligible()?.binding_revision}</Text>
+              </Modal>
+            </If>
+          </If>
+          <If
+            when={!!stats()}
+            else={<Text class={muted}>{loading() ? projectText("loading") : projectText(error())}</Text>}
+          >
+            <Text class={muted}>
+              {text("project_work_title") +
+                " " +
+                stats()?.work_count +
+                " · " +
+                supervisorLabels.submitted +
+                " " +
+                stats()?.needs_acceptance}
+            </Text>
+            <Text class={muted}>
+              {projectText("pendingAnswer") +
+                " " +
+                stats()?.open_questions +
+                " · " +
+                text("project_work_approval") +
+                " " +
+                stats()?.open_approvals}
+            </Text>
+            <Text class={muted}>
+              {scope()?.dispatch_enabled ? projectText("dispatchOn") : projectText("dispatchOff")}
+            </Text>
+          </If>
+        </Card>
+      </If>
       <If when={!!scope()}>
         <SupervisorWork
           api={props.api}
@@ -873,6 +883,7 @@ function Supervisor(props: Props) {
           updated={scope.set}
           initialOpen={props.global}
           focus={props.initialTicketId}
+          focused={focused.set}
           locked={props.locked}
           lock={props.lock}
           reference={props.reference}

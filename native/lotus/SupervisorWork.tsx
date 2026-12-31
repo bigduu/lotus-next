@@ -1,3 +1,6 @@
+import { behindReply, reconcileReplies } from "./TicketReplies"
+import { executionLabels, workExecutionRecord } from "../../src/services/tickets/workTimeline"
+import { checkAdvance, filters, stageLabel, supervisorTimeline } from "./SupervisorTimeline"
 import { text as tr } from "./preferences"
 import { supervisorLabels as labels, ticketState } from "./SupervisorLabels"
 import { cleanup, computed, signal, Text, untracked, View } from "nsh"
@@ -25,6 +28,7 @@ interface Props {
   initial: TicketScope
   initialOpen?: boolean
   focus?: string
+  focused: (value: boolean) => void
   locked: boolean
   lock: (value: boolean) => void
   updated: (scope: TicketScope) => void
@@ -51,23 +55,23 @@ export function SupervisorWork(props: Props) {
   const semantic = () => editable() && scope()?.capabilities?.semantic_messages_v1 === true
   const pending = () => scope()?.overview.data.pending_ingress
   const canDismiss = () => semantic() && !!preview() && !preview()?.proposal_saved && !pending()?.oldest?.proposal_saved
-  const visible = computed(() =>
-    rows().filter(({ view }) => {
-      const t = view.ticket
-      if (selected()) return t.id === selected()
-      if (filter() === "pending" && !view.requests.some((r) => r.status === "open")) return false
-      if (filter() === "submitted" && (t.state !== "submitted" || t.archived)) return false
-      return (t.id + " " + t.contract.title + " " + t.contract.objective)
-        .toLowerCase()
-        .includes(query().trim().toLowerCase())
-    }),
-  )
-  let live = true
+  const visible = computed(() => supervisorTimeline(rows(), selected(), filter(), query(), partial()))
+  function select(id: string) {
+    if (unavailable()) return
+    selected.set(id)
+    props.focused(!!id)
+    preview.set(null)
+    dismiss.set(false)
+    budget.set(false)
+  }
+  let live = true, committed = 0
+  let observed: WorkScope | undefined
   cleanup(() => {
     live = false
   })
 
   function reset() {
+    props.focused(true)
     scope.set(null)
     rows.set([])
     partial.set(false)
@@ -79,6 +83,12 @@ export function SupervisorWork(props: Props) {
     reset()
     const fresh = first ? verifyScope(props.initial) : await service.read()
     if (!live) return
+    if (behindReply(props.origin, fresh, fresh.overview.snapshot)) throw Error("conflict")
+    if (observed) {
+      checkAdvance(observed, fresh, committed)
+      if (fresh.overview.snapshot.authority_epoch !== observed.overview.snapshot.authority_epoch) committed = 0
+    }
+    observed = fresh
     props.updated(fresh)
     const result = await service.search(fresh)
     const records: Inspection[] = []
@@ -98,9 +108,12 @@ export function SupervisorWork(props: Props) {
       for (const item of batch) if (item) records.push(item)
     }
     if (!live) return
+    if (behindReply(props.origin, fresh, fresh.overview.snapshot)) throw Error("conflict")
+    if (!incomplete) for (const item of records) reconcileReplies(props.origin, fresh, item.view.requests)
     partial.set(incomplete)
     rows.set(records)
     scope.set(fresh)
+    props.focused(!!selected())
   }
   async function run(action: () => Promise<void>, writing = false) {
     if (!live || unavailable()) return
@@ -114,6 +127,7 @@ export function SupervisorWork(props: Props) {
     } catch (e) {
       if (live) {
         reset()
+        if (e instanceof Error && e.message === "forbidden") receipt.set("")
         error.set(projectError(e, writing && !receipt()))
       }
     } finally {
@@ -134,9 +148,10 @@ export function SupervisorWork(props: Props) {
   }
   function review(item: Inspection, decision: Review) {
     const current = scope()
-    if (!current || !rows().includes(item) || ("request" in decision && partial())) return
+    if (!current || !rows().includes(item) || partial()) return
     save(async () => {
-      const seq = await service.review(current, item, decision)
+      const seq = await service.review(props.origin, current, item, decision)
+      committed = seq
       return labels.processed + " " + item.view.ticket.id + " · " + labels.sequence + " " + seq
     })
   }
@@ -166,7 +181,7 @@ export function SupervisorWork(props: Props) {
           disabled={unavailable()}
           onPress={() => void run(() => load())}
         />
-        <If when={!!scope() && !budget()}>
+        <If when={!!scope() && !budget() && !selected()}>
           <Button
             id="supervisor-budget"
             label={labels.budget}
@@ -199,7 +214,7 @@ export function SupervisorWork(props: Props) {
             save={save}
           />
         </If>
-        <If when={!!pending()?.count}>
+        <If when={!selected() && !!pending()?.count}>
           <Card>
             <Text class="text-base font-medium text-foreground">{labels.unclassified + " · " + pending()?.count}</Text>
             <If
@@ -263,11 +278,7 @@ export function SupervisorWork(props: Props) {
                 label={labels.filter}
                 value={filter()}
                 onChange={filter.set}
-                options={[
-                  { value: "all", label: labels.allTickets },
-                  { value: "pending", label: labels.pending },
-                  { value: "submitted", label: labels.submitted },
-                ]}
+                options={filters()}
               />
             </View>
           }
@@ -275,32 +286,44 @@ export function SupervisorWork(props: Props) {
           <Button
             id="supervisor-all"
             label={tr("supervisor_overview_all")}
-            onPress={() => {
-              selected.set("")
-              query.set("")
-              filter.set("all")
-            }}
+            disabled={unavailable()}
+            onPress={() => select("")}
           />
+        </If>
+        <If when={!editable()}>
+          <Text class={muted}>{labels.readOnly}</Text>
         </If>
         <If when={!visible().length}>
           <Text class={muted}>{labels.noResults}</Text>
         </If>
-        <Each of={visible()} key={(item) => item.view.ticket.id}>
-          {(item) => (
-            <WorkCard
-              data={item()}
-              api={props.api}
-              origin={props.origin}
-              disabled={unavailable()}
-              editable={editable()}
-              selected={!!selected()}
-              focus={() => selected.set(item().view.ticket.id)}
-              replyAllowed={(req) => editable() && !partial() && reviewable(scope()!, item().view.ticket, req)}
-              review={(decision) => review(item(), decision)}
-              reference={
-                semantic() && scope()?.capabilities?.message_references_v1 === true ? props.reference : undefined
-              }
-            />
+        <Each of={visible()} key={(group) => group.stage}>
+          {(group) => (
+            <View class="gap-2">
+              <If when={!selected()}>
+                <Text class="text-sm font-semibold text-foreground" testID={"stage-" + group().stage}>
+                  {stageLabel(group().stage) + " · " + group().items.length}
+                </Text>
+              </If>
+              <Each of={group().items} key={(item) => item.view.ticket.id}>
+                {(item) => (
+                  <WorkCard
+                    data={item()}
+                    api={props.api}
+                    origin={props.origin}
+                    scope={scope()!}
+                    disabled={unavailable()}
+                    editable={editable() && !partial()}
+                    selected={!!selected()}
+                    focus={() => select(item().view.ticket.id)}
+                    replyAllowed={(req) => editable() && !partial() && reviewable(scope()!, item().view.ticket, req)}
+                    review={(decision) => review(item(), decision)}
+                    reference={
+                      !partial() && semantic() && scope()?.capabilities?.message_references_v1 === true ? props.reference : undefined
+                    }
+                  />
+                )}
+              </Each>
+            </View>
           )}
         </Each>
       </If>
@@ -310,6 +333,7 @@ export function SupervisorWork(props: Props) {
 
 function WorkCard(props: {
   data: Inspection
+  scope: WorkScope
   api: ProjectClient
   origin: string
   disabled: boolean
@@ -321,6 +345,19 @@ function WorkCard(props: {
   reference?: Props["reference"]
 }) {
   const t = () => props.data.view.ticket
+  const execution = computed(() => {
+    const record = workExecutionRecord(props.data.view)
+    const assignment = record.assignment
+    if (!assignment) return tr(record.included && !record.id ? "work_execution_none" : "work_execution_unconfirmed")
+    const state = Object.hasOwn(executionLabels, assignment.state) ? executionLabels[assignment.state] : "work_execution_unknown"
+    const raw = assignment.runtime?.session_id
+    const session = typeof raw === "string" ? raw.trim() : ""
+    return [
+      tr("work_execution_record") + " · " + tr(state),
+      session && tr(record.worker ? "work_execution_worker_session" : "work_execution_session") + " · " + session,
+      assignment.process_stopped === true && tr("work_execution_stopped"),
+    ].filter(Boolean).join("\n")
+  })
   const verdict = signal<"accept" | "reject" | null>(null),
     reason = signal("")
   const canDecide = (op: string) => props.editable && props.data.grants.includes(op)
@@ -344,6 +381,9 @@ function WorkCard(props: {
         {t().id + " · " + ticketState(t().state) + (t().archived ? " · " + labels.archived : "")}
       </Text>
       <Text class="text-sm text-foreground">{t().contract.objective}</Text>
+      <If when={t().kind === "work" && (t().state === "active" || !!t().active_assignment || !!t().current_submission || !!t().accepted_submission)}>
+        <Text testID={"global-execution-" + t().id} class={muted}>{execution()}</Text>
+      </If>
       <If when={!!t().blocked?.reason}>
         <Text class={muted}>{t().blocked?.reason}</Text>
       </If>
@@ -361,6 +401,7 @@ function WorkCard(props: {
       </If>
       <ProjectHistory
         data={props.data.view}
+        scope={props.scope}
         api={props.api}
         origin={props.origin}
         disabled={props.disabled}

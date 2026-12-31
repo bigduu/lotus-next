@@ -1,3 +1,4 @@
+import { postReply } from "./TicketReplies"
 import type { Cursor, IngressPreview, ScopeBinding } from "../../src/services/tickets/types"
 import { validActions, type ScopedAction } from "../../src/services/scopedActions"
 import { ensure, safeId, type ProjectClient } from "./ProjectService"
@@ -157,11 +158,14 @@ export function supervisorTickets(api: ProjectClient) {
       validTicket(t) &&
         t.id === row.id &&
         t.kind === row.kind &&
+        typeof t.archived === "boolean" &&
+        valid(t.generation) && valid(t.contract_revision, 1) &&
+        ["draft", "ready", "active", "submitted", "blocked", "accepted", "cancelled"].includes(t.state) &&
         (!row.state || t.state === row.state) &&
         t.scope_id === scope.binding.scope_id &&
         Array.isArray(view.requests) &&
         Array.isArray(view.submissions) &&
-        (!view.assignments || Array.isArray(view.assignments)) &&
+        (!view.assignments || (Array.isArray(view.assignments) && view.assignments.every(a => safeId(a?.id)))) &&
         view.requests.every((r) => r.work_id === t.id && safeId(r.id) && typeof r.prompt === "string") &&
         view.submissions.every(
           (s) => s.work_id === t.id && safeId(s.id) && Array.isArray(s.artifacts) && Array.isArray(s.evidence),
@@ -212,7 +216,7 @@ export function supervisorTickets(api: ProjectClient) {
     )
     ensure(receipt.message_id === latest.message_id)
   }
-  async function review(scope: WorkScope, before: Inspection, decision: Review) {
+  async function review(origin: string, scope: WorkScope, before: Inspection, decision: Review) {
     const current = await authority(scope)
     const { binding, overview } = current,
       { snapshot } = overview
@@ -223,47 +227,44 @@ export function supervisorTickets(api: ProjectClient) {
         t.contract_revision === view.ticket.contract_revision &&
         t.generation === view.ticket.generation,
     )
-    let path = "tickets/requests/respond"
-    let command
     if ("request" in decision) {
-      command = reviewCommand(overview, binding, view, current, decision)
-    } else {
-      const { op, reason } = decision
-      const submission = provenSubmission(t, before.view)
-      ensure(
-        before.grants.includes(op) &&
-          grants.includes(op) &&
-          submission &&
-          JSON.stringify(submission) === JSON.stringify(provenSubmission(t, view)) &&
-          (op === "accept" || (op === "reject" && reason.trim() && reason.trim().length <= 512)),
-      )
-      path = "tickets/update"
-      command = {
-        operation_id: crypto.randomUUID(),
-        binding,
-        expected_seq: snapshot.seq,
-        expected_epoch: snapshot.authority_epoch,
-        operations: [
-          {
-            op,
-            work_id: t.id,
-            submission_id: submission.id,
-            ...(op === "reject"
-              ? { reason: reason.trim() }
-              : { evidence: ["The User reviewed and accepted this exact submission."] }),
-          },
-        ],
-      }
+      const answer = reviewCommand(overview, binding, view, current, decision)
+      return postReply(api, origin, decision.request, answer)
+    }
+    const { op, reason } = decision
+    const submission = provenSubmission(t, before.view)
+    ensure(
+      before.grants.includes(op) &&
+        grants.includes(op) &&
+        submission &&
+        JSON.stringify(submission) === JSON.stringify(provenSubmission(t, view)) &&
+        (op === "accept" || (op === "reject" && reason.trim() && reason.trim().length <= 512)),
+    )
+    const command = {
+      operation_id: crypto.randomUUID(),
+      binding,
+      expected_seq: snapshot.seq,
+      expected_epoch: snapshot.authority_epoch,
+      operations: [
+        {
+          op,
+          work_id: t.id,
+          submission_id: submission.id,
+          ...(op === "reject"
+            ? { reason: reason.trim() }
+            : { evidence: ["The User reviewed and accepted this exact submission."] }),
+        },
+      ],
     }
     const receipt = await api.call<{ operation_id: string; principal?: string; committed_seq: number }>(
-      path,
+      "tickets/update",
       "POST",
       command,
     )
     ensure(
       receipt.operation_id === command.operation_id &&
         valid(receipt.committed_seq, snapshot.seq + 1) &&
-        ("request" in decision || receipt.principal?.startsWith("user:")),
+        receipt.principal?.startsWith("user:"),
     )
     return receipt.committed_seq
   }

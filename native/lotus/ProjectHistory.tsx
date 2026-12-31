@@ -1,3 +1,4 @@
+import { currentRequest } from "../../src/services/tickets/workTimeline"
 import { projectText } from "./locales/project"
 import { text, localize } from "./preferences"
 import { cleanup, signal, Text, View } from "nsh"
@@ -12,9 +13,9 @@ const muted = "text-sm text-muted-foreground"
 const title = "text-base font-medium text-foreground"
 
 export function ProjectHistory(props: {
-  scope?: TicketScope | null
-  visit?: ReplyVisit
   data: Details
+  scope: TicketScope | null
+  visit?: ReplyVisit
   api: ProjectClient
   origin: string
   disabled: boolean
@@ -26,8 +27,17 @@ export function ProjectHistory(props: {
   const disabled = () => props.disabled
   const stale = () => !!props.scope?.overview && behindReply(props.origin, props.scope, props.scope.overview.snapshot)
   const replyAllowed = (req: RequestDecision["request"]) => !stale() && props.replyAllowed(req)
+  const requestLabel = (req: RequestDecision["request"]) => {
+    if (req.status !== "open") return req.status
+    return currentRequest(view().ticket, req) ? text("ticket_pending_999a459c") : text("ticket_superseded_30474a79")
+  }
   const prior = (req: RequestDecision["request"]) =>
     props.scope && pendingReply(props.api, props.origin, props.scope, req, props.visit)
+  const retry = (req: RequestDecision["request"]) => {
+    const held = prior(req)
+    if (!held || held.blocked || disabled() || !replyAllowed(req)) return
+    response.set({ request: req, reply: held.action, answer: held.answer })
+  }
   const response = signal<RequestDecision | null>(null)
   const readFailed = signal(false)
   const submitting = signal(false)
@@ -75,6 +85,9 @@ export function ProjectHistory(props: {
   }
   return (
     <View class="gap-2">
+      <If when={stale()}>
+        <Text class={muted}>{projectText("refreshResult")}</Text>
+      </If>
       <Each of={view()?.assignments ?? []} key={(a) => a.id}>
         {(a) => <Text class={muted}>{a().state + " · " + (a().runtime?.session_id || a().id)}</Text>}
       </Each>
@@ -82,7 +95,7 @@ export function ProjectHistory(props: {
         {(r) => (
           <View class="gap-2">
             <Text class={title}>
-              {(r().status === "open" ? text("ticket_pending_999a459c") : r().status) + " · " + r().prompt}
+              {requestLabel(r()) + " · " + r().prompt}
             </Text>
             <If when={!!approval(r())}>
               <Text class={muted}>{approval(r())?.kind + " → " + approval(r())?.target}</Text>
@@ -104,7 +117,7 @@ export function ProjectHistory(props: {
             <If when={!!r().answer}>
               <Text class={muted}>{projectText("answer") + " · " + r().answer}</Text>
             </If>
-            <If when={!!props.reference && r().status === "open"}>
+            <If when={!stale() && !!props.reference && !prior(r()) && currentRequest(view().ticket, r())}>
               <Button
                 compact
                 id={"work-reference-" + r().id}
@@ -115,8 +128,16 @@ export function ProjectHistory(props: {
                 }
               />
             </If>
-            <If when={!submitting() && !!prior(r())}>
-              <Text testID={"work-uncertain-" + r().id} class={muted}>{projectText("unconfirmed")}</Text>
+            <If when={!submitting() && !stale() && !!prior(r()) && currentRequest(view().ticket, r())}>
+              <Text class={muted} testID={"work-uncertain-" + r().id}>
+                {text(prior(r())?.blocked
+                  ? "ticket_the_previous_send_is_not_confirmed_confirm_th_1c3020b9"
+                  : "ticket_the_send_outcome_is_not_confirmed_retrying_wi_25b2c47f")}
+              </Text>
+              <If when={replyAllowed(r()) && !prior(r())?.blocked}>
+                <Button compact id={"work-retry-" + r().id} label={text("retry_b8784c8d")}
+                  disabled={disabled()} onPress={() => retry(r())} />
+              </If>
             </If>
             <If when={replyAllowed(r()) && !prior(r())}>
               <View class="flex-row flex-wrap gap-2">
@@ -201,22 +222,26 @@ export function ProjectHistory(props: {
               </Text>
             }
           >
-            <TextField
-              testID="work-answer"
-              disabled={submitting()}
-              accessibilityLabel={projectText("answer")}
-              placeholder={projectText("typeAnswer")}
-              value={response()?.answer ?? ""}
-              onChange={(e) => {
-                const current = response()
-                if (!current || submitting()) return
-                response.set({ ...current, answer: e.value })
-                if (props.visit && editing) {
-                  if (e.value) (props.visit.edits ??= new Map()).set(editing, e.value)
-                  else props.visit.edits?.delete(editing)
-                }
-              }}
-            />
+            <If when={!editing && !!response() && !!prior(response()!.request)?.answer} else={
+              <TextField
+                testID="work-answer"
+                disabled={submitting()}
+                accessibilityLabel={projectText("answer")}
+                placeholder={projectText("typeAnswer")}
+                value={response()?.answer ?? ""}
+                onChange={(e) => {
+                  const current = response()
+                  if (!current || submitting()) return
+                  response.set({ ...current, answer: e.value })
+                  if (props.visit && editing) {
+                    if (e.value) (props.visit.edits ??= new Map()).set(editing, e.value)
+                    else props.visit.edits?.delete(editing)
+                  }
+                }}
+              />
+            }>
+              <Text testID="work-retry-answer" class={muted}>{response()?.answer}</Text>
+            </If>
           </If>
         </Modal>
       </If>

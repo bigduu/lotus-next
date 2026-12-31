@@ -69,7 +69,10 @@ function Fixture() {
         />
       </If>
       <If when={action() === "work"}>
-        <ProjectWorkbench chat={chat} />
+        <View class="flex-1">
+          <Button id="exit-work" label="关闭" onPress={() => { focus.set(""); selected.set(supervisorId); action.set("") }} />
+          <ProjectWorkbench chat={chat} />
+        </View>
       </If>
       <If when={action() === "manager"}>
         <ManagerInspector chat={chat} />

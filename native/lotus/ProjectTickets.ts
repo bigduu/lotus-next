@@ -98,9 +98,8 @@ interface Board extends Envelope<{ rows: Row[]; project_id: string; counts: Reco
   codex_handoff_available?: boolean
   bind_execution_session_available?: boolean
 }
-interface Inspection extends Pick<WorkView, "requests" | "submissions" | "controls" | "sections"> {
+interface Inspection extends Pick<WorkView, "requests" | "submissions" | "controls" | "sections" | "assignments"> {
   ticket: Ticket
-  assignments: { id: string; state: string; runtime?: { session_id: string } | null }[]
 }
 export interface TicketScope {
   can_initialize?: boolean

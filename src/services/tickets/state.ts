@@ -1,4 +1,5 @@
 import { uiText } from "@shared/i18n/text"
+import { currentRequest } from "./workTimeline"
 import type { Decision, PendingRequest, ResponseCommand, TicketSnapshot, WorkView } from "./types"
 
 export interface TicketState {
@@ -38,8 +39,7 @@ export function applyTicketSnapshot(previous: TicketState | null, next: TicketSn
 export function effectiveStatus(state: TicketState, request: PendingRequest) {
   if (request.status !== "open") return request.status
   const work = state.works[request.work_id]?.ticket
-  if (!work || work.archived || work.state === "cancelled"
-    || work.generation !== request.generation || work.contract_revision !== request.contract_revision) return "superseded"
+  if (!work || !currentRequest(work, request)) return "superseded"
   return "open"
 }
 

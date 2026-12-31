@@ -1,9 +1,220 @@
+import { supervisorTimeline } from "./SupervisorTimeline"
+import type { Inspection } from "./SupervisorTickets"
 import { test, expect } from "nsh/test"
 import { localClaim, validDeadline, validOutputs } from "./ProjectDelivery"
 import {
   api, work, owner, approvals, manager, worker, created_at, session, managed, runner, snapshot,
   envelope, binding, overview, scope, row, ticket, request, view, inspection, start,
 } from "./ProjectParityNetwork"
+
+test("Supervisor stages prioritize current work and keep the board inbox out of ticket details", async () => {
+  const cases = [
+    { id: "published", state: "accepted" },
+    { id: "draft", state: "ready" },
+    { id: "running", state: "active" },
+    { id: "old", state: "ready", archived: true },
+    { id: "needs-input", state: "active" },
+    { id: "blocked", state: "blocked" },
+    { id: "stopped", state: "cancelled" },
+    { id: "delivery", state: "submitted" },
+  ]
+  const records = cases.map(item => ({
+    grants: [],
+    view: {
+      ...view, ticket: { ...ticket, ...item, contract: { ...ticket.contract, title: "status-" + item.id } },
+      requests: item.id === "needs-input" ? [{ ...request, work_id: item.id }] : [],
+    },
+  })) as Inspection[]
+  expect(supervisorTimeline(records, "", "all", "", false).map(group => group.stage)).toEqual([
+    "pending", "submitted", "blocked", "waiting", "active", "accepted", "cancelled",
+  ])
+  expect(supervisorTimeline(records, "", "archived", "", false)[0].items.map(i => i.view.ticket.id)).toEqual(["old"])
+  expect(supervisorTimeline(records, "", "pending", "选择主题", false)[0].items[0].view.ticket.id).toBe("needs-input")
+  const app = await start({
+    [work + "scope"]: { body: { ...scope, overview: { ...scope.overview, data: {
+      ...overview, work_count: cases.length, needs_acceptance: 1,
+      pending_ingress: { count: 1, oldest: { message_id: "unrelated", proposal_saved: false } },
+    } } } },
+    ["POST " + work + "search"]: { body: { ...envelope, data: cases.map(item => ({ ...item, kind: "work" })) } },
+    ["POST " + work + "inspect"]: r => {
+      const item = records.find(entry => entry.view.ticket.id === JSON.parse(r.body!).ids[0])!
+      return { body: { ...envelope, data: [item.view] } }
+    },
+  })
+  await app.press("id:global")
+  await app.waitFor("id:global-ticket-needs-input")
+  expect(app.texts().filter(s => s.startsWith("status-"))[0]).toBe("status-needs-input")
+  expect(app.count("id:ingress-preview")).toBe(1)
+  expect(app.count("id:global-execution-needs-input")).toBe(1)
+  await app.type("id:supervisor-work-query", "published")
+  await app.waitUntil(() => !app.shows("id:global-ticket-needs-input"))
+  await app.press("id:global-focus-published")
+  await app.waitFor("id:supervisor-all")
+  expect(app.count("id:ingress-preview")).toBe(0)
+  expect(app.count("id:work-answer-r")).toBe(0)
+  await app.press("id:supervisor-all")
+  await app.waitFor("id:supervisor-work-query")
+  expect(app.value("id:supervisor-work-query")).toBe("published")
+  expect(app.count("id:global-ticket-needs-input")).toBe(0)
+})
+
+test("an old request or a partial board cannot offer a ticket reference", async () => {
+  for (const partial of [true, false]) {
+    const app = await start({
+      ["POST " + work + "search"]: { body: { ...envelope, truncated: partial, data: [row] } },
+      ["POST " + work + "inspect"]: { body: { ...envelope, data: [
+        { ...view, ticket: { ...ticket, generation: partial ? 0 : 1 } },
+      ] } },
+    })
+    await app.press("id:global")
+    await app.waitFor("id:global-ticket-w")
+    expect(app.count("id:work-reference-r")).toBe(0)
+    expect(app.count("id:work-answer-r")).toBe(0)
+  }
+})
+
+test("Supervisor refresh rejects a regressing snapshot before exposing earlier actions", async () => {
+  let prior = false
+  const app = await start({
+    [work + "scope"]: () => ({ body: { ...scope, overview: {
+      ...scope.overview, snapshot: prior ? { ...snapshot, seq: 3, commit: "previous" } : snapshot,
+    } } }),
+  })
+  await app.press("id:global")
+  await app.waitFor("id:work-answer-r")
+  prior = true
+  await app.press("id:supervisor-work")
+  await app.waitFor("id:supervisor-work-error")
+  expect(app.count("id:work-answer-r")).toBe(0)
+  expect(app.requests().filter(r => r.url === work + "search").length).toBe(1)
+})
+
+for (const approve of [false, true])
+  test("Supervisor offers only the exact reviewed retry after an unconfirmed reply, approval=" + approve, async () => {
+    const pending = approve ? {
+      ...request, kind: {
+        kind: "approval", fingerprint: "same-operation",
+        action: { kind: "write", risk: "high", data_hash: "local", target: "sample.txt", amount: null, permissions: [] },
+      },
+    } : request
+    const sent: string[] = []
+    const app = await start({
+      ["POST " + work + "inspect"]: { body: { ...envelope, data: [{ ...view, requests: [pending] }] } },
+      ["POST " + work + "requests/respond"]: r => {
+        sent.push(r.body!)
+        const command = JSON.parse(r.body!)
+        return { body: { operation_id: !approve && sent.length === 1 ? "unexpected" : command.operation_id,
+          principal: approve && sent.length === 1 ? "worker:one" : "user:owner", committed_seq: 5 } }
+      },
+    })
+    await app.press("id:global")
+    const first = approve ? "id:work-approve-r" : "id:work-answer-r"
+    await app.waitFor(first)
+    await app.press(first)
+    if (!approve) await app.type("id:work-answer", "reviewed content")
+    await app.press("id:confirm")
+    await app.waitFor("id:supervisor-work-error")
+    await app.press("id:supervisor-work")
+    await app.waitFor("id:work-retry-r")
+    expect(app.count("id:work-deny-r")).toBe(0)
+    expect(app.count("id:work-reference-r")).toBe(0)
+    expect(app.count(first)).toBe(0)
+    expect(sent.length).toBe(1)
+    await app.press("id:work-retry-r")
+    if (!approve) {
+      await app.waitFor("id:work-retry-answer")
+      expect(app.texts()).toContain("reviewed content")
+      expect(app.count("id:work-answer")).toBe(0)
+    }
+    await app.press("id:confirm")
+    await app.waitFor("id:supervisor-receipt")
+    expect(sent.length).toBe(2)
+    expect(sent[1]).toBe(sent[0])
+    // The fixture deliberately keeps serving the earlier snapshot after the receipt.
+    await app.waitFor("id:supervisor-work-error")
+    expect(app.count(first)).toBe(0)
+  })
+
+test("a confirmed reply fences stale project and Supervisor views across remounts", async () => {
+  let committed = false
+  const app = await start({
+    ["POST " + work + "requests/respond"]: r => ({
+      body: { operation_id: JSON.parse(r.body!).operation_id, principal: "user:owner", committed_seq: 5 },
+    }),
+    [work + "scope"]: () => ({ body: committed ? { ...scope,
+      overview: { ...scope.overview, snapshot: { ...snapshot, seq: 5, commit: "B" }, index_seq: 5 },
+    } : scope }),
+    ["POST " + work + "search"]: () => ({ body: committed ? { ...envelope, snapshot: { ...snapshot, seq: 5, commit: "B" },
+      index_seq: 5, data: [row] } : { ...envelope, data: [row] } }),
+    ["POST " + work + "inspect"]: () => ({ body: committed ? { ...envelope, snapshot: { ...snapshot, seq: 5, commit: "B" },
+      index_seq: 5, data: [{ ...view, requests: [{ ...request, status: "answered", updated_seq: 5 }] }] } : inspection }),
+  })
+  await app.press("id:global")
+  await app.waitFor("id:work-answer-r")
+  await app.press("id:work-answer-r")
+  await app.type("id:work-answer", "answer")
+  await app.press("id:confirm")
+  await app.waitFor("id:supervisor-receipt")
+  await app.waitFor("id:supervisor-work-error")
+  await app.press("id:exit-work")
+  await app.press("id:manager")
+  await app.waitFor("id:manager-ticket-w")
+  await app.waitUntil(() => app.enabled("id:manager-ticket-w"))
+  await app.press("id:manager-ticket-w")
+  await app.waitFor("text:已提交，请刷新查看结果。")
+  expect(app.count("id:work-answer-r")).toBe(0)
+  await app.press("id:exit-work")
+  await app.press("id:global")
+  await app.waitFor("id:supervisor-work-error")
+  expect(app.count("id:work-answer-r")).toBe(0)
+  committed = true
+  await app.press("id:supervisor-work")
+  await app.waitFor("id:global-ticket-w")
+  expect(app.count("id:work-answer-r")).toBe(0)
+  expect(app.requests().filter(r => r.url === work + "requests/respond").length).toBe(1)
+})
+
+test("a changed prompt cannot reopen an unconfirmed approval as a new decision", async () => {
+  let changed = false
+  const app = await start({
+    ["POST " + work + "inspect"]: () => ({ body: { ...envelope, data: [{ ...view, requests: [{
+      ...request, kind: { kind: "approval", fingerprint: "action", action: {
+        kind: "read", risk: "review", target: changed ? "second" : "first", data_hash: "a", permissions: [],
+      } },
+    }] }] } }),
+    ["POST " + work + "requests/respond"]: { status: 503 },
+  })
+  await app.press("id:global")
+  await app.waitFor("id:work-approve-r")
+  await app.press("id:work-approve-r")
+  await app.press("id:confirm")
+  await app.waitFor("id:supervisor-work-error")
+  changed = true
+  await app.press("id:supervisor-work")
+  await app.waitFor("id:work-uncertain-r")
+  for (const control of ["work-retry-r", "work-approve-r", "work-deny-r", "work-reference-r"])
+    expect(app.count("id:" + control)).toBe(0)
+  expect(app.requests().filter(r => r.url === work + "requests/respond").length).toBe(1)
+})
+
+test("losing mutation permission on the last scope read prevents a reply", async () => {
+  let authorized = true
+  const app = await start({
+    [work + "scope"]: () => ({ body: { ...scope, mutation_enabled: authorized } }),
+  })
+  await app.press("id:global")
+  await app.waitFor("id:work-answer-r")
+  await app.press("id:work-answer-r")
+  await app.type("id:work-answer", "never sent")
+  authorized = false
+  await app.press("id:confirm")
+  await app.waitFor("id:supervisor-work-error")
+  expect(app.requests().some(r => r.url === work + "requests/respond")).toBe(false)
+  await app.press("id:supervisor-work")
+  await app.waitFor("id:global-ticket-w")
+  expect(app.count("id:work-answer-r")).toBe(0)
+  expect(app.count("id:work-reference-r")).toBe(0)
+})
 
 test("Supervisor opens a complete pinned scope and references a pending request", async () => {
   const app = await start()
@@ -30,7 +241,7 @@ for (const stale of [true, false])
         expect(command.binding).toEqual(binding)
         expect(command.expected_epoch).toBe(2)
         expect(command.target.prompt_revision).toBe(1)
-        return { body: { operation_id: command.operation_id, committed_seq: 5 } }
+        return { body: { operation_id: command.operation_id, principal: "user:owner", committed_seq: 5 } }
       },
     })
     await app.press("id:global")
@@ -68,7 +279,7 @@ test("Supervisor can reply once normal pagination accounts for every ticket in a
     ["POST " + work + "requests/respond"]: (r) => {
       const command = JSON.parse(r.body!)
       expect(command.target.request_id).toBe(request.id)
-      return { body: { operation_id: command.operation_id, committed_seq: 5 } }
+      return { body: { operation_id: command.operation_id, principal: "user:owner", committed_seq: 5 } }
     },
   })
   await app.press("id:global")
