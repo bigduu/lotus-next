@@ -1,6 +1,7 @@
 import { chooseSplit } from "./chatMenuHarness"
 import { trustedLink } from "./RuntimeAccess"
 import { open, expect, test, type OpenOptions } from "nsh/test"
+import { pressWhenReady } from "./settingsTestActions"
 const base = "http://127.0.0.1:19321/api/v1/",
   env = base + "bamboo/env-vars"
 const openTab = async (tab: string, network: OpenOptions["network"], stateFirst = false) => {
@@ -194,8 +195,8 @@ test("share export excludes all credentials, endpoints and values", async () => 
   await app.waitFor("text:Sample")
   await app.press("id:runtime-provider:demo")
   await app.press("id:runtime-env:APP_TOKEN")
-  await app.press("id:runtime-copy")
-  await app.press("id:confirm")
+  await pressWhenReady(app, "id:runtime-copy")
+  await pressWhenReady(app, "id:confirm")
   await app.waitUntil(() => app.texts().some((t) => t === "分享码已复制" || t === "已请求复制分享码"))
   const body = JSON.parse(app.requests().find((r) => r.method === "POST")!.body!)
   expect(body).toEqual({
@@ -278,8 +279,8 @@ test("unverified share exports are withheld", async () => {
   })
   await app.waitFor("text:APP_TOKEN")
   await app.press("id:runtime-env:APP_TOKEN")
-  await app.press("id:runtime-copy")
-  await app.press("id:confirm")
+  await pressWhenReady(app, "id:runtime-copy")
+  await pressWhenReady(app, "id:confirm")
   await app.waitFor("text:无法安全导出或复制分享码，请刷新后重试。")
   expect(app.texts().join().includes("never-render")).toBe(false)
 })

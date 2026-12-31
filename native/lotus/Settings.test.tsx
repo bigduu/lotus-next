@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test"
+import { pressWhenReady } from "./settingsTestActions"
 import { settingsScopes } from "../../src/solid/shell/settingsSections"
 import { filterGroups, groups } from "./settingsCatalog"
 
@@ -287,16 +288,14 @@ for (const disconnect of [true, false])
         await app.waitUntil(() => reads() > before, { timeout: 12000 })
         await app.waitUntil(() => app.enabled("id:magpie-review"))
       }
-      await app.press("id:show-settings")
-      await app.press("id:tab-providers")
+      await pressWhenReady(app, "id:show-settings")
+      await pressWhenReady(app, "id:tab-providers")
       if (!disconnect) {
-        await app.waitFor("id:magpie-review")
-        await app.press("id:magpie-review")
+        await pressWhenReady(app, "id:magpie-review")
       }
       const action = disconnect ? "id:magpie-disconnect" : "id:magpie-apply"
-      await app.waitFor(action)
-      await app.press(action)
-      await app.press("id:confirm")
+      await pressWhenReady(app, action)
+      await pressWhenReady(app, "id:confirm")
       const receipt = disconnect ? "Magpie 不再是新会话的默认供应商。" : "Magpie 供应商已保存，聊天默认供应商未更改。"
       await app.waitFor("text:" + receipt)
       // A stale poll at the receipt revision cannot restore the previous follow.
@@ -694,9 +693,9 @@ test("remote open policy is rejected and an invalid saved address cannot trigger
   })
   await app.waitFor("id:open-connection")
   expect(app.count("id:signin-saved")).toBe(0)
-  await app.press("id:open-connection")
-  await app.press("id:connection-mode")
-  await app.press("role:option[远程 HTTPS]")
+  await pressWhenReady(app, "id:open-connection")
+  await pressWhenReady(app, "id:connection-mode")
+  await pressWhenReady(app, "role:option[远程 HTTPS]")
   await app.clear("id:backend-url")
   await app.type("id:backend-url", host)
   await app.press("id:connect")
@@ -730,9 +729,9 @@ test("a new remote address is remembered only after explicit opt-in and successf
     },
   })
   await app.waitFor("id:open-connection")
-  await app.press("id:open-connection")
-  await app.press("id:connection-mode")
-  await app.press("role:option[远程 HTTPS]")
+  await pressWhenReady(app, "id:open-connection")
+  await pressWhenReady(app, "id:connection-mode")
+  await pressWhenReady(app, "role:option[远程 HTTPS]")
   await app.clear("id:backend-url")
   await app.type("id:backend-url", host + "/api/v1")
   await app.press("id:auth-method")
