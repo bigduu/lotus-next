@@ -25,6 +25,7 @@ export interface InspectorHost {
   info(): {
     projectId?: string
     created?: string
+    birth?: string
     canSend: boolean
     waiting: boolean
     running: boolean

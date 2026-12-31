@@ -197,6 +197,7 @@ export function ProjectDialog(props: {
   }
   return (
     <Modal
+      guardDismiss
       compact
       width={496}
       title={chooser() ? projectText("chooseHostFolder") : auto ? projectText("newTreeChat") : titles[type]}

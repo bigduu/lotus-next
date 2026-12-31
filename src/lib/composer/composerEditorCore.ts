@@ -8,8 +8,8 @@ import Link from "@tiptap/extension-link"
 import { Placeholder } from "@tiptap/extensions/placeholder"
 import { UndoRedo } from "@tiptap/extensions/undo-redo"
 import { exitSuggestion, type SuggestionProps } from "@tiptap/suggestion"
-import { closeHistory } from "@tiptap/pm/history"
-import { PluginKey, TextSelection } from "@tiptap/pm/state"
+import { closeHistory, isHistoryTransaction } from "@tiptap/pm/history"
+import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state"
 import type { DraftCompletion } from "@services/chat/draftCompletion"
 import { ComposerDraftCompletion, refreshDraftCompletion } from "./composerDraftCompletion"
 import { composerDocument, composerSlice, composerText, isComposerLink } from "./composerDocument"
@@ -64,7 +64,9 @@ export type ComposerEditorProps = {
   busy: boolean
   mentionsEnabled: boolean
   mentionScope?: string | null
-  onChange: (text: string) => void
+  protectedDraft?: boolean
+  onChange: (text: string, protectedDraft?: boolean) => void
+  onPendingInput?: (pending: boolean) => void
   onSubmit: () => void
   onAddFiles: (files: File[]) => void
   onSuggestionChange: (suggestion: FileSuggestion | null) => void
@@ -83,9 +85,38 @@ export function createComposerEditorState(
 ) {
   const initial = getProps()
   let publishedDraft = { text: normalizeDraft(initial.value), references: "[]" }
+  // Android may deliver a backward deletion to the DOM before ProseMirror
+  // publishes its document. Keep the editor as the sole source of draft text.
+  // Comparing this local snapshot also handles a second input reverting the
+  // first before a transaction occurs. It is never parsed or persisted.
+  let beforeDelete: string | undefined
+  let pending: ComposerEditorProps["onPendingInput"]
+  const settled = () => {
+    beforeDelete = undefined
+    if (pending) {
+      const notify = pending
+      pending = undefined
+      notify(false)
+    }
+  }
+  // Keep a single, non-rendered flag in the same undo event as the text.
+  // Clearing the editor can start an ordinary draft. Undoing that deletion
+  // restores the original flag before the text reaches store subscribers.
+  const DraftDocument = Document.extend({
+    addAttributes: () => ({ protectedDraft: { default: false, rendered: false } }),
+    addProseMirrorPlugins: () => [new Plugin({
+      appendTransaction(transactions, _before, state) {
+        if (!transactions.some(t => t.docChanged) ||
+          transactions.some(t => isHistoryTransaction(t.getMeta("appendedTransaction") ?? t))) return null
+        const { doc } = state
+        const protect = !!getProps().protectedDraft && (doc.childCount > 1 || !!doc.firstChild?.content.size)
+        return doc.attrs.protectedDraft === protect ? null : state.tr.setDocAttribute("protectedDraft", protect)
+      },
+    })],
+  })
   const options: Partial<EditorOptions> = {
     extensions: [
-      Document, Paragraph, Text, HardBreak, UndoRedo,
+      DraftDocument, Paragraph, Text, HardBreak, UndoRedo,
       ComposerDraftCompletion.configure({
         getCompletion: () => getProps().draftCompletion,
         announce,
@@ -127,7 +158,7 @@ export function createComposerEditorState(
         },
       }),
     ],
-    content: composerDocument(initial.value),
+    content: { ...composerDocument(initial.value), attrs: { protectedDraft: !!initial.protectedDraft && !!initial.value } },
     editorProps: {
       attributes: {
         id: initial.id,
@@ -187,6 +218,34 @@ export function createComposerEditorState(
           }
           return false
         },
+        beforeinput: (view, event) => {
+          if (!pending) {
+            beforeDelete = event.inputType === "deleteContentBackward" && isAndroid() &&
+              !event.isComposing && !view.composing && !view.dom.dataset.composing && getProps().onPendingInput
+              ? view.dom.innerHTML : undefined
+          }
+          return false
+        },
+        input: (view, event) => {
+          if (beforeDelete === undefined) return false
+          if (beforeDelete === view.dom.innerHTML) settled()
+          else {
+            if (!pending) {
+              pending = getProps().onPendingInput
+              pending?.(true)
+            }
+            if (event.inputType === "deleteContentBackward" && !event.isComposing &&
+              !view.composing && !view.dom.dataset.composing) {
+              // Switching sessions can destroy the view before Android's
+              // deferred read. Let ProseMirror consume the actual mutation,
+              // just as on the next physical key. Keep the pending guard
+              // until onUpdate, even on versions without this internal hook.
+              const observing = view as typeof view & { domObserver?: { forceFlush?(): void } }
+              observing.domObserver?.forceFlush?.()
+            }
+          }
+          return false
+        },
         compositionstart: (view) => { view.dom.dataset.composing = "true"; return false },
         compositionend: (view) => {
           requestAnimationFrame(() => { delete view.dom.dataset.composing })
@@ -209,15 +268,19 @@ export function createComposerEditorState(
         },
       },
     },
-    onUpdate: ({ editor }) => {
+    onDestroy: settled,
+    onUpdate: ({ editor, transaction }) => {
       const text = composerText(editor.state.doc)
       const references = referenceSignature(editor)
       // Link/format transactions are document updates, but not new plaintext
       // drafts. Explicit atom selection still counts as an edit when its text
       // is unchanged, so an in-flight send cannot clear that newer selection.
-      if (text === publishedDraft.text && references === publishedDraft.references) return
+      if (text === publishedDraft.text && references === publishedDraft.references) return settled()
       publishedDraft = { text, references }
-      getProps().onChange(text)
+      if (editor.state.doc.attrs.protectedDraft) getProps().onChange(text, true)
+      else if (isHistoryTransaction(transaction) && getProps().protectedDraft) getProps().onChange(text, false)
+      else getProps().onChange(text)
+      settled()
     },
   }
 
@@ -225,7 +288,13 @@ export function createComposerEditorState(
     options,
     syncDraft(editor: Editor, value: string) {
       if (composerText(editor.state.doc) !== value) {
+        // An external quote or removal is a separate undo action, even
+        // when the next keystroke arrives within the typing group delay.
+        const isolate = editor.state.doc.attrs.protectedDraft || getProps().protectedDraft
+        if (isolate) editor.view.dispatch(closeHistory(editor.state.tr))
         editor.commands.setContent(composerDocument(value), { emitUpdate: false })
+        settled()
+        if (isolate) editor.view.dispatch(closeHistory(editor.state.tr))
       }
       publishedDraft = { text: value, references: referenceSignature(editor) }
     },

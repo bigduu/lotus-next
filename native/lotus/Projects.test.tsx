@@ -1,4 +1,4 @@
-import { open, test, expect, type OpenOptions } from "nsh/test"
+import { open, test, expect, type App, type OpenOptions } from "nsh/test"
 const base = "http://127.0.0.1:19321/api/v1/",
   projects = base + "projects",
   item = projects + "/p1",
@@ -50,6 +50,87 @@ test("project draft uses the active primary root even with omitted workspace bin
   await app.waitFor("text:chat p1 /repo")
   expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
 })
+
+async function replaceLogin(app: App, modal = false) {
+  if (modal) await app.keyboard.press("meta+i")
+  else await app.press("id:replace-login")
+  await app.waitFor("text:replaced")
+}
+
+test("project visit drops the old workspace and only reopens on a fresh admission", async () => {
+  let next = false
+  const app = await start({ [item]: () => ({ body: next ? { ...initial, project_path: "/fresh" } : initial }) })
+  await app.waitFor("text:原生交互")
+  next = true
+  await replaceLogin(app)
+  if (app.count("id:project-chat")) await app.press("id:project-chat")
+  expect(app.count("text:chat p1 /repo")).toBe(0)
+  expect(app.count("id:project-chat") + app.count("text:原生交互") + app.count("text:/repo")).toBe(0)
+  expect(app.requests().filter(r => r.url === projects || r.url === item).length).toBe(2)
+  await app.press("id:project-reconnect")
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-chat")
+  await app.waitFor("text:chat p1 /fresh")
+  expect(app.requests().filter(r => r.url === item).length).toBe(2)
+})
+
+test("project visit stays closed on login rollback and allows leaving without reconnecting", async () => {
+  const app = await start({}, 380)
+  await app.waitFor("text:原生交互")
+  await replaceLogin(app)
+  await app.press("id:undo-login")
+  await app.waitFor("text:restored")
+  expect(app.count("id:project-chat") + app.count("id:project-picker")).toBe(0)
+  expect(app.count("id:project-reconnect")).toBe(1)
+  await app.press("id:projects-back")
+  await app.waitFor("text:chat root-1")
+  expect(app.requests().filter(r => r.url === projects).length).toBe(1)
+})
+
+test("project visit ignores a login at another origin", async () => {
+  const app = await start({ ["http://127.0.0.1:19322/api/v1/bootstrap"]: { body: bootstrap } })
+  await app.waitFor("text:原生交互")
+  await app.press("id:other-login")
+  await app.waitFor("text:other")
+  expect(app.count("id:project-reconnect")).toBe(0)
+  await app.press("id:project-chat")
+  await app.waitFor("text:chat p1 /repo")
+  expect(app.requests().filter(r => r.url === projects).length).toBe(1)
+})
+
+test("project visit closes a pending folder edit and clears its draft before a new admission", async () => {
+  const app = await start()
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-folders")
+  await app.press("id:project-bind")
+  await app.waitFor("id:project-path")
+  await app.type("id:project-path", "/private-draft")
+  await replaceLogin(app, true)
+  expect(app.count("id:project-path") + app.count("id:confirm")).toBe(0)
+  await app.press("id:project-reconnect")
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-folders")
+  await app.press("id:project-bind")
+  await app.waitFor("id:project-path")
+  expect(app.value("id:project-path")).toBe("")
+  expect(app.requests().every(r => r.method === "GET")).toBe(true)
+})
+
+test("project visit discards the old manager receipt even after reconnecting", async () => {
+  const url = item + "/manager"
+  const app = await start({ ["POST " + url]: { body: { session_id: "manager", project_id: "p1" }, delay: 1500 } })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-manager")
+  await app.waitUntil(() => app.requests().some(r => r.url === url))
+  await replaceLogin(app)
+  if (app.count("id:project-reconnect")) await app.press("id:project-reconnect")
+  await app.wait(1700)
+  expect(app.count("text:chat manager")).toBe(0)
+  expect(app.requests().filter(r => r.url === url).length).toBe(1)
+  await app.waitFor("text:原生交互")
+  expect(app.requests().filter(r => r.url === projects).length).toBe(2)
+})
+
 test("host identity must be admitted before project reads", async () => {
   const app = await start({
     [base + "bootstrap"]: { body: { ...bootstrap, auth: { ...bootstrap.auth, request_state: "unauthenticated" } } },
@@ -79,6 +160,31 @@ test("manager receipt opens its project conversation", async () => {
   await app.press("id:project-manager")
   await app.waitFor("text:chat manager")
 })
+test("guarded dismissal returns from the host directory browser without binding the selected path", async () => {
+  const app = await start({
+    ["POST " + base + "workspace/browse-folder"]: { body: { current_path: "/other", folders: [] } },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-folders")
+  await app.press("id:project-bind")
+  await app.waitFor("id:project-path")
+  await app.type("id:project-path", "/draft")
+  for (const way of ["escape", "backdrop"]) {
+    await app.press("id:browse-folder")
+    await app.waitFor("text:使用此目录")
+    if (way === "escape") await app.keyboard.press("escape")
+    else await app.press("id:dismiss", { position: { x: 5, y: 6 } })
+    await app.waitFor("id:project-path")
+    expect(app.value("id:project-path")).toBe("/draft")
+  }
+  await app.keyboard.press("escape")
+  await app.waitUntil(() => !app.count("id:modal"))
+  await app.press("id:project-bind")
+  await app.waitFor("id:project-path")
+  expect(app.value("id:project-path")).toBe("")
+  expect(app.requests().some((r) => r.url === item + "/workspaces")).toBe(false)
+})
+
 test("bind validates the selected host folder and uses a single CAS", async () => {
   const app = await start({
     ["POST " + base + "workspace/browse-folder"]: { body: { current_path: "/repo2", folders: [] } },
@@ -451,7 +557,7 @@ test("approval confirmation binds the exact action and fingerprint", async () =>
     ["POST " + work + "inspect"]: { body: reviewInspection(approvalRequest) },
     ["POST " + work + "requests/respond"]: (r) => {
       const body = JSON.parse(r.body!)
-      return { body: { operation_id: body.operation_id, committed_seq: 5 } }
+      return { body: { operation_id: body.operation_id, principal: "user:owner", committed_seq: 5 } }
     },
   })
   await app.waitFor("text:原生交互")
@@ -964,6 +1070,41 @@ function access(revision = 2, allowed = ["p1"], live = true) {
   }
   return { directory, projectScope }
 }
+for (const stage of ["confirmation", "session proof"]) {
+  test("project visit cancels the Supervisor directory change during " + stage, async () => {
+    const data = access(2, ["p1"], false)
+    const proof = base + "sessions/root-1"
+    const app = await start({
+      [managerUrl + "scope"]: { body: data.projectScope },
+      [managerUrl + "sessions"]: { body: data.directory },
+      [proof]: { body: { session: sample }, delay: stage === "session proof" ? 1500 : 0 },
+      ["PUT " + managerUrl + "sessions/root-1"]: { status: 409 },
+    })
+    await app.waitFor("text:原生交互")
+    await app.press("id:project-supervisor")
+    await app.waitUntil(() => app.enabled("id:scope-load"))
+    await app.press("id:scope-load")
+    await app.waitFor("id:scope-attach-root-1")
+    await app.press("id:scope-attach-root-1")
+    await app.waitFor("id:confirm")
+    if (stage === "session proof") {
+      await app.press("id:confirm")
+      await app.waitUntil(() => app.requests().some(r => r.url === proof))
+    }
+    await replaceLogin(app, stage === "confirmation")
+    if (app.count("id:confirm")) {
+      await app.press("id:confirm")
+      await app.waitUntil(() => app.requests().some(r => r.method === "PUT") || !app.count("id:scope-load"))
+    }
+    if (stage === "session proof") await app.wait(1700)
+    expect(app.requests().filter(r => r.method === "PUT").length).toBe(0)
+    expect(app.count("id:scope-load") + app.count("id:confirm") + app.count("id:scope-attach-root-1")).toBe(0)
+    await app.press("id:project-reconnect")
+    await app.waitFor("text:原生交互")
+    expect(app.count("id:scope-load") + app.count("id:confirm")).toBe(0)
+  })
+}
+
 test("Supervisor link changes need review, a scoped receipt and an authorized readback", async () => {
   let enabled = false,
     revision = 2

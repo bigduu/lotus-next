@@ -3,6 +3,7 @@ import type { Timing } from "./SessionActions"
 import { history, recoverFirst, type SendOptions } from "./BambooChat"
 import { readSession, type SessionLifetime, type SessionSnapshot } from "./BambooSession"
 import { checkOwner } from "./settingsCatalog"
+import { photoDestination } from "./PhotoSource"
 import { nativeProfileScope } from "./ProfileIdentity"
 import { fileMessage } from "./fileDraft"
 import { localize as l, text as tr } from "./preferences"
@@ -11,6 +12,7 @@ import {
   type Copy, type DraftContent, type Retained,
 } from "./DraftStorage"
 import { forProfile, sameRecoveryScope, type RecoveryScope } from "./LocalRecovery"
+import type { composerRecovery } from "./ComposerRecovery"
 
 type Context = Pick<SendOptions, "prompt" | "skillIds">
 
@@ -21,14 +23,15 @@ interface Input {
   project(): string
   workspace(): string
   target(snapshot?: SessionSnapshot): string
-  guidanceTarget(): string
+  guidanceTarget(withImages: boolean): string | undefined
   allowed(): boolean
   manualReceipt(): boolean
   quick(): boolean
+  photoOrigin?(): string | undefined
   stale(): boolean
   locked(): boolean
   matchesContext(expected?: Context): boolean
-  recalled(): boolean
+  recovery(): Pick<ReturnType<typeof composerRecovery>, "canRestore" | "readStatus" | "attach">
   content(): DraftContent
   apply(next: DraftContent): void
   pendingElsewhere(): boolean
@@ -49,7 +52,7 @@ const same = (left: DraftContent, right: DraftContent) =>
     file.parts.every((part, j) => part.path === right.files[i].parts[j].path && part.text === right.files[i].parts[j].text))
 
 export function createRetention(input: Input) {
-  const rows = signal<Retained[]>([]), loading = signal(false), unavailable = signal(false)
+  const rows = signal<Retained[]>([]), loading = signal(false), shelfFailed = signal(false)
   const temporary = signal<Retained[]>([])
   // A recovery request must match the original chat payload. Prompts and skill
   // choices stay with the in-memory attempt, never in storage or draft files.
@@ -60,9 +63,14 @@ export function createRetention(input: Input) {
     return [...rows(), ...temporary()].filter((entry) => entry.origin === origin && include(entry.actor))
   })
   const saving = signal(false), issue = signal(""), checking = signal(false)
-  const scope = () => input.allowed() && !input.quick() && !input.stale() && !input.manualReceipt()
-    ? draftScope(input.origin(), input.session(), input.snapshot(), input.project(), input.workspace())
-    : undefined
+  const scope = () => {
+    if (!input.allowed() || input.quick() || input.stale() || input.manualReceipt()) return
+    const ref = draftScope(input.origin(), input.session(), input.snapshot(), input.project(), input.workspace())
+    const original = input.photoOrigin?.()
+    // Keep the first-turn receipt independent from an occupied New Session.
+    // Only an in-memory receipt belongs to a reversible photo review.
+    return ref && original ? { ...ref, resource: "\0" + JSON.stringify(["", "", original]) } : ref
+  }
   const current = computed(() => {
     const ref = scope()
     return ref && (temporary().find((entry) => sameRecoveryScope(entry, ref)) || rows().find((entry) => sameRecoveryScope(entry, ref)))
@@ -73,17 +81,26 @@ export function createRetention(input: Input) {
   const uncertain = () => !!current()?.value.delivery
   // Keep workspace paths and provider details out of the delivery record.
   // Older receipts can still be checked, but cannot prove a retry destination.
-  const guidanceTarget = computed(() => crypto.createHash("sha256").update(input.guidanceTarget()).digest("hex"))
+  const guidanceTarget = computed(() => {
+    const content = current()?.value.content ?? input.content()
+    const target = input.guidanceTarget(!!content.images.length)
+    return target && crypto.createHash("sha256").update(target).digest("hex")
+  })
   const guidanceChanged = () => {
     const pending = current()?.value.delivery
-    return !!pending?.guidance && pending.guidanceTarget !== guidanceTarget()
+    return !!pending?.guidance && (!pending.guidanceTarget || pending.guidanceTarget !== guidanceTarget())
   }
+  // Automatic text and explicitly retained copies share one editor. An
+  // empty control is not an empty destination while the former is loading.
+  const textStatus = () => input.recovery().readStatus()
+  const editingBlocked = () => textStatus() !== "ready"
   const working = () => loading() || saving() || checking()
-  const busy = () => working() || input.locked()
-  const canSave = () => !!scope() && !unavailable() && !uncertain() && input.matchesContext() && !input.recalled() &&
+  const busy = () => working() || editingBlocked() || input.locked()
+  const unavailable = () => shelfFailed() || textStatus() === "failed"
+  const canSave = () => !input.photoOrigin?.() && !!scope() && !unavailable() && !uncertain() && input.matchesContext() && !input.recovery().canRestore() &&
     hasContent(input.content()) && !busy()
   const blocksSend = (guidance?: Timing) => {
-    if (input.stale() || working() || (!!scope() && unavailable())) return true
+    if (input.stale() || working() || editingBlocked() || (!!scope() && unavailable())) return true
     const entry = current()
     if (!entry) return false
     if (!matches() || !input.matchesContext(contexts.get(entry.value)) || guidanceChanged()) return true
@@ -100,13 +117,28 @@ export function createRetention(input: Input) {
       timer = setTimeout(() => void load(), Math.max(1, expiry - Date.now()))
     }
   }
-  async function load() {
+  let indexRead: Promise<void> | undefined
+  function load() {
+    indexRead = loadIndex()
+    return indexRead
+  }
+  // Manual copies and automatic text use distinct storage queues. Wait for
+  // the current index, even if a change notification supersedes a read.
+  async function copiesReady() {
+    let previous: Promise<void> | undefined
+    do {
+      previous = indexRead
+      await previous
+    } while (indexRead !== previous)
+    return !loading() && !shelfFailed()
+  }
+  async function loadIndex() {
     const seq = ++generation
     const origin = input.origin(), profile = nativeProfileScope(origin)
     const allowed = input.allowed()
     clearTimeout(timer)
     loading.set(allowed)
-    unavailable.set(false)
+    shelfFailed.set(false)
     rows.set([])
     if (!allowed) return
     const entries = await retainedDrafts.list(origin)
@@ -114,7 +146,7 @@ export function createRetention(input: Input) {
     batch(() => {
       const include = forProfile(profile)
       publish((entries ?? []).filter((entry) => include(entry.actor)))
-      unavailable.set(!entries)
+      shelfFailed.set(!entries)
       loading.set(false)
     })
   }
@@ -187,8 +219,8 @@ export function createRetention(input: Input) {
       saved.at + lifetime <= Date.now()) return
     input.apply(copyContent(saved.value.content))
   }
-  const canBackup = () => !!scope() && !busy() && !input.recalled() && input.matchesContext()
-  const canExchange = () => !unavailable() && canBackup()
+  const canBackup = () => !!scope() && !busy() && !input.recovery().canRestore() && input.matchesContext()
+  const canExchange = () => !input.photoOrigin?.() && !shelfFailed() && canBackup()
   // A previous lifetime has no editor in this session. It can still be
   // backed up from the local shelf, with no retry identity or send options.
   function backup(entry?: Retained) {
@@ -284,7 +316,8 @@ export function createRetention(input: Input) {
             }
           return
         }
-        if (result.state === "committed") committed = result.session
+        const source = input.photoOrigin?.()
+        if (result.state === "committed" && (!source || photoDestination(source, result.session))) committed = result.session
       } else if (session && seen?.birth && !attempt.first) {
         const ref = { base: saved.origin, session }
         if (!sameDraftLifetime(seen, await readSession(ref)) || !active()) throw Error()
@@ -326,10 +359,14 @@ export function createRetention(input: Input) {
     void retainedDrafts.remove(origin, session, include)
   }
   return {
-    current, rows: entries, issue, unavailable, saving, checking, scope, occupied, matches, uncertain, memoryOnly, busy, canSave,
+    current, rows: entries, issue, unavailable, editingBlocked, saving, checking, scope, occupied, matches, uncertain, memoryOnly, busy, canSave,
     save, discard, continueAsNew, restore, canExchange, exchange, backup, importContent, forget, check, begin, accepted, blocksSend,
-    guidanceTarget, guidanceChanged,
+    guidanceTarget, guidanceChanged, copiesReady,
     blocksHandoff: () => working() || unavailable() || !!entries().length || input.pendingElsewhere(),
-    reload: load, stale: input.stale,
+    async reload() {
+      if (shelfFailed()) await load()
+      if (!shelfFailed() && textStatus() === "failed") await input.recovery().attach()
+    },
+    stale: input.stale,
   }
 }

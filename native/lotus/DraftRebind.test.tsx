@@ -1,5 +1,6 @@
 import { expect, test, type App } from "nsh/test"
 import { api, bootstrap, composerApp, root, type Routes } from "./composerHarness"
+import { managedOrigin } from "./Transport"
 import { retentionKey } from "./DraftStorage"
 import { flushBeforeQuit } from "./DesktopUpdates"
 
@@ -319,6 +320,74 @@ for (const ticket of [false, true]) {
     await app.waitFor("text:First session")
     expect(app.value("id:message-input")).toBe("")
     expect(JSON.stringify(app.storage()).includes("discard when disconnecting")).toBe(false)
+    expect(chatWrites(app)).toEqual([])
+  })
+}
+
+for (const during of [false, true]) {
+  test("reviewing a late initial backup keeps the new edit through quit and restart, write pending=" + during, async () => {
+    const key = "lotus.composer.recovery.v1"
+    const previous = {
+      origin: managedOrigin, resource: root.id, actor: profile + ":" + root.root_mode_birth_token,
+      created: root.created_at, at: Date.now() - 500, value: "separate text",
+    }
+    let release!: () => void
+    const detail = new Promise<void>(resolve => { release = resolve })
+    const app = await start("", {
+      [api + "sessions/one"]: async () => {
+        await detail
+        return { headers: { etag: '"1"' }, body: { session: root } }
+      },
+    }, { [key]: JSON.stringify([previous]) })
+    await app.waitUntil(() => app.enabled("id:draft-exchange"))
+    await app.press("id:session-one")
+    await app.waitUntil(() => app.enabled("id:message-input"))
+    await app.type("id:message-input", text)
+    release()
+    await app.waitFor("id:review-recovery")
+    if (during) await app.press("id:defer-recovery")
+    await app.press("id:review-recovery")
+    await app.waitFor("text:separate text")
+    await app.press("id:confirm")
+    if (during) await app.waitFor("text:Release recovery")
+    else await app.waitUntil(() => app.enabled("id:message-input"))
+    expect(app.value("id:message-input")).toBe(text)
+    await app.press("id:host-close")
+    if (during) await app.press("id:defer-recovery")
+    await app.waitFor("id:another-text")
+    expect(chatWrites(app)).toEqual([])
+    const restart = await start("one", {}, app.storage())
+    await restart.waitFor("text:First session")
+    await restart.waitUntil(() => restart.enabled("id:message-input"))
+    expect(restart.value("id:message-input")).toBe(text)
+  })
+}
+
+for (const changedText of [false, true]) {
+  test("suspended edits cannot replace another autosave with changed " + (changedText ? "text" : "timestamp"), async () => {
+    const key = "lotus.composer.recovery.v1"
+    const app = await start("one")
+    await app.waitFor("text:First session")
+    await app.waitUntil(() => app.enabled("id:message-input"))
+    await app.type("id:message-input", "previous ")
+    await app.waitUntil(() => JSON.stringify(app.storage()).includes("previous "))
+    await app.type("id:message-input", text)
+    await app.press("id:host-exit")
+    await app.press(changedText ? "id:another-text" : "id:another-time")
+    await app.waitFor("text:Replaced")
+    const before = app.storage()[key]
+    await bind(app, 1)
+    await app.waitFor("id:review-recovery")
+    expect(app.value("id:message-input")).toBe("previous " + text)
+    await app.press("id:review-recovery")
+    await app.waitFor("id:prior-recovery-text")
+    expect(app.storage()[key]).toBe(before)
+    await app.press("id:confirm")
+    await app.waitUntil(() => app.enabled("id:message-input"))
+    expect(app.value("id:message-input")).toBe("previous " + text)
+    await app.press("id:host-close")
+    await app.waitUntil(() => !app.shows("text:First session"))
+    expect(JSON.parse(app.storage()[key] ?? "[]")[0]?.value).toBe("previous " + text)
     expect(chatWrites(app)).toEqual([])
   })
 }

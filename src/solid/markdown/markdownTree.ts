@@ -89,7 +89,16 @@ function endsWithClosingFence(node: Element, source: string): boolean {
 }
 
 export function parseAssistantMarkdown(source: string, streaming: boolean, files?: WeakMap<Element, string>): Root {
-  const markdown = streaming ? remend(source, { katex: false, linkMode: "text-only" }) : source
+  return parsePreparedMarkdown(prepareMarkdown(source, streaming), streaming, files)
+}
+
+// Repair the document once, before selecting a suffix. Remend can change text
+// before the last block (for example an unfinished link or a comparison).
+export function prepareMarkdown(source: string, streaming: boolean): string {
+  return streaming ? remend(source, { katex: false, linkMode: "text-only" }) : source
+}
+
+export function parsePreparedMarkdown(markdown: string, streaming: boolean, files?: WeakMap<Element, string>): Root {
   const raw = parser.runSync(parser.parse(markdown))
   const paths = new Map<number, string>()
   if (files) raw.children.forEach(node => collectFiles(node, paths))

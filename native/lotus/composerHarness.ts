@@ -81,11 +81,22 @@ export function composerApp(
   })
 }
 
-export const contextRoutes = {
-  [api + "skills?include_disabled=true&include_management=true&refresh=true"]: {
-    body: { skills: [{ id: "local", name: "Local" }] },
+export const knownImageRoute = {
+  [api + "bamboo/settings/provider-instances"]: {
+    body: {
+      defaults: { chat: { provider: "local", model: "alpha" } },
+      instances: [{
+        id: "local", type: "openai", label: "Local", enabled: true,
+        config: { runtime_models: ["alpha"] },
+      }],
+    },
   },
-  [api + "bamboo/config"]: { body: { skills: { disabled: [] } } },
+}
+
+export const contextRoutes = {
+  [api + "skills?refresh=true"]: {
+    body: { skills: [{ id: "local", name: "Local", prompt: "Skill instructions" }] },
+  },
   [api + "prompt-presets"]: {
     body: { prompts: [{ id: "p", name: "Preset", content: "Private context", is_default: false }] },
   },

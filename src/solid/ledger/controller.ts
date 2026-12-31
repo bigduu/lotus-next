@@ -2,7 +2,9 @@ import { createEffect, createMemo, createSignal, onSettled } from "solid-js"
 import { ledgerApi, type Item, type Alert, type Edit } from "@services/ledger"
 import { isApiError } from "@services/api/errors"
 import { createUiText } from "../shell/uiText"
-import { bucket, changes, draftOf, keyOf, priorities, tabOf, type Draft, type Tab } from "./model"
+import {
+  changes, draftOf, groupItems, inScope as scoped, keyOf, matchesItem, tabOf, type Draft, type Tab,
+} from "../../lib/ledger/model"
 
 export function createLedger(
   props: {
@@ -32,38 +34,9 @@ export function createLedger(
   const dirty = () =>
     !!draft() &&
     JSON.stringify(draft()) !== JSON.stringify(draftOf(selected(), selected() ? "" : scope() === "*" ? "" : scope()))
-  const inScope = (item: Item) => scope() === "*" || scope() === (item.record.project_key ?? "")
-  const matches = (item: Item) => {
-    const r = item.record
-    return (
-      inScope(item) &&
-      [r.title, item.body, r.source?.excerpt, r.source?.session_id && props.sessionTitle(r.source.session_id)].some((s) =>
-        s?.toLowerCase().includes(query().toLowerCase().trim()),
-      )
-    )
-  }
-  const groups = createMemo(() => {
-    const active = tab() === "active"
-    const grouped = new Map<string, Item[]>()
-    if (active) for (const name of ["overdue", "today", "upcoming", "undated"]) grouped.set(name, [])
-    for (const item of items()) {
-      if (tabOf(item.record) !== tab() || !matches(item)) continue
-      const name = active ? bucket(item.record, now()) : (item.record.project_key ?? "")
-      if (!grouped.has(name)) grouped.set(name, [])
-      grouped.get(name)!.push(item)
-    }
-    return [...grouped]
-      .filter(([, list]) => list.length)
-      .map(([name, list]) => ({
-        name,
-        list: list.sort(
-          (a, b) =>
-            (sorted() && priorities.indexOf(b.record.priority) - priorities.indexOf(a.record.priority)) ||
-            (active ? Date.parse(a.record.time?.due_at ?? "") - Date.parse(b.record.time?.due_at ?? "") : 0) ||
-            Date.parse(b.record.updated_at) - Date.parse(a.record.updated_at),
-        ),
-      }))
-  })
+  const inScope = (item: Item) => scoped(item, scope())
+  const matches = (item: Item) => matchesItem(item, scope(), query(), props.sessionTitle)
+  const groups = createMemo(() => groupItems(items(), tab(), matches, sorted(), now()))
   const ordered = () => groups().flatMap((g) => (folded().includes(g.name) ? [] : g.list))
   const index = () => (selected() ? ordered().findIndex((x) => keyOf(x.record) === keyOf(selected()!.record)) : -1)
   function pick(item?: Item) {

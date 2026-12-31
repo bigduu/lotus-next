@@ -7,12 +7,21 @@ import {
   ensure,
   projectClient,
   projectErrorKey,
+  verifyTicketActor,
+  verifyTicketProject,
   supervisorId,
   type ProjectManifest,
+  type ProjectTicketLink,
   type ProjectSession,
 } from "./ProjectService"
 import { projectBoardReader, type BoardPage } from "./ProjectTickets"
 import { ProjectWork } from "./ProjectWork"
+import { ProjectAccount } from "./ProjectAccount"
+import { sameAuthorization } from "./Transport"
+import type { Conversation } from "./conversation"
+import { sameProject } from "./ProjectGoalMemory"
+import { clearReplyTexts, type ReplyVisit } from "./TicketReplies"
+import type { ManagerGoals } from "./ProjectGoalController"
 
 interface Host {
   base(): string
@@ -26,13 +35,16 @@ interface Host {
   openWork?(ticketId?: string): void
 }
 interface WorkHost extends Host {
+  goalMemory?: Conversation["goalMemory"]
   select(sessionId: string): void
   workFocus(): string
+  workRequest?(): { request: number; link?: ProjectTicketLink }
   referenceWork(request: { work_id: string; id: string; title: string }): void
 }
 
-function binding(c: Host) {
+function binding(c: Host, link?: ProjectTicketLink) {
   const base = c.base(),
+    account = sameAuthorization(base),
     id = c.selected(),
     birth = c.info()?.created,
     projectId = c.info()?.projectId
@@ -42,6 +54,7 @@ function binding(c: Host) {
   })
   const current = () =>
     live &&
+    account() &&
     c.owner() &&
     !c.connecting() &&
     base === c.base() &&
@@ -58,30 +71,57 @@ function binding(c: Host) {
     }
     ensure(projectId)
     const session = await api.session(id, projectId, birth)
+    if (link) verifyTicketActor(link, session)
     ensure(!session.parent_session_id)
     return api.manifest(projectId)
   }
   return { api, current, connect, base, id }
 }
 
-export function ProjectWorkbench(props: { chat: WorkHost }) {
+type WorkProps = { chat: WorkHost; goals?: ManagerGoals }
+export function ProjectWorkbench(props: WorkProps & { available?: boolean }) {
   const c = props.chat
   return (
-    <If when={c.owner() && !!c.base() && !c.connecting() && !!c.selected() && !!c.info()?.created}>
-      <Each
-        of={[JSON.stringify([c.base(), c.selected(), c.info()?.created, c.info()?.projectId, c.workFocus()])]}
-        key={(k) => k}
-      >
-        {() => <Work chat={c} />}
-      </Each>
-    </If>
+    <Each of={[c.base()]} key={(base) => base}>
+      {(base) => (
+        <ProjectAccount
+          origin={base()}
+          available={props.available !== false && c.owner() && !!c.base() && !c.connecting() && !!c.selected() && !!c.info()?.created}
+          render={() => <WorkbenchVisit chat={c} goals={props.goals} />}
+        />
+      )}
+    </Each>
   )
 }
 
-function Work(props: { chat: WorkHost }) {
+function WorkbenchVisit(props: WorkProps) {
   const c = props.chat
-  const { api, base, current, connect, id } = binding(c)
+  return (
+    <Each
+      of={[JSON.stringify([c.base(), c.selected(), c.info()?.created, c.info()?.projectId,
+        c.workFocus(), c.workRequest?.().request])]}
+      key={(k) => k}
+    >
+      {() => <Work chat={c} goals={props.goals} />}
+    </Each>
+  )
+}
+
+function Work(props: WorkProps) {
+  const c = props.chat
+  const link = c.workRequest?.().link
+  const memory = link ? untracked(() => c.goalMemory?.()) : undefined
+  let replies: ReplyVisit | undefined
+  const { api, base, current, connect, id } = binding(c, link)
   const project = signal<ProjectManifest | undefined>(undefined)
+  // The chat header and the board share one draft. Check the board's own
+  // current manifest as well as the manager entry before opening it.
+  function manager() {
+    const view = props.goals, entry = view?.entry(), p = project()
+    if (entry && p && current() && entry.current() && entry.session === id && entry.base === base &&
+        p.status === "active" && p.project_manager_session_id === id && p.id === entry.project.id &&
+        p.created_at === entry.project.created_at && p.project_path === entry.project.project_path) return view
+  }
   const ready = signal(false),
     locked = signal(false),
     error = signal<ProjectMessage>("")
@@ -92,7 +132,11 @@ function Work(props: { chat: WorkHost }) {
     try {
       await fn()
     } catch (e) {
-      if (current()) error.set(projectErrorKey(e))
+      if (current()) {
+        const failure = projectErrorKey(e)
+        if (failure === "forbidden") clearReplyTexts(memory?.replies?.visit)
+        error.set(failure)
+      }
     } finally {
       if (current()) locked.set(false)
     }
@@ -101,6 +145,19 @@ function Work(props: { chat: WorkHost }) {
     action(async () => {
       const manifest = await connect()
       if (!current()) return
+      if (link) {
+        verifyTicketProject(link.project, manifest)
+        if (!manifest || manifest.project_manager_session_id !== id) throw Error("forbidden")
+        // Reattach unfinished replies only after revalidating the same manager
+        // and project. The ephemeral client, selection and checks are fresh.
+        if (memory?.authorized() && memory === c.goalMemory?.()) {
+          if (!memory.replies || !sameProject(memory.replies.project, manifest)) {
+            clearReplyTexts(memory.replies?.visit)
+            memory.replies = { project: manifest, visit: {} }
+          }
+          replies = memory.replies.visit
+        }
+      }
       project.set(manifest)
       ready.set(true)
     })
@@ -117,14 +174,26 @@ function Work(props: { chat: WorkHost }) {
         when={ready()}
         else={<Text class="text-sm text-muted-foreground">{locked() ? labels.checkingScope : ""}</Text>}
       >
-        <Text class="text-base font-medium text-foreground">
-          {project()?.name || "Supervisor · " + labels.allTickets}
-        </Text>
+        <View class="flex-row flex-wrap items-center gap-2">
+          <Text class="min-w-0 flex-1 text-base font-medium text-foreground">
+            {project()?.name || "Supervisor · " + labels.allTickets}
+          </Text>
+          <If when={!!manager()}>
+            <Button
+              id="project-board-goals"
+              compact
+              label={tr("goals_title")}
+              disabled={locked() || c.busy()}
+              onPress={() => { if (!locked() && !c.busy()) manager()?.open() }}
+            />
+          </If>
+        </View>
         <ProjectWork
           api={api}
           origin={base}
           sessionId={id}
           project={project()}
+          managerReplies={replies}
           initialTicketId={c.workFocus()}
           global={id === supervisorId}
           allowBind={c.features().includes("work_session_binding")}
@@ -145,6 +214,14 @@ function Work(props: { chat: WorkHost }) {
 }
 
 export function ManagerInspector(props: { chat: Host }) {
+  return (
+    <Each of={[props.chat.base()]} key={(base) => base}>
+      {(base) => <ProjectAccount origin={base()} id="manager-reconnect" render={() => <ManagerVisit chat={props.chat} />} />}
+    </Each>
+  )
+}
+
+function ManagerVisit(props: { chat: Host }) {
   const c = props.chat
   const { api, current, connect, id } = binding(c)
   const manager = signal(false)
@@ -155,6 +232,9 @@ export function ManagerInspector(props: { chat: Host }) {
   const busy = signal(false),
     error = signal<{ key: ProjectMessage; overview?: boolean } | null>(null)
   const disabled = () => busy() || c.busy() || !current()
+  const openWork = (ticket?: string) => {
+    if (!disabled()) c.openWork?.(ticket)
+  }
   const isWorker = (s: ProjectSession) =>
     s.id !== id &&
     !s.parent_session_id &&
@@ -206,7 +286,7 @@ export function ManagerInspector(props: { chat: Host }) {
       <Card>
         <Text class="text-base font-medium text-foreground">{labels.manager}</Text>
         <View class="flex-row flex-wrap gap-2">
-          <Button id="manager-board" label={labels.board} disabled={disabled()} onPress={() => c.openWork?.()} />
+          <Button id="manager-board" label={labels.board} disabled={disabled()} onPress={() => openWork()} />
           <Button
             id="manager-refresh"
             label={labels.refresh}
@@ -239,7 +319,7 @@ export function ManagerInspector(props: { chat: Host }) {
                 id={"manager-ticket-" + row().ticket.id}
                 disabled={disabled()}
                 label={row().ticket.contract.title + " · " + ticketState(row().ticket.state)}
-                onPress={() => c.openWork?.(row().ticket.id)}
+                onPress={() => openWork(row().ticket.id)}
               />
             )}
           </Each>

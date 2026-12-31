@@ -3,11 +3,15 @@ import { Dialog } from "nsh/base"
 import { Icon } from "./Glyph"
 import { Button } from "./Button"
 import { labels } from "./labels"
+import { trackDialog } from "./DialogPresence"
 import { focusRing, fitWidth, overlay } from "./tokens"
 
 export interface DialogFrameProps {
   title: string
   onDismiss: () => void
+  /** Ask the owner before Escape, backdrop or swipe can close this frame.
+   * When omitted, the platform dismisses it and then notifies the owner. */
+  guardDismiss?: boolean
   description?: string
   width?: number
   variant?: "standard" | "palette" | "preview"
@@ -25,6 +29,7 @@ const frames = {
 
 /** A controlled, mounted dialog. The owner handles dismissal and removes it. */
 export function DialogFrame(props: DialogFrameProps) {
+  trackDialog()
   const frame = () => frames[props.variant ?? "standard"]
   return (
     <Dialog
@@ -35,6 +40,10 @@ export function DialogFrame(props: DialogFrameProps) {
       backdropStyle={{ backgroundColor: frame().backdrop }}
       backdropTestID={props.backdropId}
       onOpen={props.onOpen}
+      closeOnEscape={!props.guardDismiss}
+      closeOnBackdropPress={!props.guardDismiss}
+      closeOnSwipe={!props.guardDismiss}
+      onCancel={() => { if (props.guardDismiss) props.onDismiss() }}
       onOpenChange={({ open }) => {
         if (!open) props.onDismiss()
       }}
@@ -51,6 +60,7 @@ export function DialogFrame(props: DialogFrameProps) {
 
 export interface ModalProps {
   title: string
+  guardDismiss?: boolean
   width?: number
   compact?: boolean
   subject?: string
@@ -62,6 +72,8 @@ export interface ModalProps {
   action: string
   danger?: boolean
   disabled?: boolean
+  /** Hold all dismissal and confirmation actions while a write is in progress. */
+  busy?: boolean
   children?: JSX.Element
 }
 
@@ -70,6 +82,7 @@ export function Modal(props: ModalProps) {
   return (
     <DialogFrame
       title={props.title}
+      guardDismiss={props.guardDismiss || props.busy}
       description={[props.subject, props.description, props.detail].filter(Boolean).join("\n")}
       danger={props.danger}
       width={props.width}
@@ -77,7 +90,7 @@ export function Modal(props: ModalProps) {
       onOpen={() => {
         if (props.danger) cancel?.focus()
       }}
-      onDismiss={props.cancel}
+      onDismiss={() => { if (!props.busy) props.cancel() }}
     >
       <View
         testID="modal"
@@ -102,6 +115,7 @@ export function Modal(props: ModalProps) {
           </Text>
           <View
             testID="close-dialog"
+            disabled={props.busy}
             role="button"
             focusable
             accessible
@@ -130,6 +144,7 @@ export function Modal(props: ModalProps) {
         <View class="flex-row justify-end gap-2">
           <Button
             id="cancel"
+            disabled={props.busy}
             compact={props.compact}
             label={labels().cancel}
             focusRef={(r) => {
@@ -141,7 +156,7 @@ export function Modal(props: ModalProps) {
             id="confirm"
             compact={props.compact}
             variant={props.danger ? "danger" : "primary"}
-            disabled={props.disabled}
+            disabled={props.disabled || props.busy}
             label={props.action}
             onPress={props.confirm}
           />

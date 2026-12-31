@@ -1,5 +1,6 @@
+import { sameGuidance } from "./QueueWithdrawal"
 import { signal } from "nsh"
-import { readSession, request, type Connection, type SessionLifetime } from "./BambooSession"
+import { readSession, request, type Connection, type SessionSnapshot } from "./BambooSession"
 import { type Attachment, fileLimit } from "./attachments"
 import type { Guidance } from "./SessionActions"
 import { sameDraftLifetime, type DraftContent } from "./DraftStorage"
@@ -36,12 +37,23 @@ async function image(ref: Connection, source: string, remaining: number): Promis
 // message cannot prove withdrawal. Leave later edits and the active send alone.
 export function withdrawnDrafts(input: {
   target(): Connection
-  snapshot(): SessionLifetime | null
+  snapshot(): SessionSnapshot | null
+  inaccessible(): boolean
+  captureAccount(): () => boolean
   free(): boolean
   apply(content: DraftContent): void
   report(message: string): void
 }) {
   const items = signal<Guidance[]>([]), reading = signal(false)
+  // A 403/404 supplies no Actor identity. Only the login that received every
+  // DELETE may discard these copies without seeing their contents.
+  const accounts = new WeakMap<Guidance, () => boolean>()
+  function discardOnly() {
+    const seen = input.snapshot(), copies = items()
+    if (!copies.length) return false
+    if (seen) return !!seen.birth && seen.executionAllowed === false
+    return input.inaccessible() && copies.every(item => accounts.get(item)?.())
+  }
   let epoch = 0
   const drop = (item: Guidance) => items.update((previous) => previous.filter((row) => row !== item))
   async function restore(item: Guidance, textOnly = false) {
@@ -77,9 +89,10 @@ export function withdrawnDrafts(input: {
     }
   }
   return {
-    items, reading, restore, drop,
+    items, reading, restore, drop, discardOnly,
     hold(item: Guidance) {
-      items.update((previous) => [item, ...previous.filter((row) => row.id !== item.id)])
+      accounts.set(item, input.captureAccount())
+      items.update((previous) => [item, ...previous.filter((row) => !sameGuidance(row, item))])
     },
     replace(next: Guidance[]) {
       epoch++

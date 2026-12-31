@@ -1,9 +1,12 @@
 import { createEditorBinding } from "./EditorBinding"
 import type { SideIntent } from "./SideExchange"
+import type { ProjectTicketLink } from "./ProjectService"
+import { createGoalMemory } from "./ProjectGoalMemory"
 import { separateDraft, type DetachedDraft } from "./DetachedDraft"
+import { DEFAULT_SUPERVISOR_SESSION_ID, PERSONAL_ASSISTANT_FEATURE } from "../../src/lib/supervisor"
 import { drafts as recoveryRecords, forProfile } from "./LocalRecovery"
 import { discardDiscussionDrafts } from "./DiscussionRecovery"
-import { composerRecovery, type Recalled } from "./ComposerRecovery"
+import { composerRecovery, type Recalled, type TextCheckpoint } from "./ComposerRecovery"
 import { draftScope, hasContent, type DraftContent } from "./DraftStorage"
 import { createRetention } from "./RetainedDrafts"
 import { withdrawnDrafts } from "./WithdrawnDrafts"
@@ -15,18 +18,23 @@ import { createDock } from "./WorkbenchLayout"
 import { pendingImports } from "./PendingImports"
 import { isLocalTextChatId, loopback, observeLocalTurn } from "./LocalChat"
 import { isBundledEngine, managedOrigin, sameAuthorization, signIn, signOut, type SignIn } from "./Transport"
+import { exceedsChatLimit } from "../../src/lib/chatImagePolicy"
+import { imageAdmission, reviewImages } from "./ImageAdmission"
 import { imageDraft, type Attachment } from "./attachments"
 import { recheckPermission } from "./ComposerPermission"
 import { fileDraft, fileMessage, unverifiedFiles, type ReviewedFile } from "./fileDraft"
 import { readConfirmedSession, changeRootMode } from "./RootMode"
 import { readProtectedSession } from "./ProtectedIngress"
 import { checkOwner } from "./settingsCatalog"
+import { createPathReview } from "./FileReferences"
+import { readPictures, splitDrop, type FileDrop } from "./DropImages"
+import { photoDestination, photoSource, verifyPhotoSource, type PhotoOrigin } from "./PhotoSource"
 import { loadSnapshot, type Snapshot as ProviderSnapshot } from "./ProviderAPI"
 import { modelPending, readVerification } from "./ModelVerification"
 import { importedProfile } from "./ProfileIdentity"
 import { watchMagpie, type MagpieConnection } from "./Magpie"
 import { localMagpieOrigin, type MagpieHandoff } from "../../src/services/config/magpieProtocol"
-import { createPreferences, localize as l } from "./preferences"
+import { createPreferences, localize as l, text as tr } from "./preferences"
 import { batch, cleanup, computed, effect, lifecycle, setColorScheme, signal, Storage, untracked, wakeCount } from "nsh"
 import {
   applyMessageChannelControl,
@@ -46,6 +54,7 @@ import {
   type SidebarEdit,
   type PermissionMode,
   readGroups,
+  readSession,
   saveSession,
   type Connection,
   matchesLifetime,
@@ -72,11 +81,14 @@ type DraftPosition = { prefix: string; session: string; project: string; path: s
 type FirstDelivery = { id: string; current(): boolean }
 type Draft = {
   firstDelivery?: FirstDelivery
+  photo?: { from: PhotoOrigin; before: Draft }
+  refusedPhotos?: boolean
   // Even a detail with neither field is an observation. Only a draft
   // created before a successful read has no lifetime witness at all.
   lifetime?: SessionLifetime
   detached?: DetachedDraft
   recall?: Recalled
+  checkpoint?: TextCheckpoint
   reference?: WorkReference
   permission: PermissionMode
   pickedPermission?: boolean
@@ -144,14 +156,16 @@ export function createConversation(primary: Primary | false = false, restoreBack
   const automation = signal<AutomationActions | null>(null)
   const browserAttached = signal(false)
   const browserRequest = signal<{ base: string; session: string; url: string; id: string } | null>(null)
-  const workFocus = signal("")
+  const workFocus = signal<{ ticket: string; request: number; link?: ProjectTicketLink }>({ ticket: "", request: 0 })
   const workReference = signal<WorkReference | undefined>(undefined)
-  function openWork(ticketId = "") {
-    workFocus.set(ticketId)
+  function openWork(target: string | ProjectTicketLink = "") {
+    workFocus.update((last) => typeof target === "string"
+      ? { ticket: target, request: 0 }
+      : { ticket: target.ticket, link: target, request: last.request + 1 })
     inspect("work")
   }
   function referenceWork(request: WorkReference) {
-    if (!base() || !selected() || !owner() || localText() || busy() || connecting() || !request.work_id || !request.id)
+    if (!base() || !selected() || !owner() || localText() || busy() || connecting() || retention.editingBlocked() || !request.work_id || !request.id)
       return
     if (files.pending() || files.items().length) {
       notice.set(l("引用工单前请先移除文件。", "Remove the files before citing a work item."))
@@ -211,16 +225,23 @@ export function createConversation(primary: Primary | false = false, restoreBack
   const projectTab = signal("sessions"),
     showAutomation = signal(false),
     palette = signal(false)
-  function openProjects(tab = "sessions") {
+  let projectLink: ProjectTicketLink | undefined
+  function openProjects(tab = "sessions", link?: ProjectTicketLink) {
     if (!base() || busy() || connecting()) return
+    projectLink = link
     projectTab.set(tab)
     panel.set("projects")
+  }
+  function takeProjectLink() {
+    const link = projectLink
+    projectLink = undefined
+    return link
   }
   const inspectorTab = signal<InspectorTab>("details")
   const draftUltra = signal(false),
     appearance = signal<Appearance>("system"),
     panel = signal<
-      "settings" | "connection" | "providers" | "session" | "projects" | "discussions" | "discussionGuest" | null
+      "settings" | "connection" | "providers" | "session" | "projects" | "ledger" | "followups" | "discussions" | "discussionGuest" | null
     >(null)
   const localRecovery = signal(false)
   const reviewRoom = signal<{ profile: string; resource: string; actor: string } | undefined>(undefined)
@@ -233,6 +254,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
   // Menu, batch and maintenance operations may intentionally reload a session.
   // Only the operation that owns their lock can end it, even after enter().
   const busy = Object.assign(() => sessionBusy() || actionBusy(), { set: actionBusy.set })
+  const { current: goalMemory, forget: forgetGoals } = createGoalMemory({ base, selected, owner, connecting, capabilities, info })
   const running = signal(false),
     runId = signal<string | null>(null)
   const monitoredCommand = computed(() => (running() ? null : commandWait(info(), rows())))
@@ -279,13 +301,16 @@ export function createConversation(primary: Primary | false = false, restoreBack
     defaultsRead = 0,
     destroyed = false,
     themeRevision = 0
+  const photoReview = signal<Draft["photo"]>(undefined)
+  const photoMismatch = signal(false)
+  const refusedPhotos = signal(false)
   const quickDraft = signal(false)
   const localText = () => quickDraft() || info()?.localText === true || (isLocalTextChatId(selected()) && !info())
   // Memory belongs to the connection that populated the editor. Revocation
   // must never change its destination to the next host on this port.
   const draftPrefix = () => JSON.stringify([base(), connected()?.memory, connected()?.owner ?? owner()]) + "\0"
   const draftKey = (sid = selected()) =>
-    draftPrefix() + (sid || "\0" + JSON.stringify([projectId(), workspacePath(), quickDraft()]))
+    draftPrefix() + (sid || photoReview()?.from.session || "\0" + JSON.stringify([projectId(), workspacePath(), quickDraft()]))
   const detachedScope = () => admittedHere() && (!connected() || owner()) ? draftPrefix() : undefined
   const ownedDraft = (value?: DetachedDraft) => value && value.scope === detachedScope() ? value : undefined
   const detachedDraft = () => ownedDraft(detached())
@@ -315,8 +340,21 @@ export function createConversation(primary: Primary | false = false, restoreBack
     const saved = sid === selected() ? detachedDraft() : ownedDraft(drafts.get(draftKey(sid))?.detached)
     return !!saved || !!peer()?.hasDetachedDraft(sid)
   }
-  const attachmentsLocked = () => !base() || busy() || connecting() || destroyed || localText()
-  const images = imageDraft(draftKey, attachmentsLocked, notice.set)
+  const attachmentsLocked = () => !base() || busy() || connecting() || destroyed
+  const cannotAttach = (): boolean => attachmentsLocked() || retention.editingBlocked()
+  const activePhotoSource = () => photoSource(base(), selected(), info(), refusedPhotos())
+  const canStagePhotos = () => owner() && admittedHere() && localText() && !!activePhotoSource()
+  const textOnlyPhotos = () => localText() || refusedPhotos()
+  const images = imageDraft(draftKey, {
+    add: () => cannotAttach() || (localText() && !canStagePhotos()),
+    // A Quick chat can become read-only or disappear with a local photo still blocking handoff.
+    remove: attachmentsLocked,
+  }, notice.set)
+  const vision = imageAdmission(() => textOnlyPhotos() ? [] : images.items(), owner, () => {
+    if (!selected()) return draftModel()
+    const current = info()
+    return current?.provider && current.model ? { provider: current.provider, model: current.model } : null
+  })
   const fileTarget = (seen = info()) =>
     JSON.stringify([
       draftKey(), seen?.birth, seen?.created, seen?.projectId, seen?.workspace,
@@ -324,13 +362,49 @@ export function createConversation(primary: Primary | false = false, restoreBack
       seen?.expectedRootMode, selected() ? seen?.mode : draftUltra(),
       selected() ? seen?.permission : draftPermission(), selected() ? seen?.dispatchInherits : undefined,
     ])
+  async function checkImages(mode: "chat" | "guidance" | "protected") {
+    const g = generation, destination = fileTarget()
+    const review = vision.review(base(), () => valid(g) && !executionBlocked() && destination === fileTarget())
+    if (!review) return
+    try {
+      // Protected sends check both ticket scope and the Root after the image route.
+      const snapshot = mode !== "protected" && selected() ? readSession(target()) : undefined
+      const [fresh] = await Promise.all([snapshot, review.verify()])
+      if (!review.current() || (fresh && (destination !== fileTarget(fresh) ||
+          (mode === "guidance" ? !fresh.running || fresh.waiting || !fresh.executionAllowed : !fresh.canSend)))) {
+        if (valid(g) && selected()) void refreshInfo(g)
+        throw Error()
+      }
+      return { current: review.current }
+    } catch {
+      if (valid(g)) notice.set(reviewImages())
+    }
+  }
+  const inaccessible = signal(false)
+  // Reviewing a changed destination replaces the wrapper but not the local
+  // parts. Never renew their login witness on re-entry or after a submission.
+  const unsentFiles = new WeakMap<ReviewedFile["parts"], () => boolean>()
+  function attachedFile(file: ReviewedFile) {
+    const sid = selected(), seen = info()
+    if (!owner() || !admittedHere() || !sid || !seen?.birth || seen.localText) return
+    const account = captureAccount(), lifetime = { birth: seen.birth, created: seen.created }
+    unsentFiles.set(file.parts, () => {
+      const current = observedLifetime(sid)
+      return account() && sid === selected() && !!current && matchesLifetime(lifetime, current)
+    })
+  }
+  function canDiscardFiles() {
+    return inaccessible() && !info() && !retention.busy() && !!files.items().length &&
+      files.items().every(file => unsentFiles.get(file.parts)?.())
+  }
   const files = fileDraft(
     fileTarget,
-    () => attachmentsLocked() || images.loading() || Boolean(selected() && !info()),
+    () => cannotAttach() || localText() || !!photoReview() || images.loading() || Boolean(selected() && !info()),
     notice.set,
+    attachedFile,
   )
   function pickFile() {
-    if (workReference()) return
+    if (workReference() || photoReview()) return
     if (selected() && !info()?.expectedRootMode) return notice.set(unverifiedFiles())
     void files.pick()
   }
@@ -340,7 +414,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
   // Native Undo can bring back the old text after a full deletion. Keep
   // edits private until this input's undo history is retired. An empty input
   // itself is neither a draft nor a reason to block a handoff.
-  const protectedDraft = () => protectedScope() !== undefined && hasContent(content())
+  const protectedDraft = () => !!photoReview() || protectedScope() !== undefined && hasContent(content())
   const matchesContext = (expected?: Pick<api.SendOptions, "prompt" | "skillIds">) =>
     !workReference() && !localText() && prompt() === (expected?.prompt ?? "") &&
     skillIds().length === (expected?.skillIds?.length ?? 0) &&
@@ -360,15 +434,25 @@ export function createConversation(primary: Primary | false = false, restoreBack
     protectedScope.set(hasContent(next) ? authority() : undefined)
     draft.set(next.text)
     images.replace(next.images)
+    next.files.forEach(attachedFile)
     files.replace(next.files)
   })
   const withdrawals: ReturnType<typeof withdrawnDrafts> = withdrawnDrafts({
     target,
     snapshot: info,
+    inaccessible,
+    captureAccount,
     free: () => info()?.executionAllowed === true && !locked() && matchesContext() && !hasContent(content()) && !retention.current() && !retention.busy(),
     apply: applyDraft,
     report: notice.set,
   })
+  // A successful photo transfer retires the source slot. Its separate drafts
+  // must stay visible there until the user explicitly handles them.
+  function separateDraftKind() {
+    if (detachedDraft()) return "detached"
+    if (sideQuestion() || sideIntent() || sideQuote()) return "side"
+    if (withdrawals.items().length) return "withdrawn"
+  }
   // Handoff and the management sheet must describe exactly the same profile.
   // A draft at another origin can only be resolved by returning to its host.
   function waitingDrafts() {
@@ -388,17 +472,26 @@ export function createConversation(primary: Primary | false = false, restoreBack
     workspace: workspacePath,
     target: (snapshot) => JSON.stringify([generation, fileTarget(snapshot)]),
     // This identity must survive a restart, unlike an in-flight picker visit.
-    guidanceTarget: () => fileTarget(),
+    guidanceTarget(withImages) {
+      if (!withImages) return fileTarget()
+      const route = vision.routeKey()
+      return route && JSON.stringify([fileTarget(), route])
+    },
     allowed: storeAllowed,
     manualReceipt: () => !!firstDelivery(),
     quick: localText,
+    photoOrigin: () => photoReview()?.from.session,
     stale: () => protectedScope() !== undefined && hasContent(content()) && protectedScope() !== authority(),
     locked,
     matchesContext,
-    recalled: () => recovery.canRestore(),
+    recovery: () => recovery,
     content,
     apply: applyDraft,
     resolved(session) {
+      if (photoReview() && !hasDraftContent()) {
+        drafts.delete(draftKey())
+        enter(session)
+      }
       void refreshList()
       if (session === selected()) refreshCurrent()
       notice.set(l("消息已确认送达。", "Message delivery confirmed.") + " " + session)
@@ -408,8 +501,8 @@ export function createConversation(primary: Primary | false = false, restoreBack
       for (const [key, previous] of drafts)
         if (previous.id === id) drafts.set(key, { ...previous, id: undefined, signature: undefined })
     },
-    pendingElsewhere: () => !!firstDelivery() || hasDraftContent() || !!detachedDraft() || !!sideQuestion() || !!sideIntent() || !!sideQuote() || !!workReference() ||
-      !!withdrawals.items().length || waitingDrafts().length > 0,
+    pendingElsewhere: () => !!firstDelivery() || hasDraftContent() || !!separateDraftKind() || !!workReference() ||
+      waitingDrafts().length > 0,
   })
   const recovery = composerRecovery({
     enabled: storeAllowed,
@@ -423,15 +516,20 @@ export function createConversation(primary: Primary | false = false, restoreBack
     info,
     draft,
     hasWork: () => !!workReference(),
+    copiesReady: retention.copiesReady,
     transient: () => !!firstDelivery() || protectedDraft() || !!retention.current() || !!images.items().length || !!files.items().length || !!skillIds().length || !!prompt(),
   })
   const valid = (g: number) => !destroyed && g === generation
   const sameService = (g: number) => !destroyed && g === serviceGeneration
-  function captureVisit() {
-    const g = generation, service = serviceGeneration, visit = connected(), admitted = owner()
+  function captureAccount() {
+    const service = serviceGeneration, visit = connected(), admitted = owner()
     const account = sameAuthorization(base())
-    return () => valid(g) && sameService(service) && visit === connected() && admitted === owner() &&
+    return () => sameService(service) && visit === connected() && admitted === owner() &&
       account() && admittedHere() && (!primary || primary.base() === base())
+  }
+  function captureVisit() {
+    const g = generation, account = captureAccount()
+    return () => valid(g) && account()
   }
   let closeLocal: (() => void) | undefined
   const clearStream = () => {
@@ -459,16 +557,28 @@ export function createConversation(primary: Primary | false = false, restoreBack
   function hasDraftContent() {
     return Boolean(draft() || images.loading() || images.items().length || files.pending() || files.items().length || skillIds().length || prompt())
   }
-  function remember() {
+  function remember(suspending = false) {
     if (!base()) return
     const key = draftKey(),
       old = drafts.get(key)
+    const photo = photoReview()
+    // Revoking a visit makes its receipt invisible before the host exit is
+    // delivered. Keep the review intact until that same profile reconnects.
+    if (photo && !suspending && !firstDelivery() && !retention.current() && matchesContext() && !files.items().length &&
+      (!photoMismatch() || !hasDraftContent())) {
+      if (photoMismatch()) drafts.delete(key)
+      else drafts.set(key, { ...photo.before, text: draft(), images: images.items() })
+      return
+    }
     drafts.set(key, {
       ...old,
       firstDelivery: firstDelivery() ?? old?.firstDelivery,
+      photo: photoReview(),
+      refusedPhotos: refusedPhotos(),
       lifetime: activeLifetime ?? old?.lifetime,
       detached: detached(),
       recall: recovery.recall(),
+      checkpoint: suspending ? recovery.checkpoint() : undefined,
       text: draft(),
       reference: workReference(),
       images: images.items(),
@@ -498,10 +608,13 @@ export function createConversation(primary: Primary | false = false, restoreBack
       if (!sameService(service) || seq !== listRead) return
       const unique = new Map((more ? list() : []).map((s) => [s.id, s]))
       for (const item of page.items) unique.set(item.id, item)
-      list.set([...unique.values()])
-      total.set(page.total)
-      features.set(page.features)
-      supportsStateFirst.set(page.supportsStateFirst)
+      // A missing row means deletion only when this same index is complete.
+      batch(() => {
+        list.set([...unique.values()])
+        total.set(page.total)
+        features.set(page.features)
+        supportsStateFirst.set(page.supportsStateFirst)
+      })
     } catch (e) {
       if (sameService(service) && seq === listRead) notice.set(messageOf(e))
     }
@@ -586,8 +699,11 @@ export function createConversation(primary: Primary | false = false, restoreBack
     const seq = ++infoRead,
       ref = target(),
       liveAtRead = lines().liveVersion
+    let readingSession = true
+    inaccessible.set(false)
     try {
       const value = await readConfirmedSession(ref)
+      readingSession = false
       if (!valid(g) || seq !== infoRead) return
       const previous = observedLifetime(ref.session)
       if (previous && !matchesLifetime(previous, value)) {
@@ -648,6 +764,11 @@ export function createConversation(primary: Primary | false = false, restoreBack
           ? e.status === 408 || e.status === 429 || e.status >= 500
           : e instanceof TypeError || (e instanceof Error && e.name === "AbortError")
         interruptedWithdrawal = temporary ? info() ?? interruptedWithdrawal : undefined
+        // A failure of the later active-run lookup says nothing about the session.
+        const status = readingSession && e instanceof BambooResponseError ? e.status : undefined
+        if (readingSession && !temporary) forgetGoals()
+        inaccessible.set(status === 403 || status === 404)
+        if ((inaccessible() || status === 401) && files.pending()) files.cancel()
         info.set(null)
         notice.set(messageOf(e))
         if (isLocalTextChatId(ref.session) && running() && attempt < 3) {
@@ -734,6 +855,9 @@ export function createConversation(primary: Primary | false = false, restoreBack
     }
   }
   function enter(sid: string, project = "", path = "", quick = false) {
+    pathReview.cancel()
+    const review = sid ? drafts.get(draftKey(sid))?.photo : undefined
+    if (review) sid = ""
     recovery.leave()
     clearStream()
     const g = ++generation
@@ -746,9 +870,12 @@ export function createConversation(primary: Primary | false = false, restoreBack
       searchJump.set(null)
       browserAttached.set(false)
       browserRequest.set(null)
-      workFocus.set("")
+      workFocus.set({ ticket: "", request: 0 })
+      projectLink = undefined
       contextOpen.set(false)
       showAutomation.set(false)
+      photoReview.set(review)
+      photoMismatch.set(false)
       quickDraft.set(!sid && quick)
       selected.set(sid)
       dock.restore()
@@ -756,6 +883,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       workspacePath.set(sid ? "" : path)
       const saved = drafts.get(draftKey(sid))
       firstDelivery.set(saved?.firstDelivery)
+      refusedPhotos.set(!!saved?.refusedPhotos)
       detached.set(ownedDraft(saved?.detached))
       command.set(null)
       workReference.set(saved?.reference)
@@ -764,6 +892,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       sideQuote.set(saved?.sideQuote ?? "")
       images.replace(saved?.images ?? [])
       files.replace(saved?.files ?? [])
+      inaccessible.set(false)
       withdrawals.replace(saved?.withdrawn ?? [])
       protectedScope.set(saved?.protectedScope)
       skillIds.set(saved?.skillIds ?? [])
@@ -780,6 +909,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       todo.set([])
       todoError.set("")
       taskLoading.set(false)
+      recovery.resume(saved?.checkpoint)
       recovery.recall.set(saved?.recall)
       draft.set(saved?.text ?? "")
       pickedModel = saved?.pickedModel ?? false
@@ -791,7 +921,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       draftEffort.set(saved && (pickedEffort || started) ? saved.effort : defaultEffort)
       draftUltra.set(!quick && (saved && (pickedEffort || started) ? saved.ultra : defaultUltra))
     })
-    if (base() && localRecovery()) void Storage.setItem(sessionKey(base()), sid).catch(() => {})
+    if (base() && localRecovery()) void Storage.setItem(sessionKey(base()), review?.from.session ?? sid).catch(() => {})
     if (!sid) return
     if (!isLocalTextChatId(sid)) watchOrdinary(g)
     void Promise.all([refreshHistory(g), refreshInfo(g)]).finally(() => {
@@ -881,7 +1011,10 @@ export function createConversation(primary: Primary | false = false, restoreBack
     if (sid === selected()) remember()
     const previous = drafts.get(key)
     if (cleared && previous) drafts.set(key, { ...previous, id: undefined, signature: undefined })
-    if (sid === selected()) enter(sid)
+    if (sid === selected()) {
+      if (cleared) forgetGoals()
+      enter(sid)
+    }
   }
   function forgetSession(sid: string, deleted: SessionLifetime) {
     peer()?.forgetSession(sid, deleted)
@@ -919,9 +1052,50 @@ export function createConversation(primary: Primary | false = false, restoreBack
       notice.set("清理结果待核实，请从刷新后的列表选择会话")
     }
   }
+  // The review occupies the source draft's slot. Selecting another session
+  // parks it there, leaving any existing ordinary first message untouched.
+  const photoOffer = () => textOnlyPhotos() && !!images.items().length
+  const freeForPhotos = () => !firstDelivery() && admittedHere() && owner() && !busy() && !connecting() && !running() &&
+    !images.loading() && !files.pending() && !files.items().length && !workReference() &&
+    !prompt() && !skillIds().length && !retention.current() && !retention.busy()
+  const canMovePhotos = () => photoOffer() && !recovery.canRestore() && !separateDraftKind() && freeForPhotos() && !!activePhotoSource()
+  function movePhotos() {
+    const from = activePhotoSource()
+    if (!canMovePhotos() || !from) return
+    remember()
+    const key = draftKey(), source = drafts.get(key)!
+    const before = { ...source, text: "", images: [], recall: undefined, signature: undefined, id: undefined }
+    drafts.set(key, {
+      photo: { from, before }, text: draft(), images: images.items(), model: defaultModel,
+      permission: "default", pickedPermission: true, effort: defaultEffort, ultra: false, pickedEffort: true,
+    })
+    enter(from.session)
+  }
+  const canReturnPhotos = () => !!photoReview() && freeForPhotos()
+  async function checkPhotoSource(g: number) {
+    const review = photoReview()
+    if (!review) return false
+    const current = () => valid(g) && admittedHere() && owner() && photoReview() === review
+    const verified = await verifyPhotoSource(base(), review.from, current)
+    if (current()) photoMismatch.set(!verified)
+    return verified && current()
+  }
+  async function returnPhotos() {
+    const review = photoReview(), g = generation
+    if (!review || !canReturnPhotos()) return
+    sessionBusy.set(true)
+    try {
+      if (!await checkPhotoSource(g) || !valid(g)) return
+      const restored = { ...review.before, text: draft(), images: images.items() }
+      drafts.set(draftKey(), restored)
+      enter(review.from.session)
+    } finally {
+      if (valid(g)) sessionBusy.set(false)
+    }
+  }
   function setWorkspace(project: string, path: string) {
     if (busy() || connecting() || !base()) return
-    if (!selected() && !quickDraft() && project === projectId() && path === workspacePath()) return
+    if (!selected() && !quickDraft() && !photoReview() && project === projectId() && path === workspacePath()) return
     remember()
     enter("", project, path)
   }
@@ -958,9 +1132,9 @@ export function createConversation(primary: Primary | false = false, restoreBack
   function detach(interrupted: boolean) {
     const visit = connected()
     if (interrupted && visit?.id && visit.memory === visit.id) {
-      remember()
+      remember(true)
       suspended.set(new Map(suspended()).set(visit.id, {
-        prefix: draftPrefix(), session: selected(), project: projectId(), path: workspacePath(), quick: quickDraft(),
+        prefix: draftPrefix(), session: photoReview()?.from.session || selected(), project: projectId(), path: workspacePath(), quick: quickDraft(),
         // Loss of admission hides the copy action before suspension runs.
         // Keep the guard for the old profile even if its editors are empty.
         unsaved: retention.blocksHandoff() || detached()?.scope === draftPrefix(),
@@ -1001,6 +1175,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       groups.set([])
       list.set([])
       owner.set(false)
+      vision.update()
       capabilities.set([])
       features.set([])
       total.set(0)
@@ -1171,6 +1346,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
         localRecovery.set(restoreLocal)
         base.set(origin)
         owner.set(admitted)
+        vision.update(provider)
         capabilities.set(caps)
         address.set(origin)
         list.set(page.items)
@@ -1218,6 +1394,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
   async function refreshDefaults(snapshot?: ProviderSnapshot) {
     if (!snapshot) return
     void peer()?.refreshDefaults(snapshot)
+    vision.update(snapshot)
     const origin = base(),
       service = serviceGeneration,
       seq = ++defaultsRead
@@ -1256,6 +1433,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
   function invalidateRouting() {
     ++defaultsRead
     routingInvalid.set(true)
+    vision.update()
     groups.set([])
     peer()?.invalidateRouting()
   }
@@ -1275,6 +1453,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     if (!verified) {
       if (sameService(revision)) {
         owner.set(false)
+        vision.update()
         if (localRecovery()) void discardDiscussionDrafts(origin)
         magpieConnection.set(null)
         magpieReview.set(null)
@@ -1354,7 +1533,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     const attempt = firstDelivery()
     if (!attempt) return false
     const previous = drafts.get(draftKey())
-    return !attempt.current() || previous?.id !== attempt.id || previous.signature !== preparedSend().sig
+    return !!photoReview() || !attempt.current() || previous?.id !== attempt.id || previous.signature !== preparedSend().sig
   }
   function discardFirstDelivery(attempt: FirstDelivery) {
     if (locked() || firstDelivery() !== attempt) return
@@ -1364,11 +1543,70 @@ export function createConversation(primary: Primary | false = false, restoreBack
     firstDelivery.set(undefined)
     notice.set("")
   }
+  function dropTarget() {
+    if (!owner() || !loopback(base()) || executionBlocked() || attachmentsLocked() || files.pending() ||
+      loading() || running() || localText() || photoReview() || photoOffer() || workReference() ||
+      recovery.canRestore() || firstDelivery() || retention.current() || contextOpen() || panel() ||
+      (selected() && (!info()?.canSend || !info()?.expectedRootMode)) ||
+      (selected() === "bamboo-default-supervisor" && info()?.mode === "ultra")) return ""
+    return JSON.stringify([generation, serviceGeneration, editor.visit(), fileTarget()])
+  }
+  async function verifyDrop(current = () => true) {
+    const g = generation, destination = fileTarget(), same = sameAuthorization(base())
+    if (!current() || !await checkOwner(base()) || !valid(g) || !same() || !current()) return false
+    const latest = selected() ? await readSession(target()) : undefined
+    return valid(g) && same() && current() && (!latest || (latest.canSend && destination === fileTarget(latest)))
+  }
+  const pathReview = createPathReview({
+    text: draft,
+    workspace: () => selected() ? info()?.workspace ?? "" : workspacePath(),
+    // busy() includes the full attachment lock, including another image
+    // reader. The active reader itself must be able to recheck dropTarget.
+    target: () => retention.busy() ? "" : dropTarget(),
+    verify: verifyDrop,
+    protect() {
+      protectedScope.set(authority())
+    },
+    report: notice.set,
+  })
+  async function dropFiles(event: FileDrop, end: number, receiver: Parameters<typeof editor.bind>[0]) {
+    const visit = dropTarget(), field = editor.ready()
+    if (!visit || !field || field !== receiver || retention.busy() || pathReview.saving()) return
+    const { references, pictures } = splitDrop(event)
+    if (!references.length && !pictures.length) return
+    if (pictures.length) {
+      const same = sameAuthorization(base()), before = draft()
+      const active = () => same() && visit === dropTarget() && field === editor.ready() && before === draft() &&
+        (!selected() || online()) && !retention.blocksSend()
+      if (!active()) return
+      pathReview.cancel()
+      let confirmed = false
+      const current = await images.load(async (existing, valid) => {
+        if (!await verifyDrop(valid).catch(() => false)) throw Error(reviewImages())
+        let warning = ""
+        const result = await readPictures(existing, pictures, valid, message => { warning = message })
+          .then(items => ({ items }), error => ({ error }))
+        confirmed = await verifyDrop(valid).catch(() => false)
+        if (!confirmed) throw Error(reviewImages())
+        if ("error" in result) throw result.error
+        if (warning) notice.set(warning)
+        return result.items
+      }, active)
+      if (!current || !confirmed || !active()) return
+    }
+    // Opening a path review while the reader owns the draft would cancel it.
+    // A rejected picture still leaves independent file references reviewable.
+    pathReview.drop(references, end)
+  }
   const canSend = () =>
     Boolean(
-      base() &&
+      base() && !pathReview.pending() &&
       !firstBlocked() &&
       !retention.blocksSend() &&
+      !photoOffer() &&
+      (!photoReview() || (!!draftModel() && !retention.uncertain() && !files.items().length && matchesContext() &&
+        draftPermission() === "default" && !draftUltra())) &&
+      !vision.status()?.blocked &&
       !executionBlocked() &&
       (!workReference() || (!!selected() && !localText() && owner())) &&
       (!localText() ||
@@ -1388,9 +1626,33 @@ export function createConversation(primary: Primary | false = false, restoreBack
       !running() &&
       (!selected() || (online() && info()?.canSend)),
     )
+  function personalTarget() {
+    const seen = info()
+    if (destroyed || !base() || selected() !== DEFAULT_SUPERVISOR_SESSION_ID || !owner() || connecting() ||
+        !seen?.created || !Number.isFinite(Date.parse(seen.created)) || seen.assistantTitleVersion === undefined ||
+        localText() || panel()) return ""
+    return JSON.stringify([generation, fileTarget(), capabilities(), seen.assistantTitleVersion])
+  }
+  function personalBlock() {
+    if (!personalTarget() || !capabilities().includes(PERSONAL_ASSISTANT_FEATURE) || locked() || loading() ||
+        running() || executionBlocked() || !info()?.canSend || !info()?.expectedRootMode ||
+        retention.busy() || retention.blocksSend() || contextOpen()) return "busy"
+    if (hasDraftContent() || workReference() || detachedDraft() || sideQuestion() || recovery.canRestore() ||
+        retention.current()) return "draft"
+    return null
+  }
+  function fillPersonalDraft(target: string, value: string) {
+    if (!target || personalTarget() !== target || personalBlock() || !value.trim()) return false
+    // Reuse protected admission so a change in routing cannot turn this
+    // personal request into a ticket when the user later sends the draft.
+    applyDraft({ text: value, images: [], files: [] })
+    return true
+  }
   async function send() {
+    if (pathReview.pending() || images.loading()) return
     if (busy() || connecting() || running() || executionBlocked() || files.pending() || retention.blocksSend() || firstBlocked()) return
     const input = draft().trim()
+    if (photoOffer() || (photoReview() && !canSend())) return
     if (files.items().length && /^\/(compact|workflow|side|loop|goal)(?:\s|$)/i.test(input)) {
       notice.set(l("运行命令前请先移除文件。", "Remove the files before running a command."))
       return
@@ -1507,8 +1769,12 @@ export function createConversation(primary: Primary | false = false, restoreBack
       !pickedPermission && draftPermission() === defaultPermission && defaultPermission !== "default"
     const guarded = !!(reviewed.length || protectedDraft() || (retention.current() && !retention.memoryOnly()))
     const destination = fileTarget()
+    // Bamboo treats a bound Ultra Supervisor as ticket ingress, even without
+    // a thread ID. That endpoint rejects the ordinary Root precondition.
+    const ordinaryPhoto = images.items().length && !workReference() &&
+      !(oldSid === "bamboo-default-supervisor" && info()?.mode === "ultra")
     const options = {
-      expectedRootMode: oldSid && guarded ? info()?.expectedRootMode : undefined,
+      expectedRootMode: oldSid && (guarded || ordinaryPhoto) ? info()?.expectedRootMode : undefined,
       model,
       reference: workReference(),
       projectId: projectId(),
@@ -1539,7 +1805,13 @@ export function createConversation(primary: Primary | false = false, restoreBack
     const { original, reviewed, text, oldSid, key, guarded, destination, options, sig, inheritedUpload, policyChanged } = preparedSend()
     const old = drafts.get(key)
     const id = old?.signature === sig && old.id ? old.id : crypto.randomUUID()
+    if (options.images.length && exceedsChatLimit(api.chatRequest(oldSid || undefined, text, id, options))) {
+      notice.set(tr("image_request_rejected"))
+      return
+    }
     const sending: Draft = {
+      photo: photoReview(),
+      refusedPhotos: refusedPhotos(),
       text: original,
       files: reviewed,
       ...options,
@@ -1551,8 +1823,8 @@ export function createConversation(primary: Primary | false = false, restoreBack
     drafts.set(key, sending)
     const sendingGeneration = generation
     const previous = firstDelivery()
+    const source = photoReview()?.from.session
     let attempted: FirstDelivery | undefined
-    recovery.submit()
     sessionBusy.set(true)
     notice.set("")
     try {
@@ -1562,9 +1834,12 @@ export function createConversation(primary: Primary | false = false, restoreBack
         if (!valid(sendingGeneration)) return
         if (!authorized || version !== serviceVersion || firstDelivery() !== previous || firstBlocked()) {
           firstDelivery.set({ id: previous.id, current: () => false })
-          return recovery.finish(false)
+          return
         }
       }
+      if (photoReview() && (!await checkPhotoSource(sendingGeneration) || !valid(sendingGeneration))) return
+      const photos = options.images.length ? await checkImages(guarded ? "protected" : "chat") : undefined
+      if (options.images.length && !photos) return
       if (inheritedUpload) {
         // An inherited permission is omitted on the wire. Do not upload to
         // a different default or convert a previous elevation to an override.
@@ -1584,13 +1859,17 @@ export function createConversation(primary: Primary | false = false, restoreBack
         if (!fresh.canSend || !options.expectedRootMode || executionBlocked() || workReference() ||
           destination !== fileTarget(fresh) || reviewed.some((file) => file.destination !== destination)) {
           void refreshInfo(sendingGeneration)
-          throw Error(unverifiedFiles())
+          throw Error(photos && !reviewed.length ? reviewImages() : unverifiedFiles())
         }
+        if (photos && !photos.current()) throw Error(reviewImages())
       }
+      recovery.submit()
+      const unconfirmed = retention.uncertain()
       const held = await retention.begin(id, options)
       if (!valid(sendingGeneration)) return
       if (inheritedUpload && policyChanged()) throw Error(recheckPermission())
       if (executionBlocked() || (guarded && destination !== fileTarget())) throw Error(unverifiedFiles())
+      if (photos && !photos.current()) throw Error(reviewImages())
       if (previous && (firstDelivery() !== previous || firstBlocked())) return recovery.finish(false)
       if (!oldSid && !options.localText && !held) {
         attempted = previous ?? firstAttempt(id)
@@ -1598,8 +1877,18 @@ export function createConversation(primary: Primary | false = false, restoreBack
         // Leave a manual-only marker for remember() without changing the live UI.
         sending.firstDelivery = { id, current: () => false }
       }
-      const receipt = await api.submit(base(), oldSid || undefined, text, id, options)
+      // Once submitted, even a missing receipt must go through delivery review.
+      for (const file of reviewed) unsentFiles.delete(file.parts)
+      const receipt = await api.submit(base(), oldSid || undefined, text, id, options).catch(async error => {
+        if (valid(sendingGeneration) && !unconfirmed && error instanceof api.TextOnlyPhotoError) {
+          refusedPhotos.set(true)
+          if (held && retention.memoryOnly(held)) await retention.accepted(held)
+        }
+        throw error
+      })
       if (!valid(sendingGeneration)) return
+      if (source && (receipt.messageId !== id || !photoDestination(source, receipt.session)))
+        throw Error(tr("desktop_uncertain"))
       if ((held || previous) && receipt.messageId !== id)
         throw Error(l("发送结果待核对。", "Check the delivery status."))
       if (held) {
@@ -1872,12 +2161,14 @@ export function createConversation(primary: Primary | false = false, restoreBack
       .catch(() => {})
   return {
     preferences,
+    goalMemory,
     resumeProfile,
     reviewCredentials,
     recoverableProfile,
     forgetSuspended,
     dock,
     localText,
+    photoReview, photoOffer, photoMismatch, separateDraftKind, canMovePhotos, movePhotos, canReturnPhotos, returnPhotos, canStagePhotos,
     localRecovery,
     reviewRoom,
     flushForReturn: recovery.flush,
@@ -1891,7 +2182,9 @@ export function createConversation(primary: Primary | false = false, restoreBack
     withdrawalWitness: () => interruptedWithdrawal,
     protectedDraft,
     editor,
+    personalTarget, personalBlock, fillPersonalDraft,
     textSaveFailed: recovery.saveFailed,
+    priorText: recovery.priorText,
     waitingDrafts,
     recall: recovery.choose,
     canRestore: recovery.canRestore,
@@ -1905,7 +2198,8 @@ export function createConversation(primary: Primary | false = false, restoreBack
     searchJump,
     browserAttached,
     browserRequest,
-    workFocus,
+    workFocus: () => workFocus().ticket,
+    workRequest: workFocus,
     openWork,
     referenceWork,
     workReference,
@@ -1929,14 +2223,30 @@ export function createConversation(primary: Primary | false = false, restoreBack
     setWorkspace,
     contextOpen,
     openProjects,
+    takeProjectLink,
     projectTab,
     showAutomation,
     automation,
     palette,
     images,
+    imageStatus: vision.status,
+    checkImages,
     files,
+    canDiscardFiles,
     pickFile,
+    pathReview,
+    dropFiles,
     skillIds,
+    skillDraftIdentity: () => JSON.stringify([serviceGeneration, generation, fileTarget()]),
+    clearDisabledSkills(disabled: Set<string>) {
+      if (!disabled.size) return
+      const keep = (id: string) => !disabled.has(id)
+      if (skillIds().some((id) => disabled.has(id))) skillIds.set(skillIds().filter(keep))
+      for (const [key, item] of drafts) {
+        if (key.startsWith(draftPrefix()) && item.skillIds?.some((id) => disabled.has(id)))
+          drafts.set(key, { ...item, skillIds: item.skillIds.filter(keep) })
+      }
+    },
     prompt,
     reloadSession,
     afterCleanup,

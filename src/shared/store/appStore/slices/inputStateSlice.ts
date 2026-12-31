@@ -21,6 +21,8 @@ export interface InputState {
   content: string;
   /** Runtime-only CAS token. Every content mutation receives a unique value. */
   contentRevision: number;
+  /** Imported, restored and quoted content is excluded from predictions and automatic recovery. */
+  protectedDraft?: boolean;
   referenceText: string | null;
   attachments: Attachment[];
   /** Explicit picker state. Missing means follow the configured/session value. */
@@ -35,6 +37,8 @@ export interface InputStateSliceState {
   inputStates: Record<string, InputState>;
 }
 
+type DraftContext = Pick<InputState, "attachments" | "referenceText">;
+
 export interface InputStateSliceActions {
   // Set input content for a chat
   setInputContent: (sessionId: string, content: string) => void;
@@ -43,6 +47,13 @@ export interface InputStateSliceActions {
     sessionId: string,
     expectedRevision: number,
     content: string,
+    options?: { protect: DraftContext } | { undoProtection: DraftContext },
+  ) => boolean;
+  takeSubmittedDraft: (sessionId: string, expected: InputState) => InputState | undefined;
+  fillEmptyDraft: (
+    sessionId: string,
+    expected: Pick<InputState, "contentRevision" | "attachments">,
+    draft: Pick<InputState, "content" | "attachments">,
   ) => boolean;
   // Atomically move the text and images together, only into an empty target draft.
   moveInputContentIfRevision: (
@@ -70,6 +81,12 @@ export interface InputStateSliceActions {
 }
 
 export type InputStateSlice = InputStateSliceState & InputStateSliceActions;
+
+function editDraft(current: InputState, change: Partial<InputState>): InputState {
+  const next = { ...current, ...change };
+  if (!next.content && !next.attachments.length) delete next.protectedDraft;
+  return next;
+}
 
 const INPUT_REASONING_BY_SESSION_LS_KEY = "chat_input_reasoning_by_session_v1";
 
@@ -176,32 +193,71 @@ export const createInputStateSlice: StateCreator<AppState, [], [], InputStateSli
     set((state) => ({
       inputStates: {
         ...state.inputStates,
-        [sessionId]: {
-          ...(state.inputStates[sessionId] || defaultInputStateForSession(sessionId)),
-          content,
-          contentRevision: nextInputContentRevision(),
-        },
+        [sessionId]: editDraft(state.inputStates[sessionId] || defaultInputStateForSession(sessionId), {
+          content, contentRevision: nextInputContentRevision(),
+        }),
       },
     })),
 
-  setInputContentIfRevision: (sessionId, expectedRevision, content) => {
+  setInputContentIfRevision: (sessionId, expectedRevision, content, options) => {
     let replaced = false;
     set((state) => {
       const current = state.inputStates[sessionId] || defaultInputStateForSession(sessionId);
       if (current.contentRevision !== expectedRevision) return state;
+      // Image and reference edits do not advance the text revision. Check
+      // both before publishing protected text to any draft subscribers.
+      const expected = options && ("protect" in options ? options.protect : options.undoProtection);
+      if (expected && (current.attachments !== expected.attachments ||
+          current.referenceText !== expected.referenceText)) return state;
       replaced = true;
+      const next = editDraft(current, {
+        content, contentRevision: nextInputContentRevision(),
+        ...(options && "protect" in options ? { protectedDraft: true } : {}),
+      });
+      // Only an editor history event restoring an ordinary draft can
+      // release non-empty text. Images have a separate protection lifetime.
+      if (options && "undoProtection" in options && !current.attachments.length) delete next.protectedDraft;
       return {
         inputStates: {
           ...state.inputStates,
-          [sessionId]: {
-            ...current,
-            content,
-            contentRevision: nextInputContentRevision(),
-          },
+          [sessionId]: next,
         },
       };
     });
     return replaced;
+  },
+
+  // Clear one submitted revision atomically. A later failure can only restore
+  // into this exact empty draft, even if the next writer types and erases.
+  takeSubmittedDraft: (sessionId, expected) => {
+    let released: InputState | undefined;
+    set((state) => {
+      const current = state.inputStates[sessionId];
+      if (!current || current.contentRevision !== expected.contentRevision ||
+          current.attachments !== expected.attachments || current.referenceText !== expected.referenceText) return state;
+      released = editDraft(current, { content: "", attachments: [], contentRevision: nextInputContentRevision() });
+      return { inputStates: { ...state.inputStates, [sessionId]: released } };
+    });
+    return released;
+  },
+
+  // An exchange must not expose a text-only intermediate draft to subscribers.
+  fillEmptyDraft: (sessionId, expected, draft) => {
+    let filled = false;
+    set((state) => {
+      const current = state.inputStates[sessionId] || defaultInputStateForSession(sessionId);
+      if (current.contentRevision !== expected.contentRevision || current.attachments !== expected.attachments ||
+          current.content || current.attachments.length || current.referenceText) return state;
+      filled = true;
+      return { inputStates: {
+        ...state.inputStates,
+        [sessionId]: {
+          ...current, content: draft.content, attachments: draft.attachments, protectedDraft: true,
+          contentRevision: nextInputContentRevision(),
+        },
+      } };
+    });
+    return filled;
   },
 
   moveInputContentIfRevision: (sourceSessionId, expected, targetSessionId) => {
@@ -217,14 +273,12 @@ export const createInputStateSlice: StateCreator<AppState, [], [], InputStateSli
       return {
         inputStates: {
           ...state.inputStates,
-          [sourceSessionId]: {
-            ...source,
-            attachments: [],
-            content: "",
-            contentRevision: nextInputContentRevision(),
-          },
+          [sourceSessionId]: editDraft(source, {
+            attachments: [], content: "", contentRevision: nextInputContentRevision(),
+          }),
           [targetSessionId]: {
             ...target,
+            ...(source.protectedDraft ? { protectedDraft: true } : {}),
             attachments: source.attachments,
             content: source.content,
             contentRevision: nextInputContentRevision(),
@@ -252,10 +306,7 @@ export const createInputStateSlice: StateCreator<AppState, [], [], InputStateSli
     set((state) => ({
       inputStates: {
         ...state.inputStates,
-        [sessionId]: {
-          ...(state.inputStates[sessionId] || defaultInputStateForSession(sessionId)),
-          attachments,
-        },
+        [sessionId]: editDraft(state.inputStates[sessionId] || defaultInputStateForSession(sessionId), { attachments }),
       },
     })),
 

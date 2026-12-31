@@ -1,9 +1,12 @@
 import { expect, test, type App } from "nsh/test"
-import { api, bootstrap, composerApp, root, supervisor, supervisorRoutes, type Routes } from "./composerHarness"
+import { api, bootstrap, composerApp, knownImageRoute, root, supervisor, supervisorRoutes, type Routes } from "./composerHarness"
 import { retentionKey } from "./DraftStorage"
 
 const input = "id:message-input"
 const queue = "id:guide-send"
+const check = "id:check-delivery"
+// Receipt actions mount after the failed delivery has been recorded.
+const waitForReceiptCheck = (app: App) => app.waitUntil(() => app.shows(check) && app.enabled(check))
 const writes = (app: App) => app.requests().filter((r) => r.method === "POST")
 const saved = (app: App) => JSON.parse(app.storage()[retentionKey] || "[]")[0]?.value
 
@@ -16,6 +19,7 @@ async function runningChat(id = "one", setup: {
     thinking_mode: ultra ? "ultra" : "standard", root_orchestration_only: ultra, ...setup.initial }
   let change: object = {}, owner = true
   const routes: Routes = {
+    ...knownImageRoute,
     ...(ultra ? supervisorRoutes(true, { available: true, readable: true, mutation_enabled: true,
       binding: { supervisor_session_id: supervisor } }) : {}),
     [api + "bootstrap"]: () => owner ? bootstrap : { status: 403 },
@@ -56,7 +60,7 @@ for (const id of ["one", supervisor]) {
     expect(app.enabled(queue)).toBe(false)
     expect(app.shows("id:guide-wait")).toBe(true)
     expect(app.value(input)).toBe("imported")
-    expect(app.shows("id:check-delivery")).toBe(false)
+    expect(app.shows(check)).toBe(false)
   })
 }
 
@@ -106,7 +110,7 @@ for (const change of [
     expect(writes(app).map(r => r.url)).toEqual([])
     expect(saved(app)).toEqual(original)
     expect(app.shows("id:photo-0")).toBe(true)
-    expect(app.shows("id:check-delivery")).toBe(false)
+    expect(app.shows(check)).toBe(false)
   })
 }
 
@@ -137,7 +141,7 @@ test("a legacy queue receipt remains reviewable without granting an unverified r
   await keepPhoto(app)
   await app.waitUntil(() => app.enabled(queue))
   await app.press(queue)
-  await app.waitUntil(() => app.enabled("id:check-delivery"))
+  await waitForReceiptCheck(app)
   const storage = app.storage(), records = JSON.parse(storage[retentionKey])
   delete records[0].value.delivery.guidanceTarget
   const { app: next } = await runningChat("one", { storage: { ...storage, [retentionKey]: JSON.stringify(records) } })
@@ -146,7 +150,7 @@ test("a legacy queue receipt remains reviewable without granting an unverified r
   await next.waitFor("id:photo-0")
   expect(next.enabled(queue)).toBe(false)
   expect(next.shows("id:guide-changed")).toBe(true)
-  expect(next.enabled("id:check-delivery")).toBe(true)
+  expect(next.enabled(check)).toBe(true)
   expect(writes(next)).toEqual([])
 })
 
@@ -156,7 +160,7 @@ test("an activation retry cannot follow a changed destination across restarts", 
   await keepPhoto(app)
   await app.waitUntil(() => app.enabled(queue))
   await app.press(queue)
-  await app.waitUntil(() => app.enabled("id:check-delivery"))
+  await waitForReceiptCheck(app)
   const before = app.storage()
   expect(before[retentionKey].includes(initial.workspace_path)).toBe(false)
   expect(before[retentionKey].includes(initial.project_id)).toBe(false)
@@ -174,7 +178,7 @@ test("an activation retry cannot follow a changed destination across restarts", 
     expect(writes(other).length).toBe(0)
     expect(other.enabled(queue)).toBe(false)
     expect(other.shows("id:guide-changed")).toBe(true)
-    expect(other.enabled("id:check-delivery")).toBe(true)
+    expect(other.enabled(check)).toBe(true)
     expect(other.storage()[retentionKey]).toBe(before[retentionKey])
   }
   const { app: same } = await runningChat("one", { initial, storage: before })

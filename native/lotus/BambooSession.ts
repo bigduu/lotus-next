@@ -1,3 +1,4 @@
+import { isDefaultSupervisor } from "../../src/lib/supervisor"
 import { isLocalTextChatId, loopback } from "./LocalChat"
 import { mapTokenBudgetUsage, type TokenUsage } from "../../src/shared/types/tokenUsage"
 import { sendRequest } from "./Transport"
@@ -14,6 +15,7 @@ export const validRevision = (etag: string | null): etag is string =>
 
 export type PermissionMode = "default" | "auto" | "bypass"
 export interface SessionSnapshot {
+  assistantTitleVersion?: number
   localText?: boolean
   canSend: boolean
   running: boolean
@@ -72,6 +74,10 @@ export function bambooStatus(status: number) {
       "Bamboo ने HTTP स्थिति लौटाई ",
     ) + status
   )
+}
+
+export function validSessionBirth(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f]{64}$/i.test(value)
 }
 
 function responseMessage(status: number) {
@@ -155,8 +161,7 @@ export async function readSession(connection: Connection): Promise<SessionSnapsh
         ? "standard"
         : null
   const rootMode =
-    typeof session.root_mode_birth_token === "string" &&
-    /^[0-9a-f]{64}$/i.test(session.root_mode_birth_token) &&
+    validSessionBirth(session.root_mode_birth_token) &&
     Number.isSafeInteger(session.root_mode_transition_epoch) &&
     session.root_mode_transition_epoch >= 0 &&
     session.kind === "root" &&
@@ -211,6 +216,11 @@ export async function readSession(connection: Connection): Promise<SessionSnapsh
       : null
   return {
     etag,
+    assistantTitleVersion: session.kind === "root" && !session.project_id &&
+      (!session.root_session_id || session.root_session_id === connection.session) &&
+      isDefaultSupervisor({ id: session.id, kind: session.kind, parentSessionId: session.parent_session_id })
+      ? session.title_version == null ? 0 : Number.isSafeInteger(session.title_version) ? session.title_version : -1
+      : undefined,
     localText,
     mode,
     rootMode,

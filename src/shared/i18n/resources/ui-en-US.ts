@@ -1,5 +1,17 @@
 // Application-owned UI copy.
 export const uiEnUs = {
+  "exchange_title": "Transfer draft",
+  "exchange_help": "Only this draft goes into the unencrypted file. Keep it private. Import fills an empty draft without sending.",
+  "exchange_limits": "JSON up to 2 MiB. PNG or JPEG up to 1 MiB each, 4096 px per side and 8 megapixels in total.",
+  "exchange_export": "Export JSON",
+  "exchange_choose": "Choose draft file",
+  "exchange_fill": "Fill empty draft",
+  "exchange_saved": "Draft exported.",
+  "exchange_held": "Restore or delete the local copy before importing.",
+  "exchange_read_only": "Delivery unconfirmed. This file is read-only to prevent duplicate sends.",
+  "exchange_invalid": "Could not open this file. Choose an unmodified Lotus draft within the size limit.",
+  "exchange_failed": "Could not export. Check the attachment limits and folder permissions.",
+  "exchange_changed": "The draft or chat changed. Reopen the transfer to review it.",
   "skill_page_hint": "Type / in a chat to pick an enabled skill. Disabled skills remain here for review.",
   "skill_find": "Search skills",
   "skill_any_state": "All statuses",

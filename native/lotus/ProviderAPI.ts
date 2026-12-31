@@ -89,6 +89,10 @@ export type Instance = {
 // Keep server-provided override values out of form state and rendered labels.
 // They are used only as the conditional base when that exact option is replaced.
 const originals = new WeakMap<Instance, Record<string, unknown>>()
+// Distinguish two non-displayable endpoints without putting the address in
+// the form, serialized provider state, draft or image payload.
+const maskedOrigins = new WeakMap<Instance, string>()
+export const maskedOriginKey = (instance: Instance) => maskedOrigins.get(instance)
 export const metadata = (instance: Instance | undefined, name: string) =>
   instance ? (originals.get(instance)?.[name] ?? null) : null
 function instanceFields(cfg: Record<string, unknown>) {
@@ -215,6 +219,8 @@ export function parseSnapshot(raw: unknown): Snapshot {
         liteLLM,
         overridesConfigured: cfg.request_overrides != null,
       }
+      if (instance.hiddenOrigin && typeof cfg.base_url === "string")
+        maskedOrigins.set(instance, crypto.createHash("sha256").update(cfg.base_url).digest("hex"))
       originals.set(instance, {
         openai_wire_protocol: cfg.openai_wire_protocol,
         model_capabilities: cfg.model_capabilities,

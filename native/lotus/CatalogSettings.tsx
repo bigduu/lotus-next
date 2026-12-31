@@ -1,5 +1,7 @@
 import { Button, Card, focusRing, Icon, IconButton, Modal, SelectField, TextField } from "../lotus-kit"
 import { CatalogAdmin } from "./CatalogAdmin"
+import { SkillSettings } from "./SkillSettings"
+import type { Conversation } from "./conversation"
 import { mcpImport } from "./CatalogMcpImport"
 import { ProjectMemories } from "./CatalogMemories"
 import { SettingError, object, unconfirmed } from "./ProviderAPI"
@@ -29,6 +31,9 @@ import {
 } from "./CatalogService"
 
 interface CatalogProps {
+  chat?: Conversation
+  secondary?: Conversation
+  onMcp?: () => void
   sessionId?: string
   tab: string
   base: string
@@ -41,7 +46,6 @@ const modes = () => permissionModes.map(({ value, label, hint }) => ({ value, la
 const labels: Record<string, () => string> = {
   mcp: () => catalog("mcp"),
   plugins: () => catalog("plugins"),
-  skills: () => text("skills_99aea2f9"),
   prompts: () => text("system_prompt_0894b78b"),
   schedules: () => text("scheduled_tasks_3c39e9bd"),
   jiandu: () => text("settings_group_tasks"),
@@ -78,11 +82,9 @@ const confirmation = (tab: string, change: Change | null) => {
         ? change.entry.toggle?.enabled
           ? catalog("mcpStop")
           : catalog("mcpStart")
-        : tab === "schedules"
-          ? change.entry.toggle?.enabled
-            ? catalog("pauseHint")
-            : catalog("resumeHint") + "\n" + change.entry.summary
-          : catalog("skillChange")
+        : change.entry.toggle?.enabled
+          ? catalog("pauseHint")
+          : catalog("resumeHint") + "\n" + change.entry.summary
     const name = change.entry.title
     return (
       l(
@@ -194,6 +196,15 @@ function MoreInfo(props: {
 }
 const saving = new Set<string>()
 export function CatalogSettings(props: CatalogProps) {
+  return (
+    <If when={props.tab === "skills"} else={<GenericCatalog {...props} />}>
+      <SkillSettings base={props.base} chat={props.chat} secondary={props.secondary} onWriting={props.onWriting}
+        onDirty={props.onDirty} onMcp={props.onMcp} />
+    </If>
+  )
+}
+
+function GenericCatalog(props: CatalogProps) {
   const page = signal<Page | null>(null),
     loading = signal(false),
     writing = signal(false)

@@ -203,6 +203,7 @@ export function ProviderForm(props: Props) {
       .join("\n")
   return (
     <Modal
+      guardDismiss
       title={confirm() ? l.confirmConnection() : item ? l.edit() : nativeText("addProvider")}
       width={560}
       action={confirm() ? l.confirmSave() : sensitive() ? l.next() : item ? l.save() : l.add()}

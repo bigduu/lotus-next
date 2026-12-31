@@ -1,4 +1,6 @@
 import { ManagerInspector } from "./ProjectWorkbench"
+import { ProjectAccount } from "./ProjectAccount"
+import { sameAuthorization } from "./Transport"
 import { Button, Icon, IconButton, Modal, SelectField } from "../lotus-kit"
 import { View, Text, signal, cleanup, computed, untracked } from "nsh"
 import { localize as l, text, type LabelKey } from "./preferences"
@@ -577,7 +579,8 @@ function Progress(props: { chat: InspectorHost; api: InspectorClient }) {
 }
 function Inspector(props: { chat: InspectorHost }) {
   let live = true
-  const api = inspectorService(props.chat, () => live)
+  const account = sameAuthorization(props.chat.base())
+  const api = inspectorService(props.chat, () => live && account())
   cleanup(() => {
     live = false
   })
@@ -653,25 +656,26 @@ function Inspector(props: { chat: InspectorHost }) {
 }
 export function InspectorTools(props: { chat: InspectorHost }) {
   const c = props.chat
+  const visit = () => JSON.stringify([
+    c.info()?.created,
+    c.info()?.birth,
+    c.info()?.projectId,
+    c.features().filter((f) => f.startsWith("session_compaction_")).sort(),
+  ])
   return (
-    <If when={!!c.base() && !!c.selected() && c.owner() && !c.connecting() && !!c.info()}>
-      <Each
-        of={[
-          JSON.stringify([
-            c.base(),
-            c.selected(),
-            c.info()?.created,
-            c.info()?.projectId,
-            c
-              .features()
-              .filter((f) => f.startsWith("session_compaction_"))
-              .sort(),
-          ]),
-        ]}
-        key={(v) => v}
-      >
-        {() => <Inspector chat={c} />}
-      </Each>
-    </If>
+    <Each of={[JSON.stringify([c.base(), c.selected()])]} key={(key) => key}>
+      {() => (
+        <ProjectAccount
+          origin={c.base()}
+          id="inspector-reconnect"
+          available={!!c.base() && !!c.selected() && c.owner() && !c.connecting() && !!c.info()}
+          render={() => (
+            <Each of={[visit()]} key={(key) => key}>
+              {() => <Inspector chat={c} />}
+            </Each>
+          )}
+        />
+      )}
+    </Each>
   )
 }

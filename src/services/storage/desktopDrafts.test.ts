@@ -5,6 +5,16 @@ const image = { id: "one", size: 1, name: "one.png", type: "image/png", base64: 
 const now = Date.now()
 const row = { scope: "owner", key: "", revision: "a", content: "", attachments: [image], updatedAt: now }
 
+it("accepts old drafts or a review flag, never a mixed first-image receipt or an unclear flag", () => {
+  expect(validDesktopDraft(row, now)).toBe(true)
+  const pending = { ...row, unconfirmed: true as const }
+  expect(validDesktopDraft(pending, now)).toBe(true)
+  expect(validDesktopDraft({ ...pending, unconfirmed: "unknown" as unknown as true }, now)).toBe(false)
+  const attempt = { id: crypto.randomUUID(), body: "{}", revision: "a", startedAt: now }
+  expect(validDesktopDraft({ ...row, attempt }, now)).toBe(true)
+  expect(validDesktopDraft({ ...pending, attempt }, now)).toBe(false)
+})
+
 it("bounds draft size, rejects missing image data and expires even a pending original request", () => {
   expect(validDesktopDraft(row, now)).toBe(true)
   expect(validDesktopDraft(row, now - 1)).toBe(false)

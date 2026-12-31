@@ -548,6 +548,53 @@ const importNetwork = {
   [base + "bamboo/settings/provider-instances"]: { body: { instances: [] } },
   ["POST " + sharePath + "preview"]: { body: shareReport },
 }
+test("guarded dismissal keeps a pending import preview visible and permits cancellation after failure", async () => {
+  const app = await openTab("config-share", {
+    ...importNetwork,
+    ["POST " + sharePath + "preview"]: { status: 503, delay: 1700 },
+  })
+  const previews = () => app.requests().filter((r) => r.url === sharePath + "preview")
+  await app.waitFor("text:APP_TOKEN")
+  await app.press("id:runtime-preview")
+  await app.type("id:runtime-share", "BAMBOO-SHARE:1:test-only")
+  await app.press("id:confirm")
+  await app.waitUntil(() => previews().length === 1)
+  await app.keyboard.press("escape")
+  expect(app.count("id:runtime-share")).toBe(1)
+  await app.press("id:dismiss", { position: { x: 5, y: 6 } })
+  await app.waitFor("id:runtime-preview-error")
+  await app.keyboard.press("escape")
+  await app.waitUntil(() => !app.count("id:modal"))
+  await app.press("id:runtime-preview")
+  await app.waitFor("id:runtime-share")
+  expect(app.value("id:runtime-share")).toBe("")
+  expect(previews().length).toBe(1)
+  expect(app.requests().some((r) => r.url.endsWith("/apply"))).toBe(false)
+})
+
+test("guarded dismissal returns to import choices from final review without applying a bundle", async () => {
+  const app = await openTab("config-share", importNetwork)
+  await app.waitFor("text:APP_TOKEN")
+  await app.press("id:runtime-preview")
+  await app.type("id:runtime-share", "BAMBOO-SHARE:1:never-render")
+  await app.press("id:confirm")
+  await app.waitFor("id:catalog-field-choice-0")
+  for (const way of ["backdrop", "escape"]) {
+    await app.press("id:confirm")
+    await app.waitUntil(() => !app.count("id:catalog-field-choice-0"))
+    if (way === "escape") await app.keyboard.press("escape")
+    else await app.press("id:dismiss", { position: { x: 5, y: 6 } })
+    await app.waitFor("id:catalog-field-choice-0")
+    expect(app.texts().join("").includes("never-render")).toBe(false)
+  }
+  await app.keyboard.press("escape")
+  await app.waitUntil(() => !app.count("id:modal"))
+  await app.press("id:runtime-preview")
+  await app.waitFor("id:runtime-share")
+  expect(app.value("id:runtime-share")).toBe("")
+  expect(app.requests().some((r) => r.url.endsWith("/apply"))).toBe(false)
+})
+
 test("config import skips origin conflicts, verifies operation receipt and rechecks runtime before success", async () => {
   const app = await openTab("config-share", {
     ...importNetwork,

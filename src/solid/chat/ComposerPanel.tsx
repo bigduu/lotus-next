@@ -1,4 +1,4 @@
-import { ArrowUp, BookText, ChevronDown, Ellipsis, FolderOpen, History, LayoutGrid, Lightbulb, LoaderCircle, Paperclip, Play, Plus, Repeat2, Square, Target, X } from "@lucide/solid"
+import { ArrowRightLeft, ArrowUp, BookText, ChevronDown, Ellipsis, FolderOpen, History, LayoutGrid, Lightbulb, LoaderCircle, Paperclip, Play, Plus, Repeat2, Square, Target, X } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, createUniqueId, Errored, For, lazy, Loading, onSettled, Show, untrack } from "solid-js"
 import type { ImageRequestStatus } from "@services/chat/AgentService"
 import { importWithLocalPreloadRecovery } from "@/runtime/preloadErrorPolicy"
@@ -56,6 +56,7 @@ import type { SessionFeaturePage, SessionFeatureTools } from "./status/sessionFe
 import { transcriptWorkWait } from "./status/transcriptWorkWait"
 import { createLiveBootstrapRetry } from "./status/live-retry/createLiveBootstrapRetry"
 import { DesktopDraftNotice } from "./DesktopDraftNotice"
+import type { ExchangeTarget } from "./DraftExchangeDialog"
 import type { createDesktopDrafts } from "./createDesktopDrafts"
 import { useComposerDraftOrigin } from "../bootstrap/composerDraftOrigin"
 import { useBambooVersion } from "../bootstrap/Root"
@@ -70,12 +71,13 @@ const composerLabels = {
 
 type Chat = ReturnType<typeof createChat>
 export type ImageDraftHandoff = { source: string; key: string; birth?: string; workspace?: AnalysisWorkspace }
-type DraftIdentity = { key: string }
-type RecalledDraft = { text: string; revision: number }
+type DraftIdentity = { key: string; lifetime: number }
+type RecalledDraft = { text: string; revision: number; protectedDraft?: boolean }
 // Share the attachment height with the privacy summary in short windows.
 const thumbnailLimit = "clamp(2.25rem, 25dvh - 2.75rem, 4rem)"
 const ImagePrivacy = lazy(() => importWithLocalPreloadRecovery(() => import("./ImagePrivacy")), { export: "ImagePrivacy" })
 const AnalysisDialog = lazy(() => importWithLocalPreloadRecovery(() => import("./files/AnalysisDialog")), { export: "AnalysisDialog" })
+const DraftExchangeDialog = lazy(() => importWithLocalPreloadRecovery(() => import("./DraftExchangeDialog")), { export: "DraftExchangeDialog" })
 const ReferencePicker = lazy(() => importWithLocalPreloadRecovery(() => import("./files/ReferencePicker")), { export: "ReferencePicker" })
 const ComposerEditor = lazy(() => import("../composer/ComposerEditor"), { export: "ComposerEditor" })
 
@@ -94,6 +96,7 @@ function ImageRouteStatus(props: { status: ImageRequestStatus }) {
 export type ComposerMounts = { activity: HTMLDivElement; progress: HTMLDivElement }
 export type ComposerDraftEditor = {
   readonly hasDraft: boolean
+  canQuoteToMain: (sessionId: string) => boolean
   skillDraft: SkillDraft
   insertIfEmpty: (sessionId: string, content: string) => boolean
 }
@@ -184,7 +187,10 @@ export function ComposerPanel(props: {
     () => props.chat.currentSessionId,
     () => props.rootAuthority.isRoot && !props.rootAuthority.unsafe ? props.rootAuthority.authority?.birthToken : undefined,
     () => props.reference ? "work" : props.draftRecoveryMode,
-    (id, revision) => ownedRecall(id, revision)?.text,
+    (id, revision) => {
+      const saved = ownedRecall(id, revision)
+      return saved?.protectedDraft ? "" : saved?.text
+    },
     id => desktop?.owns(id) ?? false,
   )
   const focusEditor = () => {
@@ -308,14 +314,20 @@ export function ComposerPanel(props: {
     return desktop?.scopeFor(handoff()?.source ?? session ?? "", handoff()?.birth ?? birth)
   }
   const desktopEntry = () => desktop?.get(desktopScope() ?? "")
+  // Retained copies still require review on return, just as on reload.
+  createEffect(createMemo(desktopScope), scope => {
+    if (scope) untrack(() => desktop?.revisit(scope))
+  })
   const desktopBlocked = () => {
     const entry = desktopEntry()
-    return desktop?.expired(desktopScope() ?? "") ||
+    return pendingEdit(draftKey()) || desktop?.needsReview(desktopScope() ?? "") ||
       entry && (entry.row.attempt || (!entry.input && !props.chat.currentSessionId && attachments().length))
   }
-  createEffect(() => props.reference || props.draftRecoveryMode === "work" || props.quick ? draftKey() : null,
+  createEffect(() => props.reference || props.draftRecoveryMode === "work" ? draftKey() : null,
     key => { if (key !== null) desktop?.detach(key) })
-  const canSave = () => Boolean(hasDraft() && (!props.chat.currentSessionId || textOnly() || attachments().length)
+  const temporary = () => !props.chat.currentSessionId || textOnly() || attachments().length || inputs()[draftKey()]?.protectedDraft
+    || ownedRecall(draftKey(), inputs()[draftKey()]?.contentRevision ?? 0)?.protectedDraft
+  const canSave = () => Boolean(hasDraft() && temporary()
     && !ownedRecall(draftKey(), inputs()[draftKey()]?.contentRevision ?? 0))
   createEffect(() => {
     const key = draftKey()
@@ -323,14 +335,28 @@ export function ComposerPanel(props: {
     const original = input && ownedRecall(key, input.contentRevision)
     return { scope: desktopScope(), key, input: input && original ? { ...input, content: original.text } : input }
   }, ({ scope, key, input }) => {
-    if (scope && input) desktop?.track(scope, key, input)
+    if (!scope || !input) return
+    const failure = props.chat.sendFailure
+    if (!input.content && !input.attachments.length && failure?.kind === "submission-unconfirmed" &&
+      desktop?.get(scope)?.row.unconfirmed) {
+      desktop.acknowledge(failure)
+    }
+    desktop?.track(scope, key, input)
   })
+  const draftIdentity = createMemo<DraftIdentity>(() => ({
+    key: draftKey(), lifetime: props.chat.currentSessionId ? draftRecovery.lifetime() : props.draftEpoch,
+  }), {
+    equals: (previous, next) => previous?.key === next.key && previous.lifetime === next.lifetime,
+  })
+  const [pendingInput, setPendingInput] = createSignal<DraftIdentity>()
+  const pendingEdit = (key: string) => pendingInput()?.key === key && pendingInput() === draftIdentity()
   const unsaved = (key: string) => {
+    if (pendingEdit(key)) return true
     const draft = inputs()[key]
     return Boolean(draft && !desktop?.saved(key, draft) && (draft.content.trim() || draft.attachments.length
-      || ownedRecall(key, draft.contentRevision)?.text.trim()))
+      || ownedRecall(key, draft.contentRevision)?.text.trim() || (desktopEntry()?.input && desktopEntry()?.row.key === key)))
   }
-  const transientDraft = createMemo(() => (!props.chat.currentSessionId || textOnly() || attachments().length) && unsaved(draftKey()) ? draftKey() : null)
+  const transientDraft = createMemo(() => temporary() && unsaved(draftKey()) ? draftKey() : null)
   protectTransientDrafts(transientDraft, unsaved)
   const showResume = () => !hasDraft() && !props.semantic && !queuedSend() && props.chat.canResumeInterrupted
   createEffect(attachments, (current) => { props.onAttachmentsChange?.(current) })
@@ -376,7 +402,7 @@ export function ComposerPanel(props: {
   const imageUnavailable = () => imageReview.busy() || imageReview.large() || imageRoute() === "unsupported"
   const submissionUnavailable = () => props.setupNeedsModel || interactionBlocked() || models.busy ||
     (!props.semantic && running() && !queue.sessionId) ||
-    (props.semantic && (!props.canSendIngress || props.ingress.busy || props.ingress.activationPending))
+    (props.semantic && (!props.canSendIngress || props.ingress.busy || props.ingress.activationPending || !!props.ingress.outbox.recovery()))
   const blocked = () => submissionUnavailable() || models.rootAdmissionBlocked
   const inputId = untrack(() => props.inputId) ?? createUniqueId()
   const mentionWorkspace = () => worktree.preparedPath ?? props.workspacePath
@@ -439,6 +465,9 @@ export function ComposerPanel(props: {
     }
     props.onEditorChange?.(handle && {
       get hasDraft() { return Boolean(value() || imageDraft()?.length || commands.selectedSkill) },
+      canQuoteToMain: key => handle === input && draftKey() === key &&
+        !ownedRecall(key, appStore.getState().getInputState(key).contentRevision) &&
+        !surface.querySelector('[data-composer-editor][data-composing="true"]'),
       insertIfEmpty,
       skillDraft: {
         current: currentSkill,
@@ -474,15 +503,68 @@ export function ComposerPanel(props: {
   const submissionPending = () => imageReview.busy() || readingImages() || submitting() || props.chat.submissionPending || queue.busy || commands.busy
     || models.busy || (props.semantic && props.ingress.busy)
   let filePicker!: HTMLInputElement
-  const focusSnapshots = new Map<string, { current: ComposerFocusSnapshot }>()
-  const draftIdentity = createMemo<DraftIdentity>(() => ({ key: draftKey() }), {
-    equals: (previous, next) => previous?.key === next.key,
-  })
+  const focusSnapshots = new Map<string, { current: ComposerFocusSnapshot; lifetime: number }>()
   const [picking, setPicking] = createSignal(false)
   const pickerScope = createMemo(() => ({
     draft: draftIdentity(), scope: referenceScope(), epoch: props.draftEpoch,
     visible: props.pageVisible !== false, birth: props.chat.currentChat?.createdAtExact,
   }))
+  const [exchange, setExchange] = createSignal<ExchangeTarget>()
+  async function startFresh(scope: string) {
+    const failure = props.chat.sendFailure
+    if (desktop && await desktop.startFresh(scope) && failure) {
+      desktop.acknowledge(failure)
+      // Releasing the review can immediately restore the Quick composer,
+      // which no longer supplies desktopScope(). Check the owner directly.
+      if (scope === desktop.scopeFor("")) props.chat.discardFirstAttempt?.(failure)
+    }
+  }
+  // The web and secondary windows have no local receipt controls. Only
+  // offer the in-memory decision for the original input, never a saved copy.
+  const firstDecision = () => {
+    const entry = desktopEntry()
+    if (draftKey() || props.quick || handoff() || desktopBlocked() || entry?.input && entry.row.unconfirmed) return
+    return props.chat.unconfirmedFirstDraft?.(value().trim(), imageDraft())
+  }
+  function forgetDesktop(scope: string) {
+    const failure = props.chat.sendFailure
+    const entry = desktop?.get(scope)
+    if (entry?.input && entry.row.unconfirmed && failure?.kind === "submission-unconfirmed") desktop?.acknowledge(failure)
+    void desktop?.forget(scope)
+  }
+  const uncertain = () => {
+    const entry = desktopEntry()
+    const failure = props.chat.sendFailure
+    return Boolean(entry?.row.attempt || entry?.input && entry.row.unconfirmed || desktop?.needsReview(desktopScope() ?? "") || queue.hasUnconfirmed ||
+      (failure?.kind === "submission-unconfirmed" && !failure.rejectionCode && !failure.workspaceConflict && !desktop?.reviewed(failure)))
+  }
+  const exchangeScope = () => {
+    const scope = desktopScope()
+    const key = draftKey()
+    if (!scope || handoff() || desktop?.unavailable() || desktop?.checking() || props.pageVisible === false ||
+      props.chat.selectionHistoryPending || submissionPending() || props.ingress.pending || props.ingress.busy ||
+      commands.selectedSkill || awaitingInteraction() || ownedRecall(key, inputs()[key]?.contentRevision ?? 0)) return
+    return JSON.stringify([scope, key, props.navigationVersion(), props.draftEpoch, props.projectId, mentionWorkspace(),
+      models.modelProvider, models.model, uncertain(), Boolean(desktopEntry())])
+  }
+  const openExchange = () => {
+    const scope = exchangeScope()
+    const owner = pickerScope()
+    const key = draftKey()
+    const draft = appStore.getState().getInputState(key)
+    if (!scope || draft.referenceText || surface.querySelector('[data-composer-editor][data-composing="true"]')) return
+    if (moreOpen()) { browsing = true; setMoreOpen(false) }
+    setExchange({
+      key, input: draft, uncertain: uncertain(), retained: Boolean(desktopEntry()),
+      current() {
+        const live = appStore.getState().getInputState(key)
+        return owner === pickerScope() && exchangeScope() === scope && !live.referenceText &&
+          draft.contentRevision === live.contentRevision && draft.attachments === live.attachments
+      },
+    })
+  }
+  createEffect(pickerScope, () => { setExchange(undefined) })
+  const closeExchange = () => { setExchange(undefined); queueMicrotask(focusEditor) }
   const [analyzing, setAnalyzing] = createSignal(false)
   const [keepAsText, setKeepAsText] = createSignal(false)
   const hasPath = createMemo(() => containsFilePath(value()))
@@ -498,7 +580,7 @@ export function ComposerPanel(props: {
     closePicker()
   }
   createEffect(inputs, (current) => {
-    const saved = recalledDrafts()
+    const saved = untrack(recalledDrafts)
     if (!saved.size) return
     // An acknowledgement or an edit in another pane invalidates the saved draft.
     const expired = Array.from(saved).filter(([key, draft]) => current[key]?.contentRevision !== draft.revision)
@@ -516,12 +598,14 @@ export function ComposerPanel(props: {
   }
   // An empty editor may still own an original draft behind a recalled message.
   // Keep its revision in sync for both typing and starter insertions.
-  const editDraft = (key: string, content: string, expectedRevision?: number) => {
+  const editDraft = (key: string, content: string, expectedRevision?: number, protect?: boolean) => {
     const store = appStore.getState()
-    const saved = ownedRecall(key, store.inputStates[key]?.contentRevision ?? 0)
+    const current = store.getInputState(key)
+    const saved = ownedRecall(key, current.contentRevision)
     draftRecovery.noteEditorInput(key, content)
-    if (expectedRevision === undefined) store.setInputContent(key, content)
-    else if (!store.setInputContentIfRevision(key, expectedRevision, content)) return false
+    const privacy = protect || saved?.protectedDraft ? { protect: current }
+      : protect === false ? { undoProtection: current } : undefined
+    if (!store.setInputContentIfRevision(key, expectedRevision ?? current.contentRevision, content, privacy)) return false
     if (saved) rememberDraft(key, { ...saved, revision: appStore.getState().getInputState(key).contentRevision })
     return true
   }
@@ -545,9 +629,11 @@ export function ComposerPanel(props: {
     if (content === undefined) return false
     if (content !== current.content) {
       draftRecovery.noteEditorInput(key, content)
-      if (!store.setInputContentIfRevision(key, current.contentRevision, content)) return false
+      if (!store.setInputContentIfRevision(key, current.contentRevision, content,
+        saved?.protectedDraft ? { protect: current } : undefined)) return false
       if (selection !== undefined) rememberDraft(key, {
         text: saved?.text ?? current.content,
+        protectedDraft: saved ? saved.protectedDraft : current.protectedDraft,
         revision: appStore.getState().getInputState(key).contentRevision,
       })
     }
@@ -565,7 +651,7 @@ export function ComposerPanel(props: {
     return () => { unsubscribe(); predictions.clear() }
   })
   const completion = createMemo(() => {
-    if (!predict() || hasPath() || value().includes("[File] ")) return undefined
+    if (!predict() || inputs()[draftKey()]?.protectedDraft || hasPath() || value().includes("[File] ")) return undefined
     const session = props.chat.currentChat
     if (session?.historyWindow?.invalidated) {
       predictions.discard(session.id)
@@ -637,6 +723,17 @@ export function ComposerPanel(props: {
     return () => register(null)
   })
 
+  const canRetryIngress = () => props.semantic && props.canSendIngress && !props.setupNeedsModel &&
+    !interactionBlocked() && !models.busy && !models.rootAdmissionBlocked &&
+    !(props.ingress.outbox.recovery()?.request.images?.length && textOnly())
+  const retryIngress = async () => {
+    if (!canRetryIngress() || props.ingress.busy || active) return
+    const origin = worktree.capture()
+    const reference = props.ingress.outbox.recovery()?.request.in_reply_to
+    const result = await props.ingress.outbox.retry(() => origin.isCurrent() && canRetryIngress())
+    if (result?.kind === "accepted" && reference && origin.isCurrent() && props.reference?.id === reference)
+      props.onClearReference()
+  }
   const send = async () => {
     const key = draftKey()
     const draft = appStore.getState().getInputState(key)
@@ -674,6 +771,8 @@ export function ComposerPanel(props: {
     setCommandNotice(null)
     setImageFailure(undefined)
     const reference = props.reference
+    const recalled = semantic ? ownedRecall(key, draft.contentRevision) : undefined
+    const editor = recalled && draftIdentity()
     const sessionCreated = props.captureSessionCreated()
     const origin = worktree.capture()
     const submission = {
@@ -744,28 +843,65 @@ export function ComposerPanel(props: {
         }
       }
       if (readingImages() || imageUnavailable() || (images.length && textOnly())) return
+      // Only ordinary first images have a recoverable first-image request.
+      // Quick creates its session separately and owns its retry key.
+      const submissionScope = () => quick ? desktop?.scopeFor("") : desktopScope()
+      if (quick !== (!key && props.quick)) return
+      const scope = submissionScope()
+      const saved = scope && desktop?.submission(scope, key, draft, Boolean(ownedRecall(key, draft.contentRevision)), Boolean(quick))
+      const firstImage = newSession && !quick && images.length && saved ? saved.prepare : undefined
+      const marking = saved && !firstImage && saved.markSaved()
+      if (marking) {
+        const visit = pickerScope()
+        if (!await marking) {
+          if (quick && origin.isCurrent() && scope && desktop?.get(scope)?.state === "failed")
+            setCommandNotice({ key, message: text("desktop_save_failed") })
+          saved.finish("rejected")
+          return
+        }
+        const latest = appStore.getState().getInputState(key)
+        if (!origin.isCurrent() || pickerScope() !== visit || submissionScope() !== scope || draftKey() !== key ||
+          quick !== (!key && props.quick) || blocked() || semantic !== props.semantic || useQueue !== queuedSend() ||
+          readingImages() || imageUnavailable() ||
+          imageBlocked() || latest.contentRevision !== draft.contentRevision || latest.attachments !== submittedAttachments) {
+          saved.finish("rejected")
+          return
+        }
+      }
       if (origin.isCurrent()) props.onSubmitMessage?.()
-      const scope = desktopScope()
-      const saved = scope && desktop?.submission(scope, key, draft)
       const finishDraftSubmission = suppressDraftSubmission(draft.contentRevision)
       const result = semantic && key
-        ? await props.ingress.send({
+        ? await props.ingress.outbox.submit({
             session_id: key,
             message: draft.content.trim(),
             model: props.chat.currentChat?.config?.model ?? "",
             model_ref: props.chat.currentChat?.config?.model_ref ?? undefined,
             images: payload,
             ...(reference ? { thread_id: reference.work_id, in_reply_to: reference.id } : {}),
-          }, () => origin.isCurrent() && props.semantic && props.canSendIngress)
+          }, draft, () => origin.isCurrent() && props.semantic && props.canSendIngress &&
+            !interactionBlocked() && !models.busy && !models.rootAdmissionBlocked, revision => {
+            // Reattach the hidden original only when this editor got the recalled text back.
+            if (recalled && origin.isCurrent() && draftIdentity() === editor)
+              rememberDraft(key, { ...recalled, revision })
+          })
         : useQueue ? await queue.send(draft.content, payload) : await props.chat.send(draft.content, {
         ...submission,
-        prepareFirstImage: newSession && images.length && saved ? saved.prepare : undefined,
+        prepareFirstImage: firstImage,
         skillIds: selectedSkill ? [selectedSkill.id] : undefined,
         isOriginCurrent: origin.prepare || quick ? origin.isCurrent : undefined,
         ...(intent ? { quickTask: intent } : {}),
         ...(liveBootstrapResume ? { liveBootstrapResume: true } : {}),
       })
-      if (saved) saved.finish(result.kind === "accepted" ? "accepted" : result.kind === "unconfirmed" ? "unknown" : "rejected")
+      if (saved) {
+        const failure = props.chat.sendFailure
+        const ambiguous = result.kind === "unconfirmed" && !("rejectionCode" in result && result.rejectionCode) &&
+          !(failure?.kind === "submission-unconfirmed" && failure.operationId === result.operationId && failure.workspaceConflict)
+        if (ambiguous && !saved.ownsFailure() && failure?.kind === "submission-unconfirmed" && failure.operationId === result.operationId)
+          desktop?.acknowledge(failure)
+        saved.finish(result.kind === "accepted" ? "accepted" : ambiguous ? "unknown" : "rejected")
+        if (scope && result.kind === "blocked" && "reason" in result && result.reason === "unconfirmed-request-changed")
+          desktop?.revisit(scope)
+      }
       finishDraftSubmission(result.kind !== "accepted" && result.kind !== "unconfirmed")
       if (result.kind === "blocked" && "reason" in result && result.reason === "local_chat_unsupported_input") {
         setRefused({ id: key, birth })
@@ -782,6 +918,7 @@ export function ComposerPanel(props: {
       if (!quick && origin.prepare && (!origin.viewerIsCurrent() || (!result.navigated && !origin.isCurrent()))) return
       if (reference && origin.isCurrent() && props.reference?.id === reference.id) props.onClearReference()
       if (selectedSkill) commands.clearSkill(selectedSkill)
+      if (semantic && key) return
       const latest = appStore.getState()
       const current = latest.getInputState(key)
       if (saved && images.length && (current.contentRevision !== draft.contentRevision || current.attachments !== submittedAttachments)) return
@@ -834,6 +971,14 @@ export function ComposerPanel(props: {
         <Paperclip class="size-4" />
         <Show when={useToolsMenu()}><span>{text("picker_add_files")}</span></Show>
       </Button>
+      <Show when={desktopScope() && !handoff()}>
+        <Button type="button" variant="ghost" size="icon" class={composerIconButtonClassName}
+          aria-label={text("exchange_title")} title={text("exchange_title")} aria-haspopup="dialog"
+          disabled={!exchangeScope()} onClick={openExchange}>
+          <ArrowRightLeft class="size-4" aria-hidden="true" />
+          <Show when={useToolsMenu()}><span>{text("exchange_title")}</span></Show>
+        </Button>
+      </Show>
       <Show when={props.onOpenFeature && featureSessionId()}>{id =>
         <Button type="button" variant="ghost" size="icon" class={composerIconButtonClassName}
           aria-label={text("plans_title")} title={text("plans_title")} data-session-plans=""
@@ -956,9 +1101,20 @@ export function ComposerPanel(props: {
       <Show when={props.semantic && props.ingress.starting}>
         <p role="status" class="mx-2 mb-2 text-xs text-muted-foreground">{text("ticket_starting")}</p>
       </Show>
-      <Show when={props.semantic && !props.ingress.starting && (props.ingress.error || props.ingress.pending && !props.ingress.busy)}>
+      <Show when={props.semantic && !props.ingress.starting &&
+        (props.ingress.error || (props.ingress.pending || props.ingress.outbox.recovery()) && !props.ingress.busy)}>
         <div role="alert" class="mx-2 mb-2 text-xs text-destructive">
-          {props.ingress.error ?? text("ticket_the_previous_message_is_not_confirmed_retry_w_7369504e")}
+          {props.ingress.error ?? text(props.ingress.outbox.recovery()?.state === "rejected" ? "desktop_not_admitted"
+            : "ticket_the_previous_message_is_not_confirmed_retry_w_7369504e")}
+          <Show when={props.ingress.outbox.recovery()}>{row => <>
+            <button type="button" class="ml-2 underline" disabled={!canRetryIngress() || props.ingress.busy}
+              onClick={() => void retryIngress()}>{text("discussion_retry_send")}</button>
+            <Show when={row().state === "rejected"}>
+              <button type="button" class="ml-2 underline" onClick={props.ingress.outbox.dismissRejected}>
+                {text("remove_6135d415")}
+              </button>
+            </Show>
+          </>}</Show>
           <Show when={props.ingress.canRetryStart}>
             <button type="button" class="ml-2 underline" onClick={() => void props.ingress.retryExecute()}>
               {text("ticket_retry_start_47d5cd3e")}
@@ -984,6 +1140,11 @@ export function ComposerPanel(props: {
           <button type="button" class="py-1 text-muted-foreground hover:underline"
             onClick={() => { setKeepAsText(true); focusEditor() }}>{text("analysis_keep")}</button>
         </div>
+      </Show>
+      <Show when={exchange()} keyed>{target =>
+        <Loading fallback={<p role="status">{text("loading_4927a53b")}</p>}>
+          <DraftExchangeDialog target={target} close={closeExchange} />
+        </Loading>}
       </Show>
       <Show when={allowAnalysis() && analyzing() && pickerScope()} keyed>{scope =>
         <Loading fallback={<p role="status">{text("loading_4927a53b")}</p>}>
@@ -1027,8 +1188,20 @@ export function ComposerPanel(props: {
         <p role="status" class="mx-2 mb-1 text-xs text-muted-foreground">{text("draft_lost_on_reload")}</p>
       </Show>
       <Show when={desktopScope()}>{scope => <DesktopDraftNotice drafts={desktop!} scope={scope()} draftKey={draftKey()}
-        busy={submissionPending()} canSave={canSave() && !desktop?.unavailable()} occupied={hasDraft()} onRestore={restoreDesktop}
+        unsaved={unsaved(draftKey())}
+        unconfirmed={uncertain()}
+        onStartFresh={() => { void startFresh(scope()) }}
+        onForget={() => forgetDesktop(scope())}
+        busy={submissionPending() || pendingEdit(draftKey())} canSave={canSave() && !desktop?.unavailable()} occupied={hasDraft()} onRestore={restoreDesktop}
         onCheck={() => { void checkDesktop() }} />}</Show>
+      <Show when={firstDecision()} keyed>{failure =>
+        <div class="mx-2 mb-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+          <span role="status">{text("desktop_uncertain")}</span>
+          <Button type="button" size="sm" variant="outline" disabled={submissionPending()} onClick={() => {
+            if (!submissionPending() && firstDecision() === failure) props.chat.discardFirstAttempt(failure)
+          }}>{text("desktop_new_draft")}</Button>
+        </div>
+      }</Show>
       <Show when={desktop?.unavailable() && canSave()}><p role="alert" class="mx-2 text-xs">{text("desktop_save_failed")}</p></Show>
       <Show when={props.onOpenFeature && featureSessionId() && /^\/loop\s+$/i.test(value())}>
         <Button type="button" size="sm" variant="ghost" class="mb-1 text-xs text-muted-foreground"
@@ -1132,7 +1305,8 @@ export function ComposerPanel(props: {
         <Loading fallback={<div data-composer-editor="" aria-hidden="true" class="min-h-11 w-full px-2 py-2 text-base" />}>
         <Show when={draftIdentity()} keyed>
           {(entry) => {
-            const previous = focusSnapshots.get(entry.key) ?? { current: null }
+            const saved = focusSnapshots.get(entry.key)
+            const previous = saved?.lifetime === entry.lifetime ? saved : { current: null, lifetime: entry.lifetime }
             focusSnapshots.set(entry.key, previous)
             return <ComposerEditor
               id={inputId}
@@ -1146,7 +1320,12 @@ export function ComposerPanel(props: {
               inputRef={setInputRef}
               mentionsEnabled={Boolean(mentionWorkspace())}
               mentionScope={mentionWorkspace()}
-              onChange={(content) => editDraft(entry.key, content)}
+              protectedDraft={inputs()[entry.key]?.protectedDraft}
+              onPendingInput={desktopEntry()?.input ? pending => {
+                if (pending && draftIdentity() === entry) setPendingInput(entry)
+                else if (!pending) setPendingInput(current => current === entry ? undefined : current)
+              } : undefined}
+              onChange={(content, protect) => editDraft(entry.key, content, undefined, protect)}
               onSubmit={() => { void send() }}
               onAddFiles={(files) => { void addFiles(files) }}
               onSuggestionChange={commands.setFileSuggestion}

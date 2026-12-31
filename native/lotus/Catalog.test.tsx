@@ -44,6 +44,11 @@ function routes(): Routes {
       },
     },
     [skillPath]: { body: { skills: [{ id: "writer", name: "写作", description: "撰写文本" }] } },
+    [api + "bootstrap"]: { body: {
+      schema_version: 1, api: { canonical_base_path: "/api/v1" }, server: { product: "bamboo" },
+      auth: { policy: "open", password_enabled: false, device_auth_enabled: false, request_state: "local_bypass" },
+    } },
+    [api + "bamboo/config/sections/tools-skills"]: { status: 404 },
     [api + "bamboo/config"]: { body: { skills: { disabled: [] } } },
     [api + "prompt-presets"]: { body: { prompts: [prompt] } },
     [api + "schedules"]: { body: { schedules: [task(true)] } },
@@ -750,7 +755,7 @@ test("skill search indexes the explicit tools, license, and compatibility", asyn
   await app.type("id:catalog-search", "document_read")
   expect(app.shows("text:写作")).toBe(true)
   await app.press("id:catalog-card-0")
-  await app.waitUntil(() => app.texts().some((t) => t.includes("许可  MIT")))
+  await app.waitUntil(() => app.texts().some((t) => t.includes("许可证  MIT")))
 })
 test("MCP JSON merge summarizes only public ids before submitting and verifies the returned inventory", async () => {
   const network = routes()

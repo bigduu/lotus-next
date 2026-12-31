@@ -8,6 +8,7 @@ import { getBackendStorageScope } from "@services/api"
 import { getErrorMessage } from "@services/api/errors"
 import { SESSION_CONTENT_SEARCH_FEATURE } from "@services/chat/sessionContentSearch"
 import { SIDE_CHAT_FEATURE } from "@services/chat/sideChat"
+import { appendSideAnswer } from "@services/chat/sideChatProtocol"
 import { DISCUSSION_GUESTS_FEATURE } from "@services/discussionGuests"
 import type { ProjectManifest } from "@services/project/types"
 import {
@@ -30,7 +31,7 @@ import { navigateRecordedSession } from "@/lib/recordedSessionNavigation"
 import { setSessionSection } from "@/lib/projectSidebarPreferences"
 import { assignSessionToSection } from "@/lib/projectSidebarWrites"
 import { sessionHasLiveWork } from "@/lib/sessionBackgroundTasks"
-import { DEFAULT_SUPERVISOR_SESSION_ID, isDefaultSupervisor, sessionDisplayTitle } from "@/lib/supervisor"
+import { DEFAULT_SUPERVISOR_SESSION_ID, PERSONAL_ASSISTANT_FEATURE, isDefaultSupervisor, sessionDisplayTitle } from "@/lib/supervisor"
 import type { ChatItem } from "@shared/types/chatMessages"
 import type { ChatImageAttachment } from "@/lib/chatImageAttachments"
 import type { OpenWorkSession } from "../project-work/WorkDetails"
@@ -61,6 +62,7 @@ import { createGoalLauncher } from "../project-goals/launcher"
 import { GoalButton, LazyProjectGoals } from "../project-goals/LazyProjectGoals"
 import { createDesktopDrafts } from "../chat/createDesktopDrafts"
 import { useComposerDraftOrigin } from "../bootstrap/composerDraftOrigin"
+import { createDraftLifetime } from "../chat/createComposerDraftRecovery"
 import { ComposerPanel, type ComposerDraftEditor, type ComposerMounts, type ImageDraftHandoff } from "../chat/ComposerPanel"
 import { newChatRequestId } from "@services/chat/requestId"
 import type { InputState } from "@shared/store/appStore/slices/inputStateSlice"
@@ -212,8 +214,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   const [projectManager, setProjectManager] = createSignal<"unopened" | "open" | "closed">("unopened")
   const projectsOpen = () => projectManager() === "open"
-  const hasDraftImages = createStoreSelector(appStore, (state) => Boolean(state.inputStates[""]?.attachments.length))
-  const hasNewChatText = createStoreSelector(appStore, (state) => Boolean(state.inputStates[""]?.content.trim()))
+  const newChatDraft = createStoreSelector(appStore, (state) => state.inputStates[""])
+  const newChatImages = createMemo(() => newChatDraft()?.attachments)
+  const newChatText = createMemo(() => newChatDraft()?.content.trim() ?? "")
+  const hasDraftImages = createMemo(() => Boolean(newChatImages()?.length))
+  const hasNewChatText = createMemo(() => Boolean(newChatText()))
   const [discussionBindings, setDiscussionBindings] = createSignal<DiscussionBinding[]>([])
   const [discussionId, setDiscussionId] = createSignal<string | null>(null)
   const [discussionSetup, setDiscussionSetup] = createSignal<{ binding?: DiscussionBinding; member?: DiscussionMember } | null>(null)
@@ -260,7 +265,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const [ledgerOpen, setLedgerOpen] = createSignal(false)
   const [ledgerPending, setLedgerPending] = createSignal(0)
   const ledgerEnabled = () => props.ownerAccess && capabilities.includes(LEDGER_FEATURE)
-  const personalBotEnabled = () => props.ownerAccess && capabilities.includes("supervisor.personal_ledger.v1")
+  const personalBotEnabled = () => props.ownerAccess && capabilities.includes(PERSONAL_ASSISTANT_FEATURE)
   const showLedger = () => {
     navigationVersion += 1
     setDiscussionId(null)
@@ -554,7 +559,16 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     authorityBlocked: () => rootAuthority.unsafe,
     deferRead: () => rootAuthority.loading && !rootAuthority.authority && !rootAuthority.unsafe,
   })
-  const ingress = createTicketIngress(currentSession, () => rootAuthority.unsafe || chat.executionCompatibility.blocked)
+  const ingress = createTicketIngress(currentSession, () => rootAuthority.unsafe || chat.executionCompatibility.blocked, {
+    owner: () => {
+      const session = chat.currentChat
+      if (!props.ownerAccess || !session || session.id !== currentSession()) return
+      return JSON.stringify([getBackendStorageScope(), session.id, session.createdAtExact ?? session.createdAt,
+        appStore.getState().getSessionNavigationRevision([session.id])])
+    },
+    messages: () => chat.messages,
+    draft: createStoreSelector(appStore, state => state.inputStates[state.currentSessionId ?? ""]),
+  })
   const ticketScope = () => tickets.state?.current.scope
   const semanticIngress = () => ingress.pending ||
     (ticketScope()?.capabilities?.semantic_messages_v1 === true && ticketScope()?.mutation_enabled === true &&
@@ -655,14 +669,16 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       || session.isRunning || chat.sending) return undefined
     return { id: session.id, title: session.title, createdAt: session.createdAtExact, projectId }
   }
+  const sideLifetime = createDraftLifetime(currentSession, () => rootAuthority.authority?.birthToken)
   const sideChatScope = createMemo(() => {
     const session = chat.currentChat
     const key = workbench.key()
     if (!key || !supportsSideChat() || supervisorWorkEnabled() || session?.kind !== "root" ||
       session.parentSessionId || session.id !== currentSession()) return null
-    return { sourceId: session.id, key }
+    return { sourceId: session.id, key, lifetime: sideLifetime() }
   }, {
-    equals: (before, after) => before === after || Boolean(before && after && before.sourceId === after.sourceId && before.key === after.key),
+    equals: (before, after) => before === after || Boolean(before && after && before.sourceId === after.sourceId &&
+      before.key === after.key && before.lifetime === after.lifetime),
   })
   type SideChatScope = NonNullable<ReturnType<typeof sideChatScope>>
   const [sideActivity, setSideActivity] = createSignal<{ scope: SideChatScope; status: SideChatTurn["status"] }>()
@@ -1486,11 +1502,13 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   const quoteToMain = (scope: SideChatScope, answer: string) => {
     const store = appStore.getState()
-    if (sideChatScope() !== scope || store.currentSessionId !== scope.sourceId) return
+    if (!answer.trim() || sideChatScope() !== scope || store.currentSessionId !== scope.sourceId ||
+      !composerEditor()?.canQuoteToMain(scope.sourceId)) return false
     const draft = store.getInputState(scope.sourceId)
-    const quote = answer.split("\n").map((line) => "> " + line).join("\n")
-    store.setInputContentIfRevision(scope.sourceId, draft.contentRevision, draft.content ? draft.content + "\n\n" + quote : quote)
+    if (!store.setInputContentIfRevision(scope.sourceId, draft.contentRevision,
+      appendSideAnswer(draft.content, answer), { protect: draft })) return false
     if (!docked()) workbench.capture().setField("open", false)
+    return true
   }
   const revealSideChatSource = (scope: SideChatScope, id: string) => {
     if (sideChatScope() !== scope || appStore.getState().currentSessionId !== scope.sourceId) return
@@ -1902,8 +1920,18 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     return JSON.stringify(chat.chats.filter((item) => item.kind === "root" && item.config.projectId === id)
       .map((item) => [item.id, item.category]))
   })
+  // Quick shares the New Session input, including images the sidebar does
+  // not display. Check both retained and in-memory deliveries.
+  const quickDeliveryPending = createMemo(() => {
+    if (desktopDrafts.blocksQuick()) return true
+    const pending = chat.unconfirmedFirstDraft(newChatText(), newChatImages())
+    return !!pending && !desktopDrafts.reviewed(pending)
+  })
+  createEffect(() => newSession()?.quick && !quickDeliveryPending() ? newChatDraft() : undefined, input => {
+    if (input) desktopDrafts.separateQuick(input)
+  })
   const chooseQuick = (id: string, choice: TaskChoice) => {
-    if (chat.submissionPending || startingQuick() || quickBusy()) return
+    if (quick.disabled) return
     const previous = newSession()
     if (previous?.projectId === id && previous.quick === choice) return
     if (previous?.projectId !== id) {
@@ -1918,7 +1946,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     get projects() { return projects() },
     get projectId() { return quickProject() },
     get choice() { return newSession()?.quick ?? { kind: "automatic" as const } },
-    get disabled() { return Boolean(reviewingImages()) || !chat.booted || chat.submissionPending || startingQuick() || quickBusy() },
+    get deliveryPending() { return quickDeliveryPending() },
+    get disabled() {
+      return quickDeliveryPending() || Boolean(reviewingImages()) || !chat.booted || chat.submissionPending || startingQuick() || quickBusy()
+    },
     get membership() { return quickMembership() },
     onOpen: (id, project) => { void select(id, undefined, project).catch(openError) },
     onChange: chooseQuick,
@@ -1937,11 +1968,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       }
       dismissSidebar()
       const version = navigationVersion
-      const revision = appStore.getState().getInputState("").contentRevision
+      const source = appStore.getState().getInputState("")
       requestAnimationFrame(() => {
         setStartingQuick(false)
-        if (version === navigationVersion && !currentSession() && chatPageVisible()
-          && appStore.getState().getInputState("").contentRevision === revision) submitQuick?.()
+        const current = appStore.getState().getInputState("")
+        if (!quickDeliveryPending() && version === navigationVersion && !currentSession() && chatPageVisible()
+          && current.contentRevision === source.contentRevision && current.attachments === source.attachments) submitQuick?.()
       })
     },
   }
@@ -2588,7 +2620,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               },
             }}>
             <Loading fallback={<div class="min-h-0 flex-1" aria-busy="true" />}>
-            <ChatViewport chat={chat} guidanceQueue={guidanceQueue} workspace={displayWorkspace()}
+            <ChatViewport chat={chat} outgoing={ingress.outbox.visible()} guidanceQueue={guidanceQueue} workspace={displayWorkspace()}
               emptyContent={personalBot() && <Show when={!runTimeline().length && !supervisorApprovals.entries().length && personalBot()}>
                 {actions => <Errored fallback={() => null}>
                   <Loading fallback={null}><PersonalBotHome actions={actions()} /></Loading>
@@ -2743,7 +2775,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             inputId="lotus-message-input" workspacePath={displayWorkspace()} worktreeRootRevision={worktreeRootRevision()}
             setupNeedsModel={!currentSession() && Boolean(needsFirstModel())}
             projectId={!currentSession() && !imageHandoff() ? newSession()?.projectId ?? null : null} onSelectProject={selectDraftProject}
-            quick={!imageHandoff() && quickSupported && newSession()?.quick ? quick : undefined}
+            quick={!currentSession() && !imageHandoff() && quickSupported && newSession()?.quick && !quick.deliveryPending ? quick : undefined}
             onQuickBusy={setQuickBusy} registerQuick={(send) => { submitQuick = send }}
             onOpenWorkspacePicker={openWorkspacePicker}
             pageVisible={chatPageVisible()}

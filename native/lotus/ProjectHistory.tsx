@@ -1,45 +1,77 @@
 import { projectText } from "./locales/project"
 import { text, localize } from "./preferences"
-import { signal, Text, View } from "nsh"
+import { cleanup, signal, Text, View } from "nsh"
 import { Button, Modal, TextField } from "../lotus-kit"
 import { ProjectArtifacts } from "./ProjectArtifacts"
 import { approval, type RequestDecision } from "./ProjectReview"
 import type { ProjectClient } from "./ProjectService"
-import type { Details } from "./ProjectTickets"
+import type { Details, TicketScope } from "./ProjectTickets"
+import { behindReply, draftQuestion, pendingReply, type ReplyVisit } from "./TicketReplies"
 
 const muted = "text-sm text-muted-foreground"
 const title = "text-base font-medium text-foreground"
 
 export function ProjectHistory(props: {
+  scope?: TicketScope | null
+  visit?: ReplyVisit
   data: Details
   api: ProjectClient
   origin: string
   disabled: boolean
   replyAllowed: (request: RequestDecision["request"]) => boolean
-  respond: (decision: RequestDecision) => void
+  respond: (decision: RequestDecision) => Promise<"retry" | undefined> | void
   reference?: (request: { work_id: string; id: string; title: string }) => void
 }) {
   const view = () => props.data
   const disabled = () => props.disabled
-  const replyAllowed = (req: RequestDecision["request"]) => props.replyAllowed(req)
+  const stale = () => !!props.scope?.overview && behindReply(props.origin, props.scope, props.scope.overview.snapshot)
+  const replyAllowed = (req: RequestDecision["request"]) => !stale() && props.replyAllowed(req)
+  const prior = (req: RequestDecision["request"]) =>
+    props.scope && pendingReply(props.api, props.origin, props.scope, req, props.visit)
   const response = signal<RequestDecision | null>(null)
+  const readFailed = signal(false)
+  const submitting = signal(false)
+  let alive = true
+  cleanup(() => { alive = false })
+  let editing: string | undefined
+  function answer(request: RequestDecision["request"]) {
+    const scope = props.scope
+    editing = props.visit && scope?.binding && scope.overview
+      ? draftQuestion(scope.binding, scope.overview.snapshot.authority_epoch, request) : undefined
+    response.set({ request, reply: "answer", answer: editing ? props.visit?.edits?.get(editing) ?? "" : "" })
+  }
+  function dismiss() {
+    if (submitting()) return
+    response.set(null)
+    if (editing) props.visit?.edits?.delete(editing)
+    editing = undefined
+    readFailed.set(false)
+  }
   const replyLabel = () =>
     response()?.reply === "approve"
       ? projectText("approve")
       : response()?.reply === "deny"
         ? projectText("deny")
         : projectText("reply")
-  function sendReply() {
+  async function sendReply() {
     const decision = response()
     if (
-      !decision ||
+      !decision || submitting() ||
       !replyAllowed(decision.request) ||
       disabled() ||
       (decision.reply === "answer" && !decision.answer.trim())
     )
       return
-    response.set(null)
-    props.respond(decision)
+    submitting.set(true)
+    readFailed.set(false)
+    const result = await props.respond(decision)
+    if (!alive || response() !== decision) return
+    if (result === "retry") readFailed.set(true)
+    else {
+      response.set(null)
+      editing = undefined
+    }
+    submitting.set(false)
   }
   return (
     <View class="gap-2">
@@ -83,7 +115,10 @@ export function ProjectHistory(props: {
                 }
               />
             </If>
-            <If when={replyAllowed(r())}>
+            <If when={!submitting() && !!prior(r())}>
+              <Text testID={"work-uncertain-" + r().id} class={muted}>{projectText("unconfirmed")}</Text>
+            </If>
+            <If when={replyAllowed(r()) && !prior(r())}>
               <View class="flex-row flex-wrap gap-2">
                 <If
                   when={!!approval(r())}
@@ -93,7 +128,7 @@ export function ProjectHistory(props: {
                       id={"work-answer-" + r().id}
                       label={projectText("reply")}
                       disabled={disabled()}
-                      onPress={() => response.set({ request: r(), reply: "answer", answer: "" })}
+                      onPress={() => answer(r())}
                     />
                   }
                 >
@@ -138,13 +173,18 @@ export function ProjectHistory(props: {
         <Modal
           title={replyLabel()}
           action={replyLabel()}
-          cancel={() => response.set(null)}
-          confirm={sendReply}
+          cancel={dismiss}
+          busy={submitting()}
+          confirm={() => void sendReply()}
           danger={response()?.reply === "approve"}
           subject={view().ticket.contract.title}
           disabled={disabled() || (response()?.reply === "answer" && !response()?.answer.trim())}
         >
           <Text class={title}>{response()?.request.prompt}</Text>
+          <If when={submitting()}><Text role="status" class={muted}>{text("followups_saving")}</Text></If>
+          <If when={readFailed()}>
+            <Text class="text-sm text-destructive" accessibilityLiveRegion="polite">{projectText("loadFailed")}</Text>
+          </If>
           <If
             when={response()?.reply === "answer"}
             else={
@@ -163,11 +203,18 @@ export function ProjectHistory(props: {
           >
             <TextField
               testID="work-answer"
+              disabled={submitting()}
               accessibilityLabel={projectText("answer")}
               placeholder={projectText("typeAnswer")}
               value={response()?.answer ?? ""}
               onChange={(e) => {
-                if (response()) response.set({ ...response()!, answer: e.value })
+                const current = response()
+                if (!current || submitting()) return
+                response.set({ ...current, answer: e.value })
+                if (props.visit && editing) {
+                  if (e.value) (props.visit.edits ??= new Map()).set(editing, e.value)
+                  else props.visit.edits?.delete(editing)
+                }
               }}
             />
           </If>

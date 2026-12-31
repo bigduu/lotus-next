@@ -6,6 +6,7 @@ function Fixture() {
   const prefs = createPreferences()
   const section = signal("mcp")
   const host = signal("http://127.0.0.1:19351")
+  let changeOnWrite = false
   const dirty = signal(false),
     saved = signal(0)
   return (
@@ -24,6 +25,9 @@ function Fixture() {
         <View role="button" testID="switch-host" onPress={() => host.set("http://127.0.0.1:19352")} class="p-1">
           <Text>切换</Text>
         </View>
+        <View role="button" testID="queue-host" onPress={() => { changeOnWrite = true }} class="p-1">
+          <Text>→</Text>
+        </View>
         <View testID="catalog-english" onPress={() => prefs.change({ locale: "en-US" })}>
           <Text>English</Text>
         </View>
@@ -36,6 +40,10 @@ function Fixture() {
           tab={section()}
           base={host()}
           onDirty={dirty.set}
+          onMcp={() => section.set("mcp")}
+          onWriting={(value) => {
+            if (value && changeOnWrite) queueMicrotask(() => host.set("http://127.0.0.1:19352"))
+          }}
           onSaved={() => saved.update((n) => n + 1)}
         />
       </Scroll>

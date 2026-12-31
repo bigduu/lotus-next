@@ -1,4 +1,4 @@
-import type { Edit, Item, Todo, Priority } from "@services/ledger"
+import type { Edit, Item, Todo, Priority } from "./protocol"
 
 export const tabs = ["pending", "active", "done", "ignored"] as const
 export type Tab = (typeof tabs)[number]
@@ -75,4 +75,50 @@ export function bucket(r: Todo, now: number) {
   if (!due) return "undated"
   if (Date.parse(due) < now) return "overdue"
   return local(due).slice(0, 10) === localInput(new Date(now)).slice(0, 10) ? "today" : "upcoming"
+}
+
+export const inScope = (item: Item, scope: string) => scope === "*" || scope === (item.record.project_key ?? "")
+
+export function matchesItem(
+  item: Item,
+  scope: string,
+  query: string,
+  sessionTitle: (id: string) => string | undefined,
+) {
+  if (!inScope(item, scope)) return false
+  const term = query.toLowerCase().trim()
+  if (!term) return true
+  const r = item.record
+  return [r.title, item.body, r.source?.excerpt, r.source?.session_id && sessionTitle(r.source.session_id)].some(
+    (s) => s?.toLowerCase().includes(term),
+  )
+}
+
+export function groupItems(
+  items: Item[],
+  tab: Tab,
+  matches: (item: Item) => boolean,
+  sorted: boolean,
+  now: number,
+) {
+  const active = tab === "active"
+  const grouped = new Map<string, Item[]>()
+  if (active) for (const name of ["overdue", "today", "upcoming", "undated"]) grouped.set(name, [])
+  for (const item of items) {
+    if (tabOf(item.record) !== tab || !matches(item)) continue
+    const name = active ? bucket(item.record, now) : (item.record.project_key ?? "")
+    if (!grouped.has(name)) grouped.set(name, [])
+    grouped.get(name)!.push(item)
+  }
+  return [...grouped]
+    .filter(([, list]) => list.length)
+    .map(([name, list]) => ({
+      name,
+      list: list.sort(
+        (a, b) =>
+          (sorted && priorities.indexOf(b.record.priority) - priorities.indexOf(a.record.priority)) ||
+          (active ? Date.parse(a.record.time?.due_at ?? "") - Date.parse(b.record.time?.due_at ?? "") : 0) ||
+          Date.parse(b.record.updated_at) - Date.parse(a.record.updated_at),
+      ),
+    }))
 }
