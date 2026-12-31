@@ -14,6 +14,7 @@ import { CurrentSession } from "./RuntimeMaintenance"
 import { ProjectScan } from "./RuntimeScan"
 import { RuntimeAccess } from "./RuntimeAccess"
 import { channelCommands } from "./RuntimeChannels"
+import { WorkerPairing } from "./WorkerPairing"
 import { RuntimeNodeLogs } from "./RuntimeNodeLogs"
 import { fabricCommands, type RuntimeCommand } from "./RuntimeFabric"
 import { CatalogDialog } from "./CatalogDialog"
@@ -549,6 +550,9 @@ function Remote(props: Props) {
       </If>
       <If when={tab === "clusters"}>
         <View class="flex-row flex-wrap gap-2">
+          <WorkerPairing base={base} disabled={busy()} service={props.chat?.capabilities()}
+            owner={props.owner && (!props.chat || (props.chat.owner() && !props.chat.connecting() && props.chat.base() === base))}
+            writing={props.onWriting} />
           <Each of={fabricCommands(base, snapshot())} key={(a) => a.id}>
             {(a) => (
               <Button
