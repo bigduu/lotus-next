@@ -1,5 +1,6 @@
 import { Button, Card, focusRing, Icon, IconButton, Modal, SelectField, TextField } from "../lotus-kit"
 import { CatalogAdmin } from "./CatalogAdmin"
+import { PluginConnections } from "./PluginConnections"
 import { SkillSettings } from "./SkillSettings"
 import type { Conversation } from "./conversation"
 import { mcpImport } from "./CatalogMcpImport"
@@ -76,16 +77,19 @@ const handoff = () => text("supervisor_approval_handoff_description")
 const confirmation = (tab: string, change: Change | null) => {
   if (!change) return ""
   if (change.type === "toggle") {
-    const action = operation(tab, change.entry)
+    const target = change.plugin ? "mcp" : tab
+    const action = operation(target, change.entry)
     const impact =
-      tab === "mcp"
+      target === "mcp"
         ? change.entry.toggle?.enabled
           ? catalog("mcpStop")
           : catalog("mcpStart")
         : change.entry.toggle?.enabled
           ? catalog("pauseHint")
           : catalog("resumeHint") + "\n" + change.entry.summary
-    const name = change.entry.title
+    const name = change.plugin
+      ? change.plugin.title + " · " + change.entry.title + " (" + change.entry.id + ")"
+      : change.entry.title
     return (
       l(
         action + "「" + name + "」？",
@@ -821,6 +825,13 @@ function GenericCatalog(props: CatalogProps) {
                   <If when={expanded() === row().id}>
                     <View testID="catalog-detail" class="gap-2 border-t border-border px-4 py-3">
                       <Text class="text-sm leading-5 text-muted-foreground">{row().details.join("\n")}</Text>
+                      <If when={props.tab === "plugins" && !!row().connections}>
+                        <PluginConnections
+                          app={row()}
+                          disabled={busy() || !!pending()}
+                          onChange={(entry) => propose({ type: "toggle", entry, plugin: row() })}
+                        />
+                      </If>
                       <If
                         when={
                           props.tab === "mcp" ||

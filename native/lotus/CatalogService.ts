@@ -1,5 +1,6 @@
 import { request, type PermissionMode } from "./BambooSession"
-import { connection, parseStatus, statusLabels } from "../../src/services/mcp/connection"
+import { MCP_SERVER_ID_PATTERN } from "../../src/services/mcp/types"
+import { connection, parseStatus, statusLabels, type Connection } from "../../src/services/mcp/connection"
 import { permissionModes } from "../../src/shared/i18n/permissionModes"
 import { catalog } from "./locales/catalog"
 import { text as tr, localize as l } from "./preferences"
@@ -13,6 +14,8 @@ export type Entry = {
   summary: string
   category: string
   details: string[]
+  connections?: { id: string; server?: Entry }[]
+  connectionState?: Connection
   fraction?: number
   rename?: boolean
   toggle?: { enabled: boolean; stamp?: string }
@@ -25,7 +28,7 @@ export type Page = {
   rules?: Rule[]
 }
 export type Change =
-  | { type: "toggle"; entry: Entry }
+  | { type: "toggle"; entry: Entry; plugin?: Entry }
   | { type: "ask"; rule: string }
   | { type: "rename"; entry: Entry; name: string }
   | { type: "mode"; value: string }
@@ -344,6 +347,14 @@ function promptPage(data: Data): Page {
 // Keep the private launch arguments out of renderable entries. Do not connect
 // a replacement command or URL that appeared while the dialog was open.
 const launchTargets = new WeakMap<Entry, string>()
+// Retain the install source for equality only. It may contain a private path,
+// registry or URL that must not be exposed to the card or its edit form.
+const pluginSources = new WeakMap<Entry, string>()
+function sourceIdentity(value: Data) {
+  return JSON.stringify(value, (_, part) =>
+    part && typeof part === "object" && !Array.isArray(part)
+      ? Object.fromEntries(Object.keys(part).sort().map(key => [key, part[key]])) : part)
+}
 // Editing data stays out of list rows, accessibility labels and search.
 const originals = new WeakMap<Entry, Data>()
 export function original(row: Entry) {
@@ -442,10 +453,72 @@ export async function loadCatalog(base: string, tab: string): Promise<Page> {
   }
   if (inventory[tab]) {
     const records = list(data[inventory[tab]])
-    page.rows.forEach((row, index) => originals.set(row, editData(tab, object(records[index]))))
+    page.rows.forEach((row, index) => {
+      const item = object(records[index])
+      originals.set(row, editData(tab, item))
+      if (tab === "plugins") pluginSources.set(row, sourceIdentity(object(item.source)))
+    })
   }
+  if (tab === "plugins") await attachConnections(base, page)
   return page
 }
+
+// Registration is the only link between an app and an MCP server. A matching
+// display name or a healthy plugin process says nothing about its connections.
+async function attachConnections(base: string, page: Page) {
+  const pending = new Map<Entry, string[]>()
+  const claims = new Map<string, number>()
+  for (const app of page.rows) {
+    const data = original(app)
+    const ids = object(data.registered ?? {}).mcp_server_ids ?? []
+    if (Array.isArray(ids)) {
+      if (!ids.length) continue
+      for (const id of ids)
+        if (typeof id === "string") claims.set(id, (claims.get(id) ?? 0) + 1)
+    }
+    const valid = (id: unknown): id is string =>
+      typeof id === "string" && MCP_SERVER_ID_PATTERN.test(id) && label(id) === id
+    if (data.status !== "installed" || !Array.isArray(ids) || !ids.every(valid) || new Set(ids).size !== ids.length) {
+      app.connections = []
+      continue
+    }
+    pending.set(app, ids)
+  }
+  if (!pending.size) return
+  const servers = new Map<string, Entry>()
+  try {
+    for (const row of (await loadCatalog(base, "mcp")).rows) servers.set(row.id, row)
+  } catch {
+    // The Apps inventory is still useful. Never reuse a previous server snapshot.
+  }
+  for (const [app, ids] of pending)
+    app.connections = ids.map(id => ({ id, server: claims.get(id) === 1 ? servers.get(id) : undefined }))
+}
+
+function linkedServer(page: Page, plugin: Entry, id: string) {
+  const app = page.rows.find(item => item.id === plugin.id)
+  check(app && app.title === plugin.title && equal(original(app), original(plugin)) &&
+    pluginSources.has(plugin) && pluginSources.get(app) === pluginSources.get(plugin))
+  const server = app.connections?.find(item => item.id === id)?.server
+  check(server?.toggle && server.connectionState !== "unknown")
+  return server
+}
+
+function sameServer(row: Entry, current: Entry) {
+  // A successful switch changes only enabled. Inventory may report new runtime
+  // counters, but authority, launch target and configuration must still match.
+  return row.id === current.id && row.title === current.title &&
+    launchTargets.has(row) && launchTargets.get(row) === launchTargets.get(current) &&
+    equal({ ...original(row), enabled: undefined }, { ...original(current), enabled: undefined })
+}
+
+async function changeServer(base: string, row: Entry, current: Entry, enabled: boolean) {
+  check(sameServer(row, current) && current.toggle?.enabled === !enabled)
+  const path = endpoints.mcp + "/" + pathId(row.id) + (enabled ? "/connect" : "/disconnect")
+  const reply = await write(base, path, "POST")
+  check(reply.server_id === row.id)
+}
+
 async function readCatalog(base: string, tab: string, data: Data): Promise<Page> {
   switch (tab) {
     case "mcp":
@@ -499,6 +572,7 @@ async function readCatalog(base: string, tab: string, data: Data): Promise<Page>
                   (lastChecked ?? tr("none_yet_b336a174")),
               ]
             },
+            connectionState: state,
             toggle: { enabled, stamp: type },
           }
           launchTargets.set(row, JSON.stringify([transport.command, transport.args, transport.cwd, transport.url]))
@@ -513,7 +587,8 @@ async function readCatalog(base: string, tab: string, data: Data): Promise<Page>
           check(item.status === "installed" || item.status === "installing")
           const origin = sourceNames[string(source.type)] ?? "其他来源"
           const amount = (key: string) => list(resources[key] ?? []).length
-          const serverCount = amount("mcp_server_ids"),
+          const serverIds = resources.mcp_server_ids ?? [],
+            serverCount = Array.isArray(serverIds) ? serverIds.length : "—",
             skillCount = amount("skill_dirs"),
             promptCount = amount("preset_ids"),
             workflowCount = amount("workflow_filenames")
@@ -731,7 +806,19 @@ export async function saveCatalog(
     check(equal(refreshed.rules, next))
     return refreshed
   }
-  const row = change.entry
+  const { entry: row, plugin } = change
+  if (plugin) {
+    check(tab === "plugins" && seen.rows.includes(plugin) && linkedServer(seen, plugin, row.id) === row && row.toggle)
+    const before = linkedServer(await loadCatalog(base, tab), plugin, row.id)
+    const enabled = !row.toggle.enabled
+    check(active())
+    await changeServer(base, row, before, enabled)
+    check(active())
+    const refreshed = await loadCatalog(base, tab)
+    const after = linkedServer(refreshed, plugin, row.id)
+    check(active() && sameServer(row, after) && after.toggle?.enabled === enabled)
+    return refreshed
+  }
   check(row.toggle && seen.rows.includes(row) && ["mcp", "schedules"].includes(tab))
   const id = pathId(row.id),
     enabled = !row.toggle.enabled
@@ -742,9 +829,7 @@ export async function saveCatalog(
     const reply = await write(base, path + "/" + id, "PATCH", { enabled })
     check(reply.id === row.id && reply.enabled === enabled)
   } else {
-    check(launchTargets.has(row) && launchTargets.get(row) === launchTargets.get(current))
-    const reply = await write(base, path + "/" + id + (enabled ? "/connect" : "/disconnect"), "POST")
-    check(reply.server_id === row.id)
+    await changeServer(base, row, current, enabled)
   }
   const refreshed = await loadCatalog(base, tab)
   check(refreshed.rows.find((r) => r.id === row.id)?.toggle?.enabled === enabled)
