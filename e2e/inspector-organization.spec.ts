@@ -95,7 +95,9 @@ test(`manager Inspector opens the live Ticket with ${scoped ? "scoped actions in
   await page.locator("#right-workbench").getByRole("button", { name: scoped ? "打开工作面板标签页" : "Open workbench tab" }).click()
   await page.getByRole("menuitem", { name: scoped ? "检查器" : "Inspector", exact: true }).click()
   const orchestration = page.locator("[data-orchestration]")
-  await expect(orchestration).toContainText(scoped ? "等待交付证据" : "Waiting for delivery evidence")
+  const delivery = orchestration.getByRole("status", { name: scoped ? "进度与交付" : "Progress and delivery" })
+  await expect(delivery).toHaveText(scoped ? "等待交付证据" : "Waiting for delivery evidence")
+  await expect(delivery.locator("svg.lucide-clock-3")).toBeVisible()
   await expect(orchestration).toContainText(scoped ? "CI 通过" : "CI checks")
   await expect(orchestration).toContainText("migration")
   await expect(orchestration).not.toContainText("b".repeat(24))
@@ -157,3 +159,43 @@ test(`manager Inspector opens the live Ticket with ${scoped ? "scoped actions in
   await expect(page.locator("[data-project-work-task-detail]")).toHaveAttribute("aria-label", ticket.contract.title)
 })
 }
+
+test("the Inspector distinguishes an ended run with an open PR from verified delivery", async ({ page }, info) => {
+  const session = "all-surface-session"
+  await page.addInitScript(id => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "en-US")
+    localStorage.setItem("lotus_next_last_session", id)
+  }, session)
+  const observation = await installArtifactRuntime(page, standaloneScenario)
+  let merged = false
+  await page.route("**/api/v1/sessions/all-surface-session/orchestration*", route => route.fulfill({ json: {
+    session_id: session, created_at: "2026-09-03T00:00:00.000Z", ready: [], blocked: [],
+    next_action: merged ? "none" : "verify_evidence",
+    delivery_status: merged ? "verified" : "completed_with_open_loops",
+    delivery: {
+      request: { delivery: true, repository: "org/orchard", base: "dev", head: "a".repeat(40),
+        conditions: [{ kind: "ci_passed", target: "17" }, { kind: "pr_merged", target: "17" }] },
+      observations: ["satisfied", merged ? "satisfied" : "pending"], satisfied: merged, timed_out: false,
+    },
+  } }))
+  await page.goto(standaloneScenario.entryUrl)
+  await page.getByRole("button", { name: "Open side panel" }).click()
+  await page.locator("#right-workbench").getByRole("button", { name: "Open workbench tab" }).click()
+  await page.getByRole("menuitem", { name: "Inspector", exact: true }).click()
+  const panel = page.locator("[data-orchestration]")
+  const capture = async (label: string, state: string) => {
+    const status = panel.getByRole("status", { name: "Progress and delivery" })
+    await expect(status).toHaveText(label)
+    await expect(status.locator('svg[aria-hidden="true"]')).toBeVisible()
+    expect(await status.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+    await info.attach("delivery-" + state, { body: await panel.screenshot(), contentType: "image/png" })
+    return status.locator("svg").getAttribute("class")
+  }
+  const open = await capture("Run ended with requirements still open", "open")
+  merged = true
+  await panel.getByRole("button", { name: "Refresh", exact: true }).click()
+  const verified = await capture("Delivery verified", "verified")
+  expect(open).not.toEqual(verified)
+  expect(observation.pageErrors).toEqual([])
+})

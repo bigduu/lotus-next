@@ -1,9 +1,18 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
+import { Dynamic } from "@solidjs/web"
+import { CircleCheck, Clock3, TriangleAlert } from "@lucide/solid"
 import { orchestrationClient, sameDelivery, type Until, type Receipt, type Observation, type Orchestration as Snapshot, type WaitRoute } from "@services/chat/orchestration"
 import { liveNavigation, type ScopedAction } from "@services/scopedActions"
 import type { ChatItem } from "@shared/types/chatMessages"
 import { Process } from "./Process"
 import { createUiLocale, createUiText } from "../../shell/uiText"
+
+const deliveryStates = {
+  completed_with_open_loops: { label: "org_open", icon: TriangleAlert, tone: "bg-amber-500/10 text-amber-800 dark:text-amber-300" },
+  awaiting_evidence: { label: "org_missing", icon: Clock3, tone: "bg-muted text-muted-foreground" },
+  verified: { label: "org_verified", icon: CircleCheck, tone: "bg-emerald-500/10 text-emerald-800 dark:text-emerald-300" },
+  untracked: undefined,
+} as const
 
 interface Navigation {
   projectId?: string | null
@@ -168,7 +177,7 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
     groups.sort((a, b) => order.get(a.request.delivery_task)! - order.get(b.request.delivery_task)!)
     return groups
   })
-  const status = () => data().delivery_status
+  const status = () => deliveryStates[data().delivery_status]
   const conditionLabel = (request: Until, kind: string) => {
     if (request.delivery_v3?.source.provider === "gitlab") {
       if (kind === "pr_created" || kind === "change_created") return text("org_mr_created")
@@ -176,8 +185,6 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
     }
     return text(Object.hasOwn(conditions, kind) ? conditions[kind as keyof typeof conditions] : "org_condition")
   }
-  const statusLabel = () => text(status() === "verified" ? "org_verified"
-    : status() === "completed_with_open_loops" ? "org_open" : "org_missing")
   const resultLabel = (result: string) => text(result === "satisfied" ? "org_met" :
     Object.hasOwn(reasons, result) ? reasons[result as keyof typeof reasons] : "org_unavailable")
   const conditionTitle = (request: Until, item: Observation) =>
@@ -196,7 +203,8 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
     return { at, label: closed ? "org_closed_at" : "org_merged_at" } as const
   }
   const handoff = createMemo(() => {
-    if (status() === "untracked") return
+    const state = status()
+    if (!state) return
     const lines: string[] = []
     for (const { source, request, receipt, observations } of plans()) {
       if ((source === "last" || source === "active") && !request.delivery) continue
@@ -214,7 +222,7 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
         lines.push([check + " " + conditionTitle(request, item), resultLabel(result), reason, time].filter(Boolean).join(" · "))
       }
     }
-    if (lines.length) return [text("org_responsible", { id: data().session_id }), statusLabel(), ...lines].join("\n")
+    if (lines.length) return [text("org_responsible", { id: data().session_id }), text(state.label), ...lines].join("\n")
   })
   const next = () => {
     const key = data().next_action
@@ -224,7 +232,7 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
     const date = Date.parse(wait()?.next_deadline ?? "")
     return Number.isFinite(date) ? new Date(date).toLocaleString(locale(), { dateStyle: "short", timeStyle: "short" }) : null
   })
-  const visible = () => !!data().process_v1 || actions().length > 0 || props.resumed || wait() || data().last_wait || next() || data().ready.length > 0 || data().blocked.length > 0 || status() !== "untracked"
+  const visible = () => !!data().process_v1 || actions().length > 0 || props.resumed || wait() || data().last_wait || next() || data().ready.length > 0 || data().blocked.length > 0 || !!status()
   return <Show when={visible()}>
     <div class="min-w-0 space-y-1.5 py-2 text-xs [overflow-wrap:anywhere]" data-orchestration>
       <div class="flex flex-wrap items-center justify-between gap-1">
@@ -232,16 +240,19 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
         <button type="button" class="rounded px-1 py-1 text-primary hover:underline focus-visible:ring-2" onClick={() => props.refresh()}>{text("refresh_aee88743")}</button>
       </div>
       <p class="text-muted-foreground">{text("org_responsible", { id: data().session_id })}</p>
-      <Show when={status() !== "untracked"}>
-        <p class="font-medium">{statusLabel()}</p>
-        <Show when={handoff()}>{(summary) =>
-          <details data-delivery-handoff>
-            <summary class="cursor-pointer py-1 text-primary">{text("org_handoff")}</summary>
-            <textarea class="mt-1 w-full rounded border border-border bg-transparent p-2 font-mono" rows={8}
-              aria-label={text("org_handoff")} readonly value={summary()} onFocus={event => event.currentTarget.select()} />
-          </details>
-        }</Show>
-      </Show>
+      <Show when={status()}>{state =>
+        <p role="status" aria-label={text("org_delivery")} class={`flex items-start gap-2 rounded-md px-2 py-1.5 font-medium ${state().tone}`}>
+          <Dynamic component={state().icon} class="mt-px size-3.5 shrink-0" aria-hidden="true" />
+          <span class="min-w-0">{text(state().label)}</span>
+        </p>
+      }</Show>
+      <Show when={handoff()}>{(summary) =>
+        <details data-delivery-handoff>
+          <summary class="cursor-pointer py-1 text-primary">{text("org_handoff")}</summary>
+          <textarea class="mt-1 w-full rounded border border-border bg-transparent p-2 font-mono" rows={8}
+            aria-label={text("org_handoff")} readonly value={summary()} onFocus={event => event.currentTarget.select()} />
+        </details>
+      }</Show>
       <Show when={data().process_v1}>{plan =>
         <Process plan={plan()} snapshot={data()} />
       }</Show>
