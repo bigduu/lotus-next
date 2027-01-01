@@ -20,6 +20,7 @@ import { createProjectScan } from "./createProjectScan"
 import { createProjectWorkBoard } from "./createProjectWorkBoard"
 import { createWorkPlanning } from "./createWorkPlanning"
 import { bindingBlockedByControl, pendingOwnerControl, type ControlResult } from "./ownerControlState"
+import { ProjectUsage, type OpenProjectSettings } from "./ProjectUsage"
 import { ProjectScanSummary } from "./ProjectScanSummary"
 import { ProjectDelivery } from "./ProjectDelivery"
 import { ProjectSprintPanel } from "./ProjectSprintPanel"
@@ -41,6 +42,7 @@ export interface ProjectWorkBoardProps {
   ownerAccess: boolean
   controls?: ProjectWorkBoardControls
   onOpenSession?: OpenWorkSession
+  onSettings?: OpenProjectSettings
   initialTicketId?: string
   executionSession?: WorkExecutionSession
 }
@@ -110,6 +112,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
     return session && request?.session_id === session.id && request.session_created_at === session.createdAt
       && request.project_id === session.projectId ? attempt : restoredBinding()
   }
+  const [usageRevision, setUsageRevision] = createSignal(1)
   const scan = createProjectScan(() => props.ownerAccess && props.project.status === "active" ? props.project.id : "")
   const board = createProjectWorkBoard(
     () => props.project.id, cancelled, filter, () => props.ownerAccess,
@@ -460,6 +463,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
             setPlanningQuery((query) => ({ ...query, asOf: new Date().toISOString() }))
             board.refresh()
             scan.refresh()
+            setUsageRevision(value => value + 1)
           }}><RefreshCw class="size-3.5" aria-hidden="true" />{text("refresh_aee88743")}</Button>
       </div>
       <Show when={workPlanning.otherAttempt()}>{(attempt) => (
@@ -498,6 +502,9 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
         <ProjectScanSummary scan={scan} />
       </Show>
       <div class="mb-3 flex flex-wrap items-start gap-x-4 gap-y-1">
+        <Show when={props.ownerAccess && props.project.status === "active"}>
+          <ProjectUsage project={props.project} scan={scan} page={page()} revision={usageRevision()} onSettings={props.onSettings} />
+        </Show>
         <ProjectSprintPanel projectId={props.project.id} projectActive={props.project.status === "active"} snapshot={page()?.snapshot ?? null}
           owner={props.ownerAccess} filter={filter()} onRefresh={board.refresh}
           planningOpen={planningOpen()} onPlanningToggle={setPlanningOpen}
