@@ -20,6 +20,7 @@ import { createProjectScan } from "./createProjectScan"
 import { createProjectWorkBoard } from "./createProjectWorkBoard"
 import { createWorkPlanning } from "./createWorkPlanning"
 import { bindingBlockedByControl, pendingOwnerControl, type ControlResult } from "./ownerControlState"
+import { ProjectSources, type SourceActions } from "./ProjectSources"
 import { ProjectUsage, type OpenProjectSettings } from "./ProjectUsage"
 import { ProjectScanSummary } from "./ProjectScanSummary"
 import { ProjectDelivery } from "./ProjectDelivery"
@@ -37,7 +38,7 @@ export interface ProjectWorkBoardControls {
   owner?: Omit<ProjectWorkOwnerControlsProps, "copy"> | null
 }
 
-export interface ProjectWorkBoardProps {
+export interface ProjectWorkBoardProps extends SourceActions {
   project: ProjectManifest
   ownerAccess: boolean
   controls?: ProjectWorkBoardControls
@@ -503,6 +504,11 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
       </Show>
       <div class="mb-3 flex flex-wrap items-start gap-x-4 gap-y-1">
         <Show when={props.ownerAccess && props.project.status === "active"}>
+          <Show when={!props.executionSession}>
+            <ProjectSources project={props.project} page={board.error() ? null : page()} open={openDetails}
+              sourceSession={props.sourceSession} sourceBirth={props.sourceBirth} onPreviewSource={props.onPreviewSource}
+              onReuseSource={props.onReuseSource} onOpenSession={props.onOpenSession} />
+          </Show>
           <ProjectUsage project={props.project} scan={scan} page={page()} revision={usageRevision()} onSettings={props.onSettings} />
         </Show>
         <ProjectSprintPanel projectId={props.project.id} projectActive={props.project.status === "active"} snapshot={page()?.snapshot ?? null}
