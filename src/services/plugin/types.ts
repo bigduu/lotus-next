@@ -52,7 +52,7 @@ export interface NovaAppSetupReport extends DesktopLaunch {
   npm_version?: string | null;
   plugin_id: "nova";
   host: { os: string; arch: string; supported: boolean; reason: string | null };
-  connector: { state: "missing" | "installing" | "unverified" | "verified"; version: string | null; reason: string | null };
+  connector: { state: "missing" | "installing" | "unverified" | "verified"; version: string | null; reason: string | null; migration_block?: string };
   capability: { supported: boolean; reason: string | null };
   app: NovaAppReport | null;
   install: { available: boolean; reason: string | null };

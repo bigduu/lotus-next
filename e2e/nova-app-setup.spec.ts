@@ -50,6 +50,37 @@ test.beforeEach(async ({ page }) => {
 })
 
 for (const [locale, idle, stopped] of [["zh-CN", "已启用 · 未连接", "已停止"], ["en-US", "Enabled · Not connected", "Stopped"]] as const) {
+  test(`Nova migration guidance survives reopening Apps (${locale})`, async ({ page }) => {
+    await page.addInitScript(value => localStorage.setItem("lotus_ui_locale_v1", value), locale)
+    await installArtifactRuntime(page, standaloneScenario)
+    const version = "0.3.8"
+    const source = { type: "url", url: "https://github.com/bigduu/Nova/releases/download/v0.3.8/nova-plugin-v0.3.8.tar.gz" }
+    const writes: string[] = []
+    await page.route("**/api/v1/plugins**", route => {
+      const request = route.request()
+      if (request.method() !== "GET") writes.push(request.url())
+      const path = new URL(request.url()).pathname
+      if (path.endsWith("/official/nova/release")) return route.fulfill({ json: { id: "nova", version: "0.3.9" } })
+      if (path.endsWith("/nova/app")) return route.fulfill({ json: {
+        ...setup(), app: null, desktop_server_id: null, artifact: null,
+        connector: { version, state: "unverified", reason: "unverified_install", migration_block: "nova_registration_unverified" },
+        capability: { supported: false, reason: "unverified_install" }, install: { available: false, reason: "unverified_install" },
+      } })
+      if (path.endsWith("/plugins")) return route.fulfill({ json: { plugins: [{ ...plugin, version, source }] } })
+      return route.fulfill({ status: 404, json: {} })
+    })
+    for (let visit = 0; visit < 2; visit++) {
+      await page.goto(standaloneScenario.entryUrl)
+      await expect(page.locator("#lotus-message-input")).toBeVisible()
+      await openPlugins(page)
+      const card = await manageNova(page)
+      await expect(card.getByText(/无法验证 Nova 的原始注册信息|Cannot verify the original Nova registration/)).toBeVisible()
+      await expect(card.getByRole("button", { name: /^(更新|Update)$/ })).toBeDisabled()
+      await expect(card.getByRole("button", { name: /^(移除|Remove)$/ })).toBeEnabled()
+    }
+    expect(writes).toEqual([])
+  })
+
   test(`Apps and MCP distinguish idle and stopped Nova connections (${locale})`, async ({ page }) => {
     await page.addInitScript(value => localStorage.setItem("lotus_ui_locale_v1", value), locale)
     await installArtifactRuntime(page, standaloneScenario)
