@@ -2058,6 +2058,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           suspended={settingsOpen() || paletteOpen()} scopeKey={projectWork()?.id ?? workbench.key()}
           projectWork={<Show when={projectWork()} keyed>{(scope) => (
             <ProjectWorkPane project={projects()[scope.id] ?? null} metadataError={projectWorkError()} docked={projectWorkDocked()}
+              onSettings={(tab, trigger) => { selectSettingsTab(tab); showSettings(trigger) }}
               onGoals={projectGoals.forProject(scope.id)}
               ownerAccess={props.ownerAccess} onClose={dismissProjectWork} onOpenSession={openProjectWorkSession}
               initialTicketId={scope.initialTicketId}
