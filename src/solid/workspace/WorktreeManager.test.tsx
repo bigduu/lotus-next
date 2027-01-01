@@ -74,7 +74,7 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 
-it("reserves repository rows while loading and removes them on failure", async () => {
+it("reserves repository rows while loading and retains independent preferences and retry on failure", async () => {
   let fail!: (error: Error) => void
   mocks.list.mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
   await mount()
@@ -86,7 +86,13 @@ it("reserves repository rows while loading and removes them on failure", async (
   await settle(() => fail(new Error("Inventory unavailable")))
   expect(document.querySelector('[role="alert"]')?.textContent).toContain("Inventory unavailable")
   expect(document.querySelector('[data-slot="skeleton"]')).toBeNull()
-  expect(buttons("刷新")).toHaveLength(0)
+  expect(buttons("刷新")[0]?.disabled).toBe(false)
+  expect(input("worktree-global-root").value).toBe("/Volumes/External/worktrees")
+  expect(input("worktree-global-root").disabled).toBe(false)
+  await settle(() => buttons("刷新")[0]!.click())
+  expect(mocks.list).toHaveBeenCalledTimes(2)
+  expect(document.querySelector('[role="alert"]')).toBeNull()
+  expect(document.querySelector("form")).not.toBeNull()
 })
 
 it("does not present repository placeholders when only preferences are loading", async () => {
@@ -335,4 +341,19 @@ it("keeps the original session action and activity beside a formatted inventory 
   expect(button.textContent).not.toContain("316602")
   button.click()
   expect(onSession).toHaveBeenCalledWith("session-a")
+})
+
+it("does not treat an unsuccessful preferences read as an empty saved default", async () => {
+  mocks.preferences.mockRejectedValueOnce(new Error("Preferences unavailable"))
+  await mount()
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("Preferences unavailable")
+  expect(input("worktree-global-root").disabled).toBe(true)
+  expect(buttons("保存")[0]!.disabled).toBe(true)
+  fill("worktree-name", "new")
+  fill("worktree-branch", "feature/new")
+  expect(buttons("创建 worktree")[0]!.disabled).toBe(true)
+  await settle(() => buttons("刷新")[0]!.click())
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("Preferences unavailable")
+  expect(mocks.saveRoot).not.toHaveBeenCalled()
+  expect(mocks.create).not.toHaveBeenCalled()
 })
