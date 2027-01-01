@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { runInNewContext } from "node:vm"
-import { reportCases, verifyPartition, summarizeShards } from "./browser-shards.mjs"
+import { balanceBrowserCases, reportCases, verifyPartition, summarizeShards } from "./browser-shards.mjs"
 import { acceptanceJobNames } from "./release-source.mjs"
 
 const clone = (value) => JSON.parse(JSON.stringify(value))
@@ -33,6 +33,34 @@ describe("browser shard inventory", () => {
     for (const parts of [[[], ["b"], ["c"], ["d"]], [["a"], ["a", "b"], ["c"], ["d"]], [["a"], ["b"], ["c"], ["other"]], inventory.shards.slice(1)]) {
       expect(() => verifyPartition(inventory.tests, parts)).toThrow()
     }
+  })
+})
+
+describe("timing-weighted browser plan", () => {
+  const projects = ["desktop-chromium", "tablet-chromium", "phone-chromium"]
+  const make = (id, file, project = projects[0]) => ({ id, file, project })
+  const cases = [
+    make("a", "slow.spec.ts"), make("b", "slow.spec.ts"),
+    make("c", "slow.spec.ts", projects[2]), make("d", "other.spec.ts"),
+    make("e", "solid/new.e2e.ts"), make("f", "light.spec.ts"),
+  ]
+  const timings = {
+    projects,
+    medianMillisecondsPerCase: { "slow.spec.ts": [100_000, null, 20_000], "other.spec.ts": [70_000] },
+  }
+  it("keeps each project/file group intact, assigns new files and budgets shard 1's extra tests", () => {
+    const plan = balanceBrowserCases(cases, timings)
+    expect(plan[0].milliseconds).toBe(152_000)
+    expect(plan[1].ids).toEqual(["a", "b"])
+    expect(plan[1].selectors).toEqual(["[desktop-chromium] › slow.spec.ts"])
+    expect(plan[3].selectors).toContain("[phone-chromium] › slow.spec.ts")
+    expect(plan.flatMap((part) => part.ids).sort()).toEqual(["a", "b", "c", "d", "e", "f"])
+    expect(plan.flatMap((part) => part.selectors)).toContain("[desktop-chromium] › solid/new.e2e.ts")
+    expect(balanceBrowserCases([...cases].reverse(), timings)).toEqual(plan)
+  })
+  it("does not accept ambiguous selectors or duplicate case identities", () => {
+    expect(() => balanceBrowserCases([...cases, make("g", "../outside.spec.ts")], timings)).toThrow()
+    expect(() => balanceBrowserCases([...cases, cases[0]], timings)).toThrow(/multiple shards/)
   })
 })
 
