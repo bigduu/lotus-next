@@ -40,7 +40,8 @@ import type { createChat } from "./createChat"
 import type { SkillDraft } from "./skillDraft"
 import { createComposerCommands } from "./commands/createComposerCommands"
 import { ComposerCommandMenus } from "./commands/ComposerCommandMenus"
-import { QuickPath, classification, type QuickEntry } from "./QuickTaskEntry"
+import { LazyQuickTask } from "./LazyQuickTask"
+import { classification, type QuickEntry } from "./quickTaskChoice"
 import type { HomeActions } from "./home/HomeDashboard"
 import { createDraftPrompt, NewChatProjectControl, NewChatPromptControl } from "./ComposerDraftControls"
 import { ComposerInputHistory } from "./ComposerInputHistory"
@@ -1039,7 +1040,7 @@ export function ComposerPanel(props: {
       class="chat-column relative min-w-0 shrink-0 pb-3 pt-1">
       <Show when={!draftKey() && props.quick}>{(entry) => (
         <div data-quick-path="" class="mb-1 flex min-w-0 flex-wrap items-center gap-1 px-2">
-          <QuickPath entry={entry()} />
+          <LazyQuickTask view="QuickPath" entry={entry()} />
         </div>
       )}</Show>
       <Show when={props.chat.quickFeedback && (props.chat.quickFeedback.sessionId ?? "") === draftKey() && props.chat.quickFeedback}>

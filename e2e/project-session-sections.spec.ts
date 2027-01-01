@@ -3,7 +3,7 @@ import { closeSettings, selectSettingsCategory, settingsSurface } from "./suppor
 import { actorSnapshotFixture } from "../src/test/fixtures/actorSnapshot.js"
 import type { ChatRequest } from "../src/services/chat/AgentService.js"
 import type { PatchProjectRequest, ProjectManifest, ProjectSidebar } from "../src/services/project/types.js"
-import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+import { artifactFileForSource, installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 import { clearComposerDraft, expectComposerText, revealComposerSettings } from "./support/composer.js"
 
 const preferenceKey = "lotus.sidebar.project-sections.v1"
@@ -2388,6 +2388,42 @@ for (const pending of ["first image", "restored text", "deleted text"]) {
     expect(observation.pageErrors).toEqual([])
   })
 }
+
+test("Quick task loads on demand and can retry without leaving the conversation", async ({ page }, info) => {
+  const original = await artifactFileForSource("src/solid/chat/QuickTaskEntry.tsx")
+  let navigations = 0
+  page.on("framenavigated", frame => { if (frame === page.mainFrame()) navigations++ })
+  const scripts: string[] = []
+  page.on("request", request => {
+    const url = new URL(request.url())
+    if (url.pathname.slice(1) === original) scripts.push(original + url.search)
+  })
+  await installSectionFixture(page, { bootstrapCapabilities: taskCapabilities })
+  await page.route("**/" + original, route => route.abort("failed"))
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.locator("header h1")).toContainText("Alpha current")
+  await openSidebar(page, info.project.name === "phone-chromium")
+  const toggle = page.locator(".sidebar-quick > summary")
+  await expect(toggle).toBeVisible()
+  await expect(page.locator("[data-quick-task]")).toHaveCount(0)
+  expect(scripts).toEqual([])
+
+  await toggle.click()
+  const panel = page.locator(".sidebar-quick")
+  await expect(panel.getByRole("alert")).toHaveText("无法加载快速任务。")
+  await info.attach("quick-task-retry", { body: await panel.screenshot(), contentType: "image/png" })
+  expect(scripts).toEqual([original])
+  await panel.getByRole("button", { name: "重试", exact: true }).click()
+  const field = panel.getByRole("textbox", { name: "快速任务", exact: true })
+  await field.fill("Retain this draft")
+  await toggle.click()
+  await expect(field).toBeHidden()
+  await toggle.click()
+  await expect(field).toHaveValue("Retain this draft")
+  await expect(page.locator("header h1")).toContainText("Alpha current")
+  expect(scripts).toEqual([original, original + "?quick-task-retry=1"])
+  expect(navigations).toBe(1)
+})
 
 for (const outcome of ["selected", "timeout", "fixed", "recovered"]) {
   test(`Quick task starts with one submission and a bound Project root (${outcome})`, async ({ page }, info) => {

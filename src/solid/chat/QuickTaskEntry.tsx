@@ -1,9 +1,8 @@
 import { createEffect, createMemo, createSignal, createUniqueId, Show } from "solid-js"
 import { ArrowUp } from "@lucide/solid"
 import { appStore } from "@shared/store/appStore/state"
-import { projectService, type ProjectManifest } from "@services/project"
-import { normalizeCategory } from "@services/chat/sessionCategory"
-import type { Classification } from "@services/chat/quickTaskCreation"
+import { projectService } from "@services/project"
+import { classification, type QuickEntry, type TaskChoice } from "./quickTaskChoice"
 import { createUiText } from "../shell/uiText"
 import { createStoreSelector } from "../state/createStoreSelector"
 import { Button } from "../ui/button"
@@ -11,24 +10,6 @@ import { Input } from "../ui/input"
 import { SearchablePicker } from "../ui/searchable-picker"
 import { projectPickerOption } from "../workspace/pickerOptions"
 import { composerControlClassName } from "@/lib/composer/composerStyles"
-
-export type TaskChoice = Classification | { kind: "new"; name: string }
-export type QuickEntry = {
-  projectId: string | null
-  choice: TaskChoice
-  projects: Record<string, ProjectManifest>
-  disabled: boolean
-  deliveryPending: boolean
-  onChange: (project: string, choice: TaskChoice) => void
-  onSubmit: () => void
-  onOpen: (id: string, project: string | null) => void
-  membership: string
-}
-export const classification = (choice: TaskChoice): Classification | undefined => {
-  if (choice.kind !== "new") return choice
-  const category = normalizeCategory(choice.name)
-  return category ? { kind: "fixed", category } : undefined
-}
 
 export function QuickPath(props: { entry: QuickEntry }) {
   const text = createUiText()

@@ -132,6 +132,7 @@ const optionalFeatureEntries = Object.freeze([
   { label: "ImagePreviewDialog", source: "src/solid/shell/ImagePreviewDialog.tsx" },
   { label: "WorkspacePicker", source: "src/solid/shell/WorkspacePicker.tsx" },
   { label: "NewChatWorktreeControl", source: "src/solid/workspace/NewChatWorktreeControl.tsx" },
+  { label: "QuickTaskEntry", source: "src/solid/chat/QuickTaskEntry.tsx" },
   { label: "ChatTicketWork", source: "src/solid/workbench/work/ChatTicketWork.tsx" },
   { label: "SupervisorOverview", source: "src/solid/workbench/work/SupervisorOverview.tsx" },
   { label: "BrowserPane", source: "src/solid/workbench/browser/BrowserPane.tsx" },
@@ -151,6 +152,7 @@ const deferredMarkdownPackages = /^(?:@shikijs\/[^/]+|shiki|mermaid|jspdf|html2c
 
 const forbiddenStartupModulePaths = Object.freeze([
   "src/solid/workspace/NewChatWorktreeControl.tsx?worktree-retry",
+  "src/solid/chat/QuickTaskEntry.tsx?quick-task-retry",
   "src/solid/workbench/browser/createBrowserSession.ts",
   "src/services/browser/BrowserService.ts",
   "src/services/tickets/projectBoard.ts",

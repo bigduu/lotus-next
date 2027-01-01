@@ -2192,6 +2192,7 @@ export const uiZhCn = {
   "quick_moved": "已创建的会话被移到其他项目或分类，任务尚未发送到新位置。",
   "quick_open": "保留草稿并打开已创建的会话",
   "quick_task": "快速任务",
+  "quick_task_load_failed": "无法加载快速任务。",
   "quick_start": "创建并开始",
   "quick_project": "任务项目",
   "quick_category": "任务分类",

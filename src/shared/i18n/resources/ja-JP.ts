@@ -1470,6 +1470,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     send_after_the_current_tool_call_before_the_next_model__ce3a9c75: "現在のツール呼び出しが完了してから次のモデル呼び出しまでに送信",
     send_when_the_run_finishes_1525b79a: "今回の実行が完了したら送信",
     quick_task: "クイックタスク",
+    quick_task_load_failed: "クイックタスクを読み込めませんでした。",
     quick_start: "作成して開始",
     quick_project: "タスクのプロジェクト",
     quick_category: "タスクのカテゴリー",
