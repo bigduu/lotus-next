@@ -5,7 +5,7 @@ import { composerControlClassName } from "@/lib/composer/composerStyles"
 import { createUiText } from "../shell/uiText"
 import { createStoreSelector } from "../state/createStoreSelector"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu"
-import { SearchablePicker } from "../ui/searchable-picker"
+import { LazySearchablePicker } from "../ui/LazySearchablePicker"
 import { projectPickerOption } from "../workspace/pickerOptions"
 
 export function NewChatProjectControl(props: { projectId: string | null; onSelect: (id: string | null) => void }) {
@@ -22,7 +22,7 @@ export function NewChatProjectControl(props: { projectId: string | null; onSelec
   const selected = () => props.projectId ? projects()[props.projectId] : undefined
 
   return <Show when={available() !== false}>
-    <SearchablePicker includeValueInLabel label={text("select_project_682279bf")} searchLabel={text("picker_search_projects")}
+    <LazySearchablePicker includeValueInLabel label={text("select_project_682279bf")} searchLabel={text("picker_search_projects")}
       options={options()} value={props.projectId ?? ""} onSelect={(value) => props.onSelect(value || null)}
       selectedLabel={selected()?.name ?? props.projectId ?? text("no_project_4fdaa950")}
       title={selected()?.project_path ?? text("select_project_682279bf")} placement="top-start"

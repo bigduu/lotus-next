@@ -287,6 +287,8 @@ describe("ordinary-chat production bundle budget", () => {
     "src/solid/shell/WorkspacePicker.tsx",
     "src/solid/workspace/NewChatWorktreeControl.tsx",
     "src/solid/chat/QuickTaskEntry.tsx",
+    "src/solid/ui/searchable-picker.tsx",
+    "src/solid/ui/command.tsx",
     "src/solid/workspace/NewChatWorktreeControl.tsx?worktree-retry",
     "src/solid/chat/QuickTaskEntry.tsx?quick-task-retry",
     "src/solid/workbench/browser/BrowserPane.tsx",

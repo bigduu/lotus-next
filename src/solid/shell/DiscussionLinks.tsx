@@ -4,7 +4,7 @@ import type { JSX } from "@solidjs/web"
 import type { DiscussionBinding } from "@services/discussions"
 import type { ChatItem } from "@shared/types/chatMessages"
 import { cn } from "@/lib/utils"
-import { SearchablePicker } from "../ui/searchable-picker"
+import { LazySearchablePicker } from "../ui/LazySearchablePicker"
 import { createUiText } from "./uiText"
 
 const previewSize = 3
@@ -83,7 +83,7 @@ export function DiscussionLinks(props: {
                 onClick={() => select(entry().value)}>{entry().label}</button>
             }</For>
             <Show when={links().length > previewSize}>
-              <SearchablePicker label={allLabel()} selectedLabel={allLabel()}
+              <LazySearchablePicker label={allLabel()} selectedLabel={allLabel()}
                 searchLabel={text("search_sessions_feb95554")} options={links()} disabled={props.disabled}
                 value={links().find(link => link.id === props.current)?.value ?? ""} onSelect={select}
                 triggerClass="flex w-full min-w-0 items-center gap-1 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring" />
