@@ -137,8 +137,14 @@ export function AssignmentHealthPanel(props: AssignmentHealthPanelProps) {
     return at === null ? <span class="text-muted-foreground">{copy().notRecorded}</span>
       : <time datetime={value!}>{format().format(at)}</time>
   }
+  const observationFormat = createMemo(() => new Intl.DateTimeFormat(props.locale, {
+    year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+    second: "2-digit", fractionalSecondDigits: 3, timeZoneName: "short",
+  }))
+  const observationTime = (at: number) =>
+    <time datetime={new Date(at).toISOString()}>{observationFormat().format(at)}</time>
   const runtimeTime = (value: number | null | undefined) => value == null
-    ? <span class="text-muted-foreground">{copy().unknown}</span> : time(new Date(value).toISOString())
+    ? <span class="text-muted-foreground">{copy().unknown}</span> : observationTime(value)
 
   return (
     <section aria-labelledby={titleId} class="@container min-w-0 text-sm" data-testid="assignment-health-panel">
@@ -208,7 +214,7 @@ export function AssignmentHealthPanel(props: AssignmentHealthPanelProps) {
           </ul>
         </Show>
       </details>
-      <PatrolStatusSummary read={props.patrolStatus} locale={props.locale} />
+      <PatrolStatusSummary read={props.patrolStatus} renderTime={observationTime} />
     </section>
   )
 }
