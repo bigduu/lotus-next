@@ -132,6 +132,7 @@ const optionalFeatureEntries = Object.freeze([
   { label: "ImagePreviewDialog", source: "src/solid/shell/ImagePreviewDialog.tsx" },
   { label: "WorkspacePicker", source: "src/solid/shell/WorkspacePicker.tsx" },
   { label: "NewChatWorktreeControl", source: "src/solid/workspace/NewChatWorktreeControl.tsx" },
+  { label: "ScheduleRuns", source: "src/solid/schedules/ScheduleRuns.tsx" },
   { label: "QuickTaskEntry", source: "src/solid/chat/QuickTaskEntry.tsx" },
   { label: "ChatTicketWork", source: "src/solid/workbench/work/ChatTicketWork.tsx" },
   { label: "SupervisorOverview", source: "src/solid/workbench/work/SupervisorOverview.tsx" },
@@ -525,8 +526,8 @@ export function findBundleBudgetViolations(report) {
       violations.push(`${feature.label} must remain a dynamic feature entry.`)
     }
     // Changing the entry URL cannot retry a failed static dependency.
-    if (feature.label === "ChatTicketWork" && feature.additionalImports.length) {
-      violations.push(`ChatTicketWork retry depends on unloaded chunks: ${feature.additionalImports.join(", ")}.`)
+    if ((feature.label === "ChatTicketWork" || feature.label === "ScheduleRuns") && feature.additionalImports.length) {
+      violations.push(`${feature.label} retry depends on unloaded chunks: ${feature.additionalImports.join(", ")}.`)
     }
     if (feature.inStartupClosure) {
       violations.push(`${feature.label} leaked into the ordinary-chat startup closure.`)

@@ -1,9 +1,9 @@
 import { createEffect, createSignal, For, Show } from "solid-js"
 import { agentClient, type ScheduleRunRecord } from "@services/chat/AgentService"
-import { errorMessage, formatTime } from "@/lib/settings/scheduleModel"
-import { createUiLocale, createUiText } from "../../shell/uiText"
-import { Badge } from "../../ui/badge"
-import { Button } from "../../ui/button"
+import { createUiText } from "../shell/uiText"
+import type { createScheduleDisplay } from "./scheduleDisplay"
+import { Badge } from "../ui/badge"
+import { Button } from "../ui/button"
 
 const statuses = {
   queued: { label: "queued_d6f766f2", variant: "warning" },
@@ -21,13 +21,13 @@ function formatDuration(ms: number | null | undefined) {
 }
 
 export function ScheduleRuns(props: {
+  display: ReturnType<typeof createScheduleDisplay>
   scheduleId: string
   revision: number
   onOpenRun?: (sessionId: string, messageId?: string) => void
 }) {
   const text = createUiText()
-  const locale = createUiLocale()
-  const time = (value: string | null | undefined) => { locale(); return formatTime(value) }
+  const { time, errorMessage } = props.display
   const [runs, setRuns] = createSignal<ScheduleRunRecord[]>([])
   const [loading, setLoading] = createSignal(true)
   const [error, setError] = createSignal<string | null>(null)

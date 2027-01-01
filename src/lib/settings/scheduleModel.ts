@@ -1,4 +1,4 @@
-import { uiText, uiLanguage, uiList } from "@shared/i18n/text"
+import { uiText, uiList } from "@shared/i18n/text"
 import type {
   MisfirePolicy,
   OverlapPolicy,
@@ -325,15 +325,4 @@ export function overlapSummary(policy: OverlapPolicy | undefined): string {
     default:
       return uiText("queue_one_overlapping_run_e88647a4")
   }
-}
-
-export function formatTime(value: string | null | undefined): string {
-  if (!value) return "-"
-  const d = new Date(value)
-  if (Number.isNaN(d.getTime())) return value
-  return d.toLocaleString(uiLanguage(), { hour12: false })
-}
-
-export function errorMessage(e: unknown): string {
-  return e instanceof Error ? e.message : String(e)
 }
