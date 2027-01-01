@@ -1470,6 +1470,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     send_after_the_current_tool_call_before_the_next_model__ce3a9c75: "目前的工具呼叫完成後、下次呼叫模型前傳送",
     send_when_the_run_finishes_1525b79a: "本次執行結束後傳送",
     quick_task: "快速任務",
+    quick_task_load_failed: "無法載入快速任務。",
     quick_start: "建立並開始",
     quick_project: "任務所屬專案",
     quick_category: "任務分類",

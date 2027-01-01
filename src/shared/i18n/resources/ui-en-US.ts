@@ -2194,6 +2194,7 @@ export const uiEnUs = {
   "quick_moved": "The created session moved. Your task has not been sent there.",
   "quick_open": "Keep draft and open created session",
   "quick_task": "Quick task",
+  "quick_task_load_failed": "Could not load Quick task.",
   "quick_start": "Create and start",
   "quick_project": "Task project",
   "quick_category": "Task category",

@@ -1,7 +1,8 @@
 import { Activity, NotebookTabs, Archive, ArchiveRestore, Clock3, CheckCheck, ChevronRight, CircleHelp, Cog, FolderClosed, FolderOpen, GitBranch, GripVertical, Hash, Kanban, List, ListChecks, MessageSquarePlus, Moon, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, Sun, X } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, omit, onSettled, Show, untrack } from "solid-js"
 import type { JSX } from "@solidjs/web"
-import type { QuickEntry } from "../chat/QuickTaskEntry"
+import { LazyQuickTask } from "../chat/LazyQuickTask"
+import type { QuickEntry } from "../chat/quickTaskChoice"
 import type { CategoryDrop } from "./project-drag/categoryDrag"
 import type { ProjectManifest } from "@services/project"
 import { getBackendStorageScope, getErrorMessage } from "@services/api"
@@ -62,7 +63,6 @@ const TITLE_SEARCH_STEP = 50
 const OLDER_DAY_STEP = 5
 const FIRST_DATE_GROUP_ROWS = 32
 const DATE_GROUP_ROWS_PER_FRAME = 64
-const QuickTaskEntry = lazy(() => import("../chat/QuickTaskEntry"), { export: "QuickTaskEntry" })
 const SessionCategoryDialog = lazy(() => import("./SessionCategoryDialog"), { export: "SessionCategoryDialog" })
 const ProjectCategoryBrowser = lazy(() => import("./ProjectCategoryBrowser"), { export: "ProjectCategoryBrowser" })
 type Grouping = "date" | "project"
@@ -1497,15 +1497,19 @@ export function Sidebar(props: Props) {
             </section>
           </Show>
         </div>
-        <Show when={props.quick && !selecting() && props.quick}>{(entry) => (
-          <details class="sidebar-quick mx-3 shrink-0">
+        <Show when={props.quick && !selecting() && props.quick}>{(entry) => {
+          // Mount once per disclosure so collapsing it keeps the draft and picker state.
+          const [opened, setOpened] = createSignal(false)
+          return <details class="sidebar-quick mx-3 shrink-0" onToggle={event => {
+            if (event.currentTarget.open) setOpened(true)
+          }}>
             <summary class="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-sidebar-accent">
               <ListChecks class="size-4" aria-hidden="true" />{text("quick_task")}
               <ChevronRight class="ml-auto size-3.5 text-muted-foreground" aria-hidden="true" />
             </summary>
-            <Loading><QuickTaskEntry entry={entry()} /></Loading>
+            <Show when={opened()}><LazyQuickTask view="QuickTaskEntry" entry={entry()} /></Show>
           </details>
-        )}</Show>
+        }}</Show>
         <div class="mx-3 mb-1 flex items-center gap-1 border-b border-sidebar-border">
           <div class="sidebar-view relative flex min-w-0 flex-1" data-project={projectMode() ? "" : undefined}>
             <button type="button" class={viewButton} aria-pressed={projectMode() ? "false" : "true"} onClick={() => { if (projectMode()) changeGrouping() }}

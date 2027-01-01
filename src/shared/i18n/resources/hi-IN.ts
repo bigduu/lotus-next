@@ -1470,6 +1470,7 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     send_after_the_current_tool_call_before_the_next_model__ce3a9c75: "मौजूदा टूल कॉल के बाद और अगली मॉडल कॉल से पहले भेजें",
     send_when_the_run_finishes_1525b79a: "मौजूदा रन पूरा होने पर भेजें",
     quick_task: "त्वरित कार्य",
+    quick_task_load_failed: "त्वरित कार्य लोड नहीं हो सका।",
     quick_start: "बनाकर शुरू करें",
     quick_project: "कार्य का प्रोजेक्ट",
     quick_category: "कार्य की श्रेणी",

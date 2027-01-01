@@ -1470,6 +1470,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     send_after_the_current_tool_call_before_the_next_model__ce3a9c75: "Envoyer après l’appel d’outil en cours et avant le prochain appel au modèle",
     send_when_the_run_finishes_1525b79a: "Envoyer à la fin de l’exécution",
     quick_task: "Tâche rapide",
+    quick_task_load_failed: "Impossible de charger la tâche rapide.",
     quick_start: "Créer et démarrer",
     quick_project: "Projet de la tâche",
     quick_category: "Catégorie de la tâche",
