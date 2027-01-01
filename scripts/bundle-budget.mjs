@@ -152,6 +152,8 @@ const solidMarkdownCore = ["unified", "remark-parse", "rehype-sanitize"]
 const deferredMarkdownPackages = /^(?:@shikijs\/[^/]+|shiki|mermaid|jspdf|html2canvas)$/
 
 const forbiddenStartupModulePaths = Object.freeze([
+  "src/solid/ui/searchable-picker.tsx",
+  "src/solid/ui/command.tsx",
   "src/solid/workspace/NewChatWorktreeControl.tsx?worktree-retry",
   "src/solid/chat/QuickTaskEntry.tsx?quick-task-retry",
   "src/solid/workbench/browser/createBrowserSession.ts",

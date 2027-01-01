@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
-import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+import { artifactFileForSource, installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 import { expectComposerText, revealComposerSettings } from "./support/composer.js"
 import type { ProjectManifest } from "../src/services/project/types.js"
 
@@ -82,6 +82,40 @@ test("switches the next chat's Project without changing the draft or manually pi
   await expect(worktree).toHaveCount(0)
   expect(observed.pageErrors).toEqual([])
   expect(observed.errorResponses).toEqual([])
+})
+
+test("a failed Project picker download keeps the draft and offers native selection", async ({ page }, info) => {
+  const observed = await fixture(page)
+  const picker = await artifactFileForSource("src/solid/ui/searchable-picker.tsx")
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  let navigations = 0
+  page.on("framenavigated", frame => { if (frame === page.mainFrame()) navigations++ })
+  await page.route("**/" + picker, async route => {
+    await held
+    await route.abort("failed")
+  })
+  const draft = "Keep the draft while the project menu loads"
+  try {
+    await enterBlankChat(page)
+    await messages(page).fill(draft)
+    await revealComposerSettings(page)
+    await expect(page.getByRole("status").filter({ hasText: "不指定项目" })).toBeVisible()
+  } finally {
+    release()
+  }
+  const select = page.getByRole("combobox", { name: /^选择项目 · / })
+  await expect(select).toHaveValue("")
+  await expect(select.getByRole("option")).toHaveCount(2)
+  await select.selectOption(project.id)
+  await revealComposerSettings(page)
+  await expect(select).toHaveAccessibleName("选择项目 · Zenith")
+  await expect(select).toHaveValue(project.id)
+  await info.attach("project-select-fallback", { body: await select.screenshot(), contentType: "image/png" })
+  await select.selectOption("")
+  await expectComposerText(messages(page), draft)
+  expect(navigations).toBe(1)
+  expect(observed.pageErrors).toEqual([])
 })
 
 test("hides only Project selection when the backend has no Projects API", async ({ page }) => {
