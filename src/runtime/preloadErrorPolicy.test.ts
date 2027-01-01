@@ -22,6 +22,7 @@ describe("local feature preload error policy", () => {
     new Error("Failed to fetch dynamically imported module: https://app.example/assets/HostFolderBrowser-AbC_123.js"),
     new Error("Failed to fetch dynamically imported module: https://app.example/assets/NewChatWorktreeControl-AbC_123.js"),
     new Error("Failed to fetch dynamically imported module: https://app.example/assets/QuickTaskEntry-AbC_123.js"),
+    new Error("Failed to fetch dynamically imported module: /app/assets/ScheduleRuns-AbC_123.js?schedule-history-retry=1"),
     new Error("Failed to fetch dynamically imported module: https://app.example/assets/BrowserPane-AbC_123.js"),
     "Unable to preload CSS for /base/assets/BrowserPane-z9-Y.css?revision=next",
     new Error("Failed to fetch dynamically imported module: https://app.example/assets/TicketWorkPanel-AbC_123.js"),

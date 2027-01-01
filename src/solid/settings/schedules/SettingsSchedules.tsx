@@ -3,7 +3,7 @@ import { History, Pencil, Play, Plus, Trash2 } from "@lucide/solid"
 import { agentClient, type ScheduleEntry } from "@services/chat/AgentService"
 import {
   DEFAULT_FORM_VALUES, buildMisfirePolicy, buildRunConfig, buildScheduleTiming, buildTriggerFromValues,
-  errorMessage, formatTime, misfireSummary, overlapSummary,
+  misfireSummary, overlapSummary,
   scheduleToFormValues, triggerSummary, type ScheduleFormValues,
 } from "@/lib/settings/scheduleModel"
 import { cn } from "@/lib/utils"
@@ -12,7 +12,8 @@ import { Badge } from "../../ui/badge"
 import { Button } from "../../ui/button"
 import { Switch } from "../../ui/switch"
 import { ScheduleForm } from "./ScheduleForm"
-import { ScheduleRuns } from "./ScheduleRuns"
+import { createScheduleDisplay } from "../../schedules/scheduleDisplay"
+import { LazyScheduleRuns } from "../../schedules/LazyScheduleRuns"
 
 function statusBadge(item: ScheduleEntry, text: ReturnType<typeof createUiText>) {
   const state = item.state
@@ -34,6 +35,7 @@ function hasChatContext({ run_config, trigger }: ScheduleEntry) {
 export function SettingsSchedules() {
   const text = createUiText()
   const locale = createUiLocale()
+  const { time, errorMessage } = createScheduleDisplay()
   const [items, setItems] = createSignal<ScheduleEntry[]>([])
   const [loading, setLoading] = createSignal(true)
   const [loadError, setLoadError] = createSignal<string | null>(null)
@@ -141,7 +143,6 @@ export function SettingsSchedules() {
   const editor = (adding: boolean) => <ScheduleForm values={form()} error={formError()} saving={busy()} creating={adding}
     onChange={(patch) => { if (!mutating) setForm((current) => ({ ...current, ...patch })) }}
     onSubmit={() => void save()} onCancel={closeForm} />
-  const time = (value: string | null | undefined) => { locale(); return formatTime(value) }
   const trigger = (value: ScheduleEntry["trigger"]) => { locale(); return triggerSummary(value) }
   const misfire = (value: ScheduleEntry["misfire_policy"]) => { locale(); return misfireSummary(value) }
   const overlap = (value: ScheduleEntry["overlap_policy"]) => { locale(); return overlapSummary(value) }
@@ -243,7 +244,7 @@ export function SettingsSchedules() {
               </div>
               <Show when={editing()}>{editor(false)}</Show>
               <Show when={showingRuns()}><div class="py-1">
-                <ScheduleRuns scheduleId={item().id} revision={runHistoryRevision()} />
+                <LazyScheduleRuns scheduleId={item().id} revision={runHistoryRevision()} />
               </div></Show>
             </li>
           }}</For>

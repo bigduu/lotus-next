@@ -23,6 +23,7 @@ const featureEntries = [
   ["src/solid/shell/ImagePreviewDialog.tsx", "ImagePreviewDialog"],
   ["src/solid/shell/WorkspacePicker.tsx", "WorkspacePicker"],
   ["src/solid/workspace/NewChatWorktreeControl.tsx", "NewChatWorktreeControl"],
+  ["src/solid/schedules/ScheduleRuns.tsx", "ScheduleRuns"],
   ["src/solid/chat/QuickTaskEntry.tsx", "QuickTaskEntry"],
   ["src/solid/workbench/work/ChatTicketWork.tsx", "ChatTicketWork"],
   ["src/solid/workbench/work/SupervisorOverview.tsx", "SupervisorOverview"],
@@ -193,13 +194,15 @@ describe("ordinary-chat production bundle budget", () => {
     expect(findBundleBudgetViolations(report)).toEqual([])
   })
 
-  it("rejects an independently cached dependency on the chat Work retry path", async () => {
+  it("rejects independently cached dependencies on retryable Work and schedule history entries", async () => {
     const directory = await createFixture()
     const file = path.join(directory, "asset-manifest.json")
     const manifest = JSON.parse(await readFile(file, "utf8"))
+    manifest["src/solid/schedules/ScheduleRuns.tsx"].imports.push("src/solid/settings/SettingsPage.tsx")
     manifest["src/solid/workbench/work/ChatTicketWork.tsx"].imports.push("src/solid/project-work/ProjectWorkBoard.tsx")
     await writeFile(file, JSON.stringify(manifest))
     expect(findBundleBudgetViolations(analyzeBundleBudget(directory))).toEqual([
+      "ScheduleRuns retry depends on unloaded chunks: src/solid/settings/SettingsPage.tsx.",
       "ChatTicketWork retry depends on unloaded chunks: src/solid/project-work/ProjectWorkBoard.tsx.",
     ])
   })
