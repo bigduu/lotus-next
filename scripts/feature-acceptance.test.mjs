@@ -216,16 +216,25 @@ describe("feature workflow phase policy", () => {
     expect(surface).not.toMatch(/npm (?:run build|pack)/u)
     expect(job("real-bamboo")).not.toContain("published-real-bamboo-acceptance.mjs")
   })
-  it("runs Unit once on Node 22 and builds and tests browsers only on Node 24", () => {
-    const verify = job("verify"), browser = job("browser")
-    expect(verify).toContain("          - 22\n          - 24")
-    expect(verify).toContain("if: matrix.node == 22\n        run: npm run test:run")
-    expect(verify).toContain("if: matrix.node == 24\n        run: npm run verify:artifact")
-    expect(verify).toContain("if: matrix.node == 24\n        run: node scripts/browser-shards.mjs inventory")
-    expect(verify).toContain("Share the verified exact-source artifact and inventory\n        if: matrix.node == 24")
-    expect(browser).toContain("        node:\n          - 24\n        shard:")
-    expect(browser).not.toContain("          - 22")
-    expect(job("real-bamboo")).toContain("node-version: 24")
+  it("runs the unit suite and build once on Node 24 and shares the artifact across four shards", () => {
+    const { verify, browser } = parse(ci).jobs
+    expect(verify.name).toBe("Node 24")
+    expect(verify).not.toHaveProperty("strategy")
+    expect(verify.steps.some(step => "if" in step)).toBe(false)
+    expect(verify.steps.filter(step => step.run).map(step => step.run)).toEqual([
+      "npm ci", "npm run test:run", "npm run verify:artifact",
+      "python3 e2e/support/realBambooProvider.py --self-test", "node scripts/browser-shards.mjs inventory",
+    ])
+    expect(verify.steps.at(-1).with.name).toBe("browser-input-node-24")
+    expect(browser.strategy.matrix).toEqual({ shard: [1, 2, 3, 4] })
+    expect(browser.steps.find(step => step.uses?.startsWith("actions/download-artifact@")).with.name).toBe("browser-input-node-24")
+    for (const workflow of [ci, actor]) {
+      for (const { steps } of Object.values(parse(workflow).jobs)) {
+        if (!steps) continue
+        const setup = steps.filter(step => step.uses?.startsWith("actions/setup-node@"))
+        expect(setup.map(step => step.with["node-version"])).toEqual([24])
+      }
+    }
   })
   it("calls native Actor acceptance once as part of the same feature gate", () => {
     expect(job("native-actor")).toContain("uses: ./.github/workflows/actor-native.yml")

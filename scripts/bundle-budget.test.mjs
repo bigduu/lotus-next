@@ -185,9 +185,8 @@ describe("ordinary-chat production bundle budget", () => {
     expect(report.missingSettingsOwnedModules).toEqual([])
     expect(report.missingSettingsOwnedPackages).toEqual([])
     expect(report.optionalFeatures.every((feature) => !feature.inStartupClosure)).toBe(true)
-    // Freeze the pako level/header contract so the Node 22/24 CI matrix proves
-    // identical deterministic gzip accounting rather than merely passing a
-    // generous ceiling with different compressor output.
+    // Pin the pako level and header so changes to gzip accounting are visible
+    // even when the compressed bundle stays within budget.
     expect(report.javascript).toEqual({ rawBytes: 104, gzipBytes: 224 })
     expect(report.css).toEqual({ rawBytes: 17, gzipBytes: 37 })
     expect(report.codeHighlighting.rawBytes).toBe(24)

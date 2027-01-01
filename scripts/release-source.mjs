@@ -107,16 +107,32 @@ export const devFeatureJobNames = (source) => {
   }
   assert.deepEqual(ids, expectedIds.sort(), "Unknown Dev feature workflow graph")
   assert.match(source, /pull_request:\n    branches: \[dev\]/)
-  const matrixValues = (job, key) => [...workflowBlock(workflowBlock(workflowBlock(job, "strategy", 4), "matrix", 6), key, 8)
+  const matrixFor = (job, axes) => {
+    const matrix = workflowBlock(workflowBlock(job, "strategy", 4), "matrix", 6)
+    assert.deepEqual([...workflowMappingKeys(matrix, 8)].sort(), axes, "Feature matrix cannot add, exclude or override lanes")
+    return matrix
+  }
+  const matrixValues = (matrix, key) => [...workflowBlock(matrix, key, 8)
     .matchAll(/^          - (\d+)$/gm)].map((match) => Number(match[1]))
   const verify = workflowBlock(graph, "verify", 2), browser = workflowBlock(graph, "browser", 2)
-  assert.equal(workflowValue(verify, "name", 4), "Node ${{ matrix.node }}")
-  assert.deepEqual(matrixValues(verify, "node"), [22, 24])
-  assert.equal(workflowValue(browser, "name", 4), "Browser / Node ${{ matrix.node }} / shard ${{ matrix.shard }} of 4")
-  assert.deepEqual(matrixValues(browser, "node"), [24])
-  assert.deepEqual(matrixValues(browser, "shard"), [1, 2, 3, 4])
+  // Older accepted sources ran the unit suite in a separate Node 22 job.
+  const legacyMatrix = workflowValue(verify, "name", 4) === "Node ${{ matrix.node }}"
+  const browserMatrix = matrixFor(browser, legacyMatrix ? ["node", "shard"] : ["shard"])
+  if (legacyMatrix) {
+    assert.deepEqual(matrixValues(matrixFor(verify, ["node"]), "node"), [22, 24])
+    assert.equal(workflowValue(browser, "name", 4), "Browser / Node ${{ matrix.node }} / shard ${{ matrix.shard }} of 4")
+    assert.deepEqual(matrixValues(browserMatrix, "node"), [24])
+  } else {
+    assert.equal(workflowValue(verify, "name", 4), "Node 24")
+    assert.ok(!workflowMappingKeys(verify, 4).has("strategy"))
+    assert.equal(workflowValue(browser, "name", 4), "Browser / Node 24 / shard ${{ matrix.shard }} of 4")
+    for (const id of ids) {
+      if (id !== "native-actor") assert.equal(workflowValue(workflowBlock(graph, id, 2), "node-version", 10), "24")
+    }
+  }
+  assert.deepEqual(matrixValues(browserMatrix, "shard"), [1, 2, 3, 4])
   assert.equal(workflowValue(workflowBlock(graph, "real-bamboo", 2), "name", 4), "Real Bamboo / Node 24")
-  const names = ["Feature Source", "Node 22", "Node 24", ...[1, 2, 3, 4].map(n => `Browser / Node 24 / shard ${n} of 4`),
+  const names = ["Feature Source", ...(legacyMatrix ? ["Node 22"] : []), "Node 24", ...[1, 2, 3, 4].map(n => `Browser / Node 24 / shard ${n} of 4`),
     "Browser acceptance", "Real Bamboo / Node 24", "Native Actor acceptance / Native Actor / Node 24", "Feature acceptance"]
   if (split) {
     assert.equal(workflowValue(workflowBlock(graph, "real-bamboo-package", 2), "name", 4), "Prepare real Bamboo test package")
@@ -168,10 +184,6 @@ export const verifyProtectedDevMerge = (sourceSha, pr, merged, sourceWorkflow, r
   assert.deepEqual([...workflowMappingKeys(pullRequest, 4)], ["branches"])
   assert.equal(workflowValue(pullRequest, "branches", 4), "[dev]")
   const graph = workflowBlock(sourceWorkflow, "jobs", 0)
-  for (const [name, axes] of [["verify", ["node"]], ["browser", ["node", "shard"]]]) {
-    const matrix = workflowBlock(workflowBlock(workflowBlock(graph, name, 2), "strategy", 4), "matrix", 6)
-    assert.deepEqual([...workflowMappingKeys(matrix, 8)].sort(), axes, "Feature matrix cannot add, exclude or override lanes")
-  }
   const split = workflowMappingKeys(graph, 2).has("real-bamboo-package")
   const candidate = workflowMappingKeys(graph, 2).has("bamboo-candidate")
   const needs = { source: null, verify: "source", browser: "verify", "browser-summary": "[verify, browser]",
@@ -363,7 +375,8 @@ export const verifyDevAcceptance = (sourceSha, pr, run, jobs, receipt, merged, t
   }
   const split = names.includes("Prepare real Bamboo test package")
   const candidate = names.includes("Prepare pinned Bamboo candidate")
-  const requiredSteps = [["Node 22", "Verify Node 22 Unit compatibility"], ["Node 24", "Verify architecture, build, and package contents"],
+  const unitStep = names.includes("Node 22") ? ["Node 22", "Verify Node 22 Unit compatibility"] : ["Node 24", "Run unit tests"]
+  const requiredSteps = [unitStep, ["Node 24", "Verify architecture, build, and package contents"],
     ...[1, 2, 3, 4].map(n => [`Browser / Node 24 / shard ${n} of 4`, "Verify the all-surface browser shard"]),
     ["Real Bamboo / Node 24", `Verify a real chat round trip with the pinned ${candidate ? "Bamboo candidate" : "published Bamboo"}`],
     ["Native Actor acceptance / Native Actor / Node 24", "Verify three negative controls and restored real Actor proof"]]
