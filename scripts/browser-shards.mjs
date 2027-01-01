@@ -36,7 +36,7 @@ export const verifyPartition = (inventory, partitions) => {
 }
 
 export const summarizeShards = (receipts, { sourceSha, runId, runAttempt, verifyResult, browserResult }) => {
-  assert.equal(verifyResult, "success", "Unit compatibility and canonical Node 24 verification must succeed")
+  assert.equal(verifyResult, "success", "Node 24 unit tests and artifact verification must succeed")
   assert.equal(browserResult, "success", "Every browser shard must succeed")
   const latest = new Map()
   const attempts = new Set()

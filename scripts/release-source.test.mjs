@@ -67,7 +67,9 @@ const environment = {
 describe("feature delivery activation boundary", () => {
   it("recognizes the complete feature graph while preserving historical graph reads", () => {
     const paired = devFeatureJobNames(readFileSync(".github/workflows/ci.yml", "utf8"))
-    expect(paired).toHaveLength(15)
+    expect(paired).toHaveLength(14)
+    expect(paired).toContain("Node 24")
+    expect(paired).not.toContain("Node 22")
     expect(paired).toContain("Prepare pinned Bamboo candidate")
     expect(acceptanceJobNames(shardedWorkflow)).toHaveLength(12)
   })

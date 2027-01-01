@@ -59,15 +59,9 @@ jobs:
           retention-days: 30
 
   verify:
-    name: Node ${{ matrix.node }}
+    name: Node 24
     needs: source
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        node:
-          - 22
-          - 24
 
     steps:
       - name: Check out repository
@@ -78,34 +72,29 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ matrix.node }}
+          node-version: 24
           cache: npm
           cache-dependency-path: package-lock.json
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Verify Node 22 Unit compatibility
-        if: matrix.node == 22
+      - name: Run unit tests
         run: npm run test:run
 
       - name: Verify architecture, build, and package contents
-        if: matrix.node == 24
         run: npm run verify:artifact
 
       - name: Verify the deterministic provider fixture
-        if: matrix.node == 24
         run: python3 e2e/support/realBambooProvider.py --self-test
 
       - name: Verify the complete four-shard browser inventory
-        if: matrix.node == 24
         run: node scripts/browser-shards.mjs inventory
 
       - name: Share the verified exact-source artifact and inventory
-        if: matrix.node == 24
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: browser-input-node-${{ matrix.node }}
+          name: browser-input-node-24
           overwrite: true
           path: |
             dist/
@@ -114,14 +103,12 @@ jobs:
           retention-days: 14
 
   browser:
-    name: Browser / Node ${{ matrix.node }} / shard ${{ matrix.shard }} of 4
+    name: Browser / Node 24 / shard ${{ matrix.shard }} of 4
     needs: verify
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        node:
-          - 24
         shard:
           - 1
           - 2
@@ -139,17 +126,17 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ matrix.node }}
+          node-version: 24
           cache: npm
           cache-dependency-path: package-lock.json
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Restore the verified artifact and inventory for this Node lane
+      - name: Restore the verified Node 24 artifact and inventory
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          name: browser-input-node-${{ matrix.node }}
+          name: browser-input-node-24
 
       - name: Check exact artifact source and inventory
         run: node scripts/browser-shards.mjs check-source
@@ -186,7 +173,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: browser-receipt-node-${{ matrix.node }}-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          name: browser-receipt-node-24-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
           path: browser-shard.json
           if-no-files-found: error
           retention-days: 14
@@ -195,7 +182,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: playwright-report-node-${{ matrix.node }}-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          name: playwright-report-node-24-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
           path: |
             playwright-report/
             test-results/
@@ -217,7 +204,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 24
           package-manager-cache: false
 
       - name: Collect independent shard receipts across attempts
@@ -226,7 +213,7 @@ jobs:
           pattern: browser-receipt-*
           path: browser-receipts
 
-      - name: Require all Node lanes, shards, and original browser cases
+      - name: Require all four shards and original browser cases
         if: ${{ always() }}
         env:
           VERIFY_RESULT: ${{ needs.verify.result }}
