@@ -357,3 +357,54 @@ it("does not treat an unsuccessful preferences read as an empty saved default", 
   expect(mocks.saveRoot).not.toHaveBeenCalled()
   expect(mocks.create).not.toHaveBeenCalled()
 })
+
+it("keeps confirmed Project preferences editable while retrying an unavailable inventory", async () => {
+  let release!: (value: ProjectWorktrees) => void
+  mocks.list.mockRejectedValueOnce(new Error("Inventory unavailable"))
+    .mockReturnValueOnce(new Promise((resolve) => { release = resolve }))
+  await mount()
+  await settle(() => buttons("刷新")[0]!.click())
+  expect(input("worktree-project-root").disabled).toBe(false)
+  expect(buttons("保存")[1]!.disabled).toBe(false)
+  expect(document.querySelector("form")).toBeNull()
+  const next = "/confirmed/project"
+  mocks.saveRoot.mockResolvedValueOnce({ default_root: listing().default_root, project_roots: { [project.id]: next } })
+  fill("worktree-project-root", next)
+  await settle(() => buttons("保存")[1]!.click())
+  await settle(() => release(listing()))
+  expect(input("worktree-root").value).toBe(next)
+  expect(mocks.list).toHaveBeenCalledTimes(2)
+  expect(mocks.create).not.toHaveBeenCalled()
+})
+
+it("keeps a saved root usable while the post-save inventory read is pending", async () => {
+  let release!: (value: ProjectWorktrees) => void
+  await mount()
+  mocks.list.mockReturnValueOnce(new Promise((resolve) => { release = resolve }))
+  mocks.saveRoot.mockResolvedValueOnce({ default_root: "/confirmed", project_roots: {} })
+  fill("worktree-global-root", "/confirmed")
+  await settle(() => buttons("保存")[0]!.click())
+  expect(input("worktree-global-root").disabled).toBe(false)
+  expect(buttons("保存")[0]!.disabled).toBe(false)
+  expect(input("worktree-root").value).toBe("/confirmed")
+  fill("worktree-root", "/one-off")
+  await settle(() => release(listing()))
+  expect(input("worktree-root").value).toBe("/one-off")
+  expect(mocks.create).not.toHaveBeenCalled()
+})
+
+it("ignores a late inventory from a Project that is no longer selected", async () => {
+  let release!: (value: ProjectWorktrees) => void
+  const other = { ...project, id: "project-b", name: "Other Project", project_path: "/repo-b" }
+  mocks.list.mockReturnValueOnce(new Promise((resolve) => { release = resolve }))
+    .mockResolvedValueOnce({ project_id: other.id, default_root: "/other", repositories: [{ path: "/repo-b", error: null, worktrees: [] }] })
+  mocks.preferences.mockResolvedValue({ default_root: "/global", project_roots: { [other.id]: "/other" } })
+  await mount()
+  await settle(() => appStore.setState({ projects: { [other.id]: other } }))
+  expect(mocks.list).toHaveBeenLastCalledWith(other.id)
+  await settle(() => release(listing()))
+  expect(input("worktree-project-root").value).toBe("/other")
+  expect(input("worktree-root").value).toBe("/other")
+  expect(repositoryPicker().getAttribute("title")).toBe("/repo-b")
+  expect(mocks.create).not.toHaveBeenCalled()
+})
