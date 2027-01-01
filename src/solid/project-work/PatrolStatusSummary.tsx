@@ -1,15 +1,15 @@
 import { createMemo, For, Show } from "solid-js"
+import type { JSX } from "@solidjs/web"
 import { createUiText } from "../shell/uiText"
 import type { PatrolStatusRead } from "@services/tickets/patrolStatus"
 import { patrolEvidence, states, usageLabels, phases, reasons } from "@/lib/project-work/patrolEvidence"
 
-export function PatrolStatusSummary(props: { read: PatrolStatusRead; locale?: string }) {
+export function PatrolStatusSummary(props: { read: PatrolStatusRead; renderTime: (at: number) => JSX.Element }) {
   const uiText = createUiText()
   const checkpoint = () => "checkpoint" in props.read ? props.read.checkpoint : undefined
   const incident = () => checkpoint()?.incident
-  const format = createMemo(() => new Intl.DateTimeFormat(props.locale, { dateStyle: "medium", timeStyle: "long" }))
   const time = (at: number | null) => at === null ? uiText("assignment_health_unknown")
-    : <time datetime={new Date(at).toISOString()}>{format().format(at)}</time>
+    : props.renderTime(at)
   const attempts = (count: number, limit?: number) =>
     limit === undefined ? count : uiText("patrol_attempts_with_limit", { count, limit })
   const source = (point: { cursor: number; revision?: number }) =>

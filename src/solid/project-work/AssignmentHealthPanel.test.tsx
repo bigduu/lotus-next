@@ -535,6 +535,34 @@ it("compares live progress with the incident opening independently of queue deli
   }
 })
 
+it("shows the millisecond differences used for progress and wait decisions", async () => {
+  const diagnosis = now - 2800
+  const checked = now - 900
+  for (const locale of ["en-US", "zh-CN", "zh-TW", "fr-FR", "ja-JP", "hi-IN"] as const) {
+    await changeLocale(locale, { persist: false })
+    const localized = makeAssignmentHealthCopy(uiText)
+    update({
+      locale, copy: localized,
+      patrolStatus: { status: "available", checkpoint: { ...checkpoint({
+        opened: { at: now - 8000, cursor: 8, revision: 16 },
+        attempts: 1, lastDiagnosis: diagnosis,
+        diagnosis: { cursor: 12, revision: 18, advice: "observe", uncertain: true },
+      }), lastCheck: checked } },
+      runtimeObservation: sample({
+        startedAt: now - 9000, progress: { sequence: 13, at: diagnosis + 1 },
+        wait: { kind: "running_tool", issuedAt: now - 2000, allowanceUntil: checked + 1 },
+      }),
+    })
+    expect(metric(localized.diagnosisProgress)?.textContent).toBe(localized.progress_observed)
+    expect(metric(localized.allowanceAtCheck)?.textContent).toBe(localized.withinAllowance)
+    const displayed = (at: number) => host.querySelector(`time[datetime="${new Date(at).toISOString()}"]`)!.textContent
+    const fraction = new Intl.NumberFormat(locale, { minimumFractionDigits: 3 })
+    for (const at of [diagnosis, diagnosis + 1, checked, checked + 1]) {
+      expect(displayed(at)).toContain(fraction.format((at % 1000) / 1000).slice(1))
+    }
+  }
+})
+
 it("distinguishes progress before the recorded diagnosis from progress after it", () => {
   const localized = makeAssignmentHealthCopy(uiText)
   const label = "Progress after the recorded diagnosis"

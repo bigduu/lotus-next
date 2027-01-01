@@ -159,7 +159,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     const queued = colorScheme === "light"
     const diagnosing = colorScheme === "dark"
     // Both writes follow the incident, only the light fixture's write follows the diagnosis.
-    const progressAt = colorScheme === "dark" ? at - 3500 : at - 500
+    const diagnosisAt = at - 2800
+    const progressAt = diagnosisAt + (colorScheme === "dark" ? -1 : 1)
     const stopped = { project_id: project.id, work_id: "work-4", assignment_id: "stopped" }
     const terminal = { scope: { ...stopped, generation: 1, authority_epoch: 1 }, ticket_commit: snapshot.commit }
     let terminalReads = 0
@@ -186,7 +187,7 @@ for (const colorScheme of ["light", "dark"] as const) {
             id, reason: "evidence_unknown", phase, attempts: 1,
             ...(resolved ? {} : { diagnostic_attempt_limit: stale ? 1 : 3 }),
             opened: { at_ms: at - 8000, cursor: 8, source_revision: 7 },
-            last_diagnosis_at_ms: at - 3000,
+            last_diagnosis_at_ms: diagnosisAt,
             last_diagnosis: { through_cursor: 8, source_revision: 8, advice: "observe", uncertain: true },
             ...(resolved ? { resolution: { at_ms: at - 250, cursor: 9 } } : {}),
             ...(phase === "cooldown" ? { cooldown_until_ms: at + 118_000 } : {}),
@@ -433,6 +434,10 @@ for (const colorScheme of ["light", "dark"] as const) {
     }
     await pane.getByRole("button", { name: "刷新", exact: true }).click()
     await expect(fact("最后有效进展").locator("time")).toHaveAttribute("datetime", new Date(progressAt).toISOString())
+    const diagnosisTime = patrolTime("上次记录的诊断")
+    await expect(diagnosisTime).toHaveAttribute("datetime", new Date(diagnosisAt).toISOString())
+    await expect(diagnosisTime).toContainText(".200")
+    await expect(fact("最后有效进展").locator("time")).toContainText(colorScheme === "dark" ? ".199" : ".201")
     await expect(fact("已核验进展序号")).toHaveText("9")
     await expect(fact("异常记录后的进展")).toHaveText("已观察到有效进展")
     await expect(fact("上次诊断后的进展")).toHaveText(colorScheme === "dark" ? "尚未确认新进展" : "已观察到有效进展")
