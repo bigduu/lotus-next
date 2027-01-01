@@ -1,7 +1,7 @@
 import { reportReviewLinks } from "@/lib/project-work/delivery"
 import { createSignal, For, onCleanup, Show } from "solid-js"
 import { getBackendStorageScope } from "@services/api"
-import { ticketClient } from "@services/tickets/client"
+import { verifiedArtifact } from "./verifiedArtifact"
 import { createUiText } from "../shell/uiText"
 import { ExternalLinkDialog } from "../shell/ExternalLinkDialog"
 import { Button } from "../ui/button"
@@ -24,11 +24,7 @@ export function SubmissionReport(props: { hash: string }) {
     setBusy(true)
     setFailed(false)
     try {
-      const blob = await ticketClient.artifact(hash)
-      if (!blob.size || blob.size > 1024 * 1024) throw new Error()
-      const bytes = await blob.arrayBuffer()
-      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))
-      if (Array.from(digest, n => n.toString(16).padStart(2, "0")).join("") !== hash) throw new Error()
+      const bytes = await verifiedArtifact(hash)
       const report = new TextDecoder("utf-8", { fatal: true }).decode(bytes)
       if (report.includes("\0") || !report.trim()) throw new Error()
       if (current()) setBody(report)

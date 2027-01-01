@@ -1901,6 +1901,19 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     return state.projectsAvailable !== false && project?.status === "active" && project.project_path_status === "configured"
       ? project : undefined
   }
+  const reuseProjectSource = (id: string, reference: string) => {
+    const store = appStore.getState()
+    const draft = store.getInputState("")
+    if (!props.ownerAccess || projectWork()?.id !== id || !selectableDraftProject(id) || settingsOpen() || paletteOpen()
+      || chat.submissionPending || imageHandoff() || newSession()?.quick || quickBusy() || startingQuick()
+      || pickedWorktree() || pickedWorkspace() || draft.content || draft.referenceText || draft.attachments.length) return false
+    if (!store.setInputContentIfRevision("", draft.contentRevision, reference, { protect: draft })) return false
+    setProjectWork(null)
+    newChat(id)
+    dismissSidebar()
+    requestAnimationFrame(focusComposer)
+    return true
+  }
   const selectDraftProject = (projectId: string | null) => {
     const state = appStore.getState()
     if (state.currentSessionId || projectId === (newSession()?.projectId ?? null)) return
@@ -2058,6 +2071,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           suspended={settingsOpen() || paletteOpen()} scopeKey={projectWork()?.id ?? workbench.key()}
           projectWork={<Show when={projectWork()} keyed>{(scope) => (
             <ProjectWorkPane project={projects()[scope.id] ?? null} metadataError={projectWorkError()} docked={projectWorkDocked()}
+              sourceSession={chat.currentChat?.config.projectId === scope.id ? currentSession() : null}
+              sourceBirth={chat.currentChat?.createdAtExact}
+              onPreviewSource={chat.currentChat?.config.projectId === scope.id && capabilities.includes("sessions.file_preview.v1")
+                && chat.currentChat?.config.workspacePath === projects()[scope.id]?.project_path
+                ? path => { setProjectWork(null); showFile(sessionView(), path) } : undefined}
+              onReuseSource={reference => reuseProjectSource(scope.id, reference)}
               onSettings={(tab, trigger) => { selectSettingsTab(tab); showSettings(trigger) }}
               onGoals={projectGoals.forProject(scope.id)}
               ownerAccess={props.ownerAccess} onClose={dismissProjectWork} onOpenSession={openProjectWorkSession}
