@@ -130,7 +130,9 @@ it("shows outstanding delivery evidence in both languages and refreshes to verif
     next_action: "none", delivery: { ...item.delivery!, satisfied: true, observations: ["satisfied", "satisfied"] } })
   dispose = render(() => <Organization session={session("reader")} />, mount())
   await settle()
-  expect(document.body.textContent).toContain("Run ended with requirements still open")
+  const indicator = () => document.querySelector('[data-orchestration] [role="status"][aria-label]')
+  expect(indicator()?.textContent).toBe("Run ended with requirements still open")
+  expect(indicator()?.querySelector("svg.lucide-triangle-alert")?.getAttribute("aria-hidden")).toBe("true")
   expect(document.body.textContent).toContain("Revision changed")
   expect(handoff()?.readOnly).toBe(true)
   expect(handoff()?.value).toContain("Run ended with requirements still open")
@@ -142,7 +144,8 @@ it("shows outstanding delivery evidence in both languages and refreshes to verif
   expect(handoff()?.value).toContain("[ ] 合并 PR · 17 · 版本已变化")
   document.querySelector<HTMLButtonElement>("[data-orchestration] button")!.click()
   await settle()
-  expect(document.body.textContent).toContain("交付已验证")
+  expect(indicator()?.textContent).toBe("交付已验证")
+  expect(indicator()?.querySelector("svg.lucide-circle-check")).not.toBeNull()
   expect(document.body.textContent).not.toContain("版本已变化")
   expect(handoff()?.value).toContain("[x] 合并 PR · 17 · 已确认")
   expect(handoff()?.value).not.toContain("版本已变化")
@@ -211,6 +214,7 @@ it("keeps a timed-out delivery visible and leaves ordinary waits out of the hand
   document.querySelector<HTMLButtonElement>("[data-orchestration] button")!.click()
   await settle()
   expect(handoff()).toBeNull()
+  expect(document.querySelector('[data-orchestration] [role="status"][aria-label]')).toBeNull()
 })
 
 it("shows only the event time for each satisfied condition and removes it on refresh", async () => {
