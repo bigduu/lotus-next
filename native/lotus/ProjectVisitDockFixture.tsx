@@ -4,13 +4,11 @@ import { Button } from "../lotus-kit"
 import { installTheme } from "../lotus-theme"
 import { readSession, type SessionSnapshot } from "./BambooSession"
 import { createConversation } from "./conversation"
-import { createManagerGoals } from "./ProjectGoalController"
 import { SidePanel } from "./SidePanel"
 import { signIn } from "./Transport"
 
 function Fixture() {
   const c = createConversation(false, false)
-  const goals = createManagerGoals(c)
   const base = "http://127.0.0.1:19321"
   const login = signal(false), session = signal<SessionSnapshot | null>(null)
   c.base.set(base)
@@ -34,7 +32,6 @@ function Fixture() {
         <If when={!!session()}>
           <Button id="show-approvals" label="Approvals" onPress={() => actions.set(true)} />
           <Button id="show-actors" label="Actors" onPress={() => c.inspect("actors")} />
-          <Button id="work" label="Work" onPress={() => c.openWork()} />
           <Button id="details" label="Details" onPress={() => c.inspect("details")} />
           <Button id="show-review" label="Review" onPress={() => c.inspect("review")} />
         </If>
@@ -46,7 +43,7 @@ function Fixture() {
         <If when={actions()}><ConversationActions chat={c} /></If>
         <If when={login()}><Text>Replaced</Text></If>
       </View>
-      <If when={c.panel() === "session"}><SidePanel chat={c} goals={goals} width={480} /></If>
+      <If when={c.panel() === "session"}><SidePanel chat={c} width={480} /></If>
     </View>
   )
 }

@@ -35,14 +35,14 @@ it("keeps only credential presence in provider snapshots", () => {
 });
 
 describe("runtime model admission", () => {
-  it("admits a Work review model only for its exact saved account", () => {
+  it("ignores retired defaults even if their provider still exists", () => {
     const payload = validPayload();
     const review = { provider: "work", model: "work-review-only", reasoning_effort: "none" };
     const snapshot = parseProviderInstancesConfig({
       ...payload,
       defaults: { ...payload.defaults, work_review: review },
     });
-    expect(getRuntimeModelIds(snapshot.instances[0], snapshot.defaults)).toContain("work-review-only");
+    expect(getRuntimeModelIds(snapshot.instances[0], snapshot.defaults)).not.toContain("work-review-only");
     const alias = parseProviderInstancesConfig({
       ...payload,
       defaults: { ...payload.defaults, work_review: { ...review, provider: "openai" } },
@@ -120,23 +120,13 @@ describe("runtime model admission", () => {
 });
 
 describe("parseProviderInstancesConfig", () => {
-  it("validates a saved Work review reference instead of treating it as unknown data", () => {
+  it("ignores malformed retired defaults without blocking provider repair", () => {
     const payload = validPayload();
-    expect(() => parseProviderInstancesConfig({
+    const snapshot = parseProviderInstancesConfig({
       ...payload,
-      defaults: { ...payload.defaults, work_review: { provider: "work", model: "" } },
-    })).toThrow(ProviderSnapshotValidationError);
-  });
-
-  it("keeps an unavailable Work review account visible for repair", () => {
-    const payload = validPayload();
-    const parsed = parseProviderInstancesConfig({
-      ...payload,
-      defaults: { ...payload.defaults, work_review: { provider: "deleted-review", model: "review" } },
+      defaults: { ...payload.defaults, work_review: { provider: "deleted", model: "" } },
     });
-    expect(findProviderSnapshotRelationIssues(parsed)).toContainEqual({
-      kind: "default_model_ref", path: "defaults.work_review", provider: "deleted-review", role: "work_review",
-    });
+    expect(snapshot.defaults).not.toHaveProperty("work_review");
   });
 
   it("omits retired Copilot instances while keeping their default references repairable", () => {

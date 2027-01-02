@@ -23,7 +23,6 @@
   --inspector-wait: #ffca84;
 }
 
-.inspector-ticket-status { max-width: 44%; text-align: end; }
 .inspector-identity {
   margin-inline: calc(-1 * var(--inspector-gutter));
   padding-inline: var(--inspector-gutter);

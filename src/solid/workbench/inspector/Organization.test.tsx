@@ -6,24 +6,13 @@ import { appStore } from "@shared/store/appStore/state"
 import type { ChatItem } from "@shared/types/chatMessages"
 import { changeLocale } from "@shared/i18n/runtime"
 import type { ProjectManifest } from "@services/project"
-import { projectBoardClient, type ProjectBoardPage } from "@services/tickets/projectBoard"
-import { ticketSnapshot } from "@services/tickets/testFixtures"
-import { applyTicketSnapshot } from "@services/tickets/state"
 import { Organization } from "./Organization"
 
 const original = appStore.getState()
-const project = { id: "p", project_manager_session_id: "manager", name: "Lotus", status: "active" } as ProjectManifest
+const project = { id: "p", name: "Lotus", status: "active" } as ProjectManifest
 const session = (id: string, projectId = "p"): ChatItem => ({
   id, kind: "root", title: id, createdAt: 1, messages: [],
   config: { projectId, systemPromptId: "", baseSystemPrompt: "", lastUsedEnhancedPrompt: null },
-})
-const page = (): ProjectBoardPage => ({
-  ...ticketSnapshot().scope.overview,
-  data: {
-    project_id: "p", counts: { total: 1, blocked: 1, doing: 0, todo: 0, done: 0, testing: 0, cancelled: 0 },
-    rows: [{ ticket: { ...ticketSnapshot().views[0].ticket, scope_id: "scope", depends_on: [] },
-      context: null, adopted_context: null, stage: null }],
-  },
 })
 const settle = async () => {
   for (let i = 0; i < 5; i++) { await Promise.resolve(); flush() }
@@ -33,86 +22,13 @@ beforeEach(async () => {
   vi.spyOn(orchestrationClient, "read").mockResolvedValue(undefined)
   await changeLocale("en-US")
   appStore.setState({ projects: { p: project }, chats: [
-    session("manager"), session("unassigned"), { ...session("design"), workerOrigin: "project_manager", activity: "waiting_user" },
-    { ...session("other", "q"), workerOrigin: "project_manager" },
-    { ...session("unrelated"), workerOrigin: "supervisor" },
+    session("manager"), session("unassigned"), { ...session("design"), activity: "waiting_user" },
+    { ...session("other", "q"), },
+    { ...session("unrelated"), },
   ] })
 })
 afterEach(() => { dispose?.(); appStore.setState(original, true); vi.restoreAllMocks(); document.body.replaceChildren() })
 const mount = () => document.body.appendChild(document.createElement("div"))
-
-it("opens only the bound Project's board, distinguishes Worker origin and links the selected card", async () => {
-  const load = vi.spyOn(projectBoardClient, "page").mockResolvedValue(page())
-  const board = vi.fn(), select = vi.fn()
-  const [chat, setChat] = createSignal(session("manager"))
-  dispose = render(() => <Organization session={chat()} managerProjectId="p" onProjectBoard={board} onProjectSession={select} />, mount())
-  await settle()
-  expect(load).toHaveBeenCalledWith("p", false, undefined, expect.any(AbortSignal))
-  expect(document.body.textContent).toContain("等待用户")
-  const worker = Array.from(document.querySelectorAll("[data-manager-organization] button")).find(button => button.textContent?.includes("design"))
-  expect(worker?.textContent).toContain("Worker")
-  expect(document.body.textContent).toContain("Needs a response")
-  expect(document.body.textContent).not.toMatch(/unassigned|unrelated|other/)
-  const press = (label: string) => Array.from(document.querySelectorAll("button")).find((button) => button.textContent?.includes(label))!.click()
-  press("报告A")
-  expect(board).toHaveBeenCalledWith(expect.any(HTMLElement), "A")
-  press("design")
-  expect(select).toHaveBeenCalledWith("design", "p")
-  setChat({ ...session("design"), workerOrigin: "project_manager" })
-  await settle()
-  expect(document.querySelector("[data-manager-organization]")).toBeNull()
-  expect(document.body.textContent).toContain("Worker created by Project Manager")
-  expect(load).toHaveBeenCalledTimes(1)
-})
-
-it("discards a late page after a binding change and never grants scope from a title", async () => {
-  let finish!: (p: ProjectBoardPage) => void
-  const load = vi.spyOn(projectBoardClient, "page").mockImplementation(() => new Promise((resolve) => { finish = resolve }))
-  dispose = render(() => <Organization session={{ ...session("manager"), title: "Supervisor" }} managerProjectId="p" />, mount())
-  await settle()
-  appStore.setState({ projects: { p: { ...project, project_manager_session_id: "new" } } })
-  await settle()
-  expect(load.mock.calls[0][3]?.aborted).toBe(true)
-  finish(page())
-  await settle()
-  expect(document.body.textContent).not.toContain("报告A")
-  expect(document.body.textContent).toContain("Root session")
-})
-
-it("retries an unavailable snapshot without implying that the board is empty", async () => {
-  const load = vi.spyOn(projectBoardClient, "page").mockRejectedValueOnce(new Error("offline")).mockResolvedValue(page())
-  dispose = render(() => <Organization session={session("manager")} managerProjectId="p" />, mount())
-  await settle()
-  expect(document.body.textContent).not.toContain("No tickets")
-  document.querySelector<HTMLButtonElement>('[role="status"] button')!.click()
-  await settle()
-  expect(load).toHaveBeenCalledTimes(2)
-  expect(document.body.textContent).toContain("报告A")
-})
-
-it("shows the exact current assignment in the Supervisor snapshot and rejects a stale generation", async () => {
-  const load = vi.spyOn(projectBoardClient, "page")
-  const snapshot = ticketSnapshot()
-  snapshot.scope.binding.supervisor_session_id = "bamboo-default-supervisor"
-  const view = snapshot.views[0]
-  view.sections = ["assignments"]
-  view.assignments = [{ id: "assignment-A", work_id: "A", generation: 1, contract_revision: 1,
-    state: "running", runtime: { session_id: "worker-1", run_id: "attempt-1" } }]
-  const [state, setState] = createSignal(applyTicketSnapshot(null, snapshot))
-  const select = vi.fn()
-  dispose = render(() => <Organization session={session("bamboo-default-supervisor", "")}
-    onSupervisorTicket={select} supervisorTickets={{ state: state(), connected: true, error: null }} />, mount())
-  await settle()
-  expect(document.body.textContent).toContain("worker-1 · attempt-1")
-  document.querySelector<HTMLButtonElement>("li button")!.click()
-  expect(select).toHaveBeenCalledWith("A")
-  const changed = structuredClone(snapshot)
-  changed.views[0].ticket.generation++
-  setState(applyTicketSnapshot(null, changed))
-  await settle()
-  expect(document.body.textContent).not.toContain("attempt-1")
-  expect(load).not.toHaveBeenCalled()
-})
 
 const delivery = (id: string): Snapshot => ({
   session_id: id, created_at: "2026-11-23T12:00:00Z", next_action: "verify_evidence", ready: [], blocked: [],
@@ -315,102 +231,6 @@ it("reports a slow child and its release without querying an idle session repeat
     await vi.advanceTimersByTimeAsync(60000)
     expect(read).toHaveBeenCalledTimes(3)
   } finally { vi.useRealTimers() }
-})
-
-it("hides opaque cursors and opens only fresh Host-resolved Manager targets", async () => {
-  vi.spyOn(projectBoardClient, "page").mockResolvedValue(page())
-  const worker = { kind: "worker_changed", target: "design:" + "b".repeat(115) }
-  const question = { kind: "question_answered", target: "q-A" }
-  const ticket = { kind: "ticket_changed", target: "A:" + "c".repeat(65) }
-  const item: Snapshot = { ...delivery("manager"), delivery: null, delivery_status: "untracked",
-    wait: { reason: "conditions", waited_on: [worker.target, ticket.target, question.target], elapsed_seconds: 2,
-      until: { conditions: [worker, ticket, question] } },
-    wait_routes: { project_id: "p", items: [{ ...worker, session_id: "design" }, { ...ticket, ticket_id: "A" }] },
-  }
-  const client = vi.mocked(orchestrationClient.read).mockResolvedValue(item)
-  const board = vi.fn(), select = vi.fn()
-  dispose = render(() => <Organization session={session("manager")} managerProjectId="p" onProjectBoard={board} onProjectSession={select} />, mount())
-  await settle()
-  const area = document.querySelector("[data-orchestration]")!
-  expect(area.textContent).toContain("Worker state change")
-  expect(area.textContent).toContain("Ticket progress")
-  expect(area.textContent).toContain("Question answered")
-  expect(area.textContent).not.toContain("b".repeat(24))
-  const buttons = () => area.querySelectorAll<HTMLButtonElement>("li button")
-  buttons()[0].click()
-  await settle()
-  expect(select).toHaveBeenCalledWith("design", "p")
-  buttons()[1].click()
-  await settle()
-  expect(board).toHaveBeenCalledWith(expect.any(HTMLElement), "A")
-  client.mockResolvedValueOnce({ ...item, wait_routes: undefined })
-  buttons()[0].click()
-  await settle()
-  expect(select).toHaveBeenCalledTimes(1)
-  await changeLocale("zh-CN")
-  await settle()
-  expect(area.textContent).toContain("问题已回答")
-  expect(area.textContent).toContain("目标已变化")
-})
-
-it("keeps resumed Worker links and revalidated delivery evidence in separate rows", async () => {
-  vi.spyOn(projectBoardClient, "page").mockResolvedValue(page())
-  const worker = { kind: "worker_changed", target: "design:" + "d".repeat(115) }
-  const item: Snapshot = { ...delivery("manager"),
-    last_wait: { request: { delivery: false, conditions: [worker] },
-      satisfied: true, timed_out: false, observations: ["satisfied"] },
-    wait_routes: { project_id: "p", items: [{ ...worker, session_id: "design" }] },
-  }
-  vi.mocked(orchestrationClient.read).mockResolvedValue(item)
-  const select = vi.fn()
-  dispose = render(() => <Organization session={session("manager")} managerProjectId="p" onProjectSession={select} />, mount())
-  await settle()
-  const area = document.querySelector("[data-orchestration]")!
-  expect(area.textContent).toContain("Worker state change")
-  expect(area.textContent).toContain("Revision changed")
-  expect(area.textContent).not.toContain("d".repeat(24))
-  area.querySelector<HTMLButtonElement>("li button")!.click()
-  await settle()
-  expect(select).toHaveBeenCalledWith("design", "p")
-})
-
-it("shows independent results without a wait and rechecks authority, target and expiry on navigation", async () => {
-  vi.spyOn(projectBoardClient, "page").mockResolvedValue(page())
-  const items = ["review_result", "review_result", "route_input", "wait_for_change"].map((action, i) => ({
-    action, allowed: i < 2, display: "Job " + i, target_id: "worker-" + i, target_kind: "worker" as const,
-    reason: null, responsible: i < 2 ? "project_manager" : i === 2 ? "authorized_session_user" : "worker",
-    reference: "binding-" + i, expires_at: new Date(Date.now() + 60000).toISOString(),
-  }))
-  const item: Snapshot = { ...delivery("manager"), delivery: null, delivery_status: "untracked",
-    scoped_actions_v2: { project_id: "p", items } }
-  const client = vi.mocked(orchestrationClient.read).mockResolvedValue(item)
-  const select = vi.fn()
-  dispose = render(() => <Organization session={session("manager")} managerProjectId="p" onProjectSession={select} />, mount())
-  await settle()
-  const area = document.querySelector("[data-orchestration]")!
-  expect(area.querySelectorAll('[data-scoped-action="review_result"]')).toHaveLength(2)
-  expect(area.textContent).toContain("Worker running")
-  expect(area.textContent).toContain("Needs input from the session user")
-  const click = async () => {
-    area.querySelector<HTMLButtonElement>('[data-scoped-action="route_input"] button')!.click()
-    await settle()
-  }
-  await click()
-  expect(select).toHaveBeenCalledWith("worker-2", "p")
-  for (const changed of [
-    { project_id: "foreign", items },
-    { project_id: "p", items: items.map(i => ({ ...i, reference: "replaced" })) },
-    { project_id: "p", items: items.map(i => ({ ...i, expires_at: "2020-01-01T00:00:00Z" })) },
-    { project_id: "p", items: items.map(i => ({ ...i, target_id: "alien" })) },
-  ]) {
-    client.mockResolvedValueOnce({ ...item, scoped_actions_v2: changed })
-    await click()
-    expect(select).toHaveBeenCalledTimes(1)
-  }
-  await changeLocale("zh-CN")
-  await settle()
-  expect(area.textContent).toContain("等待会话用户处理")
-  expect(area.textContent).toContain("目标已变化")
 })
 
 it("keeps the other PR on a shared task visible while one plan is active", async () => {

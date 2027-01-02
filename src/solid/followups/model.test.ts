@@ -21,11 +21,11 @@ it("defaults to the browser preferences and validates wall times, including over
   expect(settingsError({ ...quiet, morning: null })).toBeUndefined()
 })
 
-it("counts code points and never puts goal, report or ticket content in the notice", () => {
+it("counts code points and never puts goal or report content in the notice", () => {
   expect(fits("   ", 500)).toBe(false)
   expect(fits("🌿".repeat(500), 500)).toBe(true)
   expect(fits("🌿".repeat(501), 500)).toBe(false)
-  const watch: Watch = { id: "one", source: { kind: "ticket", ticket_id: "private" }, goal: "private",
+  const watch: Watch = { id: "one", source: { kind: "inbox" }, goal: "private",
     status: "active", reason: null, next_check_at: null, last_check_at: null, expires_at: null }
   expect(snapshotStatus({
     revision: "1", paused: true, settings: null, next_brief_at: null,

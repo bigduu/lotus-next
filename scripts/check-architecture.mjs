@@ -133,6 +133,7 @@ const allowedPublicViteNames = new Set([
   "VITE_APP_REVISION",
   "VITE_APP_VERSION",
   "VITE_BACKEND_BASE_URL",
+  "VITE_DUBHIVE_URL",
 ]);
 const tauriGlobalNames = new Set([
   "__TAURI_INTERNALS__",
@@ -165,7 +166,7 @@ const expectedInventory = {
     "src/shared/i18n/resources/zh-CN.ts": 1,
   },
   "import-meta-env": {
-    "src/runtime/browserRuntime.ts": 5,
+    "src/runtime/browserRuntime.ts": 6,
     "src/shared/store/appStore/state.ts": 1,
     "src/shared/store/appStore/slices/executionStateSlice/reducer.ts": 1,
     "src/shared/utils/debugFlags.ts": 2,
@@ -430,7 +431,7 @@ const parseEnvironmentLiteral = (rawValue) => {
   return trimmed.replace(/\s+#.*$/, "").trim();
 };
 
-const publicBackendInputError = (value) => {
+const publicBackendInputError = (value, hub = false) => {
   if (!value) return null;
   let parsed;
   try {
@@ -453,6 +454,7 @@ const publicBackendInputError = (value) => {
   if (!rawEndpoint) return "must be an absolute literal HTTP(S) URL";
   if (rawEndpoint[1].includes("@")) return "must not contain credentials";
   const rawPath = rawEndpoint[2] ?? "";
+  if (hub) return rawPath && rawPath !== "/" ? "must be the Hub origin" : null;
   if (/^\/v1\/*$/.test(rawPath)) {
     return "must use the backend origin or canonical /api/v1; legacy /v1 is not supported";
   }
@@ -481,12 +483,12 @@ const analyzeNonCodeSource = (file, source) => {
           : `${name} is outside the exact public Vite variable allowlist`;
         violations.push(`${file}:${index + 1}:1: ${reason}`);
       }
-      if (canonicalName === "VITE_BACKEND_BASE_URL") {
+      if (canonicalName === "VITE_BACKEND_BASE_URL" || canonicalName === "VITE_DUBHIVE_URL") {
         const value = parseEnvironmentLiteral(line.slice(match[0].length));
-        const error = publicBackendInputError(value);
+        const error = publicBackendInputError(value, canonicalName === "VITE_DUBHIVE_URL");
         if (error) {
           violations.push(
-            `${file}:${index + 1}:1: VITE_BACKEND_BASE_URL ${error}; credentials and tokens must never enter a public bundle`,
+            `${file}:${index + 1}:1: ${canonicalName} ${error}; credentials and tokens must never enter a public bundle`,
           );
         }
       }

@@ -144,6 +144,16 @@ describe("session workbench persistence", () => {
     expect(readWorkbenchState(key).subagents.branchExpansion).toEqual({ defaultExpanded: mode !== "legacy", exceptions })
   })
 
+  it("ignores the retired work tab without dropping ordinary tools", () => {
+    const key = workbenchStorageKey(endpoint, "a")!
+    localStorage.setItem(key, JSON.stringify({ version: 2, state: {
+      tab: "work", tools: ["work", "results"], order: ["tool:work", "tool:results"],
+    } }))
+    expect(readWorkbenchState(key)).toMatchObject({
+      tab: null, tools: ["results"], order: ["tool:results"],
+    })
+  })
+
   it("preserves a legacy expanded list as a closed default with explicit exceptions", () => {
     const key = workbenchStorageKey(endpoint, "a")!
     localStorage.setItem(key, JSON.stringify({ version: 2, state: {
@@ -176,9 +186,9 @@ describe("session workbench persistence", () => {
     applyChanges(() => latest.capture().setField("open", true))
     expect(latest.state().open).toBe(true)
     expect(set).toHaveBeenCalled()
-    applyChanges(() => latest.capture().openToolForSession("b", "work"))
+    applyChanges(() => latest.capture().openToolForSession("b", "task-dag"))
     selectSession("b")
-    expect(latest.state()).toMatchObject({ open: true, tab: "work" })
+    expect(latest.state()).toMatchObject({ open: true, tab: "task-dag" })
     get.mockRestore(); set.mockRestore()
     selectSession(null)
     applyChanges(() => latest.capture().setField("open", true))
@@ -188,15 +198,15 @@ describe("session workbench persistence", () => {
   it("applies navigation tool intents to their destination without changing the outgoing session", () => {
     selectSession("a")
     applyChanges(() => { latest.capture().setField("tools", ["review"]); latest.capture().setField("tab", "review") })
-    applyChanges(() => latest.capture().openToolForSession("supervisor", "work"))
+    applyChanges(() => latest.capture().openToolForSession("supervisor", "task-dag"))
     expect(latest.state().tools).toEqual(["review"])
     selectSession("supervisor")
-    expect(latest.state()).toMatchObject({ open: true, tab: "work", tools: ["work"] })
+    expect(latest.state()).toMatchObject({ open: true, tab: "task-dag", tools: ["task-dag"] })
     applyChanges(() => latest.capture().openToolForSession("a", "inspector"))
     selectSession("a")
     expect(latest.state()).toMatchObject({ open: true, tab: "inspector", tools: ["review", "inspector"] })
     selectSession("supervisor")
-    expect(latest.state().tools).toEqual(["work"])
+    expect(latest.state().tools).toEqual(["task-dag"])
   })
 
   it("merges same-session navigation with preceding updates in the same event", () => {
@@ -215,7 +225,7 @@ describe("session workbench persistence", () => {
     mount("a")
     applyChanges(() => {
       previous.setField("open", true)
-      previous.openToolForSession("b", "work")
+      previous.openToolForSession("b", "task-dag")
     })
     expect(latest.state()).toEqual(emptyWorkbenchState())
     expect(readWorkbenchState(workbenchStorageKey(endpoint, "b"))).toEqual(emptyWorkbenchState())

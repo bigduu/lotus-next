@@ -10,7 +10,6 @@ const available: InspectorTab[] = [
   "browser",
   "workflows",
   "review",
-  "work",
   "tasks",
 ]
 interface State {

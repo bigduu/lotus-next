@@ -19,7 +19,7 @@ const ZOOM_STEP = 1.25
 
 const STATUS_STYLE = {
   pending: { label: "session_task_dag_pending", color: "text-muted-foreground" },
-  in_progress: { label: "ticket_in_progress_5026a63b", color: "text-primary" },
+  in_progress: { label: "status_in_progress", color: "text-primary" },
   completed: { label: "completed_f28461bb", color: "text-green-700 dark:text-green-400" },
   blocked: { label: "session_task_dag_blocked", color: "text-destructive" },
 } as const
@@ -84,7 +84,7 @@ function TaskDagDetails(props: { task: TaskItem; items: readonly TaskItem[]; id:
       <div class="flex items-start gap-2">
         <h3 class="min-w-0 flex-1 break-words text-sm font-medium">{props.task.description}</h3>
         <TaskStatus status={props.task.status} />
-        <GraphButton label={text("project_work_close_details")} onClick={props.onClose}><X /></GraphButton>
+        <GraphButton label={text("action_close_details")} onClick={props.onClose}><X /></GraphButton>
       </div>
       <Show when={typeof props.task.notes === "string" && props.task.notes.trim() && props.task.notes !== props.task.description}>
         <p class="whitespace-pre-wrap break-words text-sm">{props.task.notes}</p>

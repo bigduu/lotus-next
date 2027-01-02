@@ -9,7 +9,7 @@ export function taskStatus(value: string) {
     case "pending":
       return text("session_task_dag_pending")
     case "in_progress":
-      return text("ticket_in_progress_5026a63b")
+      return text("status_in_progress")
     case "completed":
       return text("completed_f28461bb")
     case "blocked":

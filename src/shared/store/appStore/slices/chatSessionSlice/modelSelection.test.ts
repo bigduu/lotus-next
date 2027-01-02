@@ -43,8 +43,8 @@ describe("ordinary effort authority readback", () => {
     expect(patch).toHaveBeenCalledWith("target", { clear_reasoning_effort: true });
     expect(store.getState().chats[0].config.reasoningEffort).toBeNull();
   });
-  it.each(["low", null] as const)("shows a confirmed Work setting of %s after an older detail read returns", async (effort) => {
-    const id = `ticket-${"a".repeat(32)}`;
+  it.each(["low", null] as const)("shows a confirmed Child setting of %s after an older detail read returns", async (effort) => {
+    const id = "child-option";
     const parent = "bamboo-default-supervisor";
     const work = { ...summary(id), kind: "child" as const, parent_session_id: parent, root_session_id: parent, spawn_depth: 1 };
     const staleDetail = { session: { ...work, reasoning_effort: "max" as const } };
@@ -62,7 +62,9 @@ describe("ordinary effort authority readback", () => {
     await olderRead;
 
     expect(store.getState().chats[0].config.reasoningEffort).toBe(effort);
-    expect(getSessionCompatibilitySnapshot(id).workReasoning).toEqual({ createdAt: work.created_at, effort });
+    expect(getSessionCompatibilitySnapshot(id).childReasoning).toEqual({
+      createdAt: work.created_at, effort, ...(effort == null ? { fromModel: work.model_ref } : {}),
+    });
   });
   it.each([false, true])("retains actual GET value on mismatch (lost PATCH=%s)", async (lost) => {
     vi.spyOn(agentClient, "patchSession").mockImplementation(async () => { if (lost) throw new Error("response lost"); });
@@ -115,6 +117,29 @@ describe("session model selection", () => {
     });
   });
   afterEach(() => providerStore.setState(initialProviderState, true));
+
+  it.each([false, true])("drops obsolete model effort even after switching back (session override=%s)", async (override) => {
+    const id = "roundtrip-" + override;
+    const ref = { provider: "easycli", model: "gpt-6-sol" };
+    const child = { ...summary(id), kind: "child" as const, root_session_id: "parent", parent_session_id: "parent", spawn_depth: 1,
+      model_ref: { ...ref, reasoning_effort: "max" as const }, ...(override ? { reasoning_effort: "low" as const } : {}) };
+    const detail = { session: child };
+    let finish!: (value: typeof detail) => void;
+    const pending = new Promise<typeof detail>((resolve) => { finish = resolve; });
+    vi.spyOn(agentClient, "patchSession").mockResolvedValue(undefined);
+    vi.spyOn(agentClient, "getSession").mockResolvedValueOnce(detail).mockReturnValueOnce(pending);
+    const store = storeWithSessions(child);
+    await readSessionExecutionDetail(id);
+    expect(getSessionCompatibilitySnapshot(id).childReasoning?.effort).toBe(override ? "low" : "max");
+    const stale = readSessionExecutionDetail(id);
+    await store.getState().changeSessionModel(id, nextModel);
+    await store.getState().changeSessionModel(id, ref);
+    expect(getSessionCompatibilitySnapshot(id).childReasoning?.effort).toBe(override ? "low" : undefined);
+    finish(detail);
+    await stale;
+    expect(getSessionCompatibilitySnapshot(id).childReasoning?.effort).toBe(override ? "low" : undefined);
+    expect(store.getState().chats[0].config.model_ref).toEqual(ref);
+  });
 
   it("persists the provider-qualified model before changing the displayed session", async () => {
     let resolvePatch!: () => void;

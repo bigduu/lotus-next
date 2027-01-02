@@ -30,15 +30,15 @@ export const BROWSER_PINS = Object.freeze(Object.fromEntries(Object.entries({
 })])))
 
 const originals = Object.freeze({
-  "all-surface": { filename: "playwright.config.ts", sha256: "650932c2497d01ea26e310e4cb1509e6735582fe2c4a19a48ce7cd455ab25e4b" },
+  "all-surface": { filename: "playwright.config.ts", sha256: "ffe9e109e5205dfb6396b4cb94ff23f5ef48b31cdf1ccb7d1abaa89c22d37ea4" },
   "real-bamboo": { filename: "playwright.real-bamboo.config.ts", sha256: "037f378cbeaf62ff6d1d6fba5b8e2df6b7373ca3f8b3b23df8f578b3d5442c12" },
 })
 // SHA-256 of canonical original config objects, evaluated with the locked runner.
 // Undefined values are retained. This guards every project, dependency, device,
 // match/ignore, retry, worker, timeout, TLS and launch setting, not a subset.
 const configDigests = Object.freeze({
-  "all-surface:false:": "7fab35a01c7d0933d882301bdb149d01065ac42ce86fcf26910c79f40af79f16",
-  "all-surface:true:": "56891657a660792092a93b3fc970a0486de2303f3f54abf4f352597bc120eb59",
+  "all-surface:false:": "49dd15351de6ee0b5257e2136f94e778724a8ea1685f90b4669ec8eea2cdedd0",
+  "all-surface:true:": "ee2ccf12f2a275dd9160af28d2794d3b9cf7f0806b464b0634ca2b27ea1f3e21",
   "real-bamboo:false:": "c592525a5e8b91921c9798af0d2c4b5183b168ec787ff27171a81b159d1f8aec",
   "real-bamboo:false:local": "b5d144bb4febbb9d363ee7d689a021b29fae10810aa926903cd5a7c6c8fc6f71",
   "real-bamboo:false:remote": "6142963c3e60162ef789ce6ee21cd05c2269a8737697aee3594356a0509a6e56",

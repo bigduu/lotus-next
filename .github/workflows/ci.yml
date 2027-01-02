@@ -149,16 +149,6 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_NAME: browser-results.json
         run: npm run test:e2e:built -- --shard=${{ matrix.shard }}/4 --reporter=line,html,json
 
-      - name: Verify controlled Project Work component fixtures
-        if: ${{ matrix.shard == 1 }}
-        run: node node_modules/@playwright/test/cli.js test --config=playwright.planning-controls.config.ts
-
-      - name: Verify Sprint planning and fixed-snapshot browser contracts
-        if: ${{ matrix.shard == 1 }}
-        env:
-          LOTUS_SPRINT_REVIEW_DIR: ${{ github.workspace }}/test-results/sprints
-        run: node node_modules/@playwright/test/cli.js test --config=playwright.sprints.config.ts
-
       - name: Verify configuration sharing with the synthetic source harness
         if: ${{ matrix.shard == 1 }}
         run: npx playwright test --config=playwright.config-share.config.ts
@@ -301,7 +291,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 75
     env:
-      BAMBOO_E2E_REVISION: 4ced47160683491495ae948bfa121b9b40eb7f6e
+      BAMBOO_E2E_REVISION: 20338fd8eec4b1363de224548b603123cb8f388e
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
     outputs:
@@ -348,7 +338,7 @@ jobs:
     timeout-minutes: 60
 
     env:
-      BAMBOO_E2E_REVISION: 4ced47160683491495ae948bfa121b9b40eb7f6e
+      BAMBOO_E2E_REVISION: 20338fd8eec4b1363de224548b603123cb8f388e
       BAMBOO_CANDIDATE_PRODUCER_ATTEMPT: ${{ needs.bamboo-candidate.outputs.producer_attempt }}
       BAMBOO_CANDIDATE_SHA256: ${{ needs.bamboo-candidate.outputs.binary_sha256 }}
 
@@ -442,7 +432,7 @@ jobs:
       actions: read
       contents: read
     env:
-      BAMBOO_E2E_REVISION: 4ced47160683491495ae948bfa121b9b40eb7f6e
+      BAMBOO_E2E_REVISION: 20338fd8eec4b1363de224548b603123cb8f388e
       BAMBOO_CANDIDATE_PRODUCER_ATTEMPT: ${{ needs.bamboo-candidate.outputs.producer_attempt }}
       BAMBOO_CANDIDATE_SHA256: ${{ needs.bamboo-candidate.outputs.binary_sha256 }}
       FEATURE_PACKAGE_ARTIFACT_ID: ${{ needs.real-bamboo-package.outputs.artifact_id }}

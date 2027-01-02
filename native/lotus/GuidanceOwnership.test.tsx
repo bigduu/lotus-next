@@ -20,8 +20,7 @@ async function runningChat(id = "one", setup: {
   let change: object = {}, owner = true
   const routes: Routes = {
     ...knownImageRoute,
-    ...(ultra ? supervisorRoutes(true, { available: true, readable: true, mutation_enabled: true,
-      binding: { supervisor_session_id: supervisor } }) : {}),
+    ...(ultra ? supervisorRoutes(true) : {}),
     [api + "bootstrap"]: () => owner ? bootstrap : { status: 403 },
     [api + "runs/active"]: { body: { sessions: [{ session_id: id, run_id: "r" }] } },
     [detail]: () => ({ headers: { etag: '"1"' }, body: { session: { ...session, ...change } } }),

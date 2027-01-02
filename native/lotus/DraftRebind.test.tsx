@@ -236,72 +236,12 @@ test("a failed reconnect cannot expose an earlier delivery to another profile or
   expect(chatWrites(app).length).toBe(1)
 })
 
-test("a ticket in another profile cannot suppress recovery for an ordinary draft on the same Actor", async () => {
-  const app = await start("one")
-  await app.waitFor("text:First session")
-  await app.type("id:message-input", text)
-  const saved = () => JSON.stringify(app.storage())
-  await app.waitUntil(() => saved().includes(text))
-  await app.press("id:host-exit")
-  await bind(app, 1, true)
-  await app.press("id:session-one")
-  await app.waitFor("text:First session")
-  await app.press("id:ticket")
-  await app.waitFor("id:ticket-reference")
-  await app.type("id:message-input", "ticket reply")
-  await app.wait(420)
-  expect(saved().includes(text)).toBe(true)
-  expect(saved().includes("ticket reply")).toBe(false)
-  await app.press("id:host-exit")
-  await bind(app, 2)
-  await app.waitFor("text:First session")
-  expect(app.value("id:message-input")).toBe(text)
-  await app.wait(420)
-  expect(saved().includes(text)).toBe(true)
-  await app.type("id:message-input", " updated")
-  await app.wait(420)
-  expect(saved().includes(text + " updated")).toBe(true)
-  expect(saved().includes("ticket reply")).toBe(false)
-  expect(chatWrites(app)).toEqual([])
-})
-
-test("a blank session in another profile cannot make a detached ticket reply persist", async () => {
-  const app = await start("one")
-  await app.waitFor("text:First session")
-  await app.press("id:ticket")
-  await app.waitFor("id:ticket-reference")
-  await app.type("id:message-input", "ticket reply")
-  await app.press("id:clear-ticket-reference")
-  await app.wait(420)
-  const saved = () => JSON.stringify(app.storage())
-  expect(saved().includes("ticket reply")).toBe(false)
-  await app.press("id:host-exit")
-  await bind(app, 1, true)
-  await app.press("id:session-one")
-  await app.waitFor("text:First session")
-  expect(app.value("id:message-input")).toBe("")
-  await app.press("id:host-exit")
-  await bind(app, 2)
-  await app.waitFor("text:First session")
-  expect(app.value("id:message-input")).toBe("ticket reply")
-  await app.wait(420)
-  expect(saved().includes("ticket reply")).toBe(false)
-  expect(chatWrites(app)).toEqual([])
-})
-
-for (const ticket of [false, true]) {
-  test("disconnect only clears the current profile, suspended reply used a ticket=" + ticket, async () => {
+  test("disconnect only clears the current profile", async () => {
     const app = await start("one")
     await app.waitFor("text:First session")
-    if (ticket) {
-      await app.press("id:ticket")
-      await app.waitFor("id:ticket-reference")
-    } else {
       await app.type("id:message-input", "saved ")
       await app.waitUntil(() => JSON.stringify(app.storage()).includes("saved "))
-    }
     await app.type("id:message-input", text)
-    if (ticket) await app.press("id:clear-ticket-reference")
     await app.press("id:host-exit")
     await bind(app, 1, true)
     await app.press("id:session-one")
@@ -311,9 +251,9 @@ for (const ticket of [false, true]) {
     await app.press("id:host-exit")
     await bind(app, 2)
     await app.waitFor("text:First session")
-    expect(app.value("id:message-input")).toBe((ticket ? "" : "saved ") + text)
+    expect(app.value("id:message-input")).toBe("saved " + text)
     await app.wait(420)
-    expect(JSON.stringify(app.storage()).includes(text)).toBe(!ticket)
+    expect(JSON.stringify(app.storage()).includes(text)).toBe(true)
     await app.press("id:host-exit")
     await bind(app, 3, true)
     await app.press("id:session-one")
@@ -322,7 +262,6 @@ for (const ticket of [false, true]) {
     expect(JSON.stringify(app.storage()).includes("discard when disconnecting")).toBe(false)
     expect(chatWrites(app)).toEqual([])
   })
-}
 
 for (const during of [false, true]) {
   test("reviewing a late initial backup keeps the new edit through quit and restart, write pending=" + during, async () => {

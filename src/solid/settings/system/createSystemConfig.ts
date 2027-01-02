@@ -7,7 +7,7 @@ import { observeSettings } from "@services/config/settingsChanges"
 import { createUiText } from "../../shell/uiText"
 import { sectionEdit } from "./sectionEdits"
 
-export type { ContextManagementStrategy, SystemBambooConfig, WorkExecutionSettings, WorkFeatureFlags } from "@shared/types/systemConfig"
+export type { ContextManagementStrategy, SystemBambooConfig } from "@shared/types/systemConfig"
 import type { SystemBambooConfig } from "@shared/types/systemConfig"
 
 export type SaveSystemSection = (patch: BambooConfig & Pick<SystemBambooConfig, "memory" | "model_limits">, base?: SystemBambooConfig) => Promise<SystemBambooConfig>

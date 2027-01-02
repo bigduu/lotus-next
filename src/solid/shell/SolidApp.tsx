@@ -1,5 +1,6 @@
+import { DubhiveWorkspace } from "./DubhiveWorkspace"
 import { LEDGER_FEATURE } from "@services/ledger"
-import { ChartColumn, BookText, Bot, ChevronLeft, Container, Download, FileDown, FolderClosed, ListChecks, Loader2, Maximize, MessageSquarePlus, Minimize, Monitor, MoreHorizontal, PanelLeftOpen, PanelRightClose, PanelRightOpen, RotateCcw, Server, Sparkles, WifiOff, Workflow } from "@lucide/solid"
+import { ChartColumn, BookText, Bot, ChevronLeft, Container, Download, FileDown, FolderClosed, Loader2, Maximize, MessageSquarePlus, Minimize, Monitor, MoreHorizontal, PanelLeftOpen, PanelRightClose, PanelRightOpen, RotateCcw, Server, Sparkles, WifiOff, Workflow } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, Errored, lazy, Loading, onSettled, Show, untrack } from "solid-js"
 import { Dynamic } from "@solidjs/web"
 import { agentClient } from "@services/chat/AgentService"
@@ -9,14 +10,10 @@ import { getErrorMessage } from "@services/api/errors"
 import { SIDE_CHAT_FEATURE } from "@services/chat/sideChat"
 import { appendSideAnswer } from "@services/chat/sideChatProtocol"
 import { DISCUSSION_GUESTS_FEATURE } from "@services/discussionGuests"
-import type { ProjectManifest } from "@services/project/types"
 import {
   DISCUSSIONS_FEATURE, DISCUSSION_MANAGEMENT_FEATURE, DISCUSSION_ACTIVITY_FEATURE, DISCUSSION_MULTI_MENTIONS_FEATURE, DISCUSSION_PARTICIPATION_FEATURE,
   discussionsService, type DiscussionBinding, type DiscussionMember,
 } from "@services/discussions"
-import type { WorkExecutionSession } from "@services/tickets/projectBoard"
-import { needsTicketScope } from "../workbench/work/ticketAdmission"
-import { WORK_SESSION_BINDING_FEATURE } from "@services/tickets/types"
 import { backendSupports, onBackendFeatures } from "@/lib/backendFeatures"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
 import { appStore, selectSessionById } from "@shared/store/appStore/state"
@@ -34,7 +31,6 @@ import { sessionHasLiveWork } from "@/lib/sessionBackgroundTasks"
 import { DEFAULT_SUPERVISOR_SESSION_ID, PERSONAL_ASSISTANT_FEATURE, isDefaultSupervisor, sessionDisplayTitle } from "@/lib/supervisor"
 import type { ChatItem } from "@shared/types/chatMessages"
 import type { ChatImageAttachment } from "@/lib/chatImageAttachments"
-import type { OpenWorkSession } from "../project-work/WorkDetails"
 import { Badge } from "../ui/badge"
 import { Button } from "../ui/button"
 import { DropHint } from "../ui/DropHint"
@@ -58,8 +54,6 @@ import type { HomeActions } from "../chat/home/HomeDashboard"
 import type { PersonalBotActions } from "../chat/home/PersonalBot"
 import type { FollowupLauncher } from "../followups/model"
 import { LazyFollowupCenter } from "../followups/LazyFollowupCenter"
-import { createGoalLauncher } from "../project-goals/launcher"
-import { GoalButton, LazyProjectGoals } from "../project-goals/LazyProjectGoals"
 import { createDesktopDrafts } from "../chat/createDesktopDrafts"
 import { useComposerDraftOrigin } from "../bootstrap/composerDraftOrigin"
 import { createDraftLifetime } from "../chat/createComposerDraftRecovery"
@@ -76,11 +70,8 @@ import { collectEnvironmentSources, environmentPathName } from "../chat/environm
 import { createSupervisorApprovals } from "../chat/supervisor-approvals/createSupervisorApprovals"
 import { SupervisorApprovalEntry } from "../chat/supervisor-approvals/SupervisorApprovalEntry"
 import { createRootModeAuthority } from "../chat/model/createRootModeAuthority"
-import { createTicketIngress } from "../chat/createTicketIngress"
-import { createLazyChatTicketWork } from "../workbench/work/LazyChatTicketWork"
 import { sessionGoal } from "../chat/status/goalStatusLabel"
 import type { SessionFeaturePage, SessionFeatureTools } from "../chat/status/sessionFeatures"
-import type { PendingRequest } from "@services/tickets/types"
 import { childApprovalEntry, createRunInteractionTimeline, createTaskPermissionReview } from "../chat/RunInteractions"
 import { SessionVersionMigrationGate } from "../chat/status/version-migration/SessionVersionMigrationAction"
 import { createStoreSelector } from "../state/createStoreSelector"
@@ -133,7 +124,6 @@ import { TaskSource } from "../markdown/taskSource"
 import { createSessionTaskDag } from "../workbench/tasks/createSessionTaskDag"
 import { finishOnboarding, initialOnboardingStep, Onboarding, type OnboardingStep } from "./Onboarding"
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog"
-import { ProjectWorkPane } from "../project-work/ProjectWorkPane"
 import { createSubagentFileChanges } from "../workbench/review/createSubagentFileChanges"
 import { createHistoryPrefix } from "../workbench/review/createHistoryPrefix"
 import type { DiscussionActions, DiscussionRequest } from "./DiscussionActions"
@@ -148,7 +138,6 @@ const MagpieHandoffNotice = lazy(() => import("../settings/MagpieHandoffNotice")
 const LedgerPage = lazy(() => import("../ledger/LedgerPage"), { export: "LedgerPage" })
 const SettingsPage = lazy(() => import("../settings/SettingsPage"), { export: "SettingsPage" })
 const SubagentsPane = lazy(() => import("../workbench/subagents/SubagentsPane"), { export: "SubagentsPane" })
-const SupervisorOverview = lazy(() => importWithLocalPreloadRecovery(() => import("../workbench/work/SupervisorOverview")), { export: "SupervisorOverview" })
 const ConversationWork = lazy(() => import("../chat/ConversationWork"), { export: "ConversationWork" })
 const SessionFeatureStatus = lazy(() => importWithLocalPreloadRecovery(() => import("../chat/status/SessionFeatureStatus")), { export: "SessionFeatureStatus" })
 const SessionTaskDag = lazy(() => import("../workbench/tasks/SessionTaskDag"), { export: "SessionTaskDag" })
@@ -173,12 +162,6 @@ const PersonalBotMenu = lazy(loadPersonalBot, { export: "PersonalBotMenu" })
 
 
 type SectionIntent = { projectId: string; sectionId?: string | null; quick?: TaskChoice }
-const MIN_PROJECT_WORK_SPLIT_WIDTH = 880
-
-function isBoundProjectManager(session: ChatItem | undefined, project: ProjectManifest | undefined): boolean {
-  return session?.kind === "root" && !session.parentSessionId && project?.status === "active"
-    && session.config.projectId === project.id && session.id === project.project_manager_session_id
-}
 
 export function SolidApp(props: { ownerAccess: boolean }) {
   const text = createUiText()
@@ -227,10 +210,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const discussionSendController = new AbortController()
   onSettled(() => () => discussionSendController.abort())
   const activeDiscussion = createMemo(() => discussionBindings().find(binding => binding.group_id === discussionId()))
-  const [projectWork, setProjectWork] = createSignal<{
-    id: string; opener: HTMLElement | null; executionSession?: WorkExecutionSession; managerSessionId?: string; initialTicketId?: string
-  } | null>(null)
-  const [projectWorkError, setProjectWorkError] = createSignal<string | null>(null)
   const [projectToEdit, setProjectToEdit] = createSignal<string | null>(null)
   const [workspacePickerNavigation, setWorkspacePickerNavigation] = createSignal<number | null>(null)
   const workspaceOpen = () => workspacePickerNavigation() !== null
@@ -252,25 +231,26 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const [containerWidth, setContainerWidth] = createSignal(window.innerWidth)
   const sidebarWidth = createStoredPanelWidth("lotus_next_sidebar_w", 288, () => ({ min: 220, max: 420 }))
   const mobileSidebar = () => containerWidth() < 768
-  const prefersSidebar = () => !mobileSidebar() && !sidebarCollapsed()
-  const projectWorkSpace = () => containerWidth() - (prefersSidebar() ? sidebarWidth.width() + 1 : 0)
-  const projectWorkDocked = () => projectWorkSpace() >= MIN_PROJECT_WORK_SPLIT_WIDTH
-  const projectWorkWidth = createStoredPanelWidth("lotus_next_project_work_w",
-    () => Math.min(720, Math.floor((projectWorkSpace() - 1) / 2)),
-    () => ({ min: MIN_WORKBENCH_WIDTH, max: getWorkbenchMaxWidth(containerWidth(), prefersSidebar() ? sidebarWidth.width() : 0) }))
-  const projectWorkFull = () => Boolean(projectWork()) && !projectWorkDocked()
-  const [ledgerOpen, setLedgerOpen] = createSignal(false)
+  const [workspacePage, setWorkspacePage] = createSignal<"chat" | "dubhive" | "ledger">("chat")
+  const ledgerOpen = () => workspacePage() === "ledger"
+  const dubhiveOpen = () => workspacePage() === "dubhive" && props.ownerAccess
+  const openBoard = () => {
+    if (!props.ownerAccess) return
+    navigationVersion += 1
+    setDiscussionId(null)
+    setSidebarOpen(false)
+    setWorkspacePage("dubhive")
+  }
   const [ledgerPending, setLedgerPending] = createSignal(0)
   const ledgerEnabled = () => props.ownerAccess && capabilities.includes(LEDGER_FEATURE)
   const personalBotEnabled = () => props.ownerAccess && capabilities.includes(PERSONAL_ASSISTANT_FEATURE)
   const showLedger = () => {
     navigationVersion += 1
     setDiscussionId(null)
-    setProjectWork(null)
     setSidebarOpen(false)
-    setLedgerOpen(true)
+    setWorkspacePage("ledger")
   }
-  const chatPage = () => !ledgerOpen() && !projectWorkFull() && !activeDiscussion()
+  const chatPage = () => !ledgerOpen() && !dubhiveOpen() && !activeDiscussion()
   const chatPageVisible = () => !settingsOpen() && chatPage()
   const tabDrag = { current: null as WorkbenchTabDrag | null }
   let paletteReturnFocus = () => null as HTMLElement | null
@@ -511,18 +491,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const supervisorWorkEnabled = () => Boolean(chat.currentChat && isDefaultSupervisor(chat.currentChat))
   const displayTitle = (session?: ChatItem | null) => sessionDisplayTitle(session, text("personal_bot_title"))
   const chatTitle = () => displayTitle(chat.currentChat) || text("new_session_c57c30bc")
-  const managerWorkProjectId = createMemo(() => {
-    const session = chat.currentChat
-    if (!props.ownerAccess || !session || session.id !== currentSession() || isDefaultSupervisor(session)) return null
-    const projectId = session.config.projectId
-    return projectId && isBoundProjectManager(session, projects()[projectId]) ? projectId : null
-  })
-  createEffect(
-    () => ({ scope: projectWork(), projectId: managerWorkProjectId(), sessionId: currentSession() }),
-    ({ scope, projectId, sessionId }) => {
-      if (scope?.managerSessionId && (scope.managerSessionId !== sessionId || scope.id !== projectId)) setProjectWork(null)
-    },
-  )
   const supervisorApprovals = createSupervisorApprovals({
     active: () => chat.booted && supervisorWorkEnabled() && !settingsOpen(), anchor: () => chat.messages.at(-1)?.id ?? null,
   })
@@ -545,79 +513,24 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     }
     return births
   })
-  const workAuthorityKey = () => {
-    const authority = rootAuthority.authority
-    return authority ? JSON.stringify([authority.birthToken, authority.epoch, authority.enabled]) : ""
-  }
-  const ingress = createTicketIngress(currentSession, () => rootAuthority.unsafe || chat.executionCompatibility.blocked, {
-    owner: () => {
-      const session = chat.currentChat
-      if (!props.ownerAccess || !session || session.id !== currentSession()) return
-      return JSON.stringify([getBackendStorageScope(), session.id, session.createdAtExact ?? session.createdAt,
-        appStore.getState().getSessionNavigationRevision([session.id])])
-    },
-    messages: () => chat.messages,
-    draft: createStoreSelector(appStore, state => state.inputStates[state.currentSessionId ?? ""]),
-  })
-  const ticketSession = createMemo(() => {
-    const id = currentSession()
-    if (!id || !props.ownerAccess) return null
-    return needsTicketScope(id, capabilities.includes("tickets.default_supervisor_ingress.v1"), () => ingress.pending) ? id : null
-  })
-  const ticketWork = createLazyChatTicketWork({
-    sessionId: ticketSession,
-    ownerAccess: () => props.ownerAccess,
-    authorityKey: workAuthorityKey,
-    authorityBlocked: () => rootAuthority.unsafe,
-    deferRead: () => rootAuthority.loading && !rootAuthority.authority && !rootAuthority.unsafe,
-  })
-  const tickets = () => ticketWork.current()?.controller
-  const ticketScope = () => tickets()?.state?.current.scope
-  const semanticIngress = () => ingress.pending ||
-    (ticketScope()?.capabilities?.semantic_messages_v1 === true && ticketScope()?.mutation_enabled === true &&
-      ticketScope()?.binding.supervisor_session_id === currentSession())
-  const composerUsesSemanticIngress = () => !ticketWork.negotiated() || semanticIngress()
-  const [workReference, setWorkReference] = createSignal<{ scope: ReturnType<typeof sessionView>; request: PendingRequest } | null>(null)
-  const ticketReference = () => {
-    const replay = ingress.pending ? ingress.references : null
-    const accepted = workReference()
-    const reference = replay?.in_reply_to
-      ? { id: replay.in_reply_to, work_id: replay.thread_id ?? replay.in_reply_to }
-      : accepted?.scope === sessionView() ? accepted.request : null
-    if (!reference) return null
-    const title = tickets()?.state?.works[reference.work_id]?.ticket.contract.title ?? text("supervisor_work_tab")
-    return { id: reference.id, work_id: reference.work_id, title }
-  }
   const [followups, setFollowups] = createSignal<FollowupLauncher>()
   const followupOwner = createMemo(() => {
     if (!props.ownerAccess || !chat.booted || !capabilities.includes("supervisor.personal_followups.v1")) return
     const session = supervisorWorkEnabled() ? chat.currentChat : chat.chats.find(isDefaultSupervisor)
     return session?.createdAtExact || session?.createdAt || session?.id
   })
-  const projectGoals = createGoalLauncher(() => {
-    if (!props.ownerAccess || !chat.booted || !capabilities.includes("projects.manager_goals.v1")
-      || settingsOpen() || ledgerOpen() || activeDiscussion()) return
-    const projectId = projectWork()?.id ?? managerWorkProjectId()
-    if (projectId) return projectId
-    if (supervisorWorkEnabled() && currentSession() === DEFAULT_SUPERVISOR_SESSION_ID) return null
-  }, sessionView, projects, (id, initialTicketId, opener) => {
-    if (id === managerWorkProjectId()) openManagerProjectWork(opener, initialTicketId)
-    else openProjectWork(id, { initialTicketId, opener })
-  })
   const personalBot = createMemo<PersonalBotActions | undefined>(() => {
     const visit = sessionView()
     if (!chatPageVisible() || !supervisorWorkEnabled() || visit.id !== DEFAULT_SUPERVISOR_SESSION_ID) return
     const launcher = followupOwner() ? followups() : undefined
-    const reports = projectGoals.reports()
-    if (!personalBotEnabled()) return launcher || reports ? { blocked: null, followups: launcher, reports } : undefined
+    if (!personalBotEnabled()) return launcher ? { blocked: null, followups: launcher } : undefined
     const editor = composerEditor()
     const busy = !editor || composerRunning() || chat.sending || chat.submissionPending || chat.selectionHistoryPending
-      || !!chat.pendingQuestion || !!chat.pendingApproval || ingress.pending || chat.executionCompatibility.blocked
+      || !!chat.pendingQuestion || !!chat.pendingApproval || chat.executionCompatibility.blocked
       || guidanceQueue.busy || guidanceQueue.hasUnconfirmed
     return {
-      blocked: busy ? "busy" : editor.hasDraft || ticketReference() ? "draft" : null,
+      blocked: busy ? "busy" : editor.hasDraft ? "draft" : null,
       followups: launcher,
-      reports,
       onLedger: ledgerEnabled() ? showLedger : undefined,
       onDraft: content => {
         if (!editor || composerEditor() !== editor || sessionView() !== visit || personalBot()?.blocked !== null) return false
@@ -641,7 +554,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const sidebarDiscussions = createMemo(() => recentDiscussions(
     discussionBindings(), binding => discussionUnread.status(binding)?.activity,
   ), { equals: (a, b) => a.length === b.length && a.every((room, index) => room === b[index]) })
-  const discussionVisible = () => !settingsOpen() && !projectWorkFull() && !sidebarOpen()
+  const discussionVisible = () => !settingsOpen() && !sidebarOpen()
     && !paletteOpen() && !projectsOpen() && !projectToEdit() && !discussionSetup() && !discussionRequest()
     && !workspaceOpen() && worktreeManager() !== "open" && !deletion.confirmation() && !link() && !image()
     && !(workflowSession() && workflowSession()?.id === currentSession())
@@ -661,17 +574,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     }).catch(error => { if (!controller.signal.aborted) openError(error) })
     return () => controller.abort()
   })
-  const supportsWorkSessionBinding = createExternalSnapshot(onBackendFeatures, () => backendSupports(WORK_SESSION_BINDING_FEATURE))
-  const workExecutionSession = (): WorkExecutionSession | undefined => {
-    const session = chat.currentChat
-    const projectId = session?.config.projectId
-    const project = projectId ? projects()[projectId] : undefined
-    if (!props.ownerAccess || !supportsWorkSessionBinding() || !session || session.kind !== "root"
-      || session.id !== currentSession() || isDefaultSupervisor(session) || !session.createdAtExact
-      || !projectId || project?.status !== "active" || project.project_manager_session_id === session.id
-      || session.isRunning || chat.sending) return undefined
-    return { id: session.id, title: session.title, createdAt: session.createdAtExact, projectId }
-  }
   const sideLifetime = createDraftLifetime(currentSession, () => rootAuthority.authority?.birthToken)
   const sideChatScope = createMemo(() => {
     const session = chat.currentChat
@@ -700,7 +602,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   let sideChatToken = 0
   let sideChatFocusToken = 0
   const visibleWorkbenchTools = () => workbenchState().tools.filter((tab) =>
-    (tab !== "side-chat" || sideChatScope() !== null) && (tab !== "work" || supervisorWorkEnabled()),
+    (tab !== "side-chat" || sideChatScope() !== null),
   )
   // A preview belongs to one visit. Leave the persisted tabs and their drafts intact.
   const [preview, setPreview] = createSignal<{ visit: ReturnType<typeof sessionView>; request: PreviewRequest }>()
@@ -751,7 +653,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   const environmentFromWorkbench = () => environmentHandoff() === sessionView() && workbenchState().open
   const [focusVisit, setFocusVisit] = createSignal<{ session: ReturnType<typeof sessionView>; fromMenu: boolean }>()
-  const focused = () => focusVisit()?.session === sessionView() && !activeDiscussion() && !projectWork()
+  const focused = () => focusVisit()?.session === sessionView() && !activeDiscussion()
   const toggleFocus = () => {
     const visit = sessionView()
     const entering = !focused()
@@ -766,7 +668,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       ;(target ?? sessionHeading).focus({ preventScroll: true })
     })
   }
-  const workbenchAvailable = () => !ledgerOpen() && !activeDiscussion() && !projectWork() && !environmentFromWorkbench() && !focused()
+  const workbenchAvailable = () => !ledgerOpen() && !dubhiveOpen() && !activeDiscussion() && !environmentFromWorkbench() && !focused()
   const paneOpen = () => workbenchState().open || !!currentPreview()
   const workbenchVisible = () => workbenchAvailable() && paneOpen()
   const setPaneOpen = (open: boolean) => {
@@ -799,7 +701,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   let chatLauncher: HTMLButtonElement | undefined
   let discussionLauncher: HTMLButtonElement | undefined
   let ledgerLauncher: HTMLButtonElement | undefined
-  const sidebarLauncher = () => ledgerOpen() ? ledgerLauncher : activeDiscussion() ? discussionLauncher : chatLauncher
+  let boardLauncher: HTMLButtonElement | undefined
+  const sidebarLauncher = () => dubhiveOpen() ? boardLauncher : ledgerOpen() ? ledgerLauncher : activeDiscussion() ? discussionLauncher : chatLauncher
   let projectManagerLauncher: HTMLButtonElement | undefined
   const openProjects = (opener: HTMLButtonElement) => {
     projectManagerLauncher = opener
@@ -867,7 +770,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     // inside it. Only desktop navigation and explicit shortcuts need a target.
     if (target === "sidebar-navigation" && mobileSidebar()) return
     requestAnimationFrame(() => {
-      const canFocus = target === "sidebar-navigation" ? !settingsOpen() && !projectWorkFull() : chatPageVisible()
+      const canFocus = target === "sidebar-navigation" ? !settingsOpen() : chatPageVisible()
       if (canFocus && (desktopSidebar() || sidebarOpen())) {
         document.getElementById(target)?.focus({ preventScroll: true })
       }
@@ -886,7 +789,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     closePreview()
     setFocusVisit(undefined)
     setEnvironmentHandoff(undefined)
-    setProjectWork(null)
     browserSelectionVersion += 1
   }
   const openSubagentTree = () => {
@@ -904,7 +806,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     }
     open()
   }
-  const railWidth = () => sidebarCollapsed() && !focused() && !projectWork() && !activeDiscussion() && containerWidth() >= 1100 ? 56 : 0
+  const railWidth = () => sidebarCollapsed() && !focused() && !activeDiscussion() && containerWidth() >= 1100 ? 56 : 0
   const panelWidth = () => containerWidth() - railWidth()
   const workbenchWidth = createWorkbenchWidth(panelWidth, () => desktopSidebar() ? sidebarWidth.width() : 0,
     () => workbenchState().dockWidth, (width) => workbench.capture().setField("dockWidth", width))
@@ -915,8 +817,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       ? session.id : null
   })
   const taskRequests = createTaskRequests(chat, dagSession, sessionView, () =>
-    props.ownerAccess && chatPageVisible() && !supervisorWorkEnabled() && !managerWorkProjectId() &&
-    !composerUsesSemanticIngress() && !ticketScope() && !rootAuthority.unsafe && !composerRunning() &&
+    props.ownerAccess && chatPageVisible() && !supervisorWorkEnabled() &&
+    !rootAuthority.unsafe && !composerRunning() &&
     !guidanceQueue.busy && !guidanceQueue.hasUnconfirmed && !activityUnconfirmed(),
     status => reportMessageNotice({ text: text(`task_request_${status}`), error: false, ifVacant: true }))
   const taskReview = createTaskPermissionReview({ chat, workspace: displayWorkspace }, dagSession)
@@ -1192,7 +1094,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   const showSettings = (trigger?: HTMLElement) => {
     if (settingsOpen()) return
-    if (ledgerOpen()) navigationVersion += 1
+    if (ledgerOpen() || dubhiveOpen()) navigationVersion += 1
     const element = trigger ?? document.activeElement
     const opener = element instanceof HTMLElement ? element : null
     settingsReturnFocus = mobileSidebar() && sidebarOpen()
@@ -1303,13 +1205,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       const scope = sideChatScope()
       if (scope) setSideChatFocus({ token: ++sideChatFocusToken, scope })
     }
-    if (tab === "work" && !supervisorWorkEnabled()) {
-      if (managerWorkProjectId()) {
-        openManagerProjectWork(workbenchLauncher)
-        workbench.capture().setField("open", false)
-      }
-      return
-    }
     browserSelectionVersion += 1
     if (tab === null) {
       if (workbenchState().tab === "browser" && browserEntryOpen()) resetBrowserEntry(false)
@@ -1317,7 +1212,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       return
     }
     setEnvironmentHandoff(undefined)
-    setProjectWork(null)
     workbench.capture().update((state) => activateWorkbenchTab(state, tab))
     if (tab === "browser" && browserEnabled()) {
       const sessionId = currentSession()
@@ -1334,12 +1228,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       }
     }
   }
-  const workBinding = createMemo(() => {
-    const binding = ticketScope()?.binding
-    return binding && binding.supervisor_session_id === currentSession()
-      ? JSON.stringify([binding.scope_id, binding.binding_revision]) : null
-  })
-  const featuredWork = createMemo(() => supervisorWorkEnabled() && workBinding() ? ticketWork.current()?.featured() : undefined)
   const sideStatus = () => {
     const latest = sideActivity()
     return latest?.scope === sideChatScope() && visibleWorkbenchTools().includes("side-chat") ? latest.status : null
@@ -1358,58 +1246,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       && p.usagePercent >= p.triggerTokens / p.windowTokens * 100 ? p.usagePercent : null
   })
   const inlineGoal = () => sessionFeatures()?.sessionId && !focused() ? null : goal()
-  const hasWork = () => taskList().length || fileChangeSummary().fileCount || inlineGoal() || featuredWork()
+  const hasWork = () => taskList().length || fileChangeSummary().fileCount || inlineGoal()
     || sideStatus() || workflow() || pressure() !== null
-  const [workSelection, setWorkSelection] = createSignal<{
-    session: ReturnType<typeof sessionView>; binding: string; id: string | null; focus: boolean
-  } | null>(null)
-  const currentWorkSelection = () => {
-    const selection = workSelection()
-    return selection?.session === sessionView() && selection.binding === workBinding() ? selection : null
-  }
-  const workTabButton = () => (
-    <Button size="icon" variant="ghost" aria-label={text("supervisor_work_tab")}
-      data-testid="ticket-work-status" onClick={() => openWorkbenchTab("work")}>
-      <ListChecks class="size-4" />
-    </Button>
-  )
-  const openTicketWork = (id: string | null) => {
-    const binding = workBinding()
-    if (!supervisorWorkEnabled() || !binding) return
-    setWorkSelection({ session: sessionView(), binding, id, focus: true })
-    openWorkbenchTab("work")
-  }
-  const finishWorkFocus = (selection: NonNullable<ReturnType<typeof currentWorkSelection>>) => {
-    setWorkSelection((current) => current === selection ? { ...selection, focus: false } : current)
-  }
-  const focusWorkPanel = () => {
-    const selection = currentWorkSelection()
-    if (!selection?.focus || settingsOpen() || !workbenchVisible() || visibleWorkbenchTab() !== "work") return
-    const panel = document.getElementById("right-workbench")
-    const overview = panel?.querySelector<HTMLElement>('[data-testid="ticket-work-overview"]')
-    if (!overview?.getClientRects().length) return
-    const active = document.activeElement
-    if (!active?.matches('input, textarea, [contenteditable="true"]') || panel?.contains(active)) {
-      overview.focus({ preventScroll: true })
-    }
-    finishWorkFocus(selection)
-  }
-  createEffect(
-    () => [currentWorkSelection(), settingsOpen(), workbenchVisible(), visibleWorkbenchTab()] as const,
-    ([selection, settings, open, tab]) => {
-      if (!selection?.focus) return
-      if (settings || !open || tab !== "work") { finishWorkFocus(selection); return }
-      const cancel = () => finishWorkFocus(selection)
-      document.addEventListener("pointerdown", cancel, true)
-      document.addEventListener("keydown", cancel, true)
-      const frame = requestAnimationFrame(focusWorkPanel)
-      return () => {
-        cancelAnimationFrame(frame)
-        document.removeEventListener("pointerdown", cancel, true)
-        document.removeEventListener("keydown", cancel, true)
-      }
-    },
-  )
   const openLinkInBrowser = (url: string) => {
     const current = currentSession()
     const origin = link()
@@ -1449,7 +1287,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     setFocusVisit(undefined)
     setReviewRequest(value => ({ sequence: value.sequence + 1, changeId }))
     setEnvironmentHandoff(undefined)
-    setProjectWork(null)
     browserSelectionVersion += 1
     workbench.capture().update((state) => ({ ...activateWorkbenchTab(state, "review"), reviewTarget: fileId ?? null }))
   }
@@ -1637,10 +1474,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     }
     setDiscussionId(null)
     if (!retainDraft()) setNewSession(null)
-    setLedgerOpen(false)
-    const work = projectWork()
-    const workSessionId = work?.managerSessionId ?? work?.executionSession?.id
-    if (projectWorkFull() || (workSessionId && workSessionId !== id)) setProjectWork(null)
+    setWorkspacePage("chat")
     const loaded = chat.select(id, { followingLatest: !readingAnchors.has(id) })
     if (!messageId) return
     const ready = await loaded
@@ -1652,11 +1486,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   const openDiscussion = (binding: DiscussionBinding) => {
     if (!supportsDiscussions() || retiredDiscussions.has(binding.group_id)) return
-    setLedgerOpen(false)
+    setWorkspacePage("chat")
     setMemberRequest(null)
     navigationVersion += 1
     dismissSidebar()
-    setProjectWork(null)
     setDiscussionId(binding.group_id)
   }
   const saveDiscussionBinding = (binding: DiscussionBinding, created = false) => {
@@ -1691,28 +1524,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     if (discussionId() === id) setDiscussionId(null)
     if (memberRequest() === id) setMemberRequest(null)
   }
-  const openProjectManagerChat = async (projectId: string) => {
-    const version = ++navigationVersion
-    const previousSession = appStore.getState().currentSessionId
-    const isCurrent = () => version === navigationVersion
-      && previousSession === appStore.getState().currentSessionId && !settingsOpen()
-    try {
-      const id = await appStore.getState().openProjectManager(projectId)
-      if (!isCurrent()) return
-      const restored = await appStore.getState().restoreSession(id)
-      if (!isCurrent()) return
-      const state = appStore.getState()
-      const target = state.chats.find((entry) => entry.id === id)
-      const project = state.projects[projectId]
-      if (!restored || !isBoundProjectManager(target, project)) {
-        throw new Error(text("project_manager_open_failed"))
-      }
-      setSidebarOpen(false)
-      await select(id)
-    } catch (error) {
-      if (isCurrent()) throw error
-    }
-  }
   const sessionDrop = createSessionDrop(() => chat.chats, (id) => {
     if (!settingsOpen()) void select(id).catch(openError)
   })
@@ -1727,66 +1538,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       window.removeEventListener("drop", clearImageDrop)
     }
   })
-  const closeProjectWork = () => {
-    const scope = projectWork()
-    if (!scope) return
-    const { opener } = scope
-    setProjectWork(null)
-    requestAnimationFrame(() => {
-      if (projectWork() || settingsOpen()) return
-      const target = !desktopSidebar() && opener?.closest('[data-slot="sidebar"]') ? sidebarLauncher() ?? null : opener
-      restoreCommandFocus(target)
-    })
-  }
-  const dismissProjectWork = () => {
-    navigationVersion += 1
-    closeProjectWork()
-  }
-  const openProjectWork = (id: string, options: {
-    executionSession?: WorkExecutionSession; managerSessionId?: string; initialTicketId?: string; opener?: HTMLElement
-  } = {}) => {
-    setLedgerOpen(false)
-    const { executionSession, managerSessionId, opener = document.activeElement } = options
-    setDiscussionId(null)
-    const current = projectWork()
-    // Either explicit choice supersedes a pending Manager open.
-    if (current?.id === id && !current.executionSession && !executionSession && !options.initialTicketId) { dismissProjectWork(); return }
-    navigationVersion += 1
-    const scope = { id, opener: opener instanceof HTMLElement ? opener : null, executionSession, managerSessionId, initialTicketId: options.initialTicketId }
-    setProjectWorkError(null)
-    setProjectWork(scope)
-    setSidebarOpen(false)
-    void appStore.getState().ensureProject(id).then(() => {
-      if (projectWork() !== scope || appStore.getState().projects[id]) return
-      closeProjectWork()
-      reportNotice({ text: text("the_project_does_not_exist_or_has_been_deleted_e99cf9dc"), error: true })
-    }).catch((error: unknown) => {
-      if (projectWork() === scope) setProjectWorkError(getErrorMessage(error))
-    })
-  }
-  const openManagerProjectWork = (opener: HTMLElement | undefined, initialTicketId?: string) => {
-    const projectId = managerWorkProjectId()
-    const sessionId = currentSession()
-    if (projectId && sessionId) openProjectWork(projectId, { managerSessionId: sessionId, opener, initialTicketId })
-  }
-  const openProjectWorkSession: OpenWorkSession = async (id, verifyAccess, isWorkCurrent) => {
-    const scope = projectWork()
-    const previousSession = appStore.getState().currentSessionId
-    const version = ++navigationVersion
-    const isCurrent = () => isWorkCurrent() && scope !== null && projectWork() === scope && version === navigationVersion
-      && appStore.getState().currentSessionId === previousSession && !!appStore.getState().projects[scope.id]
-    return navigateRecordedSession(id, verifyAccess, {
-      isCurrent,
-      restore: (target) => appStore.getState().restoreSession(target),
-      select: (target) => {
-        setProjectWork(null)
-        setSidebarOpen(false)
-        if (!retainDraft()) setNewSession(null)
-        chat.select(target)
-      },
-      notFound: () => new Error(text("workflow_run_not_found")),
-    })
-  }
   const openRecordedSession = (
     id: string, expectedCreatedAt: string, unavailable: "workflow_run_not_found" | "discussion_session_unavailable" = "workflow_run_not_found",
   ) => {
@@ -1862,10 +1613,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const beginNewDraft = () => {
     const handoff = imageHandoff()
     if (handoff && !chat.submissionPending) returnImages(handoff, false)
-    setLedgerOpen(false)
+    setWorkspacePage("chat")
     navigationVersion += 1
     setDiscussionId(null)
-    if (projectWorkFull() || projectWork()?.executionSession) setProjectWork(null)
     setPaletteOpen(false)
     if (!retainDraft()) setDraftEpoch((epoch) => epoch + 1)
   }
@@ -1900,19 +1650,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     return state.projectsAvailable !== false && project?.status === "active" && project.project_path_status === "configured"
       ? project : undefined
   }
-  const reuseProjectSource = (id: string, reference: string) => {
-    const store = appStore.getState()
-    const draft = store.getInputState("")
-    if (!props.ownerAccess || projectWork()?.id !== id || !selectableDraftProject(id) || settingsOpen() || paletteOpen()
-      || chat.submissionPending || imageHandoff() || newSession()?.quick || quickBusy() || startingQuick()
-      || pickedWorktree() || pickedWorkspace() || draft.content || draft.referenceText || draft.attachments.length) return false
-    if (!store.setInputContentIfRevision("", draft.contentRevision, reference, { protect: draft })) return false
-    setProjectWork(null)
-    newChat(id)
-    dismissSidebar()
-    requestAnimationFrame(focusComposer)
-    return true
-  }
   const selectDraftProject = (projectId: string | null) => {
     const state = appStore.getState()
     if (state.currentSessionId || projectId === (newSession()?.projectId ?? null)) return
@@ -1925,7 +1662,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const [quickBusy, setQuickBusy] = createSignal(false)
   const quickProject = createMemo(() => {
     if (newSession() || retainDraft()) return newSession()?.projectId ?? null
-    if (projectWorkFull()) return projectWork()?.id ?? null
     const discussion = activeDiscussion()
     if (discussion) return discussionProjectId(discussion, (id) => chat.chats.find((item) => item.id === id)) ?? null
     return chat.currentChat?.config.projectId ?? null
@@ -1978,7 +1714,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       }
       chooseQuick(id, quick.choice)
       setStartingQuick(true)
-      if (currentSession() || activeDiscussion() || projectWorkFull()) {
+      if (currentSession() || activeDiscussion()) {
         beginNewDraft()
         chat.newChat()
       }
@@ -2042,9 +1778,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         <LazyFollowupCenter register={setFollowups} neutral={theme().globalAccentPreset === "neutral"}
           visible={chatPageVisible() && !paletteOpen() && !(mobileSidebar() && sidebarOpen())} />
       }</Show>
-      <Show when={projectGoals.panel()} keyed>{panel =>
-        <LazyProjectGoals panel={panel} neutral={theme().globalAccentPreset === "neutral"} />
-      }</Show>
       <div ref={(element) => { shell = element }} data-slot="chat-shell"
         data-neutral-accent={theme().globalAccentPreset === "neutral" ? "" : undefined} inert={settingsOpen()} aria-hidden={settingsOpen() ? "true" : undefined}
         class={`relative h-full min-h-0 overflow-hidden ${settingsOpen() ? "hidden" : "flex"}`}>
@@ -2062,26 +1795,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         </Show>
         <ResizableLayout desktopSidebar={desktopSidebar()} containerWidth={panelWidth()}
           sidebarWidth={{ width: sidebarWidth.width(), setWidth: sidebarWidth.setWidth }}
-          dock={projectWork() && projectWorkDocked() ? "project-work" : docked() ? "workbench" : null}
-          dockWidth={projectWork()
-            ? { width: projectWorkWidth.width(), setWidth: projectWorkWidth.setWidth, reset: projectWorkWidth.reset }
-            : { width: workbenchWidth.width(), setWidth: workbenchWidth.setWidth,
+          dock={docked() ? "workbench" : null}
+          dockWidth={{ width: workbenchWidth.width(), setWidth: workbenchWidth.setWidth,
               reset: () => workbench.capture().setField("dockWidth", "auto") }}
-          suspended={settingsOpen() || paletteOpen()} scopeKey={projectWork()?.id ?? workbench.key()}
-          projectWork={<Show when={projectWork()} keyed>{(scope) => (
-            <ProjectWorkPane project={projects()[scope.id] ?? null} metadataError={projectWorkError()} docked={projectWorkDocked()}
-              sourceSession={chat.currentChat?.config.projectId === scope.id ? currentSession() : null}
-              sourceBirth={chat.currentChat?.createdAtExact}
-              onPreviewSource={chat.currentChat?.config.projectId === scope.id && capabilities.includes("sessions.file_preview.v1")
-                && chat.currentChat?.config.workspacePath === projects()[scope.id]?.project_path
-                ? path => { setProjectWork(null); showFile(sessionView(), path) } : undefined}
-              onReuseSource={reference => reuseProjectSource(scope.id, reference)}
-              onSettings={(tab, trigger) => { selectSettingsTab(tab); showSettings(trigger) }}
-              onGoals={projectGoals.forProject(scope.id)}
-              ownerAccess={props.ownerAccess} onClose={dismissProjectWork} onOpenSession={openProjectWorkSession}
-              initialTicketId={scope.initialTicketId}
-              executionSession={scope.executionSession?.id === currentSession() ? scope.executionSession : undefined} />
-          )}</Show>}
+          suspended={settingsOpen() || paletteOpen()} scopeKey={workbench.key()}
           sidebar={<Loading fallback={null}><Sidebar
           open={sidebarOpen()} mobile={mobileSidebar()} collapsed={sidebarHidden()} width="100%"
           compactHeaders={!mobileSidebar() && sidebarWidth.width() < 266}
@@ -2095,8 +1812,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             dismissSidebar()
             requestAnimationFrame(() => document.getElementById("lotus-message-input")?.focus())
           }}
-          chats={chat.chats} currentSessionId={ledgerOpen() || activeDiscussion() ? null : currentSession()}
-          viewingSessionId={ledgerOpen() || activeDiscussion() ? null : viewingSession()}
+          chats={chat.chats} currentSessionId={!chatPage() ? null : currentSession()}
+          viewingSessionId={!chatPage() ? null : viewingSession()}
           discussions={supportsDiscussions() ? {
             bindings: sidebarDiscussions(), selected: discussionId(), onSelect: openDiscussion,
             actions: supportsManagement() ? discussionActions : undefined,
@@ -2114,8 +1831,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             requestAnimationFrame(() => sidebarLauncher()?.focus({ preventScroll: true }))
           }}
           onSelect={select} onNewChat={newGlobalChat} onNewProjectChat={newChat}
-          onOpenProjectManager={openProjects} onOpenProjectManagerChat={openProjectManagerChat}
-          activeProjectWorkId={projectWork()?.id} onOpenProjectWork={openProjectWork}
+          onOpenProjectManager={openProjects}
           onEditProject={setProjectToEdit}
           onOpenWorktrees={() => setWorktreeManager("open")}
           onOpenOnboarding={chat.booted && chatPageVisible() ? () => {
@@ -2124,6 +1840,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             showOnboardingStep("composer")
           } : undefined}
           personalBotEnabled={personalBotEnabled()}
+          dubhive={{ active: dubhiveOpen(), open: openBoard }}
           ledger={ledgerEnabled() ? {active: ledgerOpen(), pending: ledgerPending(), open: showLedger} : undefined}
           onOpenSettings={openSettings} onOpenPalette={openPalette}
           onMoveToSection={(projectId, sessionId, sectionId) => {
@@ -2166,14 +1883,13 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               preview={currentPreview() ? renderPreview : undefined}
               onShowBesideChat={splitCandidate() && !docked() && !expanded() ? () => setSplitVisit(splitCandidate()) : undefined}
               onToggleExpanded={expansionScope() && visibleWorkbenchTab() !== "task-dag" ? toggleExpanded : undefined}
-              pageVisible={!settingsOpen() && !projectWork()} width="100%"
+              pageVisible={!settingsOpen()} width="100%"
               environmentAction={<Show when={canSwitchToEnvironment() && !docked()}>
                 <EnvironmentLauncher environment={environment} onSwitch={switchToEnvironment}
                   labeled={visibleTabOrder().length === 0} />
               </Show>}
               activeTab={visibleWorkbenchTab()}
               openToolTabs={visibleWorkbenchTools()}
-              workEnabled={supervisorWorkEnabled() || managerWorkProjectId() !== null}
               sideChatEnabled={sideChatScope() !== null}
               sideChat={<Show when={sideChatScope()} keyed>{(scope) =>
                 <SideChatPane sourceId={scope.sourceId} scope={scope.key}
@@ -2188,25 +1904,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                   onConsumeFocusRequest={(token) => setSideChatFocus((pending) => pending?.scope === scope && pending.token === token ? null : pending)}
                   onQuoteToMain={(answer) => quoteToMain(scope, answer)}
                   onRevealSource={(id) => revealSideChatSource(scope, id)} />
-              }</Show>}
-              work={<Show when={ticketWork.current()} keyed fallback={
-                <p class="p-4 text-sm" role="status">{text(!props.ownerAccess ? "supervisor_work_forbidden"
-                  : ticketWork.failed() ? "supervisor_work_error" : "supervisor_work_loading")}</p>
-              }>{({ Panel, controller }) =>
-                <Panel onSelectWork={openTicketWork} selectedWorkId={currentWorkSelection()?.id}
-                  onConfigureModel={needsFirstModel() ? openModelSetup : undefined}
-                  onManageProjects={props.ownerAccess && !Object.values(projects()).some((project) => project.project_path)
-                    ? openProjects : undefined}
-                  onShowAll={() => openTicketWork(null)} onReady={() => { requestAnimationFrame(focusWorkPanel) }}
-                  onReference={controller.canSendIngress && ticketScope()?.capabilities?.message_references_v1 === true && !ingress.pending
-                    ? (request) => {
-                        const origin = sessionView()
-                        setWorkReference({ scope: origin, request })
-                        if (!docked()) workbench.capture().setField("open", false)
-                        requestAnimationFrame(() => {
-                          if (sessionView() === origin) document.getElementById("lotus-message-input")?.focus()
-                        })
-                      } : undefined} />
               }</Show>}
               onTabChange={openWorkbenchTab} onToolClose={closeWorkbenchTool}
               tabOrder={workbenchState().order}
@@ -2236,12 +1933,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                   onNewTabOpened={() => resetBrowserEntry(false)} />
               </Show>}
               inspector={<Inspector open={!settingsOpen() && inspecting()} sessionId={currentSession()}
-                managerProjectId={managerWorkProjectId()} onProjectBoard={openManagerProjectWork}
-                onProjectSession={(id, projectId) => {
-                  if (managerWorkProjectId() === projectId) void select(id, undefined, projectId)
-                    .catch(() => reportNotice({ text: text("project_category_session_gone"), error: true }))
-                }}
-                supervisorTickets={supervisorWorkEnabled() && workBinding() ? tickets() : undefined} onSupervisorTicket={openTicketWork}
                 featureTools={sessionFeatures()}
                 goalRequest={sectionRequest("goal") ?? sectionRequest("loop") ?? sectionRequest("guide")}
                 usageRequest={sectionRequest("usage")}
@@ -2325,11 +2016,16 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             )}</Show>
           )}</Show>}
         </Show>
+        <Show when={dubhiveOpen()}>
+          <DubhiveWorkspace menu={!desktopSidebar()} menuRef={button => { boardLauncher = button }}
+            onMenu={() => focusSessionNavigation("sidebar-navigation")}
+            onClose={() => { navigationVersion += 1; setWorkspacePage("chat") }} />
+        </Show>
         <Show when={ledgerEnabled() && chat.booted}>
           <Loading fallback={null}><LedgerPage open={ledgerOpen()} projects={projects()}
             menu={!desktopSidebar()} menuRef={button => { ledgerLauncher = button }}
             onMenu={() => focusSessionNavigation("sidebar-navigation")} onPending={setLedgerPending}
-            onOpen={showLedger} onClose={() => { navigationVersion += 1; setLedgerOpen(false) }}
+            onOpen={showLedger} onClose={() => { navigationVersion += 1; setWorkspacePage("chat") }}
             sessionTitle={id => displayTitle(chat.chats.find(c => c.id === id))}
             onSession={async id => {
               const initial = appStore.getState()
@@ -2343,8 +2039,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               await select(id)
             }} /></Loading>
         </Show>
-        <main class={`relative min-h-0 min-w-0 flex-col ${ledgerOpen() || activeDiscussion() || projectWorkFull() ? "hidden" : "flex flex-1"}`}
-          inert={ledgerOpen() || !!activeDiscussion() || projectWorkFull()} data-conversation-focus={focused() ? "" : undefined}
+        <main class={`relative min-h-0 min-w-0 flex-col ${!chatPage() ? "hidden" : "flex flex-1"}`}
+          inert={!chatPage()} data-conversation-focus={focused() ? "" : undefined}
           onDragOver={(event) => {
             const transfer = event.dataTransfer
             if (!transfer?.types.includes("Files")) return
@@ -2443,7 +2139,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 onOpenRun={(id, messageId) => { void select(id, messageId, undefined, scheduleId).catch(openError) }} />
             }</Show>
             <div ref={setFollowMount} class="shrink-0 empty:hidden" />
-            <Show when={currentSession() && wideHeader() && !workbenchVisible() && !projectWork()}>
+            <Show when={currentSession() && wideHeader() && !workbenchVisible()}>
               <Button size="sm" variant="ghost" class="gap-1.5 text-muted-foreground"
                 onClick={event => openHeaderWorkbench(event, () => openWorkbenchTab("results"))}>
                 <ChartColumn class="size-4" />{text("workbench_results")}
@@ -2455,27 +2151,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 <MessageSquarePlus class="size-4" />
               </Button>
             </Show>
-            <Show when={supervisorWorkEnabled()}>
-              <Show when={workBinding()} keyed fallback={workTabButton()}>
-                <Errored fallback={workTabButton}>
-                  <Loading fallback={<span class="size-9 shrink-0" role="status" aria-label={text("supervisor_work_loading")} />}>
-                    <SupervisorOverview controller={tickets()!} onSelectWork={openTicketWork} name={chatTitle()}
-                      running={Boolean(chat.currentChat && sessionHasLiveWork(chat.currentChat, executions()[chat.currentChat.id], backgroundBash()))} />
-                  </Loading>
-                </Errored>
-              </Show>
-            </Show>
-            <Show when={managerWorkProjectId()}>
-              <Show when={!projectWork() && projectGoals.forProject(managerWorkProjectId()!)}>{open =>
-                <GoalButton open={open()} compact={compactHeader()} />
-              }</Show>
-              <Button size="icon" variant="ghost" title={text("supervisor_work_tab")} aria-label={text("supervisor_work_tab")}
-                aria-controls="project-work-pane" aria-expanded={projectWork()?.id === managerWorkProjectId() ? "true" : "false"}
-                onClick={(event) => openManagerProjectWork(event.currentTarget)}>
-                <ListChecks class="size-4" />
-              </Button>
-            </Show>
-            <Show when={currentSession() && !compactHeader() && !projectWork()}>
+            <Show when={currentSession() && !compactHeader()}>
               <Button data-enter-focus="" size="icon" variant="ghost" title={text("conversation_focus")}
                 aria-label={text("conversation_focus")} onClick={toggleFocus}><Maximize class="size-4" /></Button>
             </Show>
@@ -2512,11 +2188,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                     <DropdownMenuItem title={displayWorkspace() ?? undefined} onSelect={openWorkspacePicker}>
                       <FolderClosed />{text("select_working_directory_18240aa3")}
                     </DropdownMenuItem>
-                    <Show when={!projectWork()}>
                       <DropdownMenuItem onSelect={() => setFocusVisit({ session: sessionView(), fromMenu: true })}>
                         <Maximize />{text("conversation_focus")}
                       </DropdownMenuItem>
-                    </Show>
                   </Show>
                   <Show when={taskList().length > 0}>
                     <DropdownMenuItem onSelect={() => openWorkbenchTab("task-dag")}>
@@ -2532,14 +2206,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                     <ChartColumn />{text("workbench_results")}
                   </DropdownMenuItem>
                   <Show when={compactHeader() || taskList().length || agentsInMenu()}><DropdownMenuSeparator /></Show>
-                  <Show when={workExecutionSession()}>
-                    <DropdownMenuItem onSelect={() => {
-                      const target = workExecutionSession()
-                      if (target?.id === id) openProjectWork(target.projectId, { executionSession: target })
-                    }}>
-                      <ListChecks />{text("project_work_bind_session")}
-                    </DropdownMenuItem>
-                  </Show>
                   <Show when={!chat.currentChat?.localTextChat}>
                     <DropdownMenuItem onSelect={() => { if (chat.currentChat?.id === id) setSessionToClear(chat.currentChat) }}>
                       <RotateCcw />{text("conversation_clear_action")}
@@ -2574,7 +2240,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                   if (environmentFromWorkbench()) { returnToWorkbench(); return }
                   const open = !workbenchVisible()
                   setEnvironmentHandoff(undefined)
-                  setProjectWork(null)
                   setPaneOpen(open)
                 }}>
                 <Show when={workbenchVisible()} fallback={<PanelRightOpen />}><PanelRightClose /></Show>
@@ -2641,7 +2306,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               },
             }}>
             <Loading fallback={<div class="min-h-0 flex-1" aria-busy="true" />}>
-            <ChatViewport chat={chat} outgoing={ingress.outbox.visible()} guidanceQueue={guidanceQueue} workspace={displayWorkspace()}
+            <ChatViewport chat={chat} guidanceQueue={guidanceQueue} workspace={displayWorkspace()}
               emptyContent={personalBot() && <Show when={!runTimeline().length && !supervisorApprovals.entries().length && personalBot()}>
                 {actions => <Errored fallback={() => null}>
                   <Loading fallback={null}><PersonalBotHome actions={actions()} /></Loading>
@@ -2668,10 +2333,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                       const run = workflow()
                       if (kind === "workflow" && run) setWorkflowSession({ id: run.session_id, runId: run.run_id })
                     }}
-                    goal={inlineGoal()} work={featuredWork()} selectedWork={currentWorkSelection()?.id}
-                    onOpenWork={id => {
-                      if (sessionView() === session && featuredWork()?.ticket.id === id) openTicketWork(id)
-                    }}
+                    goal={inlineGoal()}
                     partial={fileChanges().some(group => group.truncated) || prefix().hasUnreadEarlier || subagentChanges().deferred || subagentChanges().loading ||
                       subagentChanges().unavailable || subagentChanges().truncated}
                     focused={focused()} activeTab={workbenchVisible() ? visibleWorkbenchTab() : null}
@@ -2691,8 +2353,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 </Loading>
               </Show>}
               activityUnconfirmed={activityUnconfirmed()}
-              canWithdrawGuidance={!composerUsesSemanticIngress()} theme={theme().themeMode}
-              canRetryAnswer={!composerUsesSemanticIngress() && !needsModelSetup() && !guidanceQueue.busy && !guidanceQueue.hasUnconfirmed}
+              canWithdrawGuidance theme={theme().themeMode}
+              canRetryAnswer={!needsModelSetup() && !guidanceQueue.busy && !guidanceQueue.hasUnconfirmed}
               onAnswerRetryFocus={() => document.getElementById("lotus-message-input")?.focus({ preventScroll: true })}
               pageVisible={chatPageVisible()} onOpenActor={selectWorkbenchActor}
               onOpenLink={openLink} onPreviewImage={openImagePreview}
@@ -2789,14 +2451,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               <ToastCard notice={recovery} onDismiss={dismissNotice} onRestoreFocus={restoreNoticeFocus} />
             </div>
           )}</Show>
-          <Show when={ticketWork.failed()}>
-            <div role="alert" class="chat-column flex shrink-0 items-center justify-center gap-2 text-sm">
-              {text("supervisor_work_error")}
-              <Button size="sm" variant="outline" data-testid="chat-ticket-retry" onClick={ticketWork.retry}>
-                {text("retry_b8784c8d")}
-              </Button>
-            </div>
-          </Show>
           <ComposerPanel previewSupported={props.ownerAccess && capabilities.includes("sessions.file_preview.v1")}
             desktopDrafts={desktopDrafts} onRecoveredMessage={(id, message) => { void select(id, message).catch(openError) }}
             imageHandoff={imageHandoff()} onMoveImages={moveImages} onReturnImages={returnImages}
@@ -2809,9 +2463,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             onOpenWorkspacePicker={openWorkspacePicker}
             pageVisible={chatPageVisible()}
             selectedWorktreePath={reviewingImages() ? null : selectedWorktreePath()} draftEpoch={draftEpoch()} navigationVersion={() => navigationVersion}
-            rootAuthority={rootAuthority} ingress={ingress} semantic={composerUsesSemanticIngress()}
-            draftRecoveryMode={supervisorWorkEnabled() || ingress.pending || ticketScope() ? "work" : !ticketWork.negotiated() ? "unresolved" : "ordinary"}
-            reference={ticketReference()} onClearReference={() => setWorkReference(null)} canSendIngress={tickets()?.canSendIngress ?? false}
+            rootAuthority={rootAuthority} draftRecoveryMode="ordinary"
             onOpenGoal={(id) => { if (id === currentSession()) openInspectorSection("goal") }}
             registerFeatures={setSessionFeatures} registerProgress={setComposerMounts}
             onOpenFeature={(id, page) => { if (id === currentSession()) openInspectorSection(page) }}

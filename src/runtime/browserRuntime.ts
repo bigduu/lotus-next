@@ -485,6 +485,17 @@ export const resolveBrowserRuntimeConfig = (input: BrowserRuntimeInput = {}): Ru
   });
 };
 
+// A configured team URL can prefill pairing. It never selects a board
+// for a project or receives a local launch credential.
+export function configuredDubhiveTeam(configured = import.meta.env.VITE_DUBHIVE_URL): string {
+  if (!configured) return ""
+  try {
+    const target = new URL(configured)
+    if (target.protocol === "https:" && [target.origin, target.origin + "/"].includes(configured)) return target.origin
+  } catch { return "" }
+  return ""
+}
+
 /** The only production owner of Vite-exposed runtime/build metadata. */
 export const resolveDefaultBrowserRuntimeConfig = (): RuntimeConfig =>
   resolveBrowserRuntimeConfig({

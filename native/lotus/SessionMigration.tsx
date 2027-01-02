@@ -150,7 +150,7 @@ export function SessionMigration(p: { chat: Conversation }) {
       <If when={!!assessment()}>
         <Text class="text-xs text-muted-foreground">
           {l("版本 ", "Version ", "版本 ", "バージョン ", "Version ", "संस्करण ") +
-            (assessment()?.session_version ?? tr("assignment_health_unknown")) +
+            (assessment()?.session_version ?? tr("status_unknown")) +
             " → " +
             assessment()?.current_session_version}
         </Text>

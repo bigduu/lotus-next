@@ -1113,41 +1113,18 @@ test("tool availability uses the tools-skills section without echoing unrelated 
   await app.press("id:confirm")
   await app.waitFor("text:更改已保存")
 })
-test("work execution settings validate before applying the one changed concurrency limit", async () => {
-  let parallel = 3
-  const seen: string[] = []
-  const body = { features: { work_execution: { max_parallel: 6 } } }
+test("legacy dispatch settings do not expose local concurrency controls", async () => {
   const app = await openTab("system", {
-    [configPath]: () => ({
+    [configPath]: {
       body: {
         context_management: { strategy: "summary" },
-        features: {
-          ticket_mutation: true,
-          ticket_dispatch: false,
-          work_execution: { max_parallel: parallel, reasoning_effort: null },
-        },
+        features: { ticket_mutation: true, ticket_dispatch: true, work_execution: { max_parallel: 3 } },
       },
-    }),
-    ["POST " + configPath + "/validate"]: (r) => {
-      seen.push("validate")
-      expect(JSON.parse(r.body!)).toEqual(body)
-      return { body: { valid: true } }
-    },
-    ["POST " + configPath]: (r) => {
-      seen.push("save")
-      expect(JSON.parse(r.body!)).toEqual(body)
-      parallel = 6
-      return { body: {} }
     },
   })
-  await app.waitFor("id:system-work")
-  await app.press("id:system-work")
-  await app.clear("id:catalog-field-parallel")
-  await app.type("id:catalog-field-parallel", "6")
-  await app.press("id:confirm")
-  await app.press("id:confirm")
-  await app.waitFor("text:更改已保存")
-  expect(seen).toEqual(["validate", "save"])
+  await app.waitFor("text:完整摘要")
+  expect(app.shows("id:system-work")).toBe(false)
+  expect(app.requests().some((r) => r.method !== "GET" && r.url.startsWith(configPath))).toBe(false)
 })
 test("unavailable MiniLM prevents enabling semantic recovery", async () => {
   const app = await openTab("system", {

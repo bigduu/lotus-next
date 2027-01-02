@@ -9,10 +9,8 @@ import { focusTask, SettingsTasks, TaskLink } from "../SettingsTasks"
 import { AccessPasswordSettings } from "./AccessPasswordSettings"
 import { createSystemConfig } from "./createSystemConfig"
 import { AppMaintenanceSettings, SessionMaintenanceSettings } from "./MaintenanceSettings"
-import { ProjectScanSettings } from "./ProjectScanSettings"
 import { ContextManagementSettings, ImageHookSettings, MemorySettings, ProxySettings, SubagentSettings, ToolSettings } from "./RuntimeConfigSections"
 import { TailscaleSettings } from "./TailscaleSettings"
-import { WorkSettings } from "./WorkSettings"
 
 export function SettingsSystem(props: { ownerAccess: boolean }) {
   const text = createUiText()
@@ -44,15 +42,10 @@ export function SettingsSystem(props: { ownerAccess: boolean }) {
   createEffect(() => !!system.config() || !!system.loadError(), (ready) => {
     if (ready && headings.access) tasks?.arrive("access", headings.access)
   })
-  const workFlags = () => {
-    const flags = system.config()?.features
-    if (typeof flags?.ticket_mutation !== "boolean" || typeof flags.ticket_dispatch !== "boolean") return null
-    return { ...flags, ticket_mutation: flags.ticket_mutation, ticket_dispatch: flags.ticket_dispatch }
-  }
 
   const groups = (): Group[] => {
     if (advanced() && system.config()) return ["run", "images", "dream", "access", "maintenance"]
-    return workFlags() ? ["run", "access", "maintenance"] : ["access", "maintenance"]
+    return ["access", "maintenance"]
   }
   return (
     <div class="settings-system space-y-3">
@@ -88,12 +81,6 @@ export function SettingsSystem(props: { ownerAccess: boolean }) {
           }}</For>
         </div>
         <Show when={groups().includes("run")}>{heading("run")}</Show>
-        <Show when={workFlags()}>{(flags) => (
-          <>
-            <WorkSettings flags={flags()} saveSection={system.saveSection} />
-            <ProjectScanSettings />
-          </>
-        )}</Show>
         <Show when={advanced() && system.config()}>{(config) => (
           <>
             <ContextManagementSettings config={config()} saveSection={system.saveSection} />

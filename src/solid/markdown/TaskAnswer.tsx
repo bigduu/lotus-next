@@ -9,7 +9,7 @@ import type { MarkdownText } from "./text"
 import "./taskAnswer.css"
 
 export const labels = {
-  pending: "session_task_dag_pending", completed: "completed_f28461bb", in_progress: "ticket_in_progress_5026a63b",
+  pending: "session_task_dag_pending", completed: "completed_f28461bb", in_progress: "status_in_progress",
   blocked: "session_task_dag_blocked", total: "task_view_total",
 } as const
 

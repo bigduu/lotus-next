@@ -85,7 +85,7 @@ it("pages owner Root summaries without treating index metadata as a management g
     { id: "root-a", kind: "root", title: "A", model: "target-model", is_running: true, project_id: "p1", last_run_status: "running", worker_origin: "supervisor", messages: "private" },
     { id: "bamboo-default-supervisor", kind: "root", title: "Supervisor" }, { id: "child", kind: "child" },
   ], total: 120, offset: 0, limit: 100, next_offset: 100 } as never)
-  expect(await managedSessionsClient.candidates()).toEqual({ sessions: [{ session_id: "root-a", title: "A", project_id: "p1", model: "target-model", is_running: true, last_run_status: "running", worker: true }], nextOffset: 100 })
+  expect(await managedSessionsClient.candidates()).toEqual({ sessions: [{ session_id: "root-a", title: "A", project_id: "p1", model: "target-model", is_running: true, last_run_status: "running" }], nextOffset: 100 })
   expect(agentClient.listSessions).toHaveBeenCalledExactlyOnceWith({ kind: "root", limit: 100, offset: 0 })
 })
 
@@ -100,7 +100,7 @@ it("uses only exact canonical session detail as a best-effort title", async () =
   const signal = new AbortController().signal
   const summaries = await managedSessionsClient.describe(links, signal)
   expect(summaries.map((summary) => [summary.session_id, summary.title])).toEqual([["root-a", "Root title"], ["child-a", "Child title"]])
-  expect(summaries.map(summary => summary.worker)).toEqual([true, undefined])
+  expect(summaries.every(summary => !("worker" in summary))).toBe(true)
   expect(summaries[0]?.observedTarget).toEqual(links[0]?.current_user_target)
   expect(apiClient.get).toHaveBeenCalledWith("sessions/root-a", { signal, cache: "no-store" })
   expect(apiClient.putOnce).not.toHaveBeenCalled()

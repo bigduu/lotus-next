@@ -13,20 +13,11 @@ import { AccessLost, ActionRejected, feature, followupService } from "./Service"
 type Rejection = "followups_conflict" | "followups_action_denied"
 type Notice = Rejection | "ownerCheckUnavailable" | "followups_uncertain" |
   "followups_invalid" | "followups_unavailable" | "followups_updated"
-type Source = FollowupSource["kind"]
-type Edit = { kind: "new"; goal: string; source: Source; ticket: string } |
+type Source = "agenda" | "inbox"
+type Edit = { kind: "new"; goal: string; source: Source } |
   { kind: "signal"; id: string; note: string }
 type Step = () => void
 
-export function validTicket(input: string) {
-  const id = input.trim()
-  if (!id || new TextEncoder().encode(id).length > 256) return false
-  for (const ch of id) {
-    const code = ch.charCodeAt(0)
-    if (code < 32 || (code >= 127 && code <= 159)) return false
-  }
-  return true
-}
 
 export function createFollowups(chat: Conversation, currentAccount: () => boolean) {
   const denied = signal(false)
@@ -61,7 +52,7 @@ export function createFollowups(chat: Conversation, currentAccount: () => boolea
   const original = () => snapshot()?.settings ?? briefDefaults(locale())
   const dirty = () => {
     const edit = editing()
-    if (edit?.kind === "new") return !!(edit.goal || edit.ticket || edit.source !== "agenda")
+    if (edit?.kind === "new") return !!(edit.goal || edit.source !== "agenda")
     if (edit?.kind === "signal") return !!edit.note
     return view() === "briefs" && !!settings() && JSON.stringify(settings()) !== JSON.stringify(original())
   }
@@ -117,7 +108,7 @@ export function createFollowups(chat: Conversation, currentAccount: () => boolea
     if (opened() && !saving()) next?.()
   }
   function startEdit() {
-    editing.set({ kind: "new", goal: "", source: "agenda", ticket: "" })
+    editing.set({ kind: "new", goal: "", source: "agenda" })
   }
   function accept(next: FollowupSnapshot) {
     batch(() => {
@@ -262,9 +253,7 @@ export function createFollowups(chat: Conversation, currentAccount: () => boolea
     if (blocked() || !data) return
     if (edit?.kind === "new") {
       if (full() || !fits(edit.goal, 500)) return
-      const ticket = edit.ticket.trim()
-      if (edit.source === "ticket" && !validTicket(ticket)) return
-      const source: FollowupSource = edit.source === "ticket" ? { kind: "ticket", ticket_id: ticket } : { kind: edit.source }
+      const source: FollowupSource = { kind: edit.source }
       void apply({ action: "start", goal: edit.goal.trim(), source }, data)
     } else if (edit?.kind === "signal" && fits(edit.note, 2000)) {
       void apply({ action: "signal", id: edit.id, event_id: crypto.randomUUID(), text: edit.note.trim() }, data)

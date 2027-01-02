@@ -1,5 +1,4 @@
 import { isApiError } from "../api/errors"
-import { DEFAULT_SUPERVISOR_SESSION_ID } from "@/lib/supervisor"
 import { isReasoningEffort } from "@shared/utils/reasoningEffort"
 import { agentClient, type ReasoningEffort } from "./AgentService"
 
@@ -17,22 +16,28 @@ export interface SessionCompatibilitySnapshot {
   legacy: boolean
   loading: boolean
   readError: boolean
-  workReasoning?: { createdAt: string; effort: ReasoningEffort | null }
+  childReasoning?: {
+    createdAt: string
+    effort: ReasoningEffort | null
+    fromModel?: { provider: string; model: string }
+  }
 }
 const record = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null
 const u32 = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffffff
 
-// Bamboo gives native Work children deterministic ticket IDs. Work Roots
-// already read their saved effort through the Root mode authority.
-export const isWorkChildSessionId = (id: string): boolean => /^ticket-[a-f0-9]{32}$/.test(id)
-
-function readWorkReasoning(id: string, session: Record<string, unknown>): SessionCompatibilitySnapshot["workReasoning"] {
-  if (session.kind !== "child" || session.parent_session_id !== DEFAULT_SUPERVISOR_SESSION_ID
-    || !isWorkChildSessionId(id) || typeof session.created_at !== "string") return undefined
-  const effort = session.reasoning_effort ?? record(session.model_ref)?.reasoning_effort
-  if (effort != null && !isReasoningEffort(effort)) return undefined
-  return { createdAt: session.created_at, effort: effort ?? null }
+function readChildReasoning(session: Record<string, unknown>): SessionCompatibilitySnapshot["childReasoning"] {
+  if (session.kind !== "child" || typeof session.created_at !== "string" || !session.created_at) return
+  const createdAt = session.created_at
+  if (session.reasoning_effort != null) {
+    if (!isReasoningEffort(session.reasoning_effort)) return
+    return { createdAt, effort: session.reasoning_effort }
+  }
+  const ref = record(session.model_ref)
+  if (!ref) return { createdAt, effort: null }
+  if (typeof ref.provider !== "string" || typeof ref.model !== "string") return
+  if (ref.reasoning_effort != null && !isReasoningEffort(ref.reasoning_effort)) return
+  return { createdAt, effort: ref.reasoning_effort ?? null, fromModel: { provider: ref.provider, model: ref.model } }
 }
 
 export function decodeSessionExecutionCompatibility(value: unknown): SessionExecutionCompatibility | null {
@@ -57,7 +62,7 @@ export function decodeSessionExecutionCompatibility(value: unknown): SessionExec
 
 const empty: SessionCompatibilitySnapshot = { report: null, observed: false, legacy: false, loading: false, readError: false }
 const snapshots = new Map<string, SessionCompatibilitySnapshot>()
-const generations = new Map<string, number>()
+const generations = new Map<string, { generation: number; modelChanged?: boolean }>()
 const listeners = new Set<() => void>()
 let sequence = 0
 export const getSessionCompatibilitySnapshot = (id: string | null): SessionCompatibilitySnapshot => id ? snapshots.get(id) ?? empty : empty
@@ -67,27 +72,37 @@ function publish(id: string, value: SessionCompatibilitySnapshot) {
   snapshots.set(id, value)
   for (const listener of listeners) listener()
 }
+// A model PATCH replaces model_ref, including any effort stored on it. Preserve
+// explicit session overrides and compatibility evidence from a concurrent GET.
+export function forgetChildModelReasoning(id: string) {
+  const read = generations.get(id)
+  if (read) read.modelChanged = true
+  const snapshot = getSessionCompatibilitySnapshot(id)
+  if (snapshot.childReasoning?.fromModel) publish(id, { ...snapshot, childReasoning: undefined })
+}
 export function beginSessionCompatibilityRead(id: string): number {
   const generation = ++sequence
-  generations.set(id, generation)
+  generations.set(id, { generation })
   publish(id, { ...getSessionCompatibilitySnapshot(id), loading: true, readError: false })
   return generation
 }
 export function completeSessionCompatibilityRead(id: string, generation: number, value: unknown): boolean {
-  if (generations.get(id) !== generation) return false
+  const read = generations.get(id)
+  if (read?.generation !== generation) return false
   const session = record(record(value)?.session)
   if (session?.id !== id) { failSessionCompatibilityRead(id, generation); return false }
   const previous = getSessionCompatibilitySnapshot(id)
   const report = decodeSessionExecutionCompatibility(session.execution_compatibility)
+  const reasoning = readChildReasoning(session)
   const invalid = session.execution_compatibility != null && !report
-  const workReasoning = readWorkReasoning(id, session)
   publish(id, { report: report ?? (previous.report?.status === "conflict" ? previous.report : null), observed: true,
     legacy: !report && session.session_version == null, loading: false, readError: invalid,
-    ...(workReasoning ? { workReasoning } : {}) })
+    childReasoning: read.modelChanged && reasoning?.fromModel ? undefined : reasoning,
+  })
   return !invalid
 }
 export function failSessionCompatibilityRead(id: string, generation: number) {
-  if (generations.get(id) === generation) publish(id, { ...getSessionCompatibilitySnapshot(id), loading: false, readError: true })
+  if (generations.get(id)?.generation === generation) publish(id, { ...getSessionCompatibilitySnapshot(id), loading: false, readError: true })
 }
 
 export async function readSessionExecutionDetail(id: string, options?: { shareObservation?: boolean }) {
@@ -111,7 +126,7 @@ export function observeSessionExecutionConflict(id: string | null | undefined, e
     if (body?.session_id !== id || detail?.code !== "session_execution_incompatible") return false
     const report = decodeSessionExecutionCompatibility(body.compatibility)
     if (report?.status !== "conflict") return false
-    generations.set(id, ++sequence)
+    generations.set(id, { generation: ++sequence })
     publish(id, { ...getSessionCompatibilitySnapshot(id), report, observed: true, legacy: false, loading: false, readError: false })
     return true
   } catch { return false }

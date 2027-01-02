@@ -28,14 +28,12 @@ export function confirms(before: FollowupSnapshot, after: FollowupSnapshot, comm
   const watch = (id: string) => {
     const old = before.watches.find((w) => w.id === id)
     return old && after.watches.find((w) => w.id === id && w.goal === old.goal &&
-      w.source.kind === old.source.kind && (w.source.kind !== "ticket" ||
-        (old.source.kind === "ticket" && w.source.ticket_id === old.source.ticket_id)))
+      w.source.kind === old.source.kind)
   }
   switch (command.action) {
     case "start": {
       const source = command.source
-      const matches = (item: Watch) => item.source.kind === source.kind &&
-        (source.kind !== "ticket" || (item.source.kind === "ticket" && item.source.ticket_id === source.ticket_id))
+      const matches = (item: Watch) => item.source.kind === source.kind
       return after.watches.some((w) => w.status === "active" && matches(w) && w.goal === command.goal &&
         !before.watches.some((old) => old.id === w.id))
     }

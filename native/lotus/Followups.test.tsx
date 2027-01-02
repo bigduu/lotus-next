@@ -1,7 +1,6 @@
 import { open, test, expect, type OpenOptions } from "nsh/test"
 import type { FollowupSnapshot, Watch, Report } from "../../src/lib/followups/protocol"
 import { feature } from "./followups/Service"
-import { validTicket } from "./followups/Controller"
 
 const base = "http://127.0.0.1:19327"
 const api = base + "/api/v1/"
@@ -302,22 +301,12 @@ test("a denied bootstrap before submission clears the owner panel without postin
   expect(app.texts().join("").includes("Private draft")).toBe(false)
 })
 
-test("ticket access is explicit, and a rejected id stays editable without retrying", async () => {
-  const app = await visit({ ["POST " + actions]: { status: 400, body: {} } })
+test("a new followup offers no local ticket source", async () => {
+  const app = await visit({})
   await app.waitFor("id:follow-goal")
-  await app.type("id:follow-goal", "Wait for review")
   await app.press("id:follow-source")
-  await app.waitFor("text:指定工单")
-  await app.press("text:指定工单")
-  await app.waitFor("id:follow-ticket")
-  expect(app.enabled("id:follow-start")).toBe(false)
-  await app.type("id:follow-ticket", "  T-45 ")
-  await app.press("id:follow-start")
-  await app.waitUntil(() => app.shows("id:follow-notice") && app.enabled("id:follow-start"))
-  expect(app.value("id:follow-goal")).toBe("Wait for review")
-  const written = app.requests().filter((r) => r.url === actions)
-  expect(written.length).toBe(1)
-  expect(JSON.parse(written[0].body!).source).toEqual({ kind: "ticket", ticket_id: "T-45" })
+  expect(app.count("text:指定工单")).toBe(0)
+  expect(app.count("id:follow-ticket")).toBe(0)
 })
 
 test("expired and proposed requests require consent and capacity", async () => {
@@ -404,13 +393,6 @@ test("an updated revision with a still-waiting inbox is not evidence of a saved 
   await app.waitUntil(() => app.shows("id:follow-retry") || app.shows("id:follow-signal-one"))
   expect(app.shows("id:follow-retry")).toBe(true)
   expect(app.requests().filter((r) => r.url === actions).length).toBe(1)
-})
-
-test("ticket identifiers obey the UTF-8 limit and exclude control characters", () => {
-  expect(validTicket("工".repeat(85) + "a")).toBe(true)
-  expect(validTicket("工".repeat(85) + "ab")).toBe(false)
-  expect(validTicket("one\ntwo")).toBe(false)
-  expect(validTicket("   ")).toBe(false)
 })
 
 test("a delayed read from an earlier visit cannot replace the form after closing and reopening", async () => {

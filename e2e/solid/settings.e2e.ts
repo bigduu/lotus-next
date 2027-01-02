@@ -668,7 +668,7 @@ test("Solid system settings preserve current model limits and require explicit s
   const originalLimits = [{ model_pattern: "fixture-model", max_context_tokens: 80_000 }]
   const currentLimits = [{ model_pattern: "fixture-model", max_context_tokens: 96_000 }]
   let limits = originalLimits
-  const config = { proxy_auth_mode: "auto", context_management: { strategy: "summary" }, features: { ticket_mutation: true, ticket_dispatch: false } }
+  const config = { proxy_auth_mode: "auto", context_management: { strategy: "summary" }, features: { async_message_summary: true } }
   const writes: unknown[] = []
   let stored = config
   await page.route("**/api/v1/bamboo/config", (route) => {
@@ -688,7 +688,7 @@ test("Solid system settings preserve current model limits and require explicit s
   const settings = await openSettings(page, entryUrl, isMobile)
   if (isMobile) await settings.getByRole("combobox", { name: "系统设置" }).selectOption("system")
   else await settings.getByRole("button", { name: "系统", exact: true }).click()
-  await expect(settings.getByRole("heading", { name: "Supervisor", exact: true })).toBeVisible()
+  await expect(settings.getByRole("radiogroup", { name: "上下文管理", exact: true })).toBeVisible()
   const context = settings.locator("section").filter({ has: page.getByRole("radiogroup", { name: "上下文管理", exact: true }) })
   const strategy = context.getByRole("radio", { name: "原文检索窗口", exact: true })
   await strategy.check()

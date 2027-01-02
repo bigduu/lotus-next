@@ -1,10 +1,10 @@
 import { createEffect, createMemo, createSignal, onSettled, untrack, type Accessor } from "solid-js"
 import { appStore } from "@shared/store/appStore/state"
-import { discardComposerDraftForSession, readComposerDraft, saveComposerDraft } from "@/lib/composer/recoverableDrafts"
+import { readComposerDraft, saveComposerDraft } from "@/lib/composer/recoverableDrafts"
 
 const writeDelayMs = 300
 
-export type ComposerDraftMode = "ordinary" | "unresolved" | "work"
+export type ComposerDraftMode = "ordinary" | "unresolved"
 
 // A confirmed replacement of the same session must discard its editor
 // history and side panel. An initial or temporarily missing read must not
@@ -85,8 +85,6 @@ export function createComposerDraftRecovery(
   let record: { suppress: (revision: number) => void; retrySave: (revision: number) => void } | undefined
   const lastInput = new Map<string, { birthToken: string; revision: number }>()
   const submitted = new Map<string, number>()
-  // Clearing a Work reference can leave its text in the editor.
-  const workDrafts = new Set<string>()
   let mounted = true
   onSettled(() => () => { mounted = false })
   createEffect(admittedOrigin, () => { submitted.clear() })
@@ -101,30 +99,23 @@ export function createComposerDraftRecovery(
     if (recycled) {
       appStore.getState().clearInputState(id)
       submitted.delete(id)
-      workDrafts.delete(id)
       setLifetime(value => value + 1)
     }
     if (current.birthToken) lastInput.set(id, {
       birthToken: current.birthToken, revision: appStore.getState().inputStates[id]?.contentRevision ?? 0,
     })
     if (!current.origin) return
-    if (current.mode === "work") {
-      workDrafts.add(id)
-      submitted.delete(id)
-      discardComposerDraftForSession(current.origin, id)
-      return
-    }
     if (current.mode !== "ordinary" || !current.birthToken) return
     const scope = { origin: current.origin, sessionId: id, birthToken: current.birthToken }
-    const canSave = () => untrack(() => admittedOrigin() === scope.origin && !workDrafts.has(id)
+    const canSave = () => untrack(() => admittedOrigin() === scope.origin
       && (session() !== id || (mode() === "ordinary" && birthToken() === scope.birthToken)))
     const input = appStore.getState().getInputState(id)
-    const prior = !recycled && !workDrafts.has(id) && input.contentRevision === 0 ? readComposerDraft(scope) : undefined
+    const prior = !recycled && input.contentRevision === 0 ? readComposerDraft(scope) : undefined
     if (prior !== undefined) appStore.getState().setInputContentIfRevision(id, 0, prior)
     lastInput.set(id, { birthToken: scope.birthToken, revision: appStore.getState().getInputState(id).contentRevision })
 
     let timer: ReturnType<typeof setTimeout> | undefined
-    let pending = !recycled && !workDrafts.has(id) && input.contentRevision !== 0
+    let pending = !recycled && input.contentRevision !== 0
     const recoverableText = (draft: { contentRevision: number; content: string; protectedDraft?: boolean }) =>
       draft.protectedDraft ? "" : originalDraftText?.(id, draft.contentRevision) ?? draft.content
     const cancel = () => {
@@ -194,10 +185,6 @@ export function createComposerDraftRecovery(
 
   return {
     lifetime,
-    noteEditorInput(id: string, content: string) {
-      if (workDrafts.has(id) && session() === id && mode() === "ordinary" && birthToken()
-        && content !== appStore.getState().inputStates[id]?.content) workDrafts.delete(id)
-    },
     captureSubmission() {
       const source = record
       return (revision: number) => {

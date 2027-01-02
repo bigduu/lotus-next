@@ -26,16 +26,6 @@ function Fixture() {
         <Text>恢复默认</Text>
       </View>
       <View
-        testID="reference-work"
-        disabled={!c.owner() || c.retention.editingBlocked()}
-        onPress={() => {
-          c.referenceWork({ work_id: "work-1", id: "request-2", title: "核对工单" })
-          c.draft.set("回复请求")
-        }}
-      >
-        <Text>{c.workReference()?.title || "未引用工单"}</Text>
-      </View>
-      <View
         testID="leave-session"
         onPress={() => {
           c.select("")
@@ -68,17 +58,20 @@ function Fixture() {
       <View testID="reload-session" onPress={c.refreshCurrent}>
         <Text>{c.detachedDraft() ? "旧稿已隔离" : "刷新会话"}</Text>
       </View>
+      <View testID="stage-draft" onPress={() => c.draft.set("原会话的草稿")}>
+        <Text>{c.draft() || "空草稿"}</Text>
+      </View>
       <View testID="owner" onPress={() => c.owner.update((value) => !value)}>
         <Text>{c.owner() ? "有管理权限" : "无管理权限"}</Text>
       </View>
       <View
-        testID="submit-work"
+        testID="submit-draft"
         onPress={() => {
           c.online.set(true)
           void c.send()
         }}
       >
-        <Text>{c.busy() ? "进行中" : "发送工单回复"}</Text>
+        <Text>{c.busy() ? "进行中" : "发送草稿"}</Text>
       </View>
       <Transcript chat={c} />
     </View>

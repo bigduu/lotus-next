@@ -359,74 +359,29 @@ test("a missing actor precondition disables access and a slash command cannot co
   await a.waitUntil(() => !a.shows("id:attach-file"))
 })
 
-test("a ticket reply and reviewed local files cannot silently share one destination", async () => {
-  const a = await composerApp("one")
-  await a.waitFor("text:First session")
-  await a.press("id:ticket")
-  await a.waitFor("id:ticket-reference")
-  expect(a.enabled("id:attach-file")).toBe(false)
-  await a.press("id:clear-ticket-reference")
-  await attach(a)
-  await a.press("id:ticket")
-  await a.waitFor("text:引用工单前请先移除文件。")
-  expect(a.shows("id:ticket-reference")).toBe(false)
-  await a.press("id:remove-file-0")
-  expect(writes(a).length).toBe(0)
-})
-
-const bound = { available: true, readable: true, mutation_enabled: true, binding: { supervisor_session_id: supervisor } }
-for (const [state, scope] of [
-  ["bound", bound], ["unknown", {}],
-  ["inconsistent", { ...bound, available: false, readable: false, mutation_enabled: false,
-    availability: { kind: "disabled", reason_code: "ticket_mutation_disabled" } }],
-] as const) {
-  test("an Ultra Supervisor with " + state + " ticket scope keeps reviewed files local", async () => {
-    let repaired = false
-    const a = await composerApp(supervisor, {
-      ...supervisorRoutes(true, scope),
-      [api + "tickets/scope"]: () => ({ body: repaired ? bound : scope }),
-    })
+test("an Ultra Supervisor sends a guarded chat without dispatch", async () => {
+    const a = await composerApp(supervisor, supervisorRoutes(true))
     await a.waitFor("text:Supervisor")
     await attach(a)
     await a.type("id:message-input", "Read this")
     expect(a.requests().some(r => r.url === api + "tickets/scope")).toBe(false)
     await a.press("id:send")
-    await a.waitUntil(() => a.shows("text:无法确认为普通对话。请切换为标准模式或使用其他会话。草稿已保留。") || writes(a).length > 0)
-    expect(writes(a).length).toBe(0)
-    expect(JSON.stringify(a.requests()).includes("secret")).toBe(false)
-    expect(a.value("id:message-input")).toBe("Read this")
-    await a.press("id:remove-file-0")
-    expect(a.shows("id:file-0")).toBe(false)
-    if (state === "inconsistent") {
-      // Removing a file does not resolve a disabled but still bound ticket target.
-      await a.press("id:send")
-      await a.waitFor("text:无法确认工单发送目标。请核对会话和工单后重试。")
-      expect(writes(a).length).toBe(0)
-      expect(a.value("id:message-input")).toBe("Read this")
-      repaired = true
-    }
-    await a.press("id:send")
     await a.waitUntil(() => writes(a).length === 1)
     const sent = JSON.parse(writes(a)[0].body!)
-    expect(sent.expected_root_mode).toBe(undefined)
-    expect(sent.message).toBe("Read this")
-    expect(JSON.stringify(a.requests()).includes("secret")).toBe(false)
+    expect(sent.expected_root_mode.birth_token).toBe(root.root_mode_birth_token)
+    expect(sent.thread_id).toBe(undefined)
+    expect(a.requests().some(r => r.url === api + "tickets/scope")).toBe(false)
   })
-}
 
-for (const state of ["standard", "disabled", "uninitialized"]) {
+for (const state of ["standard", "ultra"]) {
   test("a Supervisor with " + state + " ordinary input sends files with the Root precondition", async () => {
     const ultra = state !== "standard"
-    const scope = ultra ? {
-      available: false, readable: false, mutation_enabled: state !== "disabled",
-      availability: { kind: state, reason_code: state === "disabled" ? "ticket_mutation_disabled" : "scope_uninitialized" },
-    } : bound
-    const a = await composerApp(supervisor, supervisorRoutes(ultra, scope))
+    const a = await composerApp(supervisor, supervisorRoutes(ultra))
     await a.waitFor("text:Supervisor")
     await attach(a)
     await a.press("id:send")
     await a.waitUntil(() => writes(a).length === 1)
-    expect(a.requests().filter(r => r.url === api + "tickets/scope").length).toBe(ultra ? 1 : 0)
+    expect(a.requests().filter(r => r.url === api + "tickets/scope").length).toBe(0)
     expect(JSON.parse(writes(a)[0].body!).expected_root_mode.birth_token).toBe(root.root_mode_birth_token)
   })
 }

@@ -23,7 +23,7 @@ export const root = {
 }
 const second = { ...root, id: "two", title: "Second session", root_mode_birth_token: "45".repeat(32) }
 export const supervisor = "bamboo-default-supervisor"
-export function supervisorRoutes(ultra: boolean, scope: object): Routes {
+export function supervisorRoutes(ultra: boolean): Routes {
   const session = {
     ...root, id: supervisor, title: "Supervisor", root_orchestration_only: ultra, thinking_mode: ultra ? "ultra" : "standard",
   }
@@ -31,7 +31,6 @@ export function supervisorRoutes(ultra: boolean, scope: object): Routes {
     [api + "sessions?kind=root&limit=60&offset=0"]: { body: { sessions: [session], total: 1 } },
     [api + "sessions/" + supervisor]: { headers: { etag: '"1"' }, body: { session } },
     [api + "history/" + supervisor]: { body: { session_id: supervisor, messages: [] } },
-    [api + "tickets/scope"]: { body: scope },
   }
 }
 export type Routes = Exclude<NonNullable<OpenOptions["network"]>, string>

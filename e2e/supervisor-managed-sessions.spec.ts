@@ -142,8 +142,7 @@ test("opening a cached Work session shows the reasoning effort from its detail",
     title: "Supervisor", title_version: 0, spawn_depth: 0, model: "fixture-model", created_at: at, updated_at: at,
     last_activity_at: at, message_count: 0, pinned: false, has_attachments: false, is_running: false, subagent_count: 1,
     thinking_mode: "standard", root_orchestration_only: false, root_mode_transition_epoch: 0, root_mode_birth_token: "a".repeat(64) }
-  // The directory establishes access, not a delegation. An ordinary
-  // Project session can have the same title as a ticket execution.
+  // Stale dispatch metadata must not change the role shown for a project session.
   const ordinary = { ...root, id: "project-chat", root_session_id: "project-chat", title: "Cached Work",
     project_id: target.project_id, subagent_count: 0 }
   const delegated = { ...ordinary, id: "project-delegated", root_session_id: "project-delegated", worker_origin: "project_manager" }
@@ -200,7 +199,8 @@ test("opening a cached Work session shows the reasoning effort from its detail",
   await expect(ordinaryRow).not.toContainText("Worker")
   const delegatedRow = panel.locator(`[data-managed-session="${delegated.id}"]`)
   await expect(delegatedRow).toContainText("Cached Work")
-  await expect(delegatedRow).toContainText("Worker")
+  await expect(delegatedRow).toContainText("Root")
+  await expect(delegatedRow).not.toContainText("Worker")
   const row = panel.locator(`[data-managed-session="${id}"]`)
   await expect(row).toContainText("Cached Work")
   await expect(row).not.toContainText("Worker")

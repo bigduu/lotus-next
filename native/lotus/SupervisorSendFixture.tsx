@@ -98,10 +98,6 @@ function Fixture() {
         <Button id="replace" label="Login" onPress={() => void replace()} />
         <Button id="quit" label="Quit" onPress={() => void close.request(false)} />
         <Button id="connect" label="Connect" onPress={() => void c.connect(origin, supervisorId)} />
-        <Button id="cite" label="Cite" onPress={() => c.referenceWork({
-          work_id: "w", id: "r", title: "Selected work",
-          binding: { scope_id: "scope", supervisor_session_id: supervisorId, binding_revision: 1, epoch: 2 },
-        })} />
         <Text>{stage()}</Text><Text>{login()}</Text>
         <If when={second()}><Text>{"primary " + c.info()?.title}</Text></If>
         <If when={exited()}><Text>exited</Text></If>

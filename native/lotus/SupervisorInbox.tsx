@@ -1,5 +1,4 @@
 import { PersonalHome, type PersonalActions } from "./PersonalAssistant"
-import { SupervisorDecision, type DecisionHost } from "./SupervisorDecision"
 import { nativeProfileScope } from "./ProfileIdentity"
 import { ProjectAccount } from "./ProjectAccount"
 import { sameAuthorization } from "./Transport"
@@ -9,7 +8,13 @@ import { Button, Card, Modal, typography } from "../lotus-kit"
 import { pendingQuestion, sessionActions, type Choice, type Question } from "./SessionActions"
 import { ensure, projectClient, safeId, supervisorId, type ProjectClient } from "./ProjectService"
 
-interface Host extends DecisionHost {
+interface Host {
+  base(): string
+  info(): { created?: string; birth?: string } | null
+  owner(): boolean
+  selected(): string
+  connecting(): boolean
+  busy(): boolean
   list(): { id: string; has_pending_question?: boolean; created_at?: string; updated_at?: string }[]
   select(id: string): void
   refreshList(): unknown
@@ -93,7 +98,6 @@ function Inbox(props: { chat: Host; personal?: PersonalActions }) {
   const verifying = signal<Decision | null>(null)
   const error = signal("")
   const busy = signal(false)
-  const decisionVisit = signal(0)
   const unavailable = () => busy() || c.busy() || !current()
   const observe = computed(() =>
     JSON.stringify(
@@ -104,7 +108,7 @@ function Inbox(props: { chat: Host; personal?: PersonalActions }) {
     ),
   )
   let changed = false
-  async function refresh(manual = false) {
+  async function refresh() {
     if (!current()) return
     if (busy()) {
       changed = true
@@ -114,15 +118,11 @@ function Inbox(props: { chat: Host; personal?: PersonalActions }) {
     busy.set(true)
     verifying.set(null)
     cards.set([])
-    if (error()) decisionVisit.set(0)
     error.set("")
     try {
       const items = await readSupervisorApprovals(api)
       if (!current()) return
       cards.set(items.filter((item) => !receipts().some((r) => r.key === item.key)))
-      // Changes to another session's permissions must not restart the work
-      // search. An explicit Refresh still requests a complete new decision.
-      if (manual || !decisionVisit()) decisionVisit.update(n => n + 1)
     } catch {
       receipts.set([])
       if (current()) error.set(labels.approvalError)
@@ -193,12 +193,9 @@ function Inbox(props: { chat: Host; personal?: PersonalActions }) {
           compact
           label={labels.refresh}
           disabled={unavailable()}
-          onPress={() => void refresh(true)}
+          onPress={() => void refresh()}
         />
       </View>
-      <Each of={!error() && decisionVisit() ? [decisionVisit()] : []} key={n => n}>
-        {() => <SupervisorDecision chat={c} paused={busy()} />}
-      </Each>
       <If when={!!props.personal && !busy() && !error() && !cards().length && !receipts().length}>
         <PersonalHome state={props.personal!} />
       </If>

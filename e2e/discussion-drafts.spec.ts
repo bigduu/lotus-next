@@ -328,52 +328,6 @@ for (const outcome of heldOutcomes) {
   })
 }
 
-test("opens a project Work board during a held discussion send and keeps it open after acknowledgment", async ({ page }) => {
-  const project = {
-    id: "discussion-board", name: "Discussion coordination", status: "active",
-    revision: 1, resource_revision: 1, schema_version: 3, project_path: "/fixture/discussion",
-    project_path_status: "configured", workspace_count: 0, workspace_bindings: [],
-    created_at: "2026-12-08T00:00:00.000Z", updated_at: "2026-12-08T00:00:00.000Z",
-    sidebar: { sections: [], session_sections: {}, hidden_legacy: false },
-  }
-  const fixture = await discussionFixture(page, async () => {
-    await page.addInitScript(() => localStorage.setItem("lotus.sidebar.grouping-mode.v1", "project"))
-    await page.route("**/api/v1/projects", route => route.fulfill({ json: { projects: [project] } }))
-    await page.route(`**/api/v1/projects/${project.id}`, route => route.fulfill({ json: project }))
-    await page.route(`**/api/v1/projects/${project.id}/scan`, route => route.fulfill({ status: 404, json: {} }))
-    await page.route("**/api/v1/tickets/sprints/list", route => route.fulfill({ status: 404, json: {} }))
-    await page.route("**/api/v1/tickets/project-board", route => route.fulfill({ json: {
-      snapshot: { commit: "discussion-board-snapshot", seq: 1, authority_epoch: 1 },
-      index_seq: 1, coverage: "authoritative_scope", truncated: false, omitted_count: 0, next_cursor: null,
-      data: { project_id: project.id, rows: [], counts: { todo: 0, doing: 0, testing: 0, done: 0, blocked: 0, cancelled: 0, total: 0 } },
-    } }))
-  })
-  await openDiscussion(page, roomA)
-  await enterDraft(page, draftA, alpha.name)
-  const release = fixture.holdNextResponse()
-  try {
-    await channel(page).getByRole("button", { name: "发送消息", exact: true }).click()
-    await expect.poll(() => fixture.submissions.length).toBe(1)
-    await openSidebarIfNeeded(page)
-    await page.getByRole("button", { name: `${project.name} 工单看板`, exact: true }).click()
-    const board = page.getByTestId("project-work-board")
-    await expect(board).toBeVisible()
-    const completed = page.waitForEvent("requestfinished", { predicate: request =>
-      request.method() === "POST" && request.url().endsWith(`/discussions/${roomA.id}/messages`) })
-    release("accepted")
-    await completed
-    await expect(board).toBeVisible()
-    await page.getByRole("button", { name: /返回聊天|关闭工单看板/ }).click()
-    await expect(board).toBeHidden()
-    await openDiscussion(page, roomA)
-    await expect(composer(page)).toHaveValue("")
-    await expect(channel(page).locator("[data-discussion-message]")).toHaveCount(1)
-    expect(fixture.submissions).toHaveLength(1)
-  } finally {
-    release("rejected")
-  }
-})
-
 test("opens global New Chat while a discussion send is awaiting acknowledgment", async ({ page }) => {
   const fixture = await discussionFixture(page)
   await openDiscussion(page, roomA)

@@ -932,8 +932,6 @@ export interface SessionSummary {
    * children created before subagent profiles were introduced.
    */
   subagent_type?: string | null;
-  /** Host-recorded creation origin only. Carries no control privileges. */
-  worker_origin?: "supervisor" | "project_manager" | null;
   /**
    * Child lifecycle mirrored from `session.metadata["lifecycle"]`: `"resident"`
    * for a reusable resident agent, else undefined (one-shot child).
@@ -1629,7 +1627,7 @@ export class AgentClient {
     return response;
   }
 
-  /** Open the canonical Supervisor without starting a run or enabling Tickets. */
+  /** Open the canonical Supervisor without starting a run. */
   async ensureDefaultSupervisor(): Promise<void> {
     const receipt = await apiClient.post<{ session_id: string; incarnation_id: string }>("supervisor/default", {});
     if (receipt?.session_id !== "bamboo-default-supervisor" || typeof receipt.incarnation_id !== "string" || !receipt.incarnation_id) {
@@ -1771,7 +1769,9 @@ export class AgentClient {
    */
   async patchSession(sessionId: string, req: PatchSessionRequest): Promise<GetSessionResponse | void> {
     const encodedSessionId = encodeURIComponent(sessionId);
-    return apiClient.patch<GetSessionResponse | void>(`sessions/${encodedSessionId}`, req);
+    const saved = await apiClient.patch<GetSessionResponse | void>(`sessions/${encodedSessionId}`, req);
+    this.sessionObservations.delete(sessionId);
+    return saved;
   }
 
   /** Read the authoritative typed mode and its exact metadata ETag. */

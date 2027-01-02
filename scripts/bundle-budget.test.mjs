@@ -15,7 +15,6 @@ import {
 const temporaryDirectories = []
 
 const featureEntries = [
-  ["src/solid/project-work/ProjectWorkBoard.tsx", "ProjectWorkBoard"],
   ["src/solid/workbench/ReviewPane.tsx", "ReviewPane"],
   ["src/solid/shell/ProjectManagerModal.tsx", "ProjectManagerModal"],
   ["src/solid/chat/status/BackgroundCommandDetails.tsx", "BackgroundCommandDetails"],
@@ -26,8 +25,6 @@ const featureEntries = [
   ["src/solid/schedules/ScheduleRuns.tsx", "ScheduleRuns"],
   ["src/solid/shell/SessionContentSearch.tsx", "SessionContentSearch"],
   ["src/solid/chat/QuickTaskEntry.tsx", "QuickTaskEntry"],
-  ["src/solid/workbench/work/ChatTicketWork.tsx", "ChatTicketWork"],
-  ["src/solid/workbench/work/SupervisorOverview.tsx", "SupervisorOverview"],
   ["src/solid/workbench/browser/BrowserPane.tsx", "BrowserPane"],
   ["src/solid/composer/ComposerEditor.tsx", "ComposerEditor"],
   ["src/solid/settings/SettingsPage.tsx", "SettingsPage"],
@@ -41,8 +38,8 @@ const featureEntries = [
 
 const createFixture = async ({
   leakSettings = false,
-  leakProjectWork = false,
-  projectWorkCss = false,
+  leakReviewPane = false,
+  reviewPaneCss = false,
   leakBrowserPane = false,
   leakedOwnedModule,
   leakedOwnedPackage,
@@ -91,7 +88,7 @@ const createFixture = async ({
         "_web.js",
         "_vendor.js",
         ...(leakSettings ? ["src/solid/settings/SettingsPage.tsx"] : []),
-        ...(leakProjectWork ? ["src/solid/project-work/ProjectWorkBoard.tsx"] : []),
+        ...(leakReviewPane ? ["src/solid/workbench/ReviewPane.tsx"] : []),
         ...(leakBrowserPane ? ["src/solid/workbench/browser/BrowserPane.tsx"] : []),
       ],
       dynamicImports: ["src/solid/settings/SettingsPage.tsx"],
@@ -114,7 +111,7 @@ const createFixture = async ({
       imports: ["_runtime.js", "_web.js"],
     }
   }
-  if (projectWorkCss) manifest["src/solid/project-work/ProjectWorkBoard.tsx"].css = ["assets/ProjectWorkBoard.css"]
+  if (reviewPaneCss) manifest["src/solid/workbench/ReviewPane.tsx"].css = ["assets/ReviewPane.css"]
 
   await writeFile(
     path.join(directory, "index.html"),
@@ -194,16 +191,14 @@ describe("ordinary-chat production bundle budget", () => {
     expect(findBundleBudgetViolations(report)).toEqual([])
   })
 
-  it("rejects independently cached dependencies on retryable Work and schedule history entries", async () => {
+  it("rejects independently cached dependencies on retryable schedule history entries", async () => {
     const directory = await createFixture()
     const file = path.join(directory, "asset-manifest.json")
     const manifest = JSON.parse(await readFile(file, "utf8"))
     manifest["src/solid/schedules/ScheduleRuns.tsx"].imports.push("src/solid/settings/SettingsPage.tsx")
-    manifest["src/solid/workbench/work/ChatTicketWork.tsx"].imports.push("src/solid/project-work/ProjectWorkBoard.tsx")
     await writeFile(file, JSON.stringify(manifest))
     expect(findBundleBudgetViolations(analyzeBundleBudget(directory))).toEqual([
       "ScheduleRuns retry depends on unloaded chunks: src/solid/settings/SettingsPage.tsx.",
-      "ChatTicketWork retry depends on unloaded chunks: src/solid/project-work/ProjectWorkBoard.tsx.",
     ])
   })
 
@@ -245,20 +240,20 @@ describe("ordinary-chat production bundle budget", () => {
     expect(report.forbiddenStartupModules).toContain("src/solid/settings/SettingsPage.tsx")
   })
 
-  it("rejects an eager Project Work regression even when its optional chunk exists", async () => {
-    const report = analyzeBundleBudget(await createFixture({ leakProjectWork: true }))
+  it("rejects an eager ReviewPane regression even when its optional chunk exists", async () => {
+    const report = analyzeBundleBudget(await createFixture({ leakReviewPane: true }))
     expect(findBundleBudgetViolations(report)).toContain(
-      "ProjectWorkBoard leaked into the ordinary-chat startup closure.",
+      "ReviewPane leaked into the ordinary-chat startup closure.",
     )
   })
 
-  it("keeps lazy board CSS out of startup and counts it if the board becomes eager", async () => {
-    const lazy = analyzeBundleBudget(await createFixture({ projectWorkCss: true }))
-    const eager = analyzeBundleBudget(await createFixture({ projectWorkCss: true, leakProjectWork: true }))
+  it("keeps lazy review CSS out of startup and counts it if the pane becomes eager", async () => {
+    const lazy = analyzeBundleBudget(await createFixture({ reviewPaneCss: true }))
+    const eager = analyzeBundleBudget(await createFixture({ reviewPaneCss: true, leakReviewPane: true }))
     expect(lazy.cssFiles).toEqual(["assets/index.css"])
-    expect(eager.cssFiles).toContain("assets/ProjectWorkBoard.css")
+    expect(eager.cssFiles).toContain("assets/ReviewPane.css")
     expect(eager.css.rawBytes).toBeGreaterThan(lazy.css.rawBytes)
-    expect(findBundleBudgetViolations(eager)).toContain("ProjectWorkBoard leaked into the ordinary-chat startup closure.")
+    expect(findBundleBudgetViolations(eager)).toContain("ReviewPane leaked into the ordinary-chat startup closure.")
   })
 
   it("rejects the optional BrowserPane view in the startup import graph", async () => {
@@ -269,16 +264,6 @@ describe("ordinary-chat production bundle budget", () => {
   it.each([
     "src/solid/workbench/browser/createBrowserSession.ts",
     "src/services/browser/BrowserService.ts",
-    "src/services/tickets/projectBoard.ts",
-    "src/services/tickets/client.ts",
-    "src/services/tickets/availability.ts",
-    "src/services/tickets/state.ts",
-    "src/services/tickets/workTimeline.ts",
-    "src/solid/workbench/work/createTicketWork.ts",
-    "src/solid/workbench/work/conversationTicket.ts",
-    "src/solid/workbench/work/ChatTicketWork.tsx",
-    "src/solid/workbench/work/TicketWorkAvailability.tsx",
-    "src/solid/project-work/ProjectWorkBoard.tsx",
     "src/solid/settings/SettingsPage.tsx",
     "src/solid/workbench/ReviewPane.tsx",
     "src/solid/shell/ProjectManagerModal.tsx",
@@ -302,7 +287,6 @@ describe("ordinary-chat production bundle budget", () => {
     "src/solid/chat/export/renderPdf.ts",
     "src/solid/markdown/renderMermaid.ts",
     "src/lib/taskTemplates.ts",
-    "src/solid/workbench/work/SupervisorOverview.tsx",
     "src/shared/i18n/generated/frAutoOverrides.ts",
     "src/shared/i18n/generated/hiAutoOverrides.ts",
   ])("rejects optional application ownership leaked through a shared startup chunk: %s", async (module) => {

@@ -1,11 +1,10 @@
-import { AlertCircle, Bot, Check, ChevronRight, ChevronUp, Circle, CircleDot, CircleHelp, CircleMinus, Files, Target, Workflow } from "@lucide/solid"
+import { AlertCircle, Bot, Check, ChevronRight, ChevronUp, Circle, CircleHelp, CircleMinus, Files, Target, Workflow } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch } from "solid-js"
 import { Portal } from "@solidjs/web"
 import type { ActorSubtreeSnapshot } from "@services/chat/actorSnapshot"
 import type { TaskItem } from "@services/chat/AgentService"
 import type { SessionFileChangeSummary } from "@/lib/sessionFileChanges"
 import type { RightWorkbenchTab } from "@/lib/workbenchTabTypes"
-import type { WorkView } from "@services/tickets/types"
 import type { sessionGoal } from "./status/goalStatusLabel"
 import { agentDisplayName } from "../workbench/subagents/actorLabels"
 import { createUiText } from "../shell/uiText"
@@ -135,9 +134,6 @@ export function ConversationWork(props: ConversationActivityProps & {
   agentsUnconfirmed: boolean
   agentsMotionReady: boolean
   goal: ReturnType<typeof sessionGoal>
-  work?: WorkView
-  selectedWork?: string | null
-  onOpenWork: (id: string) => void
   partial: boolean
   focused: boolean
   unconfirmed: boolean
@@ -180,17 +176,6 @@ export function ConversationWork(props: ConversationActivityProps & {
             <span class="truncate text-foreground">{goal().objective}</span>
             <span class="flex-1" />
             <span class="work-state">{text(goal().status)}</span>
-            <ChevronRight />
-          </button>}
-        </Show>
-        <Show when={props.work}>{(view) =>
-          <button type="button" data-result="work" title={view().ticket.contract.title}
-            aria-expanded={props.activeTab === "work" && props.selectedWork === view().ticket.id ? "true" : "false"}
-            onClick={() => props.onOpenWork(view().ticket.id)}>
-            <CircleDot aria-hidden="true" />
-            <span class="truncate text-foreground">{view().ticket.contract.title}</span>
-            <span class="flex-1" />
-            <span class="work-state">{text("supervisor_work_decision_needed")}</span>
             <ChevronRight />
           </button>}
         </Show>

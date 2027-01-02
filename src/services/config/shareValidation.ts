@@ -9,9 +9,7 @@ import {
   type ShareRevisions,
 } from "../../shared/types/configShare"
 
-// The accepted sharing wire schema has no work_review scenario yet. Reading
-// and editing that saved purpose must not advertise an unsupported export.
-export const SHARE_MODEL_REF_KEYS = PROVIDER_DEFAULT_MODEL_REF_KEYS.filter((key) => key !== "work_review")
+export const SHARE_MODEL_REF_KEYS = PROVIDER_DEFAULT_MODEL_REF_KEYS
 
 export class ConfigShareError extends Error {
   constructor(readonly kind: "invalid" | "stale" | "unavailable" | "unconfirmed") {

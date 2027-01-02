@@ -8,7 +8,7 @@ const labels = { pending: "org_pending", in_progress: "org_plan_active", blocked
 // Polling can replace the entire response while only progress changes.
 // Bind the review to the owning session, revision and fields it discloses.
 function outlineIdentity(snapshot: Orchestration, plan: ProcessPlan) {
-  return JSON.stringify([snapshot.session_id, snapshot.created_at, snapshot.scoped_actions_v2?.project_id,
+  return JSON.stringify([snapshot.session_id, snapshot.created_at,
     plan.created_at, plan.revision, plan.valid, plan.total,
     plan.steps.map(step => [step.id, step.parent, step.depends_on, step.phase, step.criteria])])
 }

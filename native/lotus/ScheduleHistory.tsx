@@ -147,7 +147,7 @@ export function ScheduleHistory(p: { chat: Conversation; close: () => void }) {
           )}
         </Each>
         <If when={limit() < runs().length}>
-          <Button id="schedule-history-more" compact label={t("project_work_more")} onPress={() => limit.update(n => n + 15)} />
+          <Button id="schedule-history-more" compact label={t("action_load_more")} onPress={() => limit.update(n => n + 15)} />
         </If>
       </Scroll>
     </DialogFrame>

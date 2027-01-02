@@ -241,7 +241,7 @@ export function SkillSettings(props: SkillSettingsProps) {
                 )}
               </Each>
               <If when={m.filtered().length > m.limit()}>
-                <Button id="catalog-more" label={t("project_work_more")} onPress={() => m.limit.update((value) => value + 20)} />
+                <Button id="catalog-more" label={t("action_load_more")} onPress={() => m.limit.update((value) => value + 20)} />
               </If>
             </View>
           </Scroll>

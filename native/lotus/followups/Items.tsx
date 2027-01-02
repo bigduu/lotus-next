@@ -13,7 +13,7 @@ function WatchRow(p: { state: Followups; watch: Watch }) {
   const c = p.state, w = () => p.watch
   const src = () => {
     const source = w().source
-    return t(`followups_source_${source.kind}`) + (source.kind === "ticket" ? " · " + source.ticket_id : "")
+    return t(`followups_source_${source.kind}`)
   }
   const active = () => w().status === "active"
   const paused = () => !!c.snapshot()?.paused

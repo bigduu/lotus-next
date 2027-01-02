@@ -79,7 +79,7 @@ export function hasContent(content: DraftContent) {
   return !!(content.text || content.images.length || content.files.length)
 }
 
-// The chooser, output destination, ticket references, tools and other session
+// The chooser, output destination, tools and other session
 // authority are deliberately absent. Restored files require destination review.
 export function copyContent(content: DraftContent): DraftContent {
   return {

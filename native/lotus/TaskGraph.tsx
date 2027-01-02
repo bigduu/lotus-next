@@ -105,7 +105,7 @@ export function TaskGraph(p: { chat: Conversation }) {
               {focus()?.description}
             </Text>
             <Text class={typography.muted}>{status(focus()?.status ?? "")}</Text>
-            <IconButton id="close-task" label={text("project_work_close_details")} icon="close" onPress={clear} />
+            <IconButton id="close-task" label={text("action_close_details")} icon="close" onPress={clear} />
           </View>
           <If when={!!focus()?.notes}>
             <Text class={typography.body}>{focus()?.notes}</Text>

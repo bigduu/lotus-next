@@ -199,7 +199,7 @@ function ModelLimitEditor(props: LimitsProps & { initial: ModelLimitOverride[] }
       ...(catalogModels()?.map((model) => model.reference.model) ?? []),
       preferences?.chat?.model, preferences?.fast?.model, preferences?.task_summary?.model,
       preferences?.vision?.model, preferences?.memory_background?.model, preferences?.planning?.model,
-      preferences?.search?.model, preferences?.code_review?.model, preferences?.work_review?.model,
+      preferences?.search?.model, preferences?.code_review?.model,
       preferences?.sub_agent?.model, ...Object.values(preferences?.subagent_models ?? {}).map((model) => model.model),
     ]
     const seen = new Set<string>()

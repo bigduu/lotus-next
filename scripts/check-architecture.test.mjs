@@ -1189,6 +1189,7 @@ describe("architecture boundary fixtures", () => {
   });
 
   it.each([
+    "VITE_DUBHIVE_URL=https://hub.example",
     "VITE_BACKEND_BASE_URL=https://allowed.example",
     "VITE_BACKEND_BASE_URL=https://allowed.example/api/v1",
     "VITE_BACKEND_BASE_URL=https://allowed.example/api/v1/",
@@ -1201,6 +1202,9 @@ describe("architecture boundary fixtures", () => {
     ["VITE_BEARER=redacted", /exact public Vite variable allowlist/],
     ["VITE_SESSION_COOKIE=redacted", /exact public Vite variable allowlist/],
     ["VITE_ACCESS_KEY=redacted", /exact public Vite variable allowlist/],
+    ["VITE_DUBHIVE_URL=https://hub.example/api/v1", /must be the Hub origin/],
+    ["VITE_DUBHIVE_URL=https://hub.example/?token=redacted", /query or fragment/],
+    ["VITE_DUBHIVE_URL=https://user:password@hub.example", /must not contain credentials/],
     ["VITE_BACKEND_BASE_URL=https://user:password@example.com/api/v1", /must not contain credentials/],
     ["VITE_BACKEND_BASE_URL=https://@example.com/api/v1", /must not contain credentials/],
     ["VITE_BACKEND_BASE_URL=https://:@example.com/api/v1", /must not contain credentials/],

@@ -6,7 +6,7 @@ import {
 import { fits, settingsError } from "../../../src/lib/followups/model"
 import type { BriefSettings, FollowupSource } from "../../../src/lib/followups/protocol"
 import { text as t } from "../preferences"
-import { validTicket, type Followups } from "./Controller"
+import { type Followups } from "./Controller"
 
 export function NewWatch(p: { state: Followups }) {
   const c = p.state
@@ -16,8 +16,8 @@ export function NewWatch(p: { state: Followups }) {
   }
   const source = () => edit()?.source ?? "agenda"
   const value = () => edit()?.goal ?? ""
-  const allowed = () => fits(value(), 500) && (source() !== "ticket" || validTicket(edit()?.ticket ?? ""))
-  const kinds = ["agenda", "ticket", "inbox"] as const
+  const allowed = () => fits(value(), 500)
+  const kinds = ["agenda", "inbox"] as const
   return (
     <View class="gap-3 rounded-2xl border border-border bg-card p-4">
       <Text class="font-semibold text-foreground">{t("followups_goal")}</Text>
@@ -32,17 +32,9 @@ export function NewWatch(p: { state: Followups }) {
         <SelectField id="follow-source" value={source()} label={t("followups_access")} width={220} compact
           disabled={c.blocked()} options={kinds.map((value) => ({ value, label: t(`followups_source_${value}`) }))}
           onChange={(kind) => {
-            if (edit()) c.editing.set({ ...edit()!, source: kind as FollowupSource["kind"], ticket: "" })
+            if (edit()) c.editing.set({ ...edit()!, source: kind as typeof kinds[number] })
           }} />
       </View>
-      <If when={source() === "ticket"}>
-        <TextField testID="follow-ticket" verbatim variant="compact" value={edit()?.ticket ?? ""}
-          accessibilityLabel={t("followups_ticket_id")} placeholder={t("followups_ticket_id")} disabled={c.blocked()}
-          onChange={(e) => { if (edit()) c.editing.set({ ...edit()!, ticket: e.value }) }} />
-      </If>
-      <If when={source() === "ticket" && !!edit()?.ticket.trim() && !allowed() && fits(value(), 500)}>
-        <Text class="text-sm text-destructive">{t("followups_invalid")}</Text>
-      </If>
       <Consent source={source()} />
       <View class="flex-row flex-wrap items-center gap-2">
         <Button id="follow-start" variant="primary" label={t(c.snapshot()?.paused ? "followups_queue" : "followups_allow")}

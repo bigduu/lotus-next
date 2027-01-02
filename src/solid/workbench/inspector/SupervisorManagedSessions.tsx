@@ -119,7 +119,6 @@ function SessionLabel(props: { row: Row }) {
     </div>
     <div class="flex flex-wrap gap-x-2 gap-y-0.5 text-xs leading-4 text-muted-foreground empty:hidden">
       <Show when={props.row.link?.kind}>{(kind) => <span>{kind() === "root" ? "Root" : "Child"}</span>}</Show>
-      <Show when={props.row.summary?.worker}><span>{text("session_worker_role")}</span></Show>
       <Show when={progress()}>{(value) => <span>{text("supervisor_sessions_progress", { progress: value() })}</span>}</Show>
       <Show when={props.row.summary?.model}>{(model) => <span>{text("supervisor_sessions_model", { model: model() })}</span>}</Show>
     </div>

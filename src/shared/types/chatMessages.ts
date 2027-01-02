@@ -225,11 +225,6 @@ export interface ChatHistoryWindow {
   invalidated?: true;
 }
 
-/** Creation provenance is a display hint, never authority or live assignment state. */
-export function hasWorkerOrigin(kind: unknown, parentId: unknown, origin: unknown): boolean {
-  return kind === "root" && parentId == null && (origin === "project_manager" || origin === "supervisor");
-}
-
 export interface ChatItem {
   id: string;
   localTextChat?: boolean;
@@ -257,7 +252,6 @@ export interface ChatItem {
    * legacy children created before subagent profiles were introduced.
    */
   subagentType?: string | null;
-  workerOrigin?: "supervisor" | "project_manager" | null;
   /**
    * Child lifecycle, mirrored from `session.metadata["lifecycle"]`:
    * `"resident"` for a reusable resident agent (one stable agent reused for

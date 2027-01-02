@@ -1,8 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { Dynamic } from "@solidjs/web"
 import { CircleCheck, Clock3, TriangleAlert } from "@lucide/solid"
-import { orchestrationClient, sameDelivery, type Until, type Receipt, type Observation, type Orchestration as Snapshot, type WaitRoute } from "@services/chat/orchestration"
-import { liveNavigation, type ScopedAction } from "@services/scopedActions"
+import { orchestrationClient, sameDelivery, type Until, type Receipt, type Observation, type Orchestration as Snapshot } from "@services/chat/orchestration"
 import type { ChatItem } from "@shared/types/chatMessages"
 import { Process } from "./Process"
 import { createUiLocale, createUiText } from "../../shell/uiText"
@@ -14,18 +13,11 @@ const deliveryStates = {
   untracked: undefined,
 } as const
 
-interface Navigation {
-  projectId?: string | null
-  onProjectSession?: (id: string, projectId: string) => void
-  onProjectBoard?: (opener: HTMLElement, ticketId?: string) => void
-}
-
 const conditions = {
-  worker_changed: "org_worker_changed", ticket_changed: "org_ticket_changed", question_answered: "org_question_answered",
   task_ready: "org_task_ready", task_completed: "org_task_completed", child_completed: "org_child_completed",
-  process_exited: "org_process_exited", process_succeeded: "org_process_succeeded", ticket_accepted: "org_ticket_accepted",
-  approval_resolved: "org_approval_resolved", pr_created: "org_pr_created", ci_passed: "org_ci_passed",
-  artifact_verified: "org_artifact_verified", report_passed: "org_report_passed", deployment_succeeded: "org_deployment_succeeded",
+  process_exited: "org_process_exited", process_succeeded: "org_process_succeeded",
+  pr_created: "org_pr_created", ci_passed: "org_ci_passed",
+  deployment_succeeded: "org_deployment_succeeded",
   change_created: "org_pr_created", change_merged: "org_pr_merged", checks_passed: "org_ci_passed",
   review_passed: "org_review_passed", pr_merged: "org_pr_merged", issue_closed: "org_issue_closed",
 } as const
@@ -51,52 +43,30 @@ function requirementTitle(request: Until) {
   const first = request.conditions[0]
   if (source?.provider === "host") return [request.delivery_task, spec?.id].join(" · ")
   const number = first?.target === "unbound" ? "" : first?.target
-  const prefix = source?.provider === "gitlab" ? "GitLab · " + source.instance :
-    source?.provider === "ticket" ? "Ticket" : "GitHub"
+  const prefix = source?.provider === "gitlab" ? "GitLab · " + source.instance : "GitHub"
   const object = first?.kind === "issue_closed" ? "Issue #" : first?.kind === "deployment_succeeded" ? "" :
-    source?.provider === "gitlab" ? "MR !" : source?.provider === "ticket" ? "" : "PR #"
+    source?.provider === "gitlab" ? "MR !" : "PR #"
   return [request.delivery_task, prefix, request.repository, spec && number ? object + number : "", request.base,
-    request.head?.slice(0, 8), source?.provider === "ticket" && source.submission.slice(0, 10)].filter(Boolean).join(" · ")
+    request.head?.slice(0, 8)].filter(Boolean).join(" · ")
 }
 const steps = { advance_ready: "org_advance", change_strategy: "org_strategy", await_event: "org_resume", verify_evidence: "org_verify", resolve_blocker: "org_unblock" } as const
 const blockers = { dependency: "org_dependency", user_input: "org_wait_user", external: "org_external", tool_failure: "org_tool_failed" } as const
 const reasons = { failed: "org_failed", unavailable: "org_unavailable", revision_changed: "org_new_revision", pending: "org_pending" } as const
 
-const cursor = (kind: string) => kind === "worker_changed" || kind === "ticket_changed"
 const displayId = (id: string) => id.replace(/:[a-f0-9-]{1,24}:[rqt][a-f0-9]{24}:[a-f0-9]{64}$|:[a-f0-9]{32}:[a-f0-9]{32}$/, "")
-function label(data: Snapshot, project: Navigation["projectId"], item: Observation) {
-  if (!cursor(item.kind)) return item.target
-  const scope = data.scoped_actions_v2
-  if (!scope) return item.target.split(":")[0].slice(0, 12)
-  const link = route(data, project, item)
-  if (!link || scope.project_id !== project) return "—"
-  return scope.items.find(action => action.target_kind === (link.session_id ? "worker" : "ticket") &&
-    action.target_id === (link.session_id ?? link.ticket_id))?.display ?? "—"
-}
-
-function waiting(data: Snapshot, project: Navigation["projectId"]) {
+function waiting(data: Snapshot) {
   const wait = data.wait
   if (!wait) return ""
-  if (wait.until) return wait.until.conditions.map(item => label(data, project, item)).join(", ")
-  return data.scoped_actions_v2 ? "" : wait.waited_on.map(displayId).join(", ")
+  if (wait.until) return wait.until.conditions.map(item => displayId(item.target)).join(", ")
+  return wait.waited_on.map(displayId).join(", ")
 }
 
-function route(data: Snapshot, project: string | null | undefined, item: Observation): WaitRoute | undefined {
-  const links = data.wait_routes
-  if (!project || links?.project_id !== project || !Array.isArray(links.items)) return
-  return links.items.find(link => link?.kind === item.kind && link.target === item.target &&
-    (link.kind === "worker_changed" ? typeof link.session_id === "string" && !!link.session_id && !link.ticket_id
-      : ["question_answered", "approval_resolved", "ticket_changed", "ticket_accepted"].includes(link.kind)
-        && typeof link.ticket_id === "string" && !!link.ticket_id && !link.session_id))
-}
-
-function Details(props: Navigation & { data: Snapshot, resumed: string, refresh: () => void }) {
+function Details(props: { data: Snapshot, resumed: string, refresh: () => void }) {
   const text = createUiText()
   const locale = createUiLocale()
   const data = () => props.data
   const lifetime = new AbortController()
   onCleanup(() => lifetime.abort())
-  const [stale, setStale] = createSignal(false)
   const [refreshing, setRefreshing] = createSignal("")
   const [failed, setFailed] = createSignal(false)
   const tokenFor = (plan: Until) => data().delivery_refresh_v3?.find(r =>
@@ -115,55 +85,6 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
     } finally {
       setRefreshing("")
     }
-  }
-  const actions = () => {
-    const scope = data().scoped_actions_v2
-    return scope && props.projectId && scope.project_id === props.projectId ? scope.items : []
-  }
-  const actionText = (item: ScopedAction) => {
-    switch (item.action) {
-      case "review_result": return text("org_review_result")
-      case "route_input": return text(item.responsible === "user" ? "org_owner_input" : "org_route_input")
-      case "wait_for_change": return text("org_worker_running")
-      default: return text("org_inspect_status")
-    }
-  }
-  async function navigate(item: ScopedAction, button: HTMLElement) {
-    const before = data(), project = props.projectId
-    if (!project || !actions().includes(item) || !liveNavigation(item)) {
-      setStale(true)
-      return
-    }
-    const current = await orchestrationClient.read(before.session_id, lifetime.signal).catch(() => undefined)
-    if (lifetime.signal.aborted || !button.isConnected || data() !== before || props.projectId !== project) return
-    const scope = current?.scoped_actions_v2
-    if (!current || current.session_id !== before.session_id || current.created_at !== before.created_at ||
-        !liveNavigation(item) || scope?.project_id !== project || !scope.items.some(target =>
-          target.reference === item.reference && target.target_kind === item.target_kind &&
-          target.target_id === item.target_id && target.action === item.action &&
-          target.responsible === item.responsible && target.allowed === item.allowed && liveNavigation(target))) {
-      setStale(true)
-      return
-    }
-    setStale(false)
-    if (item.target_kind === "worker") props.onProjectSession?.(item.target_id, project)
-    else props.onProjectBoard?.(button, item.target_id)
-  }
-  async function open(item: Observation, button: HTMLElement) {
-    const before = data(), project = props.projectId
-    const link = route(before, project, item)
-    if (!project || !link) return
-    const current = await orchestrationClient.read(before.session_id, lifetime.signal).catch(() => undefined)
-    if (!button.isConnected || data() !== before || props.projectId !== project) return
-    const refreshed = current && route(current, project, item)
-    if (!current || current.session_id !== before.session_id || current.created_at !== before.created_at
-      || current.scoped_actions_v2 || !refreshed || refreshed.session_id !== link.session_id || refreshed.ticket_id !== link.ticket_id) {
-      setStale(true)
-      return
-    }
-    setStale(false)
-    if (link.session_id) props.onProjectSession?.(link.session_id, project)
-    else if (link.ticket_id) props.onProjectBoard?.(button, link.ticket_id)
   }
   const wait = () => data().wait
   const plans = createMemo(() => {
@@ -197,7 +118,7 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
   const resultLabel = (result: string) => text(result === "satisfied" ? "org_met" :
     Object.hasOwn(reasons, result) ? reasons[result as keyof typeof reasons] : "org_unavailable")
   const conditionTitle = (request: Until, item: Observation) =>
-    conditionLabel(request, item.kind) + (request.delivery_v3 ? "" : " · " + label(data(), props.projectId, item))
+    conditionLabel(request, item.kind) + (request.delivery_v3 ? "" : " · " + displayId(item.target))
   const dateText = (time?: string) => {
     const date = Date.parse(time ?? "")
     return Number.isFinite(date) ? new Date(date).toLocaleString(locale(), { dateStyle: "short", timeStyle: "short" }) : ""
@@ -263,7 +184,7 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
     const date = Date.parse(wait()?.next_deadline ?? "")
     return Number.isFinite(date) ? new Date(date).toLocaleString(locale(), { dateStyle: "short", timeStyle: "short" }) : null
   })
-  const visible = () => !!data().process_v1 || actions().length > 0 || props.resumed || wait() || data().last_wait || next() || data().ready.length > 0 || data().blocked.length > 0 || !!status()
+  const visible = () => !!data().process_v1 || props.resumed || wait() || data().last_wait || next() || data().ready.length > 0 || data().blocked.length > 0 || !!status()
   return <Show when={visible()}>
     <div class="min-w-0 space-y-1.5 py-2 text-xs [overflow-wrap:anywhere]" data-orchestration>
       <div class="flex flex-wrap items-center justify-between gap-1">
@@ -290,21 +211,6 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
       <Show when={data().process_v1}>{plan =>
         <Process plan={plan()} snapshot={data()} />
       }</Show>
-      <Show when={actions().length}>
-        <ul class="space-y-1.5">
-          <For each={actions()} keyed={item => item.reference}>{item =>
-            <li data-scoped-action={item().action} class="flex flex-wrap items-center justify-between gap-x-2">
-              <span class="min-w-0"><strong>{item().display}</strong> · {actionText(item())}</span>
-              <Show when={item().reference && (item().target_kind === "worker" ? props.onProjectSession : props.onProjectBoard)}>
-                <button type="button" class="py-1 text-primary hover:underline focus-visible:ring-2"
-                  onClick={event => void navigate(item(), event.currentTarget)}>
-                  {text(item().target_kind === "worker" ? "org_open_worker" : "org_open_ticket")}
-                </button>
-              </Show>
-            </li>
-          }</For>
-        </ul>
-      </Show>
       <div role="status">
       <Show when={props.resumed && !wait()}><p>{text("org_resumed", { ids: props.resumed })}</p></Show>
       <Show when={wait()}>{(pending) => <>
@@ -312,7 +218,7 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
           <p>{text(pending().reason === "children" ? "org_children" : "org_process")}</p>
         </Show>
         <p>{text("org_elapsed", { count: Math.floor(pending().elapsed_seconds) })}</p>
-        <Show when={!pending().until}><p class="font-mono">{waiting(data(), props.projectId)}</p></Show>
+        <Show when={!pending().until}><p class="font-mono">{waiting(data())}</p></Show>
         <Show when={deadline()}>{(time) => <p class="text-muted-foreground">{text("org_deadline", { time: time() })}</p>}</Show>
       </>}</Show>
       </div>
@@ -352,14 +258,6 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
           const eventTime = createMemo(() => deliveryEvent(item().kind, observed(), group().receipt, index()))
           return <li class="flex flex-wrap justify-between gap-x-2 gap-y-0.5">
             <span>{conditionTitle(request(), item())}</span>
-            <Show when={!data().scoped_actions_v2 && route(data(), props.projectId, item())}>{(link) =>
-              <Show when={link().session_id ? props.onProjectSession : props.onProjectBoard}>
-                <button type="button" class="text-primary hover:underline focus-visible:ring-2"
-                  onClick={event => void open(item(), event.currentTarget)}>
-                  {text(link().session_id ? "org_open_worker" : "org_open_ticket")}
-                </button>
-              </Show>
-            }</Show>
             <span class="text-muted-foreground">{resultLabel(observed())}</span>
             <Show when={eventTime()}>{event =>
               <time datetime={event().at} class="w-full text-muted-foreground">{text(event().label, { time: dateText(event().at) })}</time>
@@ -369,7 +267,6 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
         }}</For></ul>
       </>}}</For>
       <Show when={failed()}><p role="alert">{text("org_recheck_failed")}</p></Show>
-      <Show when={stale()}><p role="alert">{text("org_target_changed")}</p></Show>
       <Show when={data().progress?.stalled}><p class="text-destructive">{text("org_stalled", { count: data().progress!.no_progress_iterations })}</p></Show>
       <Show when={data().ready.length > 0}><p>{text("org_ready")} · {data().ready.join(", ")}</p></Show>
       <For each={data().blocked} keyed={(item) => item.id}>{(item) => <p>
@@ -381,14 +278,14 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
   </Show>
 }
 
-export function Orchestration(props: Navigation & { session: ChatItem }) {
+export function Orchestration(props: { session: ChatItem }) {
   const [snapshot, setSnapshot] = createSignal<Snapshot | undefined>()
   const text = createUiText()
   const [resumed, setResumed] = createSignal("")
-  let recent: { id: string, birth: string, project?: string | null, targets: string } | undefined
+  let recent: { id: string, birth: string, targets: string } | undefined
   const [retry, setRetry] = createSignal(false)
   const [revision, refresh] = createSignal(0)
-  const binding = createMemo(() => JSON.stringify([props.projectId, props.session.id, props.session.createdAtExact ?? props.session.createdAt,
+  const binding = createMemo(() => JSON.stringify([props.session.id, props.session.createdAtExact ?? props.session.createdAt,
     props.session.activity, props.session.isRunning, props.session.lastRunStatus, props.session.runningChildCount, revision()]))
   createEffect(binding, () => {
     const controller = new AbortController()
@@ -397,7 +294,7 @@ export function Orchestration(props: Navigation & { session: ChatItem }) {
     setSnapshot(undefined)
     setRetry(false)
     setResumed("")
-    if (recent?.id !== id || recent.project !== props.projectId) recent = undefined
+    if (recent?.id !== id) recent = undefined
     let failures = 0
     const read = async () => {
       let data: Snapshot | undefined
@@ -413,12 +310,12 @@ export function Orchestration(props: Navigation & { session: ChatItem }) {
       if (controller.signal.aborted) return
       failures = 0
       setRetry(false)
-      if (!data || data.session_id !== id || (data.scoped_actions_v2 && data.scoped_actions_v2.project_id !== props.projectId) || (birth && Date.parse(birth) !== Date.parse(data.created_at))) {
+      if (!data || data.session_id !== id || (birth && Date.parse(birth) !== Date.parse(data.created_at))) {
         setSnapshot(undefined)
         return
       }
       if (data.wait) {
-        recent = { id, birth: data.created_at, project: props.projectId, targets: waiting(data, props.projectId) }
+        recent = { id, birth: data.created_at, targets: waiting(data) }
         setResumed("")
       } else if (recent?.id === id && recent.birth === data.created_at) {
         setResumed(recent.targets)
@@ -427,8 +324,7 @@ export function Orchestration(props: Navigation & { session: ChatItem }) {
       setSnapshot(data)
       if (data.wait || props.session.isRunning ||
           data.delivery_targets?.some(row => row.request.delivery_v3?.background && !row.timed_out &&
-            row.observations.includes("pending") && row.observations.every(v => v === "pending" || v === "satisfied")) ||
-          data.scoped_actions_v2?.items.some(item => item.action === "wait_for_change" || item.action === "route_input")) timer = setTimeout(read, 15000)
+            row.observations.includes("pending") && row.observations.every(v => v === "pending" || v === "satisfied"))) timer = setTimeout(read, 15000)
     }
     void read()
     return () => { controller.abort(); clearTimeout(timer) }
@@ -440,7 +336,7 @@ export function Orchestration(props: Navigation & { session: ChatItem }) {
       </button>
     </Show>
     <Show when={snapshot()?.session_id === props.session.id && snapshot()}>{(data) =>
-      <Details data={data()} resumed={resumed()} projectId={props.projectId} onProjectSession={props.onProjectSession} onProjectBoard={props.onProjectBoard} refresh={() => refresh(value => value + 1)} />
+      <Details data={data()} resumed={resumed()} refresh={() => refresh(value => value + 1)} />
     }</Show>
   </>
 }

@@ -455,7 +455,7 @@ export const shellShared = {
   prompt_content_cc1ab53a: ["提示詞內容", "プロンプトの内容", "Contenu du prompt", "प्रॉम्प्ट की सामग्री"],
   share_new_name: ["新名稱", "新しい名前", "Nouveau nom", "नया नाम"],
   supervisor_sessions_confirm: ["確認變更", "変更の確認", "Confirmer la modification", "बदलाव की पुष्टि करें"],
-  project_work_more: ["載入更多", "さらに読み込む", "Charger plus", "और लोड करें"],
+  action_load_more: ["載入更多", "さらに読み込む", "Charger plus", "और लोड करें"],
   system_prompt_0894b78b: ["系統提示詞", "システムプロンプト", "Instruction système", "सिस्टम प्रॉम्प्ट"],
   first_conversation_next: ["下一步", "次へ", "Suivant", "अगला"],
   preview_13d61fea: ["預覽", "プレビュー", "Aperçu", "पूर्वावलोकन"],

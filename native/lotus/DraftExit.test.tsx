@@ -1,7 +1,6 @@
 import { expect, test, type App } from "nsh/test"
 import { api, composerApp, knownImageRoute, origin, root, supervisor, supervisorRoutes, type Routes } from "./composerHarness"
 import { automaticTextLimit } from "./LocalRecovery"
-import { scope } from "./ProjectParityNetwork"
 import { createExitReview, type ExitReview } from "./DesktopExit"
 
 const warning = "还有草稿只保存在内存中，退出后将丢失。请先返回草稿，另存需要的内容。"
@@ -13,7 +12,7 @@ const quick = "local-chat-456a4efa-dc7c-42e2-b5ef-b9c1383a824a"
 async function start(id: string, routes: Routes = {}, storage: Record<string, string> = {}) {
   const session = { ...root, id: quick, title: "Quick", chat_transport: "local-jsonl" }
   const app = await composerApp(id, {
-    ...knownImageRoute, ...supervisorRoutes(true, scope),
+    ...knownImageRoute, ...supervisorRoutes(true),
     ...(id === supervisor ? {} : { [api + "sessions?kind=root&limit=60&offset=0"]: { body: { sessions: [root, session], total: 2 } } }),
     [api + "sessions/" + quick]: { body: { session } },
     [api + "history/" + quick]: { body: { session_id: quick, messages: [] } },
@@ -39,35 +38,6 @@ async function quit(app: App) {
   await app.waitUntil(() => app.shows("id:modal") || app.shows("text:exited"))
   expect(app.shows("text:exited")).toBe(true)
   expect(app.shows("id:modal")).toBe(false)
-}
-
-for (const next of [false, true]) {
-  test("quit reviews a photo still in the editor after a work reply · new draft=" + next, async () => {
-    const app = await start(supervisor, {
-      ["POST " + api + "chat"]: req => next
-        ? { headers: { "x-hold": "1" }, body: { session_id: supervisor, ingress_seq: 3,
-          message_id: JSON.parse(req.body!).message_id, status: "accepted" } }
-        : { status: 400 },
-    })
-    await paste(app)
-    await app.type(input, "sent first")
-    await ready(app, "id:send")
-    await app.press("id:send")
-    if (next) {
-      await app.waitFor("text:held")
-      await app.waitFor("id:supervisor-sending")
-      await paste(app)
-      await app.type(input, text)
-      await app.press("id:release")
-      await app.waitFor("id:supervisor-saved")
-    } else await app.waitFor("text:工单消息未被接受。草稿已恢复。")
-    await warn(app)
-    await app.keyboard.press("escape")
-    await app.waitUntil(() => !app.shows("id:modal"))
-    expect(app.value(input)).toBe(next ? text : "sent first")
-    expect(app.shows(photo)).toBe(true)
-    expect(sent(app).length).toBe(1)
-  })
 }
 
 for (const where of ["new", "quick", "hidden", "split", "split text", "file"]) {
@@ -168,7 +138,6 @@ test("a quit confirmation cannot cover an edit in another pane or a replacement 
   let marks = [first, second]
   let accepted: ExitReview | undefined
   const review = createExitReview({
-    work: { pending: () => undefined, stopCheck: () => { throw Error("no pending send") } },
     interruptions: () => [],
     drafts: () => marks,
   })

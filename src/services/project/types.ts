@@ -39,8 +39,6 @@ export interface ProjectSummary {
   project_path_status: ProjectPathStatus;
   /** Default for user-started Project chats. Absent on older Bamboo servers. */
   new_chat_worktree?: boolean;
-  /** The owner-visible Project Manager conversation, if provisioned. */
-  project_manager_session_id?: string | null;
   /** Primary path plus additional workspace bindings. */
   workspace_count: number;
   created_at: string;
@@ -104,3 +102,13 @@ export const NO_PROJECT_ID = "__unassigned__";
 
 /** Group key for sessions without a Project in sidebar projections. */
 export const NO_PROJECT_GROUP_KEY = "__no_project__";
+
+export interface DubhiveClient {
+  profile: string
+  device_id: string
+  name: string
+  target_id: string
+  target_name: string
+  target_url?: string | null
+  projects: { id: string; name: string; key: string | null }[]
+}

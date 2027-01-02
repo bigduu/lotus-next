@@ -1,6 +1,6 @@
 import { Check, CirclePause, MessageSquarePlus, Play, Plus, Trash2 } from "@lucide/solid"
 import { createSignal, For, Show } from "solid-js"
-import type { BriefSettings, FollowupAction, FollowupSnapshot, FollowupSource, Watch } from "@services/personalFollowups"
+import type { BriefSettings, FollowupAction, FollowupSnapshot, Watch } from "@services/personalFollowups"
 import { APP_LOCALE_NATIVE_NAMES, isSupportedAppLocale, SUPPORTED_APP_LOCALES } from "@shared/i18n/localeOptions"
 import { createUiText } from "../shell/uiText"
 import { browserLocale, defaultBriefs, fits, ongoing, settingsError, watchLimit, watchRank } from "./model"
@@ -66,15 +66,12 @@ export function BriefForm(props: FormProps) {
 function NewWatch(props: FormProps & { cancel?: () => void }) {
   const text = createUiText()
   const [goal, setGoal] = createSignal("")
-  const [kind, setKind] = createSignal<FollowupSource["kind"]>("agenda")
-  const [ticket, setTicket] = createSignal("")
-  const options: FollowupSource["kind"][] = ["agenda", "ticket", "inbox"]
-  const valid = () => fits(goal(), 500) && (kind() !== "ticket" || !!ticket().trim())
+  const [kind, setKind] = createSignal<"agenda" | "inbox">("agenda")
+  const options = ["agenda", "inbox"] as const
+  const valid = () => fits(goal(), 500)
   const start = () => {
     if (!valid()) return
-    const source = kind()
-    props.apply({ action: "start", goal: goal().trim(), source: source === "ticket"
-      ? { kind: source, ticket_id: ticket().trim() } : { kind: source } })
+    props.apply({ action: "start", goal: goal().trim(), source: { kind: kind() } })
   }
   return <div class="fu-card">
     <label>{text("followups_goal")}
@@ -89,10 +86,6 @@ function NewWatch(props: FormProps & { cancel?: () => void }) {
           onChange={() => setKind(option)} />{text(`followups_source_${option}`)}</label>
       }</For>
     </fieldset>
-    <Show when={kind() === "ticket"}>
-      <label>{text("followups_ticket_id")}<input type="text" value={ticket()} spellcheck={false}
-        onInput={e => setTicket(e.currentTarget.value)} /></label>
-    </Show>
     <p class="fu-consent">{text(`followups_scope_${kind()}`)} {text("followups_consent")}</p>
     <div class="fu-line">
       <button type="button" class="fu-primary" disabled={!valid()} onClick={start}>
@@ -134,7 +127,7 @@ function WatchCard(props: WatchProps & { item: Watch; full: boolean }) {
   return <article class="fu-card">
     <div class="fu-line">
       <span class="fu-tag">{text(`followups_status_${active && props.data.paused ? "queued" : status}`)}</span>
-      <small>{text(`followups_source_${source.kind}`)}{source.kind === "ticket" && ` · ${source.ticket_id}`}</small>
+      <small>{text(`followups_source_${source.kind}`)}</small>
     </div>
     <strong dir="auto">{goal}</strong>
     <Show when={approval}>

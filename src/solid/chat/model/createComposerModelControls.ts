@@ -1,11 +1,11 @@
-import { createEffect, createMemo, createSignal, onSettled, untrack, type Accessor } from "solid-js"
+import { createEffect, createMemo, createSignal, untrack, type Accessor } from "solid-js"
 import { appStore } from "@shared/store/appStore/state"
 import { imageRoute } from "@/lib/chatImageAdmission"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
 import { getRuntimeModelIds, resolveAdmittedModelRef, resolveNewChatModelRef } from "@shared/types/providerConfig"
 import type { ProviderModelRef } from "@shared/types/providerModelRef"
 import { getErrorMessage } from "@services/api/errors"
-import { getSessionCompatibilitySnapshot, isSessionExecutionBlocked, subscribeSessionCompatibility } from "@services/chat/sessionExecutionCompatibility"
+import { isSessionExecutionBlocked } from "@services/chat/sessionExecutionCompatibility"
 import { getRootModeFenceState } from "@/lib/rootModeTransitionState"
 import { createStoreSelector } from "../../state/createStoreSelector"
 import type { createChat } from "../createChat"
@@ -37,15 +37,18 @@ export function createComposerModelControls(input: {
   const providerStatus = createStoreSelector(providerStore, (state) => state.providerStatus)
   const selectedModel = createStoreSelector(appStore, (state) => state.selectedModel)
   const draftEffort = createStoreSelector(appStore, (state) => state.inputStates[input.draftKey()]?.reasoningEffort)
-  const [compatibilityRevision, setCompatibilityRevision] = createSignal(0)
-  onSettled(() => subscribeSessionCompatibility(() => setCompatibilityRevision((value) => value + 1)))
   const ordinarySelection = createMemo(() => {
     const id = sessionId()
     if (!id) return draftEffort() ?? providerSnapshot()?.defaults?.chat?.reasoning_effort ?? "auto"
-    compatibilityRevision()
     const current = input.chat.currentChat
-    const work = getSessionCompatibilitySnapshot(id).workReasoning
-    if (work && work.createdAt === current?.createdAtExact) return work.effort ?? "auto"
+    if (current?.kind === "child" && current.id === id) {
+      const detail = input.chat.executionCompatibility.childReasoning
+      if (detail && detail.createdAt === current.createdAtExact) {
+        const ref = current.config?.model_ref
+        const source = detail.fromModel
+        if (!source || (source.provider === ref?.provider && source.model === ref.model)) return detail.effort ?? "auto"
+      }
+    }
     return current?.config?.reasoningEffort ?? current?.config?.model_ref?.reasoning_effort ?? "auto"
   })
 

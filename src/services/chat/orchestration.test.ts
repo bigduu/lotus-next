@@ -6,9 +6,9 @@ vi.mock("@services/api", () => ({ apiClient: { getOnce: vi.fn() } }))
 
 it("uses the same read-only validation on raw snapshots and on the Web client", async () => {
   const valid = { session_id: "pm", created_at: "2026-12-14T10:00:00Z", ready: [], blocked: [],
-    delivery_status: "untracked", scoped_actions_v2: { project_id: "p", items: [] } }
+    delivery_status: "untracked" }
   for (const row of [valid, null, { ...valid, session_id: "other" }, { ...valid, delivery_targets: [null] },
-    { ...valid, delivery_targets: Array(17).fill({}) }, { ...valid, scoped_actions_v2: { items: [null] } }]) {
+    { ...valid, delivery_targets: Array(17).fill({}) }]) {
     vi.mocked(apiClient.getOnce).mockResolvedValueOnce(row)
     const read = await orchestrationClient.read("pm", new AbortController().signal)
     expect(read).toEqual(row === valid ? row : undefined)
@@ -16,7 +16,7 @@ it("uses the same read-only validation on raw snapshots and on the Web client", 
   }
 })
 
-it("requires all task deliveries to verify and rejects malformed V2 data without a legacy fallback", async () => {
+it("requires all task deliveries to verify and ignores retired scoped actions", async () => {
   const receipt = { request: { delivery_task: "ship", conditions: [{ kind: "pr_merged", target: "1" }] },
     satisfied: true, timed_out: false, observations: ["satisfied"] }
   const snapshot = { session_id: "pm", created_at: "2026-12-13T13:00:00Z", ready: [], blocked: [],
@@ -27,7 +27,7 @@ it("requires all task deliveries to verify and rejects malformed V2 data without
   const read = () => orchestrationClient.read("pm", new AbortController().signal)
   expect(await read()).toEqual(snapshot)
   expect(await read()).toBeUndefined()
-  expect(await read()).toBeUndefined()
+  expect(await read()).toMatchObject(snapshot)
 })
 
 

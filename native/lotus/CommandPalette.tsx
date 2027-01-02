@@ -1,8 +1,5 @@
+import { openDubhive } from "./Dubhive"
 import { product } from "./Product"
-import type { ManagerGoals } from "./ProjectGoalController"
-import { ProjectGoalPanel } from "./ProjectGoalPanel"
-import { type createPersonalReports, showReportButton, reportTitle } from "./ProjectReportsController"
-import { ProjectReportsPanel } from "./ProjectReportsPanel"
 import { runProjectDream, canDream, dreamRunning } from "./ProjectDream"
 import { DialogFrame, hasOpenDialog, Icon, IconButton, Menu, TextField, type Choice } from "../lotus-kit"
 import { loopback } from "./LocalChat"
@@ -159,15 +156,13 @@ function Search(p: { chat: Conversation; close: () => void; commands: () => Choi
     </DialogFrame>
   )
 }
-export function Commands(p: { chat: Conversation; goals: ManagerGoals; secondaryGoals: ManagerGoals; reports: ReturnType<typeof createPersonalReports>; split: boolean; toggleSplit: () => void }) {
+
+export function Commands(p: { chat: Conversation; split: boolean; toggleSplit: () => void }) {
   const c = p.chat,
     open = signal(false),
     history = signal(false),
     search = c.palette,
     exporting = signal(false)
-  const goals = p.goals
-  const reports = p.reports
-  const reportLabel = () => reportTitle(reports.unread())
   const active = () => !!c.selected(),
     locked = () => c.connecting() || c.busy()
   const options = (): Choice[] => [
@@ -178,8 +173,7 @@ export function Commands(p: { chat: Conversation; goals: ManagerGoals; secondary
     { id: "projects", label: shell("projects"), disabled: !c.base() || locked() },
     ...(scheduledRoot(c) ? [{ id: "schedule-history", label: text("schedule_history"),
       disabled: locked() || c.loading() || c.peerLocked() }] : []),
-    ...(goals.entry() ? [{ id: "project-goals", label: text("goals_title"), disabled: locked() }] : []),
-    ...(reports.entry() ? [{ id: "project-reports", label: reportLabel(), disabled: locked() }] : []),
+    ...(c.owner() ? [{ id: "dubhive", label: text("dubhive_board_title"), disabled: locked() }] : []),
     ...(c.owner() && c.features().includes(roomFeature)
       ? [{ id: "discussions", label: text("discussion_title") }]
       : []),
@@ -241,19 +235,15 @@ export function Commands(p: { chat: Conversation; goals: ManagerGoals; secondary
     }
   }
   const run = (key: string) => {
-    if (p.secondaryGoals.opened()) return
-    if (goals.opened() || reports.opened() || history()) return
+    if (history()) return
     if (!options().some((v) => v.id === key && !v.disabled)) return
     close()
     switch (key) {
       case "schedule-history":
         history.set(true)
         break
-      case "project-goals":
-        goals.open()
-        break
-      case "project-reports":
-        reports.open()
+      case "dubhive":
+        void openDubhive(c)
         break
       case "dream":
         void runProjectDream(c)
@@ -309,20 +299,8 @@ export function Commands(p: { chat: Conversation; goals: ManagerGoals; secondary
   )
   return (
     <View class="flex-row items-center">
-      <If when={!!goals.entry() && !p.split && windowSize().width >= 1160}>
-        <IconButton id="open-project-goals" icon="target" label={text("goals_title")} disabled={locked()} onPress={goals.open} />
-      </If>
-      <If when={!!reports.entry() && showReportButton(p.split)}>
-        <View class="items-center">
-          <IconButton id="open-project-reports" icon="list" label={reportLabel()} disabled={locked()} onPress={reports.open} />
-          <If when={!!reports.unread()}>
-            <View style={{ pointerEvents: "none" }} class="absolute right-0 top-0 rounded-full bg-primary px-1">
-              <Text testID="project-reports-unread" class="text-xs font-medium text-primary-foreground">
-                {(reports.unread() ?? 0) > 99 ? "99+" : String(reports.unread())}
-              </Text>
-            </View>
-          </If>
-        </View>
+      <If when={c.owner() && !p.split && windowSize().width >= 1160}>
+        <IconButton id="open-dubhive" icon="target" label={text("dubhive_board_title")} disabled={locked()} onPress={() => void openDubhive(c)} />
       </If>
       <Menu
         id="chat-menu"
@@ -350,12 +328,6 @@ export function Commands(p: { chat: Conversation; goals: ManagerGoals; secondary
       </If>
       <If when={history()}>
         <ScheduleHistory chat={c} close={() => history.set(false)} />
-      </If>
-      <If when={goals.opened() && !!goals.entry()}>
-        <ProjectGoalPanel scope={goals.entry()!} close={goals.close} />
-      </If>
-      <If when={reports.opened() && !!reports.entry()}>
-        <ProjectReportsPanel scope={reports.entry()!} close={reports.close} />
       </If>
     </View>
   )

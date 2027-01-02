@@ -29,7 +29,7 @@ const categories = ["approval", "running", "unread"] as const
 type Kind = (typeof categories)[number]
 const label = (kind: Kind) =>
   ({
-    approval: tr("project_work_approval"),
+    approval: tr("status_approval_required"),
     running: tr("running_1f0eb99b"),
     unread: l("未读", "Unread", "未讀", "未読", "Non lus", "अपठित"),
   })[kind]

@@ -1,8 +1,8 @@
-import { createRoot, createSignal, flush } from "solid-js"
+import { createRoot, createSignal, flush, onSettled } from "solid-js"
 import { afterEach, expect, it, vi } from "vitest"
 import { DEFAULT_SUPERVISOR_SESSION_ID } from "@/lib/supervisor"
 import { agentClient } from "@services/chat/AgentService"
-import { clearSessionCompatibilityObservations, readSessionExecutionDetail } from "@services/chat/sessionExecutionCompatibility"
+import { clearSessionCompatibilityObservations, getSessionCompatibilitySnapshot, readSessionExecutionDetail, subscribeSessionCompatibility } from "@services/chat/sessionExecutionCompatibility"
 import { appStore } from "@shared/store/appStore/state"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
 import type { ProviderInstance, ProviderInstancesConfig } from "@shared/types/providerConfig"
@@ -43,10 +43,13 @@ function mountModels(initial: ChatItem | null = null, liveModelSelection = false
   const controls = createRoot((cleanup) => {
     dispose = cleanup
     type Chat = ReturnType<typeof createChat>
+    const [revision, setRevision] = createSignal(0)
+    onSettled(() => subscribeSessionCompatibility(() => setRevision((value) => value + 1)))
     const ports: Partial<Chat> = {
       get currentSessionId() { return sessionId() },
       get currentChat() { return current() },
       executionCompatibility: {
+        get childReasoning() { revision(); return getSessionCompatibilitySnapshot(sessionId()).childReasoning },
         blocked: false, observed: true, legacy: true, loading: false, readError: false, report: null, refresh: async () => {},
       },
     }
@@ -202,15 +205,17 @@ it("stages an existing Root choice until the exact session confirms it", async (
   expect(thinking.teamEnabled).toBe(false)
 })
 
-it("keeps saved Work effort after a title update and binds it to its recorded lifetime", async () => {
-  const id = `ticket-${"a".repeat(32)}`
+it.each([
+  ["ordinary-child", "ordinary-root"],
+  [`ticket-${"a".repeat(32)}`, DEFAULT_SUPERVISOR_SESSION_ID],
+])("shows the latest reasoning detail only for the same child lifetime %s", async (id, parent) => {
   const createdAt = "2026-11-19T00:00:00Z"
   const chat: ChatItem = {
     id, kind: "child", title: "Work", createdAt: Date.parse(createdAt), createdAtExact: createdAt, updatedAt: createdAt,
     messages: [], config: { systemPromptId: "", baseSystemPrompt: "", lastUsedEnhancedPrompt: null, reasoningEffort: "low" },
   }
   const read = vi.spyOn(agentClient, "getSession").mockResolvedValue({ session: {
-    id, kind: "child", parent_session_id: DEFAULT_SUPERVISOR_SESSION_ID, created_at: createdAt, reasoning_effort: "max",
+    id, kind: "child", parent_session_id: parent, created_at: createdAt, reasoning_effort: "max",
   } } as Awaited<ReturnType<typeof agentClient.getSession>>)
   const { controls: pane, setCurrent } = mountModels(chat)
   expect(pane.thinking.ordinaryValue).toBe("low")
@@ -227,6 +232,30 @@ it("keeps saved Work effort after a title update and binds it to its recorded li
   setCurrent({ ...chat, createdAtExact: "2026-11-19T00:02:00Z" })
   flush()
   expect(pane.thinking.ordinaryValue).toBe("low")
+})
+
+it("does not carry a child model's effort across model or provider changes", async () => {
+  const id = "child-model"
+  const createdAt = "2026-11-19T00:00:00Z"
+  const model = { provider: "p", model: "a" }
+  const chat: ChatItem = {
+    id, kind: "child", title: "Child", createdAt: Date.parse(createdAt), createdAtExact: createdAt, updatedAt: createdAt,
+    messages: [], config: { systemPromptId: "", baseSystemPrompt: "", lastUsedEnhancedPrompt: null, model_ref: model },
+  }
+  vi.spyOn(agentClient, "getSession").mockResolvedValue({ session: {
+    id, kind: "child", parent_session_id: "parent", created_at: createdAt, model: "a", model_ref: { ...model, reasoning_effort: "max" as const },
+    title: id, title_version: 0, pinned: false, root_session_id: "parent", spawn_depth: 1,
+    updated_at: createdAt, last_activity_at: createdAt, message_count: 0, has_attachments: false, is_running: false,
+  } } as Awaited<ReturnType<typeof agentClient.getSession>>)
+  const { controls, setCurrent } = mountModels(chat)
+  await readSessionExecutionDetail(id)
+  flush()
+  expect(controls.thinking.ordinaryValue).toBe("max")
+  for (const ref of [{ ...model, model: "b" }, { ...model, provider: "q" }]) {
+    setCurrent({ ...chat, config: { ...chat.config!, model_ref: ref } })
+    flush()
+    expect(controls.thinking.ordinaryValue).toBe("auto")
+  }
 })
 
 it("keeps an existing Child's saved provider and model visible", () => {

@@ -1,3 +1,4 @@
+/// <reference types="node" />
 import { crc32 as reference } from "node:zlib"
 import { expect, it } from "vitest"
 import { crc32 } from "./crc32"

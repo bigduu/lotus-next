@@ -341,50 +341,6 @@ function workRoutes() {
   return network
 }
 
-test("work replies require owner and retry the original delivery after a missing receipt", async () => {
-  const network = workRoutes()
-  const ids: string[] = []
-  network["POST " + base + "/api/v1/chat"] = (request) => {
-    const body = JSON.parse(request.body!)
-    expect(body.message).toBe("回复请求")
-    expect(body.session_id).toBe("one")
-    expect(body.thread_id).toBe("work-1")
-    expect(body.in_reply_to).toBe("request-2")
-    expect(body.correlation_id).toBe(body.message_id)
-    expect(new Headers(request.headers).get("idempotency-key")).toBe(body.message_id)
-    ids.push(body.message_id)
-    return {
-      body: {
-        session_id: "one",
-        message_id: body.message_id,
-        status: "accepted",
-        ...(ids.length > 1 ? { ingress_seq: 2 } : {}),
-      },
-    }
-  }
-  const app = await open("./ChatFixture.tsx", {
-    platform: "macos",
-    network,
-    storage: { "lotus.backend": base, ["lotus.session." + base]: "one" },
-  })
-  await app.waitFor("text:auto")
-  await app.waitUntil(() => app.enabled("id:reference-work"))
-  await app.press("id:reference-work")
-  await app.waitFor("text:核对工单")
-  await app.press("id:owner")
-  await app.waitFor("text:无管理权限")
-  await app.press("id:submit-work")
-  expect(app.requests().filter((r) => r.method === "POST").length).toBe(0)
-  await app.press("id:owner")
-  await app.press("id:submit-work")
-  await app.waitFor("text:工单回复尚未确认，请核对会话后使用同一草稿重试")
-  expect(app.shows("text:核对工单")).toBe(true)
-  await app.press("id:submit-work")
-  await app.waitFor("text:未引用工单")
-  expect(ids.length).toBe(2)
-  expect(ids[0]).toBe(ids[1])
-})
-
 test("permission write uses only the observed revision and never replays a conflict", async () => {
   const network = routes()
   network["PATCH " + endpoint] = (request) => {
@@ -442,7 +398,7 @@ test("failed starts keep the admitted input and never resume another turn", asyn
 })
 
 for (const action of ["reload-session", "restore", "pin-session", "change-model"])
-  test("a recycled Actor cannot inherit an unsent work reply or block input after " + action, async () => {
+  test("a recycled Actor cannot inherit an unsent draft or block input after " + action, async () => {
     let replaced = false
     const network = workRoutes()
     network[endpoint] = () => ({
@@ -465,21 +421,21 @@ for (const action of ["reload-session", "restore", "pin-session", "change-model"
       },
     })
     await app.waitFor("text:Old actor")
-    await app.waitUntil(() => app.enabled("id:reference-work"))
-    await app.press("id:reference-work")
-    await app.waitFor("text:核对工单")
+    await app.waitUntil(() => app.enabled("id:stage-draft"))
+    await app.press("id:stage-draft")
+    await app.waitFor("text:原会话的草稿")
     replaced = true
     await app.press("id:" + action)
     await app.waitFor("text:New actor")
     await app.waitFor("text:旧稿已隔离")
     expect(app.shows("text:进行中")).toBe(false)
     expect(app.requests().some((req) => req.method === "PATCH")).toBe(false)
-    expect(app.shows("text:未引用工单")).toBe(true)
-    await app.press("id:submit-work")
+    expect(app.shows("text:空草稿")).toBe(true)
+    await app.press("id:submit-draft")
     expect(app.requests().filter((r) => r.method === "POST")).toEqual([])
   })
 
-test("pin cannot promote a replacement over a restored work draft after the first read fails", async () => {
+test("pin cannot promote a replacement over a restored draft after the first read fails", async () => {
   let replaced = false
   let failNext = false
   const network = workRoutes()
@@ -505,9 +461,9 @@ test("pin cannot promote a replacement over a restored work draft after the firs
     storage: { "lotus.backend": base, ["lotus.session." + base]: "one" },
   })
   await app.waitFor("text:Old actor")
-  await app.waitUntil(() => app.enabled("id:reference-work"))
-  await app.press("id:reference-work")
-  await app.waitFor("text:核对工单")
+  await app.waitUntil(() => app.enabled("id:stage-draft"))
+  await app.press("id:stage-draft")
+  await app.waitFor("text:原会话的草稿")
   replaced = true
   await app.press("id:leave-session")
   await app.waitFor("text:New actor")
@@ -518,8 +474,8 @@ test("pin cannot promote a replacement over a restored work draft after the firs
   await app.waitFor("text:New actor")
   expect(app.requests().some((req) => req.method === "PATCH")).toBe(false)
   await app.waitFor("text:旧稿已隔离")
-  await app.waitFor("text:未引用工单")
-  await app.press("id:submit-work")
+  await app.waitFor("text:空草稿")
+  await app.press("id:submit-draft")
   expect(app.requests().filter((r) => r.method === "POST")).toEqual([])
 })
 
@@ -536,28 +492,7 @@ test("reloading the selected row keeps the calling menu busy through its list re
   await app.press("id:pin-session")
   expect(app.requests().some((req) => req.method === "PATCH")).toBe(false)
   await app.press("id:end-reload")
-  await app.waitFor("text:发送工单回复")
-})
-
-test("a ticket reference cannot erase backups from another session lifetime", async () => {
-  const network = workRoutes()
-  const key = "lotus.composer.recovery.v1", actor = "a6".repeat(32)
-  const now = { origin: base, actor, resource: "one", created: created_at, value: "current note", at: Date.now() - 1000 }
-  const earlier = { ...now, created: "2026-12-19T02:59:59Z", value: "earlier note" }
-  const different = { ...now, actor: "b7".repeat(32), value: "another identity" }
-  network[endpoint] = { headers: { etag: '"5"' }, body: { session: {
-    ...session, created_at, root_mode_birth_token: actor, root_mode_transition_epoch: 0,
-  } } }
-  const app = await open("./ChatFixture.tsx", {
-    platform: "macos", network,
-    storage: { "lotus.backend": base, ["lotus.session." + base]: "one", [key]: JSON.stringify([now, earlier, different]) },
-  })
-  await app.waitFor("text:初始标题")
-  await app.waitUntil(() => app.enabled("id:reference-work"))
-  await app.press("id:reference-work")
-  await app.waitFor("text:核对工单")
-  await app.waitUntil(() => !(app.storage()[key] || "").includes("current note"))
-  expect(JSON.parse(app.storage()[key] || "[]")).toEqual([earlier, different])
+  await app.waitFor("text:发送草稿")
 })
 
 for (const action of ["pin-session", "change-model"])
@@ -582,14 +517,14 @@ for (const action of ["pin-session", "change-model"])
       platform: "macos", network, storage: { "lotus.backend": base, ["lotus.session." + base]: "one" },
     })
     await app.waitFor("text:初始标题")
-    await app.waitUntil(() => app.enabled("id:reference-work"))
-    await app.press("id:reference-work")
-    await app.waitFor("text:核对工单")
+    await app.waitUntil(() => app.enabled("id:stage-draft"))
+    await app.press("id:stage-draft")
+    await app.waitFor("text:原会话的草稿")
     dated = true
     await app.press("id:" + action)
     await app.waitUntil(() => !app.shows("text:进行中"))
     expect(app.requests().some(request => request.method === "PATCH")).toBe(false)
     await app.waitFor("text:旧稿已隔离")
-    expect(app.shows("text:未引用工单")).toBe(true)
+    expect(app.shows("text:空草稿")).toBe(true)
     expect(app.requests().some(request => request.method === "POST")).toBe(false)
   })

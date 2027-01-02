@@ -10,7 +10,6 @@ import { checkOwner, groups, glyph, title, filterGroups, hintFor } from "./setti
 import type { DesktopUpdates } from "./DesktopUpdates"
 import type { startDesktop } from "./DesktopEngine"
 import { SwitchBack } from "./HandoffScreen"
-import { workExitWarning } from "./SupervisorDelivery"
 import { GeneralSettings } from "./GeneralSettings"
 import { ProviderSettings } from "./ProviderSettings"
 import { CatalogSettings } from "./CatalogSettings"
@@ -187,7 +186,6 @@ function ConnectionSettings(props: {
             description={leaving()?.review ? nativeText("credentialReviewWarning") : nativeText("disconnectWarning")}
             detail={[
               leaving()?.review && !leaving()?.review?.suspend && c.base() ? nativeText("disconnectWarning") : "",
-              c.supervisor?.unsaved() ? workExitWarning() : "",
             ].filter(Boolean).join("\n")}
             action={leaving()?.review ? nativeText("credentialReviewAction") :
               leaving()?.action === "connect" ? nativeText("reconnect") : nativeText("confirmDisconnect")}

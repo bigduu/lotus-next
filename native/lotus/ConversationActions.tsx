@@ -350,7 +350,6 @@ function GuidancePanel(props: { ctx: ActionContext }) {
   const { c, info, active, api, disabled, write, refresh, changed, target } = props.ctx
   const extras = () =>
     Boolean(
-      c.workReference?.() || c.supervisor?.blocked() ||
       c.photoOffer?.() ||
       c.files?.items().length ||
       c.files?.pending() ||
@@ -389,8 +388,7 @@ function GuidancePanel(props: { ctx: ActionContext }) {
       ),
     ]
   })
-  const canGuide = () => c.running() && !info()?.waiting && !c.supervisor?.pending() &&
-    !(c.supervisor?.channel.state() && (info()?.mode === "ultra" || c.workReference?.()))
+  const canGuide = () => c.running() && !info()?.waiting
   const scope = () => c.owner?.() && !c.routingStale?.() ? withdrawalScope(info()) : undefined
   const binding = () => ({
     scope: scope(), subject: withdrawalSubject(info()), profile: nativeProfileScope(target.base), service: c.capabilities?.(),

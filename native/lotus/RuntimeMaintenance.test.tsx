@@ -203,137 +203,19 @@ for (const [outcome, reply, description] of [
     ).toEqual([endpoint + "/clear"])
   })
 
-const path = api + "projects/p1/scan"
-const project = { id: "p1", name: "项目一", status: "active", revision: 2 }
-const scanStatus = {
-  project_id: "p1",
-  mode: "off",
-  model: null,
-  model_required: false,
-  available: true,
-  in_flight: false,
-}
-async function scan(routes: Network = {}, manual = false) {
+test("owner settings ignore legacy project scan capabilities and never poll the Host", async () => {
   const app = await open("./RuntimeFixture.tsx", {
     width: 610,
-    clock: manual ? {} : undefined,
     height: 860,
     network: {
       [api + "bootstrap"]: { body: bootstrap },
       [api + "bamboo/config"]: config,
-      [api + "projects"]: {
-        body: {
-          projects: [
-            project,
-            { ...project, id: "p2", name: "项目二" },
-            { ...project, id: "old", name: "归档项目", status: "archived" },
-          ],
-        },
-      },
-      [path]: { body: scanStatus },
-      ...routes,
+      [api + "projects"]: { body: { projects: [{ id: "p1", name: "项目一", status: "active", revision: 2 }] } },
     },
   })
+  await app.press("id:owner")
+  await app.waitFor("text:完整摘要")
   expect(app.shows("id:scan-refresh")).toBe(false)
-  await app.press("id:owner")
-  await app.waitUntil(() => app.enabled("id:scan-refresh"))
-  expect(app.requests().some((r) => r.url === path)).toBe(false)
-  await app.press("id:scan-refresh")
-  return app
-}
-test("active projects are selectable and scan commands require review and matching readback", async () => {
-  let mode = "off"
-  const app = await scan({
-    [path]: () => ({ body: { ...scanStatus, mode } }),
-    ["POST " + path]: (r) => {
-      const action = JSON.parse(r.body!).action
-      mode = action === "disable" ? "off" : action === "pause" ? "paused" : "enabled"
-      return { body: { ...scanStatus, mode } }
-    },
-  })
-  await app.waitUntil(() => app.enabled("id:scan-primary"))
-  await app.press("id:scan-project")
-  await app.waitFor("role:option[项目二]")
-  expect(app.shows("role:option[归档项目]")).toBe(false)
-  await app.keyboard.press("escape")
-  await app.press("id:scan-primary")
-  await app.waitFor("id:cancel")
-  await app.press("id:cancel")
-  expect(app.requests().filter((r) => r.method === "POST").length).toBe(0)
-  for (const action of ["enable", "pause", "resume", "disable"]) {
-    await app.press("id:scan-" + (action === "disable" ? "disable" : "primary"))
-    await app.waitFor("id:confirm")
-    await app.press("id:confirm")
-    await app.waitFor("text:已核对项目扫描状态。")
-    const calls = app.requests().filter((r) => r.url === path)
-    expect(calls.slice(-3).map((r) => r.method)).toEqual(["GET", "POST", "GET"])
-    expect(JSON.parse(calls[calls.length - 2].body!)).toEqual({ action })
-  }
-})
-
-for (const [reason, s] of [
-  ["model", { model_required: true }],
-  ["dispatch", { available: false }],
-] as const)
-  test("scan requires " + reason, async () => {
-    const app = await scan({ [path]: { body: { ...scanStatus, ...s } } })
-    await app.waitFor("id:scan-primary")
-    expect(app.enabled("id:scan-primary")).toBe(false)
-  })
-test("switching projects fetches the new status and rejects wrong project IDs", async () => {
-  const app = await scan({ [api + "projects/p2/scan"]: { body: scanStatus } })
-  await app.waitFor("id:scan-primary")
-  await app.press("id:scan-project")
-  await app.press("role:option[项目二]")
-  await app.waitFor("id:scan-notice")
   expect(app.shows("id:scan-primary")).toBe(false)
-})
-for (const outcome of ["changed", "archived", "lost"] as const)
-  test("scan control fails closed when " + outcome, async () => {
-    let reviewed = false
-    const app = await scan({
-      [api + "projects"]: () => ({
-        body: { projects: [{ ...project, status: reviewed && outcome === "archived" ? "archived" : "active" }] },
-      }),
-      [path]: () => ({ body: { ...scanStatus, mode: reviewed && outcome === "changed" ? "paused" : "off" } }),
-      ["POST " + path]: { body: { ...scanStatus, mode: "enabled" } },
-    })
-    await app.waitUntil(() => app.enabled("id:scan-primary"))
-    await app.press("id:scan-primary")
-    await app.waitFor("id:confirm")
-    reviewed = true
-    await app.press("id:confirm")
-    await app.waitFor("id:scan-notice")
-    expect(app.shows("id:scan-primary")).toBe(false)
-    expect(app.requests().filter((r) => r.method === "POST").length).toBe(outcome === "lost" ? 1 : 0)
-  })
-
-test("stale polling cannot override the new project or continue after leaving system settings", async () => {
-  let reads = 0
-  const app = await scan(
-    {
-      [path]: () => (++reads === 1 ? { body: scanStatus } : { delay: 1700, body: { ...scanStatus, mode: "enabled" } }),
-      [api + "projects/p2/scan"]: { body: { ...scanStatus, project_id: "p2", mode: "paused" } },
-    },
-    true,
-  )
-  await app.waitFor("id:scan-primary")
-  await app.clock!.fastForward(8001)
-  await app.waitUntil(() => reads === 2)
-  await app.press("id:scan-project")
-  await app.press("role:option[项目二]")
-  await app.waitFor("text:恢复扫描")
-  await app.wait(2100)
-  expect(app.shows("text:恢复扫描")).toBe(true)
-  await app.press("id:owner")
-  const count = app.requests().length
-  await app.clock!.fastForward(16000)
-  expect(app.requests().length).toBe(count)
-})
-
-test("unsupported scanning hides controls and never reveals server text", async () => {
-  const app = await scan({ [path]: { status: 404, body: { error: "private-detail" } } })
-  await app.waitFor("text:" + uiZhCn.project_scan_unsupported)
-  expect(app.shows("id:scan-primary")).toBe(false)
-  expect(app.texts().join("").includes("private-detail")).toBe(false)
+  expect(app.requests().some((r) => r.url.includes("/scan"))).toBe(false)
 })
