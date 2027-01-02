@@ -2157,6 +2157,11 @@ export const uiEnUs = {
   "workflow_run_failure_storage": "Workflow storage is unavailable.",
 
   "provider_experiments": "Experimental features",
+  "provider_magpie_sessions": "Magpie session grouping",
+  "provider_magpie_sessions_hint": "Bamboo already identifies sessions to recognized local Magpie gateways. For another compatible gateway, you can add X-Magpie-Session. After you save, this provider can link requests by a stable session hash. Each child gets its own hash.",
+  "provider_magpie_sessions_insert": "Insert session header",
+  "provider_magpie_sessions_remove": "Remove session header",
+  "provider_magpie_sessions_merge": "Keep your existing rules. To change grouping, add or remove this header in common.headers and save.",
   "provider_experiments_litellm": "LiteLLM protocol adapter",
   "provider_experiments_litellm_hint": "Save to apply to this provider. Turning it off restores Bamboo’s original adapter.",
   "runtime_models_legacy_assignments": "Legacy model assignments",

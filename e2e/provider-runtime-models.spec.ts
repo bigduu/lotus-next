@@ -102,7 +102,9 @@ for (const action of ["add", "edit"] as const) {
       const submittedLabel = "Submitted relay"
       const submittedBaseUrl = "https://relay.example.test/v1"
       const submittedKey = "fixture-provider-key"
-      const submittedOverrides = '{"common":{"headers":{"X-Fixture":"saved"}}}'
+      const submittedOverrides = action === "add"
+        ? JSON.stringify({ common: { headers: { "X-Magpie-Session": { type: "format", template: "{session_affinity}" } } } }, null, 2)
+        : '{"common":{"headers":{"X-Fixture":"saved"}}}'
       const otherFields = [baseUrl, apiKey, enabled, overrides, ...(action === "add" ? [vendor] : [])]
 
       await name.fill(submittedLabel)
@@ -110,7 +112,18 @@ for (const action of ["add", "edit"] as const) {
       await apiKey.fill(submittedKey)
       await expect(page.getByTestId("runtime-models-editor")).toHaveCount(0)
       await page.getByRole("button", { name: "高级设置", exact: true }).click()
-      await overrides.fill(submittedOverrides)
+      if (action === "add") {
+        await expect(overrides).toHaveValue("")
+        await page.getByText("Magpie 会话分组", { exact: true }).click()
+        await page.getByRole("button", { name: "填入会话请求头" }).click()
+        await expect(overrides).toHaveValue(submittedOverrides)
+        expect(writes).toHaveLength(0)
+      } else {
+        await overrides.fill(submittedOverrides)
+        await page.getByText("Magpie 会话分组", { exact: true }).click()
+        await expect(page.getByText(/common\.headers/)).toBeVisible()
+        await expect(page.getByRole("button", { name: "填入会话请求头" })).toHaveCount(0)
+      }
       await save.focus()
       await page.keyboard.press("Enter")
       try {

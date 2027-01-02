@@ -29,6 +29,8 @@ import { addressOrigin, BaseUrlField, CredentialField, defaultBase, presetFields
 import "./providerConnection.css"
 
 const UNSET = "__unset__"
+const magpieHeader = { "X-Magpie-Session": { type: "format", template: "{session_affinity}" } }
+const magpieOverrides = JSON.stringify({ common: { headers: magpieHeader } }, null, 2)
 const REASONING = [
   ["none", "reasoning_none"], ["low", "low_aa9e366f"], ["medium", "medium_a567bdaa"],
   ["high", "high_b1c27820"], ["xhigh", "extra_high_392d0dce"], ["max", "max_9730c15f"],
@@ -139,6 +141,13 @@ export function InstanceEditor(props: InstanceEditorProps) {
     if (!locked()) { setDraft(change); setError(null) }
   }
   const patch = (changes: Partial<Draft>) => changeDraft((current) => ({ ...current, ...changes }))
+  // Only replace an empty editor or our exact template. Never parse and
+  // rewrite user rules, including differently cased headers or partial JSON.
+  const hasTemplate = () => draft().requestOverridesJson.trim() === magpieOverrides
+  const toggleTemplate = () => {
+    if (hasTemplate()) patch({ requestOverridesJson: "" })
+    else if (!draft().requestOverridesJson.trim()) patch({ requestOverridesJson: magpieOverrides })
+  }
   const changeName = (label: string) => {
     if (locked()) return
     setHasCustomName(label.trim().length > 0)
@@ -522,6 +531,22 @@ export function InstanceEditor(props: InstanceEditorProps) {
                         placeholder='{"common":{"headers":{"X-Custom":"value"}}}'
                         onInput={(event) => patch({ requestOverridesJson: event.currentTarget.value })} />
                     </label>
+                    <Show when={type() !== "bodhi"}>
+                      <details class="text-xs leading-relaxed">
+                        <summary class="cursor-pointer font-medium">{text("provider_magpie_sessions")}</summary>
+                        <p class="my-2 text-muted-foreground">{text("provider_magpie_sessions_hint")}</p>
+                        <Show when={!draft().requestOverridesJson.trim() || hasTemplate()} fallback={
+                          <div class="space-y-1">
+                            <p>{text("provider_magpie_sessions_merge")}</p>
+                            <code class="select-all break-all">{JSON.stringify(magpieHeader)}</code>
+                          </div>
+                        }>
+                          <Button type="button" size="sm" variant="outline" disabled={locked()} onClick={toggleTemplate}>
+                            {text(hasTemplate() ? "provider_magpie_sessions_remove" : "provider_magpie_sessions_insert")}
+                          </Button>
+                        </Show>
+                      </details>
+                    </Show>
                     <Show when={typeof litellmWireTypes() === "boolean"}>
                       <fieldset class="py-2">
                         <legend class="text-xs font-medium">{text("provider_experiments")}</legend>
