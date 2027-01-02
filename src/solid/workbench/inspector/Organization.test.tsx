@@ -489,6 +489,47 @@ it("rechecks only a Host-issued requirement reference and preserves the evidence
 })
 
 
+it("keeps each deployment environment in the handoff and drops old jobs when waiting again", async () => {
+  const item = delivery("reader")
+  const finishedAt = "2026-12-12T18:00:00.123+08:00"
+  const deployment = (environment: number, job: number) => ({
+    request: { delivery: true, delivery_task: "release", repository: "example/lotus", head: "a".repeat(40),
+      delivery_v3: { id: "deploy-" + environment, revision: 1, source: { provider: "gitlab" as const,
+        instance: "gitlab.com", project_id: 72, environment_id: environment } },
+      conditions: [{ kind: "deployment_succeeded", target: String(job + 10) }] },
+    observations: ["satisfied"], timed_out: false, satisfied: true,
+    evidence: { "0": { deployment: { jobId: job, finishedAt } } },
+  })
+  const staging = deployment(81, 25)
+  const production = deployment(82, 26)
+  vi.mocked(orchestrationClient.read)
+    .mockResolvedValueOnce({ ...item, delivery: staging, delivery_status: "verified", delivery_targets: [staging, production] })
+    .mockResolvedValueOnce({ ...item, delivery: staging, delivery_targets: [staging,
+      { ...production, timed_out: true, satisfied: false, observations: ["pending"] }],
+      wait: { reason: "conditions", waited_on: ["35"], elapsed_seconds: 2, until: staging.request } })
+  dispose = render(() => <Organization session={session("reader")} />, mount())
+  await settle()
+  expect(handoff()?.value).toContain(`Environment #81 · Job #25 · Finished ${finishedAt}`)
+  expect(handoff()?.value).toContain(`Environment #82 · Job #26 · Finished ${finishedAt}`)
+  for (const [locale, expected] of [
+    ["fr-FR", "Environnement n° 81 · Job n° 25 · Fin le "],
+    ["hi-IN", "एनवायरमेंट #81 · जॉब #25 · समाप्ति का समय "],
+    ["ja-JP", "環境 #81 · ジョブ #25 · 終了日時 "],
+    ["zh-TW", "環境 #81 · 作業 #25 · 結束於 "],
+    ["zh-CN", "环境 #81 · 作业 #25 · 结束于 "],
+  ] as const) {
+    await changeLocale(locale)
+    await settle()
+    expect(handoff()?.value).toContain(expected + finishedAt)
+  }
+  document.querySelector<HTMLButtonElement>("[data-orchestration] button")!.click()
+  await settle()
+  expect(handoff()?.value).toContain("环境 #81")
+  expect(handoff()?.value).toContain("环境 #82")
+  expect(handoff()?.value).not.toContain("作业 #")
+  expect(handoff()?.value).not.toContain(finishedAt)
+})
+
 it("shows the historical deployment job and leaves an unproven digest open in both languages", async () => {
   const item = delivery("reader")
   const request = { ...item.delivery!.request, base: undefined, delivery: true, delivery_task: "release",

@@ -36,6 +36,15 @@ const details = {
   rate_limited: "org_rate_limited", merge_unproven: "org_merge_unproven", environment_mismatch: "org_environment_mismatch",
 } as const
 
+function deploymentEnvironment(request: Until) {
+  const source = request.delivery_v3?.source
+  return source?.provider === "gitlab" ? source.environment_id : undefined
+}
+
+function eventTimestamp(value: unknown): value is string {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value))
+}
+
 function requirementTitle(request: Until) {
   const spec = request.delivery_v3
   const source = spec?.source
@@ -199,7 +208,7 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
     if (!closed && kind !== "pr_merged" && kind !== "change_merged") return
     const proof = receipt?.evidence?.[index]
     const at = closed ? proof?.closedAt : proof?.mergedAt
-    if (typeof at !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(at) || !Number.isFinite(Date.parse(at))) return
+    if (!eventTimestamp(at)) return
     return { at, label: closed ? "org_closed_at" : "org_merged_at" } as const
   }
   const handoff = createMemo(() => {
@@ -209,6 +218,17 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
     for (const { source, request, receipt, observations } of plans()) {
       if ((source === "last" || source === "active") && !request.delivery) continue
       if (request.repository || request.delivery_v3) lines.push(requirementTitle(request))
+      const environment = deploymentEnvironment(request)
+      if (environment) {
+        const fields = [text("org_deployment_environment", { id: String(environment) })]
+        const deployment = source !== "active" && receipt?.satisfied && !receipt.timed_out &&
+          observations[0] === "satisfied" && request.conditions[0]?.target !== "unbound"
+          ? receipt.evidence?.[0]?.deployment : undefined
+        const job = deployment?.jobId
+        if (job && Number.isSafeInteger(job) && job > 0) fields.push(text("org_deployment_job", { id: String(job) }))
+        if (eventTimestamp(deployment?.finishedAt)) fields.push(text("org_deployment_finished", { time: deployment.finishedAt }))
+        lines.push(fields.join(" · "))
+      }
       if (request.conditions[0]?.target === "unbound") lines.push(text("org_awaiting_binding"))
       if (source !== "active" && receipt?.timed_out) lines.push(text("org_expired"))
       for (const [index, item] of request.conditions.entries()) {
@@ -287,10 +307,7 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
         const checked = () => dateText(group().receipt?.observed_at)
         const expired = () => group().source !== "active" && group().receipt?.timed_out
           && (group().source !== "last" || !wait())
-        const environment = () => {
-          const source = request().delivery_v3?.source
-          return source?.provider === "gitlab" ? source.environment_id : undefined
-        }
+        const environment = () => deploymentEnvironment(request())
         const deployment = () => group().receipt?.evidence?.[0]?.deployment
         return <>
         <Show when={request().repository || request().delivery_v3}>
