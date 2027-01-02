@@ -605,6 +605,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     "org_handoff": "交接清單",
     "org_verified": "交付已確認",
     "org_open": "執行已結束，仍有交付條件未達成",
+    "org_delivery_task_pending": "任務 {{id}} 尚未完成",
     "org_missing": "正在等待交付證據",
     "org_responsible": "代理 {{id}}",
     "org_expired": "等待已逾時",

@@ -489,6 +489,7 @@ export const uiZhCn = {
   "org_delivery": "进度与交付",
   "org_verified": "交付已验证",
   "org_open": "运行已结束，仍有交付条件未满足",
+  "org_delivery_task_pending": "任务 {{id}} 尚未完成",
   "org_missing": "等待交付证据",
   "org_responsible": "负责会话 {{id}}",
   "org_children": "正在等待子代理",

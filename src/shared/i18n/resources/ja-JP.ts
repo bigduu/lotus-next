@@ -605,6 +605,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     "org_handoff": "納品の引き継ぎチェックリスト",
     "org_verified": "納品を確認済み",
     "org_open": "実行は終了しましたが、未達成の納品条件があります",
+    "org_delivery_task_pending": "タスク {{id}} は未完了です",
     "org_missing": "納品の証拠待ち",
     "org_responsible": "エージェント {{id}}",
     "org_expired": "待機時間を超過しました",
