@@ -2,7 +2,7 @@ import { agentClient } from "@services/chat/AgentService"
 import { requireBackend, type QuickTaskAttempt } from "@services/chat/quickTaskCreation"
 import { beginRootModeOperation, finishRootModeOperation, readRootModeFence } from "@/lib/rootModeTransitionState"
 import { uiText } from "@shared/i18n/text"
-import { verifiedOutcome } from "./model/createRootModeAuthority"
+import { teamProof, verifiedOutcome } from "./model/createRootModeAuthority"
 
 /** The create receipt omits mode authority. Existing Roots reject initial mode fields on /chat. */
 export async function confirmQuickMode(attempt: QuickTaskAttempt, ultra: boolean) {
@@ -21,7 +21,7 @@ export async function confirmQuickMode(attempt: QuickTaskAttempt, ultra: boolean
   const fence = readRootModeFence(id)
   if (fence.kind === "clear" && root.root_orchestration_only === ultra) {
     attempt.birth = birth
-    return
+    return teamProof(root)
   }
   const recovering = fence.kind === "pending" && fence.operations.length === 1 &&
     attempt.birth === birth && fence.operations[0].operationId === attempt.modeOperation
@@ -45,4 +45,5 @@ export async function confirmQuickMode(attempt: QuickTaskAttempt, ultra: boolean
     current.category !== attempt.payload.category || current.root_mode_birth_token !== birth ||
     current.root_mode_transition_epoch !== response.resulting_epoch || current.root_orchestration_only !== ultra ||
     current.thinking_mode !== (ultra ? "ultra" : "standard") || readRootModeFence(id).kind !== "clear") throw failure()
+  return teamProof(current)
 }

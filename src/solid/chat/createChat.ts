@@ -119,7 +119,7 @@ export type SubmissionUnconfirmedFailure = {
   workspaceConflict?: { workspace: string; projectIds: string[] }
 }
 
-type SubmissionRejectionCode = "first_chat_rejected" | "root_orchestration_incompatible_mode" | "root_orchestration_requires_root" | "session_project_running_conflict"
+type SubmissionRejectionCode = "root_chat_mode_conflict" | "first_chat_rejected" | "root_orchestration_incompatible_mode" | "root_orchestration_requires_root" | "session_project_running_conflict"
 
 // Older Hosts report a single owner. Neither that owner nor the newer
 // candidate list authorizes changing the destination of a submitted draft.
@@ -138,7 +138,7 @@ const submissionRejectionCode = (error: unknown): SubmissionRejectionCode | null
   try {
     const parsed = JSON.parse(error.body) as { error?: { code?: unknown } }
     const code = parsed.error?.code
-    if (code === "session_project_running_conflict") return error.status === 409 ? code : null
+    if (code === "session_project_running_conflict" || code === "root_chat_mode_conflict") return error.status === 409 ? code : null
     return code === "root_orchestration_incompatible_mode" || code === "root_orchestration_requires_root"
       ? code : null
   } catch {
@@ -2755,6 +2755,7 @@ export function createChat(
         skillIds?: string[]
         /** Explicit Root-only selection; undefined preserves the durable value. */
         rootOrchestrationOnly?: boolean
+        team?: { enabled: boolean; sessionId?: string; expected?: ChatRequest["expected_root_mode"] }
         thinkingMode?: import("@services/chat/AgentService").ThinkingMode
         images?: Array<{ base64: string; name?: string; size?: number; type?: string }>
         workspacePath?: string | null
@@ -2805,6 +2806,13 @@ export function createChat(
       if (startSid && typeof opts?.rootOrchestrationOnly === "boolean") return { kind: "blocked" }
       if (startSid && opts?.thinkingMode !== undefined) return { kind: "blocked" }
       const submittedThinkingMode = !startSid ? opts?.thinkingMode : undefined
+      // Goal and loop controls have no ordinary input checkpoint to carry the
+      // Team change. A Quick task also owns an existing Root at delivery time.
+      const team = (startSid || opts?.quickTask) && /^\/(goal|loop)(?:\s|$)/i.test(body.trimStart()) ? undefined : opts?.team
+      if (team && (startSid
+        ? team.sessionId !== startSid || !team.expected || isLocalTextChatId(startSid)
+        : team.sessionId || team.expected || submittedThinkingMode === "ultra" || opts?.rootOrchestrationOnly))
+        return { kind: "blocked" }
       if (submittedThinkingMode !== undefined
         && (submittedThinkingMode !== "standard" && submittedThinkingMode !== "ultra"
           || opts?.rootOrchestrationOnly !== undefined
@@ -2879,6 +2887,7 @@ export function createChat(
           enhance_prompt: enhancePrompt || undefined,
           system_prompt: systemPrompt,
           selected_skill_ids: opts?.skillIds?.length ? [...opts.skillIds] : undefined,
+          ...(team && { root_orchestration_prompt: team.enabled, expected_root_mode: team.expected }),
           root_orchestration_only: !startSid
             ? submittedThinkingMode === undefined ? opts?.rootOrchestrationOnly : submittedThinkingMode === "ultra"
             : undefined,
@@ -2918,7 +2927,15 @@ export function createChat(
             const session = await resolveQuickTask(quickAttempt)
             requireBackend(backend)
             const { confirmQuickMode } = await import("./quickTaskMode")
-            await confirmQuickMode(quickAttempt, request.thinking_mode === "ultra")
+            const proof = await confirmQuickMode(quickAttempt, request.thinking_mode === "ultra")
+            if (team) {
+              if (!proof) throw new Error(uiText("quick_mode_failed"))
+              // A lost response can mean the first request already committed
+              // this choice. Keep the wire proof paired with its original key.
+              const prior = attempts.first
+              request.expected_root_mode = prior?.id === quickAttempt.messageKey && !quickAttempt.editableTarget
+                ? prior.request.expected_root_mode ?? proof : proof
+            }
             requireBackend(backend)
             if (quickAttempt.editableTarget) {
               quickAttempt.signature = signature
@@ -3045,10 +3062,11 @@ export function createChat(
             kind: "submission-unconfirmed",
             operationId: operation.id,
             sessionId: startSid,
-            ...(conflict ? { workspaceConflict: conflict } : { message: toFailureMessage(err) }),
+            ...(conflict ? { workspaceConflict: conflict }
+              : { message: rejectionCode === "root_chat_mode_conflict" ? uiText("team_mode_conflict") : toFailureMessage(err) }),
             ...(rejectionCode ? {
               rejectionCode,
-              rootModeSelectionSubmitted: rejectionCode !== "first_chat_rejected" && rejectionCode !== "session_project_running_conflict" && typeof opts?.rootOrchestrationOnly === "boolean",
+              rootModeSelectionSubmitted: rejectionCode !== "first_chat_rejected" && rejectionCode !== "session_project_running_conflict" && (team !== undefined || typeof opts?.rootOrchestrationOnly === "boolean"),
             } : {}),
           })
         }
@@ -3056,6 +3074,12 @@ export function createChat(
           if (imageRefused === "image_request_too_large") allowQuickRevision()
           delete attempts[slot]
           return { kind: "blocked", reason: imageRefused }
+        }
+        if (opts?.quickTask && rejectionCode === "root_chat_mode_conflict") {
+          // A definite rejection permits a new message key and proof while
+          // retaining the already-created Quick session and its identity.
+          allowQuickRevision()
+          delete attempts.first
         }
         if (opts?.prepareFirstImage && (conflict || rejectionCode || compatibilityConflict)) {
           delete attempts[slot]

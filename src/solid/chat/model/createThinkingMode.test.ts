@@ -16,6 +16,9 @@ vi.mock("@shared/store/appStore/state", async () => {
       store.setState((s) => ({ inputStates: { ...s.inputStates, [id]: { ...s.getInputState(id), thinkingMode } } }))
       return true
     }),
+    setInputTeam: (id: string, team: { enabled: boolean }) => {
+      store.setState((s) => ({ inputStates: { ...s.inputStates, [id]: { ...s.getInputState(id), team } } }))
+    },
     setInputReasoningEffort: vi.fn(), changeSessionReasoningEffort: vi.fn(),
   } as unknown as State))
   return { appStore: store }
@@ -31,6 +34,7 @@ let enabled: boolean
 let effort: ReasoningEffort | undefined
 let epoch: number
 let running: boolean
+let team: boolean | undefined
 const birth = "a".repeat(64)
 const order: string[] = []
 
@@ -44,7 +48,7 @@ function mountPane({ session = id, kind = "root", draftKey = "", disabled = fals
     const [sessionId, select] = createSignal(session)
     const root = createRootModeAuthority(sessionId, () => kind)
     const thinking = createThinkingMode({
-      sessionId, root, running: () => running, draftKey: () => draftKey, ordinarySelection: () => "max", disabled: () => disabled,
+      sessionId, root, running: () => running, draftKey: () => sessionId() ?? draftKey, ordinarySelection: () => "max", disabled: () => disabled,
       defaultChatUltra: () => false,
     })
     return { root, thinking, select, dispose }
@@ -79,6 +83,7 @@ const mount = async (primary: Parameters<typeof mountPane>[0] = {}, peer?: strin
 beforeEach(() => {
   localStorage.clear(); id = `root-${++serial}`; enabled = false; effort = "high"; epoch = 0; running = false
   order.length = 0
+  team = undefined
   appStore.setState({ inputStates: {}, chats: [] })
   vi.mocked(appStore.getState().setInputThinkingMode).mockClear()
   vi.mocked(appStore.getState().setInputReasoningEffort).mockClear()
@@ -89,6 +94,7 @@ beforeEach(() => {
     order.push(`read:${enabled ? "ultra" : "standard"}:${effort}`)
     return { session: { id: sessionId, kind: "root", thinking_mode: enabled ? "ultra" : "standard",
       root_orchestration_only: enabled, root_mode_transition_epoch: epoch, root_mode_birth_token: birth,
+      ...(team !== undefined && { root_orchestration_prompt: enabled || team, root_tool_authority_revision: 4, ultra_reasoning_effort: "xhigh" }),
       reasoning_effort: effort, live_model_selection: true, is_running: running } } as Awaited<ReturnType<typeof agentClient.getSession>>
   })
   vi.mocked(agentClient.selectRootMode).mockReset().mockImplementation(async (_id, op) => {
@@ -103,6 +109,31 @@ afterEach(() => {
 })
 
 describe("Root product Ultra composition", () => {
+  it.each(["effort", "team"])("splits legacy Ultra on the first %s change via a recoverable exit", async (action) => {
+    enabled = true
+    team = false
+    await mount()
+    expect(value()).toMatchObject({ teamEnabled: true, allowUltra: false, ordinaryValue: "xhigh" })
+    expect(value().teamRequest).toBeUndefined()
+    await settle(() => action === "effort" ? value().choose("low") : value().toggleTeam())
+    expect(agentClient.selectRootMode).toHaveBeenCalledExactlyOnceWith(id, expect.objectContaining({ enabled: false }))
+    expect(value()).toMatchObject({
+      thinkingMode: "standard", ordinaryValue: action === "effort" ? "low" : "xhigh",
+      teamEnabled: action === "effort", teamPending: action === "effort",
+    })
+    if (action === "effort") expect(value().teamRequest).toMatchObject({ sessionId: id, enabled: true })
+    else expect(value().teamRequest).toBeUndefined()
+  })
+
+  it("preserves a confirmed Team preference when saving an ordinary level", async () => {
+    team = true
+    await mount()
+    await settle(() => value().choose("none"))
+    expect(agentClient.selectRootMode).not.toHaveBeenCalled()
+    expect(value()).toMatchObject({ teamEnabled: true, teamPending: false, ordinaryValue: "none" })
+    expect(value().teamRequest).toBeUndefined()
+  })
+
   it("reports active selection as progress in both panes without weakening the safety fence", async () => {
     const response = deferred<RootModeOperationResponse>()
     let operation!: RootModeOperationInput

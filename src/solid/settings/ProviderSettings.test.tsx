@@ -1074,8 +1074,8 @@ describe("Provider defaults authoritative refresh", () => {
   it.each(["ordinary save", "task edit", "subagent edit", "ultra edit"])(
     "preserves conflict handling for an already-matching Chat default with %s", async scenario => {
       const canonical = snapshot("new-chat")
-      const baseline = draftFromDefaults(undefined, false)
-      const draft = draftFromDefaults(canonical.defaults, false)
+      const baseline = draftFromDefaults()
+      const draft = draftFromDefaults(canonical)
       if (scenario === "task edit") draft.roles.fast = { ...draft.roles.chat }
       if (scenario === "subagent edit") draft.subagentModels.worker = { ...draft.roles.chat }
       if (scenario === "ultra edit") draft.chatUltra = true
@@ -1297,8 +1297,8 @@ describe("Provider defaults authoritative refresh", () => {
       const b = { ...a, id: "provider-b" }
       const initial = { ...snapshot(), instances: [a, b], defaults: undefined }
       setStore({ providerSnapshot: initial })
-      const baseline = draftFromDefaults(undefined, false)
-      const draft = draftFromDefaults(snapshot(model).defaults, false)
+      const baseline = draftFromDefaults()
+      const draft = draftFromDefaults(snapshot(model))
       const post = vi.spyOn(apiClient, "post").mockResolvedValue({})
       let release!: () => void
       const delay = new Promise<void>(resolve => { release = resolve })
@@ -1601,6 +1601,76 @@ describe("Provider defaults authoritative refresh", () => {
     expect(advanced?.open).toBe(false)
     expect(advanced?.querySelector("summary")?.textContent).toContain("按任务选择模型")
     expect(advanced?.textContent).toContain("工单审查")
+  })
+
+  const teamSettings = async (ultra = false, confirm = true) => {
+    const current: ProviderInstancesConfig = {
+      ...snapshot(),
+      defaults: { chat: { provider: instance.id, model: "gpt-5.4", reasoning_effort: "low" } },
+      features: { chat_team_by_default: false, chat_ultra_by_default: ultra, chat_ultra_effort: "high" },
+    }
+    let saved = current
+    setStore({ providerSnapshot: current, loadProviderInstances: vi.fn(async () => saved) })
+    vi.spyOn(apiClient, "get").mockResolvedValue({})
+    const post = vi.spyOn(apiClient, "post").mockImplementation(async (_, body) => {
+      const { defaults, features } = body as Partial<ProviderInstancesConfig>
+      if (confirm) saved = { ...current, defaults: defaults ?? current.defaults, features: { ...current.features, ...features } }
+    })
+    const editor = await mount(() => <DefaultsEditor />)
+    const team = () => roleByName("switch", "新聊天默认开启小队", editor)
+    const effort = () => roleByName("combobox", "对话(必填)推理强度", editor)
+    const save = () => click([...editor.querySelectorAll("button")].find(button => button.textContent === "保存偏好") ?? null)
+    return { team, effort, save, post, editor }
+  }
+
+  it("saves only Team when toggled and leaves low effort alone", async () => {
+    const { team, effort, save, post, editor } = await teamSettings()
+    await click(effort())
+    expect(editor.querySelector('[role="listbox"]')?.textContent).not.toContain("Ultra")
+    await click(effort())
+    await click(team())
+    expect(effort().textContent).toBe("低")
+    await save()
+    expect(post).toHaveBeenCalledWith("/bamboo/config", { features: { chat_team_by_default: true } })
+    expect(team().getAttribute("aria-checked")).toBe("true")
+  })
+
+  it("honors a legacy Ultra default until a new effort is selected", async () => {
+    const { team, effort, save, post } = await teamSettings(true)
+    expect(effort().textContent).toBe("高")
+    expect(team().getAttribute("aria-checked")).toBe("true")
+    await chooseSelectOption("对话(必填)推理强度", "关闭")
+    await save()
+    expect(post).toHaveBeenCalledWith("/bamboo/config", expect.objectContaining({
+      defaults: { chat: { provider: instance.id, model: "gpt-5.4", reasoning_effort: "none" } },
+      features: { chat_ultra_by_default: false, chat_team_by_default: true },
+    }))
+    expect(team().getAttribute("aria-checked")).toBe("true")
+    expect(effort().textContent).toBe("关闭")
+  })
+
+  it("restores the saved ordinary preference when disabling the legacy default", async () => {
+    const { team, effort, save, post, editor } = await teamSettings(true)
+    expect(editor.textContent).toContain("关闭小队后恢复已保存的推理强度（低）")
+    await click(team())
+    expect(effort().textContent).toBe("低")
+    await save()
+    expect(post).toHaveBeenCalledWith("/bamboo/config", { features: { chat_ultra_by_default: false } })
+  })
+
+  it("requires a confirmed Team readback before reporting success", async () => {
+    const { team, save, editor } = await teamSettings(false, false)
+    await click(team())
+    await save()
+    expect(editor.querySelector('[role="alert"]')?.textContent).toContain("未确认新聊天的小队设置")
+  })
+
+  it("retains the Ultra selector on older servers", async () => {
+    setStore({})
+    const editor = await mount(() => <DefaultsEditor />)
+    expect(editor.querySelector('[role="switch"]')).toBeNull()
+    await chooseSelectOption("对话(必填)推理强度", "Ultra")
+    expect(editor.textContent).toContain("升级 Bamboo")
   })
 
   it("persists a reasoning effort for each model role", async () => {
