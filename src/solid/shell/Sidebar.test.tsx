@@ -30,7 +30,7 @@ vi.mock("@lucide/solid", () => {
   const Icon = () => <svg aria-hidden="true" />
   const glyphs = [
     "Activity", "Clock3", "Moon", "Sun", "ListChecks", "GripVertical", "AlertCircle", "Archive", "ArchiveRestore", "CalendarDays", "CheckCheck", "ChevronDown", "ChevronRight", "Circle", "CircleHelp", "ShieldQuestionMark", "CircleDot", "Bot", "Cog",
-    "FolderClosed", "FolderOpen", "GitBranch", "Hash", "ArrowUpRight", "Kanban", "List", "LoaderCircle", "MessageSquare", "MessageSquarePlus", "MoreHorizontal", "PanelLeftClose", "Pencil", "Pin",
+    "FolderClosed", "FolderOpen", "GitBranch", "Hash", "ArrowUpRight", "Kanban", "SlidersHorizontal", "List", "LoaderCircle", "MessageSquare", "MessageSquarePlus", "MoreHorizontal", "PanelLeftClose", "Pencil", "Pin",
     "PinOff", "Plus", "RotateCcw", "Search", "SquarePen", "Trash2", "X",
   ]
   return Object.fromEntries(glyphs.map((name) => [name, Icon]))

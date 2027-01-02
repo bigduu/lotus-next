@@ -104,3 +104,11 @@ export const NO_PROJECT_ID = "__unassigned__";
 
 /** Group key for sessions without a Project in sidebar projections. */
 export const NO_PROJECT_GROUP_KEY = "__no_project__";
+
+export interface DubhiveClient {
+  profile: string
+  device_id: string
+  name: string
+  project_id: string
+  projects: { id: string; name: string }[]
+}

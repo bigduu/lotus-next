@@ -22,3 +22,37 @@ for (const width of [208, 252, 289]) {
     }
   })
 }
+
+test("the Dubhive entry binds a local Client to a Bamboo Project", async () => {
+  const base = "http://127.0.0.1:19321"
+  const clients = base + "/api/v1/dubhive/clients"
+  const app = await open("./App.tsx", {
+    platform: "macos", width: 1200, height: 800, storage: { "lotus.backend": base },
+    network: {
+      [base + "/api/v1/bootstrap"]: { body: {
+        schema_version: 1, server: { product: "bamboo" }, api: { canonical_base_path: "/api/v1" },
+        auth: { password_enabled: false, device_auth_enabled: false, policy: "open", request_state: "local_bypass" },
+      } },
+      [base + "/api/v1/sessions?kind=root&limit=60&offset=0"]: { body: { sessions: [], total: 0 } },
+      [base + "/v1/bamboo/provider-catalog"]: { body: {
+        providers: [{ id: "local", enabled: true, display_name: "Local" }],
+        models: [{ reference: { provider: "local", model: "alpha" } }],
+      } },
+      [base + "/api/v1/execute/defaults"]: { body: { provider: "local", model: "alpha" } },
+      [clients]: { body: { clients: [{ profile: "", device_id: "local", name: "Mac", project_id: "",
+        projects: [{ id: "abc", name: "Lotus QA" }] }] } },
+      ["POST " + clients]: { body: { project_id: "abc" } },
+    },
+  })
+  await app.waitFor("id:open-dubhive-sidebar")
+  await app.press("id:open-dubhive-sidebar")
+  await app.waitFor("id:dubhive-actions-binding")
+  await app.press("id:dubhive-actions-binding")
+  await app.waitFor("id:dubhive-project")
+  await app.press("id:dubhive-project")
+  await app.press("text:Lotus QA")
+  await app.press("id:confirm")
+  await app.waitUntil(() => app.requests().some(r => r.url === clients && r.method === "POST"))
+  const sent = app.requests().find(r => r.url === clients && r.method === "POST")!
+  expect(JSON.parse(String(sent.body))).toEqual({ device_id: "local", profile: "", expected: "", project_id: "abc" })
+})

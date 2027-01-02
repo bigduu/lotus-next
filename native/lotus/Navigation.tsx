@@ -1,4 +1,4 @@
-import { openDubhive } from "./Dubhive"
+import { DubhiveEntry } from "./DubhiveEntry"
 import { isBamboo } from "./Product"
 import { shell } from "./locales/shell"
 import { Icon, IconButton, Menu, Modal, TextField } from "../lotus-kit"
@@ -90,13 +90,7 @@ export function Navigation(props: { chat: Conversation; ledger: Ledger; followup
           disabled={blocked()}
           onPress={() => projects()}
         />
-        <IconButton
-          id="open-dubhive-sidebar"
-          label={tr("owner_ticket_title")}
-          icon="board"
-          disabled={blocked() || !c.owner()}
-          onPress={() => void openDubhive(c)}
-        />
+        <DubhiveEntry chat={c} disabled={blocked() || !c.owner()} />
         <IconButton
           id="project-trees"
           label={tr("worktrees_title")}
