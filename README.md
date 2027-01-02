@@ -34,6 +34,8 @@ In a root chat with tasks, choose `/ui` and ask “Show progress and a Kanban bo
 
 ### Follow two subagents
 
+In a regular chat, turn on **Team** to the left of the model picker to prioritize parallel work. You can keep reasoning low or turn it off. Team may increase usage. In an existing conversation the change applies with your next message. Turning Team off returns to on-demand collaboration and leaves current members running. Older Bamboo versions keep the Ultra option.
+
 **Is the website ready to launch?** Two subagents check the design and the build in parallel. All 24 tests pass. Open the design review and you’ll see what the tests missed — the mobile page has no cover image.
 
 ![Two subagents finish their checks. Open the design review beside the main chat.](docs/demos/delegation-en.gif)

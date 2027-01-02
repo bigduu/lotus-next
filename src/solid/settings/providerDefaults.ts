@@ -6,7 +6,6 @@ import {
   parseProviderInstancesConfig,
   resolveAdmittedModelRef,
   PROVIDER_DEFAULT_MODEL_REF_KEYS,
-  type DefaultsConfig,
   type ProviderDefaultModelRefKey,
   type ProviderInstancesConfig,
   type ProviderSnapshotRelationIssue,
@@ -100,6 +99,7 @@ export interface DefaultsDraft {
   roles: DraftRefs
   subagentModels: Record<string, DraftRef>
   chatUltra: boolean
+  chatTeam?: boolean
 }
 
 export const emptyRef = (): DraftRef => ({ provider: "", model: "", reasoningEffort: "" })
@@ -116,7 +116,8 @@ export const payloadRef = (value: DraftRef): ProviderModelRef => ({
   ...(value.reasoningEffort ? { reasoning_effort: value.reasoningEffort } : {}),
 })
 
-export function draftFromDefaults(defaults: DefaultsConfig | undefined, chatUltra: boolean): DefaultsDraft {
+export function draftFromDefaults(snapshot?: ProviderInstancesConfig | null): DefaultsDraft {
+  const defaults = snapshot?.defaults
   const roles = Object.fromEntries(
     PROVIDER_DEFAULT_MODEL_REF_KEYS.map((key) => [key, copyRef(defaults?.[key])]),
   ) as DraftRefs
@@ -127,7 +128,11 @@ export function draftFromDefaults(defaults: DefaultsConfig | undefined, chatUltr
       copyRef(ref),
     ]),
   )
-  return { roles, subagentModels, chatUltra }
+  return {
+    roles, subagentModels,
+    chatUltra: snapshot?.features?.chat_ultra_by_default === true,
+    chatTeam: snapshot?.features?.chat_team_by_default,
+  }
 }
 
 export const hasCompatibilityRouteIssue = (issues: readonly ProviderSnapshotRelationIssue[]) =>
@@ -225,7 +230,7 @@ function matchesChat(snapshot: ProviderInstancesConfig | null, selected: DraftRe
 // A watcher can see an accepted write before the next explicit verification.
 // Neither that observation nor preflight may discard unrelated local edits.
 export function canReconcileChat(snapshot: ProviderInstancesConfig, draft: DefaultsDraft, baseline: DefaultsDraft) {
-  return matchesChat(snapshot, draft.roles.chat) && draft.chatUltra === baseline.chatUltra &&
+  return matchesChat(snapshot, draft.roles.chat) && draft.chatUltra === baseline.chatUltra && draft.chatTeam === baseline.chatTeam &&
     ROLES.every(({ key }) => key === "chat" || sameRef(draft.roles[key], baseline.roles[key])) &&
     Object.keys({ ...draft.subagentModels, ...baseline.subagentModels }).every(name =>
       sameRef(draft.subagentModels[name] ?? emptyRef(), baseline.subagentModels[name] ?? emptyRef()))
@@ -284,12 +289,22 @@ export async function saveDefaults(
   if (agents.length) payload.subagent_models = Object.fromEntries(agents)
 
   const chatUltraChanged = draft.chatUltra !== baseline.chatUltra
-  if (Object.keys(payload).length || chatUltraChanged) {
+  const teamChanged = draft.chatTeam !== baseline.chatTeam
+  const features = {
+    ...(chatUltraChanged ? { chat_ultra_by_default: draft.chatUltra } : {}),
+    ...(teamChanged ? { chat_team_by_default: draft.chatTeam } : {}),
+  }
+  const editFeatures = chatUltraChanged || teamChanged
+  if (editFeatures && (latest.features?.chat_team_by_default !== baseline.chatTeam ||
+    (latest.features?.chat_ultra_by_default === true) !== baseline.chatUltra)) {
+    throw new ChatDefaultConflict(text("settings_field_conflict"))
+  }
+  if (Object.keys(payload).length || editFeatures) {
     if (syncChat && attempt && !attempt.beforeWrite()) throw new Error(text("model_probe_storage"))
     try {
       await apiClient.post("/bamboo/config", {
         ...(Object.keys(payload).length ? { defaults: payload } : {}),
-        ...(chatUltraChanged ? { features: { chat_ultra_by_default: draft.chatUltra } } : {}),
+        ...(editFeatures ? { features } : {}),
         ...(syncChat ? { default_provider_instance: selected.roles.chat.provider } : {}),
         ...(current?.model_limits !== undefined ? { model_limits: current.model_limits } : {}),
       })
@@ -311,9 +326,13 @@ export async function saveDefaults(
   if (chatUltraChanged && refreshed.features?.chat_ultra_by_default !== draft.chatUltra) {
     throw new Error(text("chat_ultra_default_unconfirmed"))
   }
+  if (editFeatures && draft.chatTeam !== undefined && (refreshed.features?.chat_team_by_default !== draft.chatTeam ||
+    refreshed.features?.chat_ultra_by_default === true)) {
+    throw new Error(text("chat_team_default_error"))
+  }
   return {
     convergedChat,
-    confirmed: draftFromDefaults(refreshed.defaults, refreshed.features?.chat_ultra_by_default === true),
+    confirmed: draftFromDefaults(refreshed),
     remainingIssues: findProviderSnapshotRelationIssues(refreshed),
   }
 }

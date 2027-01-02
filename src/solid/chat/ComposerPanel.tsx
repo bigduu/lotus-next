@@ -388,6 +388,7 @@ export function ComposerPanel(props: {
     chat: props.chat,
     draftKey,
     root: props.rootAuthority,
+    independentTeam: () => !props.semantic,
     running: () => running() || awaitingInteraction(),
     disabled: () => incompatible() || submitting() || props.chat.submissionPending || props.chat.questionSubmitting || props.chat.approvalSubmitting ||
       queue.busy || queue.hasUnconfirmed || props.ingress.busy || props.ingress.pending || commands.busy,
@@ -776,7 +777,9 @@ export function ComposerPanel(props: {
     const editor = recalled && draftIdentity()
     const sessionCreated = props.captureSessionCreated()
     const origin = worktree.capture()
+    const team = semantic || useQueue ? undefined : models.thinking.teamRequest
     const submission = {
+      team,
       projectId: props.projectId,
       workspacePath: props.workspacePath,
       images: payload,
@@ -785,7 +788,7 @@ export function ComposerPanel(props: {
       rootOrchestrationOnly: newSession
         ? (draft.thinkingMode !== undefined ? draft.thinkingMode === "ultra" : models.requestValue)
         : undefined,
-      thinkingMode: newSession ? draft.thinkingMode : undefined,
+      thinkingMode: newSession ? team ? "standard" as const : draft.thinkingMode : undefined,
       reasoningSelection: newSession ? (handoff() ? models.thinking.ordinaryValue : draft.reasoningEffort) : undefined,
     }
     try {
@@ -893,6 +896,12 @@ export function ComposerPanel(props: {
         ...(intent ? { quickTask: intent } : {}),
         ...(liveBootstrapResume ? { liveBootstrapResume: true } : {}),
       })
+      if (team?.sessionId && draft.team) {
+        const conflict = result.kind === "unconfirmed" && "rejectionCode" in result && result.rejectionCode === "root_chat_mode_conflict"
+        if (conflict) appStore.getState().clearInputTeamIfCurrent(key, draft.team)
+        if ((conflict || result.kind === "accepted") && props.chat.currentSessionId === team.sessionId)
+          void props.rootAuthority.refresh(team.sessionId)
+      }
       if (saved) {
         const failure = props.chat.sendFailure
         const ambiguous = result.kind === "unconfirmed" && !("rejectionCode" in result && result.rejectionCode) &&
@@ -934,6 +943,7 @@ export function ComposerPanel(props: {
         sessionCreated(result.sessionId, !!remaining.content || remaining.attachments.length > 0, preparedPath)
       }
       if (result.navigated && key !== result.sessionId) {
+        if (draft.team) latest.clearInputTeamIfCurrent(key, draft.team)
         if (draft.thinkingModeRevision !== undefined) latest.clearInputThinkingModeIfRevision(key, draft.thinkingModeRevision)
         if (latest.inputStates[key]?.reasoningEffort === draft.reasoningEffort) latest.clearInputReasoningEffort(key)
       }

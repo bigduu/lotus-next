@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, onSettled, type Accessor } from "solid-js"
 import { uiText } from "@shared/i18n/text"
 import {
-  agentClient, isThinkingMode, type ThinkingMode, type ReasoningEffort,
+  agentClient, isThinkingMode, type ThinkingMode, type ReasoningEffort, type RootChatModeExpectation, type SessionSummary,
   type RootModeOperationResponse, type SessionKind,
 } from "@services/chat/AgentService"
 import { isReasoningEffort } from "@shared/utils/reasoningEffort"
@@ -18,6 +18,8 @@ export type RootModeAuthority = {
   enabled: boolean
   thinkingMode: ThinkingMode
   ordinaryEffort: ReasoningEffort | null
+  teamProof?: RootChatModeExpectation
+  ultraEffort?: ReasoningEffort
   epoch: number
   birthToken: string
   isRunning: boolean
@@ -37,6 +39,17 @@ type SavedSelection = {
 
 function validEpoch(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 0
+}
+
+export function teamProof(session: SessionSummary): RootChatModeExpectation | undefined {
+  if (session.kind !== "root" || typeof session.root_orchestration_prompt !== "boolean"
+    || !validEpoch(session.root_tool_authority_revision) || !validEpoch(session.root_mode_transition_epoch)
+    || !session.root_mode_birth_token || !/^[0-9a-f]{64}$/i.test(session.root_mode_birth_token)) return
+  return {
+    birth_token: session.root_mode_birth_token, epoch: session.root_mode_transition_epoch,
+    tool_authority_revision: session.root_tool_authority_revision,
+    root_orchestration_prompt: session.root_orchestration_prompt,
+  }
 }
 
 /** A 2xx response is safe only when it proves this exact operation is terminal. */
@@ -154,6 +167,8 @@ export function createRootModeAuthority(sessionId: Accessor<string | null>, kind
       const authority: RootModeAuthority = {
         sessionId: id, enabled: session.root_orchestration_only, thinkingMode: session.thinking_mode,
         ordinaryEffort: session.reasoning_effort ?? null,
+        teamProof: teamProof(session),
+        ultraEffort: isReasoningEffort(session.ultra_reasoning_effort) ? session.ultra_reasoning_effort : undefined,
         epoch: session.root_mode_transition_epoch, birthToken: session.root_mode_birth_token,
         isRunning: session.is_running === true,
       }

@@ -1,4 +1,4 @@
-import type { ProviderModelRef } from "./providerModelRef";
+import type { ProviderModelRef, ReasoningEffort } from "./providerModelRef";
 
 /**
  * Provider Configuration Types
@@ -191,6 +191,9 @@ export interface ProviderInstancesConfig {
   features?: {
     provider_model_ref?: boolean;
     chat_ultra_by_default?: boolean;
+    /** Presence, including false, signals independent Team support. */
+    chat_team_by_default?: boolean;
+    chat_ultra_effort?: ReasoningEffort | null;
   };
 }
 
@@ -379,7 +382,12 @@ export const parseProviderInstancesConfig = (value: unknown): ProviderInstancesC
       (value.features.provider_model_ref !== undefined &&
         typeof value.features.provider_model_ref !== "boolean") ||
       (value.features.chat_ultra_by_default !== undefined &&
-        typeof value.features.chat_ultra_by_default !== "boolean")) {
+        typeof value.features.chat_ultra_by_default !== "boolean") ||
+      (value.features.chat_team_by_default !== undefined &&
+        typeof value.features.chat_team_by_default !== "boolean") ||
+      (value.features.chat_ultra_effort != null &&
+        (typeof value.features.chat_ultra_effort !== "string" ||
+          !REASONING_EFFORTS.has(value.features.chat_ultra_effort)))) {
       throw new ProviderSnapshotValidationError("Provider features payload is invalid");
     }
     features = value.features as ProviderInstancesConfig["features"];
