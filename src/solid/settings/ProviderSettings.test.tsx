@@ -649,6 +649,43 @@ describe("Provider add and model discovery", () => {
   })
 })
 
+describe("Magpie session grouping", () => {
+  const template = { common: { headers: { "X-Magpie-Session": { type: "format", template: "{session_affinity}" } } } }
+  const button = (scope: HTMLElement, name: string) =>
+    [...scope.querySelectorAll("button")].find(item => item.textContent?.trim() === name) ?? null
+
+  it("edits only a selected provider's draft until save and supports removing the template", async () => {
+    const save = vi.fn().mockResolvedValue(undefined)
+    const editor = await mount(() => <InstanceEditor instance={instance} onSave={save} onCancel={vi.fn()} />)
+    await click(button(editor, "高级设置"))
+    const overrides = editor.querySelector<HTMLTextAreaElement>('textarea[placeholder*="X-Custom"]')!
+    expect(overrides.value).toBe("")
+    await click(button(editor, "填入会话请求头"))
+    expect(JSON.parse(overrides.value)).toEqual(template)
+    expect(save).not.toHaveBeenCalled()
+    await click(button(editor, "保存"))
+    expect(save.mock.calls[0][0].config.request_overrides).toEqual(template)
+    const saved = { ...instance, config: { ...instance.config, request_overrides: template } }
+    const reopened = await mount(() => <InstanceEditor instance={saved} onSave={save} onCancel={vi.fn()} />)
+    await click(button(reopened, "移除会话请求头"))
+    await click(button(reopened, "保存"))
+    expect(save.mock.calls[1][0].config.request_overrides).toBeNull()
+  })
+
+  it("preserves operator rules without inserting a second session header", async () => {
+    const headers = { "x-magpie-session": "operator", "X-Test": "fixture" }
+    const request_overrides = { common: { headers } }
+    const current = { ...instance, config: { ...instance.config, request_overrides } }
+    const save = vi.fn().mockResolvedValue(undefined)
+    const editor = await mount(() => <InstanceEditor instance={current} onSave={save} onCancel={vi.fn()} />)
+    expect(editor.textContent).toContain("common.headers")
+    expect(button(editor, "填入会话请求头")).toBeNull()
+    expect(button(editor, "移除会话请求头")).toBeNull()
+    await click(button(editor, "保存"))
+    expect(save.mock.calls[0][0].config.request_overrides).toEqual(request_overrides)
+  })
+})
+
 describe("Provider instance credential handling", () => {
   it("never prefills or writes back a stored credential mask", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined)
