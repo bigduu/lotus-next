@@ -38,25 +38,25 @@ test("Dubhive opens independently and Lotus leaves the conversation and old tick
   expect(legacy).toEqual([])
 })
 
-test("Dubhive bindings persist per Client and require a refresh after a stale save", async ({ page }, info) => {
+test("Dubhive bindings isolate two targets on one Client and require a refresh after a stale save", async ({ page }, info) => {
   await page.addInitScript(() => localStorage.setItem("bodhi_onboarded_v1", "1"))
   await installArtifactRuntime(page, standaloneScenario, [], { bootstrapRequestState: "local_bypass" })
   const clients = ["alpha", "beta"].map(name => ({
-    device_id: "device-" + name, name, profile: name, project_id: name === "beta" ? "beta" : "",
-    projects: [{ id: name, name: "Project " + name }],
+    device_id: "station", name: "Station", profile: "", target_id: name, target_name: "Hub " + name,
+    projects: [{ id: name, name: "Project " + name, key: name === "beta" ? "key-b" : null }],
   }))
   let stale = true
   await page.route("**/api/v1/dubhive/clients", async route => {
     if (route.request().method() === "GET") return route.fulfill({ json: { clients } })
     const data = route.request().postDataJSON()
-    expect(data).toEqual({ device_id: "device-alpha", profile: "alpha", expected: clients[0].project_id,
-      project_id: clients[0].project_id ? "" : "alpha" })
+    expect(data).toEqual({ device_id: "station", profile: "", target_id: "alpha", expected: clients[0].projects[0].key ?? "",
+      project_id: "alpha" })
     if (stale) {
       stale = false
       return route.fulfill({ status: 409, json: { error: "conflict" } })
     }
-    clients[0].project_id = data.project_id
-    await route.fulfill({ json: { project_id: data.project_id } })
+    clients[0].projects[0].key = data.expected ? null : "key-a"
+    await route.fulfill({ json: { key: clients[0].projects[0].key ?? "" } })
   })
   await page.goto(standaloneScenario.entryUrl)
   if (info.project.name === "phone-chromium") await page.getByRole("button", { name: "菜单", exact: true }).click()
@@ -67,7 +67,7 @@ test("Dubhive bindings persist per Client and require a refresh after a stale sa
   await expect(project).toHaveValue("")
   await client.selectOption("1")
   await expect(project).toHaveValue("beta")
-  await expect(save).toBeDisabled()
+  await expect(save).toHaveText("撤销授权")
   await client.selectOption("0")
   await project.selectOption("alpha")
   await save.click()
@@ -80,7 +80,9 @@ test("Dubhive bindings persist per Client and require a refresh after a stale sa
   await expect(client).toHaveValue("0")
   await expect(project).toHaveValue("alpha")
   await page.screenshot({ path: info.outputPath("binding.png"), animations: "disabled", scale: "css" })
-  await project.selectOption("")
+  await client.selectOption("1")
+  await client.selectOption("0")
+  await expect(save).toHaveText("撤销授权")
   await save.click()
-  await expect.poll(() => clients.map(c => c.project_id)).toEqual(["", "beta"])
+  await expect.poll(() => clients.map(c => c.projects[0].key)).toEqual([null, "key-b"])
 })

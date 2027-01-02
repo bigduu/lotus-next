@@ -23,7 +23,7 @@ for (const width of [208, 252, 289]) {
   })
 }
 
-test("the Dubhive entry binds a local Client to a Bamboo Project", async () => {
+test("the Dubhive entry grants a local Bamboo project to a Dubhive project", async () => {
   const base = "http://127.0.0.1:19321"
   const clients = base + "/api/v1/dubhive/clients"
   const app = await open("./App.tsx", {
@@ -39,9 +39,9 @@ test("the Dubhive entry binds a local Client to a Bamboo Project", async () => {
         models: [{ reference: { provider: "local", model: "alpha" } }],
       } },
       [base + "/api/v1/execute/defaults"]: { body: { provider: "local", model: "alpha" } },
-      [clients]: { body: { clients: [{ profile: "", device_id: "local", name: "Mac", project_id: "",
-        projects: [{ id: "abc", name: "Lotus QA" }] }] } },
-      ["POST " + clients]: { body: { project_id: "abc" } },
+      [clients]: { body: { clients: [{ profile: "", device_id: "local", name: "Mac", target_id: "team", target_name: "Team",
+        projects: [{ id: "abc", name: "Lotus QA", key: null }] }] } },
+      ["POST " + clients]: { body: { key: "grant-1" } },
     },
   })
   await app.waitFor("id:open-dubhive-sidebar")
@@ -54,5 +54,5 @@ test("the Dubhive entry binds a local Client to a Bamboo Project", async () => {
   await app.press("id:confirm")
   await app.waitUntil(() => app.requests().some(r => r.url === clients && r.method === "POST"))
   const sent = app.requests().find(r => r.url === clients && r.method === "POST")!
-  expect(JSON.parse(String(sent.body))).toEqual({ device_id: "local", profile: "", expected: "", project_id: "abc" })
+  expect(JSON.parse(String(sent.body))).toEqual({ device_id: "local", profile: "", target_id: "team", expected: "", project_id: "abc" })
 })

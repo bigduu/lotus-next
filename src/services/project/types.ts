@@ -109,6 +109,8 @@ export interface DubhiveClient {
   profile: string
   device_id: string
   name: string
-  project_id: string
-  projects: { id: string; name: string }[]
+  target_id: string
+  target_name: string
+  target_url?: string | null
+  projects: { id: string; name: string; key: string | null }[]
 }

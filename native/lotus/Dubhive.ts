@@ -2,9 +2,8 @@ import { openUrl } from "nsh"
 import { localize } from "./preferences"
 import type { Conversation } from "./conversation"
 
-export async function openDubhive(c: Conversation) {
-  if (!c.owner()) return
-  const url = "http://127.0.0.1:4317/"
+export async function openDubhive(c: Conversation, url = "http://127.0.0.1:4317/") {
+  if (!c.owner() || !url) return
   try {
     if ((await openUrl(url)).opened) return
   } catch {

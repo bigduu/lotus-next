@@ -1,4 +1,5 @@
 import { createSignal, For, Show } from "solid-js"
+import { dubhiveTarget } from "@services/project/dubhiveTarget"
 import { getBackendStorageScope } from "@services/api"
 import { bindDubhiveClient, dubhiveClients, type DubhiveClient } from "@services/project/dubhive"
 import { Button } from "../ui/button"
@@ -43,10 +44,12 @@ function ProjectBinding(props: { onClose: () => void }) {
   const [project, setProject] = createSignal("")
   const [status, setStatus] = createSignal<"loading" | "ready" | "failed" | "saving" | "conflict" | "saved">("loading")
   const client = () => clients()[index()]
+  const runtime = () => dubhiveTarget(client())
+  const choice = () => client()?.projects.find(p => p.id === project())
   const disabled = () => status() === "saving" || status() === "conflict"
   function select(list: DubhiveClient[], next: number) {
     setIndex(next)
-    setProject(list[next]?.project_id ?? "")
+    setProject(list[next]?.projects.find(p => p.key)?.id ?? "")
     setStatus("ready")
   }
   async function load() {
@@ -55,18 +58,23 @@ function ProjectBinding(props: { onClose: () => void }) {
     try {
       const list = await dubhiveClients()
       setClients(list)
-      select(list, Math.max(0, list.findIndex(c => c.profile === previous?.profile && c.device_id === previous.device_id)))
+      select(list, Math.max(0, list.findIndex(c => c.profile === previous?.profile && c.device_id === previous.device_id && c.target_id === previous.target_id)))
     } catch { setStatus("failed") }
   }
   async function save() {
     const target = client()
     const id = project()
-    if (!target || disabled() || target.project_id === id) return
+    if (!target || disabled() || !choice()) return
     setStatus("saving")
     try {
       if (getBackendStorageScope() !== backend) throw new Error("Host changed")
       await bindDubhiveClient(target, id)
-      setClients(list => list.map(c => c === target ? { ...c, project_id: id } : c))
+      const list = await dubhiveClients()
+      const next = list.findIndex(c => c.profile === target.profile && c.device_id === target.device_id && c.target_id === target.target_id)
+      if (next < 0 || getBackendStorageScope() !== backend) throw new Error("Target changed")
+      setClients(list)
+      setIndex(next)
+      setProject(list[next].projects.some(p => p.id === id) ? id : "")
       setStatus("saved")
     } catch { setStatus("conflict") }
   }
@@ -82,11 +90,11 @@ function ProjectBinding(props: { onClose: () => void }) {
       <Show when={status() === "ready" && !client()}><p class="text-sm">{text("dubhive_empty")}</p></Show>
       <Show when={status() !== "loading" && status() !== "failed" && client()}>{current =>
         <div class="grid min-w-0 gap-4">
-          <label class="min-w-0 text-sm font-medium">Dubhive Client
+          <label class="min-w-0 text-sm font-medium">Dubhive · {text("project_79f326be")}
             <select class={field} data-testid="dubhive-client" disabled={disabled() || clients().length === 1}
               value={String(index())} onChange={e => select(clients(), Number(e.currentTarget.value))}>
-              <For each={clients()} keyed={c => c.profile}>{(c, i) =>
-                <option value={String(i())} selected={index() === i()}>{c().name}{c().profile ? " · " + c().profile : ""}</option>
+              <For each={clients()} keyed={c => JSON.stringify([c.profile, c.target_id])}>{(c, i) =>
+                <option value={String(i())} selected={index() === i()}>{c().target_name || c().target_id} · {c().name}{c().profile ? " · " + c().profile : ""}</option>
               }</For>
             </select>
           </label>
@@ -94,12 +102,21 @@ function ProjectBinding(props: { onClose: () => void }) {
             <select class={field} data-testid="dubhive-project" disabled={disabled()} value={project()}
               onChange={e => { setProject(e.currentTarget.value); setStatus("ready") }}>
               <option value="" selected={!project()}>{text("dubhive_none")}</option>
-              <Show when={current().project_id && !current().projects.some(p => p.id === current().project_id)}>
-                <option disabled value={current().project_id} selected={project() === current().project_id}>{text("dubhive_archived")}</option>
-              </Show>
-              <For each={current().projects}>{p => <option value={p.id} selected={project() === p.id}>{p.name}</option>}</For>
+              <For each={current().projects}>{p => <option value={p.id} selected={project() === p.id}>{p.key ? "✓ " : ""}{p.name}</option>}</For>
             </select>
           </label>
+          <Show when={runtime() && choice()?.key && status() !== "conflict"}>
+            <a href={runtime()} target="_blank" rel="noopener noreferrer" data-testid="dubhive-runtime"
+              class="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
+              onClick={event => {
+                if (isTauriEnvironment()) {
+                  event.preventDefault()
+                  void openExternalLink(runtime())
+                }
+              }}>
+              {text("dubhive_runtime")}<ArrowUpRight class="size-4" aria-hidden="true" />
+            </a>
+          </Show>
           <Show when={!current().projects.length}><p class="text-sm text-muted-foreground">{text("dubhive_no_match")}</p></Show>
         </div>
       }</Show>
@@ -113,8 +130,8 @@ function ProjectBinding(props: { onClose: () => void }) {
           <Button onClick={() => void load()}>{text("retry_b8784c8d")}</Button>
         </Show>
         <Show when={client() && status() !== "loading" && status() !== "failed" && status() !== "conflict"}>
-          <Button data-testid="dubhive-save" disabled={disabled() || project() === client()?.project_id}
-            onClick={() => void save()}>{text(status() === "saving" ? "followups_saving" : "save_a3030bf8")}</Button>
+          <Button data-testid="dubhive-save" disabled={disabled() || !choice()}
+            onClick={() => void save()}>{text(status() === "saving" ? "followups_saving" : choice()?.key ? "dubhive_revoke" : "dubhive_grant")}</Button>
         </Show>
       </div>
     </ResponsiveDialogContent>
