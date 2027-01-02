@@ -33,7 +33,7 @@ export function workspace<T>(action: Record<string, unknown>) {
 
 export async function launch(embedded: boolean) {
   const { url, code } = await workspace<{url: string; code: string}>({ op: "open", embedded })
-  return boardLaunch({ url, code }, location.origin, embedded)
+  return boardLaunch({ url, code }, location.href, embedded)
 }
 
 export async function dubhiveSnapshot(): Promise<Snapshot> {

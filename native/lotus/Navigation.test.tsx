@@ -26,6 +26,8 @@ for (const width of [208, 252, 289]) {
 test("the Dubhive entry grants a local Bamboo project to a Dubhive project", async () => {
   const base = "http://127.0.0.1:19321"
   const clients = base + "/api/v1/dubhive/clients"
+  const workspace = base + "/api/v1/dubhive/workspace"
+  const code = "8140032c-4182-4c95-b2d9-e83ebf78fba7"
   const app = await open("./App.tsx", {
     platform: "macos", width: 1200, height: 800, storage: { "lotus.backend": base },
     network: {
@@ -41,10 +43,17 @@ test("the Dubhive entry grants a local Bamboo project to a Dubhive project", asy
       [base + "/api/v1/execute/defaults"]: { body: { provider: "local", model: "alpha" } },
       [clients]: { body: { clients: [{ profile: "", device_id: "local", name: "Mac", target_id: "team", target_name: "Team",
         projects: [{ id: "abc", name: "Lotus QA", key: null }] }] } },
+      ["POST " + workspace]: { body: { url: "http://127.0.0.1:49231", code } },
       ["POST " + clients]: { body: { key: "grant-1" } },
     },
   })
   await app.waitFor("id:open-dubhive-sidebar")
+  await app.press("id:open-dubhive-sidebar")
+  await app.waitFor("id:dubhive-actions-board")
+  await app.press("id:dubhive-actions-board")
+  await app.waitUntil(() => app.openedUrls().length === 1)
+  expect(app.openedUrls()).toEqual(["http://127.0.0.1:49231/lotus-launch.html#" + code])
+  expect(JSON.parse(app.requests().find(r => r.url === workspace)!.body!)).toEqual({ op: "open", embedded: false })
   await app.press("id:open-dubhive-sidebar")
   await app.waitFor("id:dubhive-actions-binding")
   await app.press("id:dubhive-actions-binding")

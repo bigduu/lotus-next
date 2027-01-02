@@ -24,6 +24,7 @@ it("opens a one-time native board only on the dedicated loopback port", () => {
   const url = "http://127.0.0.1:49230"
   const code = "8140032c-4182-4c95-b2d9-e83ebf78fba7"
   expect(boardLaunch({ url, code }, base, false).href).toBe(url + "/lotus-launch.html#" + code)
+  expect(boardLaunch({ url, code }, "tauri://localhost/", false).origin).toBe(url)
   for (const bad of [base, url + "/path", "http://localhost:49230", "https://remote.example:8080", url + "#token"]) {
     expect(() => boardLaunch({ url: bad, code }, base, false)).toThrow()
   }
