@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn() }));
 vi.mock("@services/api", () => ({ apiClient: api }));
 
 import { agentClient, isThinkingMode, type ListSessionsResponse } from "./AgentService";
@@ -23,6 +23,7 @@ function deferred<T>() {
 beforeEach(() => {
   api.get.mockReset().mockResolvedValue(emptyPage());
   api.post.mockReset();
+  api.patch.mockReset();
 });
 
 describe("session index transport", () => {
@@ -93,6 +94,22 @@ describe("session index transport", () => {
     await expect(Promise.all([mode, compatibility])).resolves.toEqual([reply, reply]);
     await agentClient.getSession("long/a", options);
     expect(api.get).toHaveBeenCalledTimes(4);
+  });
+
+  it("does not share a pre-PATCH detail when revisiting a session after a model switch", async () => {
+    const id = "child/revisited";
+    const options = { shareObservation: true };
+    const first = deferred<{ session: { id: string; model: string } }>();
+    const saved = { session: { id, model: "b" } };
+    api.get.mockReturnValueOnce(first.promise).mockResolvedValueOnce(saved);
+    api.patch.mockResolvedValueOnce(saved);
+    const initial = agentClient.getSession(id, options);
+    await expect(agentClient.patchSession(id, { model: "b" })).resolves.toEqual(saved);
+    const revisit = agentClient.getSession(id, options);
+    first.resolve({ session: { id, model: "a" } });
+    await initial;
+    await expect(revisit).resolves.toEqual(saved);
+    expect(api.get).toHaveBeenCalledTimes(2);
   });
 
   it("replaces an older shared request when a fresh observation starts", async () => {

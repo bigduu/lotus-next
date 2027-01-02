@@ -1769,7 +1769,9 @@ export class AgentClient {
    */
   async patchSession(sessionId: string, req: PatchSessionRequest): Promise<GetSessionResponse | void> {
     const encodedSessionId = encodeURIComponent(sessionId);
-    return apiClient.patch<GetSessionResponse | void>(`sessions/${encodedSessionId}`, req);
+    const saved = await apiClient.patch<GetSessionResponse | void>(`sessions/${encodedSessionId}`, req);
+    this.sessionObservations.delete(sessionId);
+    return saved;
   }
 
   /** Read the authoritative typed mode and its exact metadata ETag. */
