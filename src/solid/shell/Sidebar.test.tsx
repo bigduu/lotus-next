@@ -741,9 +741,7 @@ describe("Sidebar project grouping", () => {
     expect(container.querySelector("[data-sidebar-project-manager]")).toBeNull()
     expect(row(manager.id)).not.toBeNull()
     expect(row(ordinary.id)).not.toBeNull()
-    const link = container.querySelector<HTMLAnchorElement>('[data-testid="dubhive-board"]')!
-    expect(link.href).toBe("http://" + location.hostname + ":4317/")
-    expect(link.rel).toContain("noreferrer")
+    expect(container.querySelector('[data-testid="dubhive-settings"]')).not.toBeNull()
     search(manager.id)
     expect(row(manager.id)).not.toBeNull()
     expect(row(ordinary.id)).toBeNull()

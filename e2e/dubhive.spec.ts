@@ -1,120 +1,109 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
-test("Dubhive opens independently and Lotus leaves the conversation and old ticket data alone", async ({ page, context }, info) => {
+const local = "http://127.0.0.1:54321"
+const instances = [
+  { profile: "embedded", name: "Bamboo", web: null },
+  { profile: "a", name: "Atlas", web: "https://atlas.example", device_id: "station-a" },
+  { profile: "b", name: "Boreal", web: "https://boreal.example", device_id: "station-b" },
+]
+const local_projects = [{id:"alpha", name:"Alpha"}, {id:"beta", name:"Beta"}]
+
+async function setup(page: Page) {
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_next_last_session", "all-surface-session")
   })
-  await installArtifactRuntime(page, standaloneScenario, [], {
-    bootstrapCapabilities: ["tickets.default_supervisor_ingress.v1", "projects.manager_goals.v1"],
-    bootstrapRequestState: "local_bypass",
-  })
+  await installArtifactRuntime(page, standaloneScenario, [], { bootstrapRequestState: "local_bypass" })
+}
+
+async function enter(page: Page, phone: boolean) {
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.getByRole("banner")).toContainText("All-surface acceptance")
+  if (phone) await page.getByRole("button", { name: "菜单", exact: true }).click()
+}
+
+test("embedded board needs no login, verifies frame sender and leaves remote sign-in on the team site", async ({page, context},info) => {
+  await setup(page)
   const legacy: string[] = []
   page.on("request", request => {
     const path = new URL(request.url()).pathname
     if (/\/api\/v1\/(tickets\/|projects\/[^/]+\/(manager|scan|goals)|personal\/project-reports)/.test(path)) legacy.push(path)
   })
-  if (!process.env.LOTUS_E2E_REAL_DUBHIVE) await context.route("http://127.0.0.1:4317/**", route => route.fulfill({ contentType: "text/html", body: "<title>Dubhive</title>" }))
-  await page.goto(standaloneScenario.entryUrl)
-  const banner = page.getByRole("banner")
-  await expect(banner).toContainText("All-surface acceptance")
-  if (info.project.name === "phone-chromium") await page.getByRole("button", { name: "菜单", exact: true }).click()
-  const link = page.getByTestId("dubhive-board")
-  await expect(link).toHaveAttribute("href", "http://127.0.0.1:4317/")
-  await expect(link).toHaveAttribute("rel", "noopener noreferrer")
-  await expect(link).toContainText("Dubhive")
-  await expect.poll(() => link.evaluate(node => node.getBoundingClientRect().left)).toBeGreaterThanOrEqual(0)
-  await page.screenshot({ path: info.outputPath("dubhive.png"), animations: "disabled", scale: "css" })
-  const [tab] = await Promise.all([context.waitForEvent("page"), link.click()])
-  await expect(tab).toHaveTitle(process.env.LOTUS_E2E_REAL_DUBHIVE ? /Dubhive · 枢巢/ : "Dubhive")
-  if (process.env.LOTUS_E2E_REAL_DUBHIVE) {
-    await expect(tab.locator("body")).not.toBeEmpty()
-    await tab.screenshot({ path: info.outputPath("dubhive-hub.png"), animations: "disabled", scale: "css" })
-  }
-  expect(await tab.evaluate(() => [window.opener, document.referrer])).toEqual([null, ""])
+  await page.route("**/api/v1/dubhive/clients", route => route.fulfill({json:{instances,local_projects,clients:[]}}))
+  await page.route("**/api/v1/dubhive/workspace", route => {
+    expect(route.request().postDataJSON()).toEqual({op:"open",embedded:true})
+    return route.fulfill({json:{url:local,code:crypto.randomUUID()}})
+  })
+  await context.route(local+"/**", route => route.fulfill({contentType:"text/html",body:"<p>Board</p>"}))
+  await context.route("https://atlas.example/**", route => route.fulfill({contentType:"text/html",body:"<title>Atlas</title>"}))
+  await enter(page,info.project.name==="phone-chromium")
+  await page.getByTestId("dubhive-workspace-open").click()
+  const frame = page.getByTestId("dubhive-frame")
+  await expect(frame).toHaveAttribute("src", /lotus-launch\.html\?parent=/)
+  await expect(page.getByTestId("dubhive-login")).toHaveCount(0)
+  await page.evaluate(origin => window.dispatchEvent(new MessageEvent("message", {
+    origin,source:window,data:{type:"dubhive:workspace",status:"ready"},
+  })),local)
+  await expect(frame).toBeHidden()
+  await frame.contentFrame().locator("body").evaluate(() => {
+    window.parent.postMessage({type:"dubhive:workspace",status:"ready"},new URLSearchParams(location.search).get("parent")!)
+  })
+  await expect(frame).toBeVisible()
+  await page.getByTestId("dubhive-switch").selectOption("a")
+  const link=page.getByTestId("dubhive-board")
+  await expect(link).toHaveAttribute("href","https://atlas.example")
+  await expect(frame).toHaveCount(0)
+  const [tab]=await Promise.all([context.waitForEvent("page"),link.click()])
+  await expect(tab).toHaveTitle("Atlas")
+  expect(await tab.evaluate(()=>[window.opener,document.referrer])).toEqual([null,""])
   await tab.close()
-  await expect(banner).toContainText("All-surface acceptance")
+  await page.getByTestId("dubhive-back").click()
+  await expect(page.getByRole("banner")).toContainText("All-surface acceptance")
   expect(legacy).toEqual([])
 })
 
-test("Dubhive bindings isolate two targets on one Client and require a refresh after a stale save", async ({ page }, info) => {
-  await page.addInitScript(() => localStorage.setItem("bodhi_onboarded_v1", "1"))
-  await installArtifactRuntime(page, standaloneScenario, [], { bootstrapRequestState: "local_bypass" })
-  const clients = ["alpha", "beta"].map(name => ({
-    device_id: "station", name: "Station", profile: "", target_id: name, target_name: "Hub " + name,
-    projects: [{ id: name, name: "Project " + name, key: name === "beta" ? "key-b" : null }],
+test("same-name targets are selected by instance and Bamboo project, stale grants require a reload",async({page},info)=>{
+  await setup(page)
+  const clients = ["a","b"].map((id,i)=>({
+    device_id:"station-"+id, name:"Station", profile:id,target_id:"shared",target_name:"Roadmap",
+    projects:[{...local_projects[i],key:i?"key-b":null as string|null}],
   }))
-  let stale = true
-  await page.route("**/api/v1/dubhive/clients", async route => {
-    if (route.request().method() === "GET") return route.fulfill({ json: { clients } })
-    const data = route.request().postDataJSON()
-    expect(data).toEqual({ device_id: "station", profile: "", target_id: "alpha", expected: clients[0].projects[0].key ?? "",
-      project_id: "alpha" })
-    if (stale) {
-      stale = false
-      return route.fulfill({ status: 409, json: { error: "conflict" } })
+  let stale=true
+  await page.route("**/api/v1/dubhive/clients",async route=>{
+    if(route.request().method()==="GET")return route.fulfill({json:{clients,local_projects,instances}})
+    const data=route.request().postDataJSON()
+    expect(data).toEqual({device_id:"station-a",profile:"a",target_id:"shared",expected:clients[0].projects[0].key??"",project_id:"alpha"})
+    if(stale){
+      stale=false
+      return route.fulfill({status:409,json:{error:"conflict"}})
     }
-    clients[0].projects[0].key = data.expected ? null : "key-a"
-    await route.fulfill({ json: { key: clients[0].projects[0].key ?? "" } })
+    clients[0].projects[0].key=data.expected?null:"key-a"
+    await route.fulfill({json:{key:clients[0].projects[0].key??""}})
   })
-  await page.goto(standaloneScenario.entryUrl)
-  if (info.project.name === "phone-chromium") await page.getByRole("button", { name: "菜单", exact: true }).click()
-  const project = page.getByTestId("dubhive-project")
-  const client = page.getByTestId("dubhive-client")
-  const save = page.getByTestId("dubhive-save")
+  await enter(page, info.project.name==="phone-chromium")
   await page.getByTestId("dubhive-settings").click()
-  await expect(project).toHaveValue("")
-  await client.selectOption("1")
-  await expect(project).toHaveValue("beta")
+  const project=page.getByTestId("dubhive-project"),client=page.getByTestId("dubhive-client")
+  const instance=page.getByTestId("dubhive-instance"),save=page.getByTestId("dubhive-save")
+  await project.selectOption("beta")
+  await expect(instance).toHaveValue("b")
+  await expect(instance).toBeDisabled()
   await expect(save).toHaveText("撤销授权")
-  await client.selectOption("0")
-  await project.selectOption("alpha")
-  await save.click()
-  await expect(page.getByRole("alert").filter({ hasText: "未能确认" })).toBeVisible()
-  await page.getByRole("button", { name: "重试", exact: true }).click()
-  await expect(project).toHaveValue("")
-  await project.selectOption("alpha")
-  await save.click()
-  await expect(page.getByText("已保存", { exact: true })).toBeVisible()
-  await expect(client).toHaveValue("0")
-  await expect(project).toHaveValue("alpha")
-  await page.screenshot({ path: info.outputPath("binding.png"), animations: "disabled", scale: "css" })
-  await client.selectOption("1")
-  await client.selectOption("0")
+  const choose=async()=>{
+    await project.selectOption("alpha")
+    await instance.selectOption("a")
+    await client.selectOption("shared")
+    await save.click()
+  }
+  await choose()
+  await expect(page.getByRole("alert").filter({hasText:"未能确认"})).toBeVisible()
+  await page.getByRole("button",{name:"重试",exact:true}).click()
+  await choose()
   await expect(save).toHaveText("撤销授权")
+  await expect(instance).toHaveValue("a")
+  await expect(client).toHaveValue("shared")
   await save.click()
-  await expect.poll(() => clients.map(c => c.projects[0].key)).toEqual([null, "key-b"])
-})
-
-test("the Dubhive workspace only trusts the embedded board and preserves the open chat", async ({ page, context }, info) => {
-  await page.addInitScript(() => {
-    localStorage.setItem("bodhi_onboarded_v1", "1")
-    localStorage.setItem("lotus_next_last_session", "all-surface-session")
-  })
-  await installArtifactRuntime(page, standaloneScenario, [], { bootstrapRequestState: "local_bypass" })
-  await context.route("http://127.0.0.1:4317/**", route => route.fulfill({
-    contentType: "text/html",
-    body: "<title>Dubhive</title><p>Board</p>",
-  }))
-  await page.goto(standaloneScenario.entryUrl)
-  const banner = page.getByRole("banner")
-  await expect(banner).toContainText("All-surface acceptance")
-  if (info.project.name === "phone-chromium") await page.getByRole("button", { name: "菜单", exact: true }).click()
-  await page.getByTestId("dubhive-workspace-open").click()
-  const sign = page.getByTestId("dubhive-login")
-  await expect(sign).toBeVisible()
-  const frame = page.getByTestId("dubhive-frame")
-  await expect(frame).toHaveAttribute("src", /layout=board&lotusEmbed=1/)
-  await page.evaluate(() => window.dispatchEvent(new MessageEvent("message", {
-    origin: "http://127.0.0.1:4317", source: window, data: { type: "dubhive:workspace", status: "ready" },
-  })))
-  await expect(frame).toBeHidden()
-  await frame.contentFrame().locator("body").evaluate(() => {
-    window.parent.postMessage({ type: "dubhive:workspace", status: "ready" }, new URLSearchParams(location.search).get("lotusOrigin")!)
-  })
-  await expect(frame).toBeVisible()
-  await expect(sign).toBeHidden()
-  await page.getByTestId("dubhive-back").click()
-  await expect(banner).toContainText("All-surface acceptance")
+  await expect(save).toHaveText("授权项目")
+  await project.selectOption("beta")
+  await expect(instance).toHaveValue("b")
 })

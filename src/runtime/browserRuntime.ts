@@ -485,18 +485,15 @@ export const resolveBrowserRuntimeConfig = (input: BrowserRuntimeInput = {}): Ru
   });
 };
 
-/** Public Hub origin. Lotus never forwards Bamboo session data. */
-export function dubhiveUrl(configured = import.meta.env.VITE_DUBHIVE_URL): string {
-  const local = !configured && typeof location !== "undefined" && location.hostname === "localhost"
-    ? "http://localhost:4317/"
-    : "http://127.0.0.1:4317/"
+// A configured team URL can prefill pairing. It never selects a board
+// for a project or receives a local launch credential.
+export function configuredDubhiveTeam(configured = import.meta.env.VITE_DUBHIVE_URL): string {
+  if (!configured) return ""
   try {
-    const target = new URL(configured || local)
-    if (!["https:", "http:"].includes(target.protocol) || target.username || target.password || target.pathname !== "/" || /[?#@\\]/.test(configured || "")) return local
-    return target.href
-  } catch {
-    return local
-  }
+    const target = new URL(configured)
+    if (target.protocol === "https:" && [target.origin, target.origin + "/"].includes(configured)) return target.origin
+  } catch { return "" }
+  return ""
 }
 
 /** The only production owner of Vite-exposed runtime/build metadata. */
