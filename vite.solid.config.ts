@@ -88,6 +88,7 @@ export function configureSolidApplication(
       retryUrl("workbench/work", "LazyChatTicketWork", "ChatTicketWork"),
       retryUrl("workspace", "LazyNewChatWorktreeControl", "NewChatWorktreeControl"),
       retryUrl("chat", "LazyQuickTask", "QuickTaskEntry"),
+      retryUrl("shell", "LazySessionContentSearch", "SessionContentSearch"),
       retryUrl("schedules", "LazyScheduleRuns", "ScheduleRuns"),
       retryUrl("workbench/browser", "LazyBrowserPaneView", "BrowserPane"),
       settingsCss(), tailwindcss(), assertSolidRuntime(), bundleOwnershipPlugin(),

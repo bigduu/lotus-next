@@ -133,6 +133,7 @@ const optionalFeatureEntries = Object.freeze([
   { label: "WorkspacePicker", source: "src/solid/shell/WorkspacePicker.tsx" },
   { label: "NewChatWorktreeControl", source: "src/solid/workspace/NewChatWorktreeControl.tsx" },
   { label: "ScheduleRuns", source: "src/solid/schedules/ScheduleRuns.tsx" },
+  { label: "SessionContentSearch", source: "src/solid/shell/SessionContentSearch.tsx" },
   { label: "QuickTaskEntry", source: "src/solid/chat/QuickTaskEntry.tsx" },
   { label: "ChatTicketWork", source: "src/solid/workbench/work/ChatTicketWork.tsx" },
   { label: "SupervisorOverview", source: "src/solid/workbench/work/SupervisorOverview.tsx" },
@@ -152,6 +153,9 @@ const solidMarkdownCore = ["unified", "remark-parse", "rehype-sanitize"]
 const deferredMarkdownPackages = /^(?:@shikijs\/[^/]+|shiki|mermaid|jspdf|html2canvas)$/
 
 const forbiddenStartupModulePaths = Object.freeze([
+  "src/services/chat/sessionContentSearch.ts",
+  "src/solid/shell/SessionContentSearch.tsx",
+  "src/solid/shell/SessionContentSearch.tsx?message-search-retry",
   "src/solid/ui/searchable-picker.tsx",
   "src/solid/ui/command.tsx",
   "src/solid/workspace/NewChatWorktreeControl.tsx?worktree-retry",

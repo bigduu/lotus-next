@@ -1,6 +1,5 @@
 import { apiClient } from "@services/api"
 
-export const SESSION_CONTENT_SEARCH_FEATURE = "sessions.content_search.v1"
 export const SESSION_CONTENT_SEARCH_MAX_QUERY_CHARS = 256
 
 export interface SessionContentMatch {

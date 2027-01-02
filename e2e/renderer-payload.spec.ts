@@ -36,6 +36,8 @@ for (const scenario of scenarios) {
       artifactFilesForModule("src/solid/workbench/ReviewPane.tsx"),
       artifactFilesForModule("src/solid/shell/ProjectManagerModal.tsx"),
       artifactFilesForModule("src/solid/shell/WorkspacePicker.tsx"),
+      artifactFilesForModule("src/solid/shell/SessionContentSearch.tsx"),
+      artifactFilesForModule("src/services/chat/sessionContentSearch.ts"),
       artifactFilesForModule("src/solid/ui/searchable-picker.tsx"),
       artifactFilesForModule("src/solid/ui/command.tsx"),
       artifactFilesForModule("src/solid/chat/ImagePrivacy.tsx"),
