@@ -2156,6 +2156,11 @@ export const uiZhCn = {
   "workflow_run_failure_storage": "编排存储不可用。",
 
   "provider_experiments": "实验功能",
+  "provider_magpie_sessions": "Magpie 会话分组",
+  "provider_magpie_sessions_hint": "Bamboo 已自动向识别出的本机 Magpie 发送会话标识。其他兼容网关可选用 X-Magpie-Session。保存后，此提供方可通过稳定的哈希值关联同一会话的请求。每个子会话都有独立标识。",
+  "provider_magpie_sessions_insert": "填入会话请求头",
+  "provider_magpie_sessions_remove": "移除会话请求头",
+  "provider_magpie_sessions_merge": "已有请求覆写。请保留原有规则，按需在 common.headers 中添加或移除下方请求头，然后保存。",
   "provider_experiments_litellm": "LiteLLM 协议适配",
   "provider_experiments_litellm_hint": "保存后对当前提供方生效。关闭后使用 Bamboo 原有的协议适配。",
   "runtime_models_legacy_assignments": "旧版模型用途",
