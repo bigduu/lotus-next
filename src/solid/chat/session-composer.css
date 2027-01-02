@@ -32,18 +32,24 @@
 
 [data-composer-compact=true] .queue-label { display: none; }
 
-.composer-team[aria-pressed=true] {
-  color: color-mix(in srgb, #8b5cf6 55%, var(--foreground));
-  background: color-mix(in srgb, #8b5cf6 13%, var(--background));
-}
-.composer-team .team-pending {
-  position: absolute;
-  inset: 2px 6px auto auto;
-  border-radius: 50%;
-  width: 6px;
-  height: 6px;
-  background: currentColor;
-}
 [data-composer-new-actions] ~ .composer-delivery:has(.composer-team) {
   min-width: min(100%, 11.75rem);
+}
+[data-composer-new-actions] ~ .composer-delivery:has(.composer-team-help) {
+  min-width: min(100%, 16rem);
+}
+/* Keep Team and context above the model, timing, stop and send controls
+   when a running chat leaves too little room for the model name. */
+.team-rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  justify-items: end;
+  width: 100%;
+
+  > button:first-child { grid-column: 2; }
+  .composer-team-help { grid-column: 3; }
+  .model-effort-trigger {
+    grid-column: 1;
+    max-width: min(100%, var(--model-effort-limit));
+  }
 }

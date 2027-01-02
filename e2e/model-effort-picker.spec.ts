@@ -169,7 +169,10 @@ async function setup(page: Page, beforeSessionRestoration?: () => Promise<void>,
   await expect(modelEffortPicker(page)).toContainText("fixture-model")
   await expect(modelEffortPicker(page)).toContainText("中")
   if (team) await expect(page.getByRole("button", { name: "小队", exact: true })).toHaveAttribute("aria-pressed", "false")
-  else await expect(page.getByRole("status").filter({ hasText: "服务器已确认普通模式" })).toHaveText("服务器已确认普通模式")
+  else {
+    await expect(page.getByRole("status").filter({ hasText: "服务器已确认普通模式" })).toHaveText("服务器已确认普通模式")
+    await expect(page.getByRole("button", { name: "小队说明" })).toHaveCount(0)
+  }
   return { observation, main, side, patches, operations }
 }
 
@@ -213,6 +216,88 @@ test("Team sits beside the model and stays independent of reasoning effort", asy
   expect(observation.pageErrors).toEqual([])
 })
 
+test("Team details allow inspection, staging and cancellation before sending a draft", async ({ page, hasTouch }, info) => {
+  if (info.project.name === "phone-chromium") await page.setViewportSize({ width: 320, height: 800 })
+  const { observation, patches, operations } = await setup(page, undefined, undefined, false, false, true)
+  const requests: unknown[] = []
+  await page.route("**/api/v1/chat", route => {
+    requests.push(route.request().postDataJSON())
+    return route.fulfill({ json: { session_id: mainId, status: "started" } })
+  })
+  const draft = page.getByRole("textbox", { name: "消息", exact: true })
+  await draft.fill("请核对图片")
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "draft.png", mimeType: "image/png",
+    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"),
+  })
+  const attachment = page.locator("[data-composer-surface]").getByAltText("draft.png")
+  await expect(attachment).toBeVisible()
+  const help = page.getByRole("button", { name: "小队说明" })
+  const team = page.getByRole("button", { name: "小队", exact: true })
+  const details = page.getByRole("dialog", { name: "小队说明" })
+  const activate = (button: typeof team) => hasTouch ? button.tap() : button.press("Enter")
+  await expect(help).toHaveText("小队")
+  await activate(help)
+  await expect(details).toContainText("小队 · 关闭")
+  await expect(details).toContainText("已确认")
+  await expect(details).toContainText("优先并行分工，可能增加用量。关闭后仍会按需分工")
+  await expect(team).toHaveAttribute("aria-pressed", "false")
+  await page.keyboard.press("Escape")
+  await expect(details).toBeHidden()
+  await expect(help).toBeFocused()
+  await activate(team)
+  await activate(help)
+  await expect(details).toContainText("小队 · 开启")
+  await expect(details).toContainText("下条普通消息生效")
+  await expect(details).not.toContainText("已确认")
+  await expect.poll(() => details.evaluate(panel => {
+    const row = document.querySelector(".composer-delivery")!
+    const { left, right } = panel.getBoundingClientRect()
+    return left >= 0 && right <= innerWidth && panel.scrollWidth <= panel.clientWidth &&
+      row.scrollWidth <= row.clientWidth && document.documentElement.scrollWidth <= innerWidth
+  })).toBe(true)
+  await details.screenshot({ path: info.outputPath("team-pending.png"), animations: "disabled" })
+  await activate(help)
+  await expect(details).toBeHidden()
+  await activate(team)
+  await activate(help)
+  await expect(details).toContainText("已确认")
+  await expect(team).toHaveAttribute("aria-pressed", "false")
+  await activate(help)
+  await activate(team)
+  await expectComposerText(draft, "请核对图片")
+  await expect(attachment).toBeVisible()
+  await expect(modelEffortPicker(page)).toContainText("中")
+  expect([patches, operations, requests]).toEqual([[], [], []])
+  await page.getByRole("button", { name: "发送消息", exact: true }).click()
+  await expect.poll(() => requests).toMatchObject([{
+    session_id: mainId, message: "请核对图片", root_orchestration_prompt: true,
+    images: [{ name: "draft.png" }],
+  }])
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("Team keeps the model readable with running controls on a narrow screen", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 })
+  const { main } = await setup(page, undefined, undefined, true, false, true)
+  Object.assign(main, {
+    token_usage: {
+      system_tokens: 10000, summary_tokens: 0, window_tokens: 803000, total_tokens: 813000,
+      max_context_tokens: 1000000, budget_limit: 950000, truncation_occurred: false, segments_removed: 0,
+      provider_prompt_usage: { input_tokens: 813000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+    },
+  })
+  await page.reload()
+  const row = page.locator(".composer-delivery")
+  await expect(row.locator("[data-prefix-cache]")).toBeAttached()
+  await expect(row.locator("select")).toBeVisible()
+  await expect(row.getByRole("button", { name: "小队", exact: true })).toBeDisabled()
+  await expect(row.getByRole("button", { name: "小队说明" })).toBeEnabled()
+  await expect.poll(() => row.evaluate(el =>
+    el.scrollWidth <= el.clientWidth && el.querySelector("[data-model-name]")!.clientWidth > 0
+  )).toBe(true)
+})
+
 test("Team sends low effort and proactive delegation together on a new chat", async ({ page }, info) => {
   if (info.project.name === "phone-chromium") await page.setViewportSize({ width: 320, height: 800 })
   await page.addInitScript(() => { localStorage.setItem("bodhi_onboarded_v1", "1") })
@@ -221,6 +306,10 @@ test("Team sends low effort and proactive delegation together on a new chat", as
     route.fulfill({ json: { sessions: [], total: 0, limit: 200, offset: 0 } }))
   await page.route("**/api/v1/chat", route => route.fulfill({ json: { session_id: mainId, status: "started" } }))
   await page.goto(standaloneScenario.entryUrl)
+  const help = page.getByRole("button", { name: "小队说明" })
+  await help.click()
+  await expect(page.getByRole("dialog", { name: "小队说明" })).toContainText("发送首条消息时生效")
+  await help.click()
   const team = page.getByRole("button", { name: "小队", exact: true })
   await expect(team).toHaveAttribute("aria-pressed", "false")
   await selectEffort(page, "低")

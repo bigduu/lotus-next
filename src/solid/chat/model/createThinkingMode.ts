@@ -217,6 +217,8 @@ export function createThinkingMode(input: {
     get thinkingMode() { return syncing() ? null : thinkingMode() },
     get teamAvailable() { return teamAvailable() },
     get teamEnabled() { return teamEnabled() },
+    get ordinaryTeam() { return teamAvailable() && !syncing() && thinkingMode() === "standard" },
+    get teamForNewChat() { return !sessionId() },
     get teamPending() { return teamPending() },
     get teamDisabled() { return teamDisabled() },
     get teamRequest() {
