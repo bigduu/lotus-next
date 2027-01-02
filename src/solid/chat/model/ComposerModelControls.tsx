@@ -7,6 +7,7 @@ import type { createComposerModelControls } from "./createComposerModelControls"
 
 export function ComposerModelControls(props: {
   controls: ReturnType<typeof createComposerModelControls>
+  compact: boolean
   onRestoreFocus: () => void
 }) {
   const text = createUiText()
@@ -55,14 +56,15 @@ export function ComposerModelControls(props: {
       </Show>
     </div>
     <Show when={thinking().teamAvailable}>
-      <button type="button" class="composer-team composer-touch relative inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-full px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+      <button type="button" class="composer-team composer-touch relative inline-flex h-8 shrink-0 items-center justify-center rounded-full text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+        style={{ width: props.compact ? "2rem" : "5.25rem", gap: props.compact ? "1px" : "4px" }}
         aria-label={text("chat_team")} aria-pressed={thinking().teamEnabled ? "true" : "false"} aria-description={teamHint()}
         title={teamHint()} disabled={thinking().teamDisabled}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => { void thinking().toggleTeam() }}>
         <Users class="size-4" aria-hidden="true" />
-        <span class="team-label">{text("chat_team")}</span>
-        <Show when={thinking().teamEnabled}><Check class="team-check size-3" aria-hidden="true" /></Show>
+        <Show when={!props.compact}>{text("chat_team")}</Show>
+        <Show when={thinking().teamEnabled}><Check class="size-3" aria-hidden="true" /></Show>
         <Show when={thinking().teamPending}><span class="team-pending" aria-hidden="true" /></Show>
       </button>
     </Show>

@@ -1413,7 +1413,7 @@ export function ComposerPanel(props: {
               const id = props.chat.currentSessionId
               if (id) props.onOpenUsage(id)
             }} />
-            <ComposerModelControls controls={models} onRestoreFocus={focusEditor} />
+            <ComposerModelControls controls={models} compact={compactToolbar()} onRestoreFocus={focusEditor} />
             <Show when={queuedSend() && !loopDraft()}><GuidanceTimingControl queue={queue} compact={compactDelivery()} disabled={blocked() || submitting()} /></Show>
             <Show when={running() || (props.chat.sending && !props.chat.submissionPending)}>
               <Button size="icon" class="composer-touch composer-primary size-8 rounded-full" type="button"

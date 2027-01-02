@@ -32,34 +32,18 @@
 
 [data-composer-compact=true] .queue-label { display: none; }
 
-.composer-team { min-width: 5.25rem; }
 .composer-team[aria-pressed=true] {
   color: color-mix(in srgb, #8b5cf6 55%, var(--foreground));
   background: color-mix(in srgb, #8b5cf6 13%, var(--background));
 }
-.composer-team:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
 .composer-team .team-pending {
   position: absolute;
-  inset: 1px 2px auto auto;
+  inset: 2px 6px auto auto;
   border-radius: 50%;
   width: 6px;
   height: 6px;
   background: currentColor;
 }
-[data-composer-compact=true] .composer-team {
-  min-width: 2rem;
-  padding-inline: 0;
-  gap: 1px;
-}
-[data-composer-compact=true] .composer-team .team-label { display: none; }
-[data-composer-compact=true] .composer-team .team-check { stroke-width: 3; }
-[data-composer-compact=true] .composer-team .team-pending { inset: 2px 6px auto auto; }
 [data-composer-new-actions] ~ .composer-delivery:has(.composer-team) {
   min-width: min(100%, 11.75rem);
-}
-@media (pointer: coarse) {
-  [data-composer-compact=true] .composer-team { min-width: 44px; }
 }
