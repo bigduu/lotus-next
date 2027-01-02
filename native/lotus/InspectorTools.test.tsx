@@ -1,4 +1,4 @@
-import { open, test, expect, type OpenOptions } from "nsh/test"
+import { open, test, expect, type App, type OpenOptions } from "nsh/test"
 const api = "http://127.0.0.1:19321/api/v1/",
   session = api + "sessions/s1",
   compact = session + "/compact",
@@ -76,8 +76,9 @@ const original = {
     },
   ],
 }
-const start = (extra: Exclude<OpenOptions["network"], string | undefined | null> = {}) =>
+const start = (extra: Exclude<OpenOptions["network"], string | undefined | null> = {}, clock?: OpenOptions["clock"]) =>
   open("./InspectorFixture.tsx", {
+    clock,
     platform: "macos",
     width: 430,
     height: 850,
@@ -98,16 +99,98 @@ test("inspection is lazy and clears sensitive data on access loss", async () => 
   expect(app.count("text:摘要一")).toBe(0)
   expect(app.requests().length).toBe(1)
 })
+async function openManualConfirmation(app: App) {
+  await app.press("id:inspector-compact")
+  await app.waitUntil(() => app.shows("id:compact-manual") && app.enabled("id:compact-manual"))
+  await app.press("id:compact-manual")
+  await app.waitUntil(() => app.shows("id:confirm") && app.enabled("id:confirm"))
+  expect(app.requests().map(r => [r.method, r.url])).toEqual([["GET", compact]])
+}
 test("manual compression never posts a chat and refreshes only after confirmation", async () => {
   const app = await start({ ["POST " + compact]: { body: { session_id: "s1", status: "unchanged" } } })
-  await app.press("id:inspector-compact")
-  await app.waitFor("id:compact-manual")
-  await app.press("id:compact-manual")
+  await openManualConfirmation(app)
   await app.press("id:confirm")
   await app.waitFor("text:刷新 1")
   await app.waitFor("text:当前上下文无需压缩。")
   const writes = app.requests().filter((r) => r.method !== "GET")
   expect(writes.map((r) => r.url)).toEqual([compact])
+})
+const boundDetail = {
+  ...detail,
+  root_mode_birth_token: "a".repeat(64),
+  root_mode_transition_epoch: 0,
+  root_orchestration_only: false,
+  thinking_mode: "standard",
+}
+const unchanged = { body: { session_id: "s1", status: "unchanged" } }
+for (const [state, known, fresh, permitted] of [
+  ["matching", true, boundDetail, true],
+  ["changed", true, { ...boundDetail, root_mode_birth_token: "b".repeat(64) }, false],
+  ["missing", true, detail, false],
+  ["new token", false, boundDetail, false],
+  ["incomplete mode", true, { ...boundDetail, root_mode_transition_epoch: null }, false],
+  ["legacy null", false, { ...detail, root_mode_birth_token: null }, true],
+] as const) {
+  test("a bound inspector checks the session before a manual action: " + state, async () => {
+    const app = await start({
+      [session]: { body: { session: fresh } },
+      ["POST " + compact]: unchanged,
+    })
+    if (known) {
+      await app.keyboard.press("meta+b")
+      await app.waitFor("text:Generation 1")
+    }
+    await openManualConfirmation(app)
+    await app.press("id:confirm")
+    await app.waitUntil(() => !!app.count("text:当前状态已变更，请刷新后再操作。") || !!app.count("text:刷新 1"))
+    expect(app.requests().filter(r => r.url === session).length).toBe(1)
+    expect(app.requests().filter(r => r.method === "POST").map(r => r.url)).toEqual(permitted ? [compact] : [])
+    expect(app.count("text:刷新 1")).toBe(permitted ? 1 : 0)
+  })
+}
+test("a bound inspector clears an open confirmation on same-time actor replacement", async () => {
+  const app = await start({ [session]: { body: { session: boundDetail } }, ["POST " + compact]: unchanged })
+  await app.keyboard.press("meta+b")
+  await app.waitFor("text:Generation 1")
+  await openManualConfirmation(app)
+  await app.keyboard.press("meta+b")
+  await app.waitFor("text:Generation 2")
+  expect(app.count("id:confirm") + app.count("id:compact-manual")).toBe(0)
+  expect(app.count("id:inspector-compact")).toBe(1)
+  expect(app.requests().some(r => r.method !== "GET" || r.url === session)).toBe(false)
+})
+test("a bound inspector never writes across a login change during the session proof", async () => {
+  // Hold the proof until re-entry. Keep the pending-status poll on the app
+  // clock so runner latency cannot look like another compaction check.
+  let checking = false, returned = false, release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const app = await start({
+    [session]: async () => {
+      checking = true
+      await gate
+      returned = true
+      return { body: { session: boundDetail } }
+    },
+    ["POST " + compact]: unchanged,
+  }, { time: Date.now() })
+  await app.keyboard.press("meta+b")
+  await app.waitFor("text:Generation 1")
+  await openManualConfirmation(app)
+  try {
+    await app.press("id:confirm")
+    await app.waitUntil(() => checking)
+    await app.keyboard.press("meta+i")
+    await app.waitFor("id:inspector-reconnect")
+    await app.press("id:inspector-reconnect")
+    await app.waitFor("id:inspector-compact")
+  } finally { release() }
+  await app.waitUntil(() => returned)
+  // Let the new visit complete a read after the old proof returns.
+  await app.press("id:inspector-history")
+  await app.waitFor("text:摘要一")
+  expect(app.count("text:刷新 0")).toBe(1)
+  expect(app.requests().map(r => r.url)).toEqual([compact, api + "bootstrap", session, api + "bootstrap", history])
+  expect(app.requests().some(r => r.method !== "GET")).toBe(false)
 })
 test("changed session lifetime and running session both fence manual compression", async () => {
   const app = await start({ [session]: { body: { session: { ...detail, created_at: "different" } } } })
@@ -136,13 +219,21 @@ test("compaction recovery is constrained to this exact active attempt and this t
   expect(JSON.parse(app.requests().find((r) => r.url === path)!.body!)).toEqual({ action: "compress_less" })
 })
 test("the open inspector follows all six languages without changing recovery options or sending requests", async () => {
-  const app = await start({ [compact]: { body: { ...status, active } } })
+  let polls = 0, release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const app = await start({
+    [compact]: async () => {
+      if (++polls === 2) await gate
+      return { body: { ...status, active } }
+    },
+  }, { time: Date.now() })
   await app.press("id:inspector-compact")
   await app.waitFor("text:核对输入 · 1 秒")
   await app.press("id:locale")
   await app.waitFor("text:Context management")
   await app.waitFor("text:Summary history")
   await app.waitFor("text:Message text summary")
+  await app.waitUntil(() => app.enabled("id:compact-compress_less"))
   await app.press("id:compact-compress_less")
   await app.waitFor("text:Keep more of the original context for this turn only.")
   await app.press("id:cancel")
@@ -157,9 +248,19 @@ test("the open inspector follows all six languages without changing recovery opt
     await app.waitFor("text:" + label)
     await app.waitFor("text:" + go)
     await app.waitFor("text:" + kit)
+    expect(app.enabled("id:compact-compress_less")).toBe(true)
     expect(app.enabled("id:compact-continue")).toBe(true)
   }
   expect(app.shows("text:输入 9000 · 上限 10000 · 目标 5000")).toBe(true)
+  // Advance the same clock explicitly to verify the temporarily disabled state.
+  try {
+    await app.clock!.fastForward(1_801)
+    await app.waitUntil(() => polls === 2)
+    expect(app.shows("text:本轮不压缩，继续执行")).toBe(true)
+    expect(app.enabled("id:compact-compress_less")).toBe(false)
+    expect(app.enabled("id:compact-continue")).toBe(false)
+  } finally { release() }
+  await app.waitUntil(() => app.enabled("id:compact-compress_less") && app.enabled("id:compact-continue"))
   expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
 })
 test("an inconsistent projection never offers recovery commands", async () => {

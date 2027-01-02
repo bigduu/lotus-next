@@ -8,20 +8,31 @@ import { createPersonalReports } from "./ProjectReportsController"
 import { ProjectReportsPanel } from "./ProjectReportsPanel"
 import { signIn } from "./Transport"
 
-// Keep the same actor selected while a second pane signs in. Only an explicit
-// reconnect asks the original pane to verify a new visit to this actor.
+// Hold an already open dialog across the sign-in, even if the app would
+// unload it. The dialog must also reject a late read or write on its own.
 function Fixture() {
   const chat = createConversation()
   const manager = createManagerGoals(chat)
   const reports = createPersonalReports(chat)
   const login = signal("")
+  const goal = signal<ReturnType<typeof manager.entry>>(undefined)
+  const inbox = signal<ReturnType<typeof reports.entry>>(undefined)
+  let server = "", session = ""
   async function replace(origin: string) {
+    server = chat.base()
+    session = chat.selected()
+    if (server === origin) {
+      if (manager.opened()) goal.set(manager.entry())
+      if (reports.opened()) inbox.set(reports.entry())
+    }
     await signIn(origin, { method: "device", remote: false, secret: "" })
-    login.set(origin === chat.base() ? "new-login" : "other-login")
+    login.set(origin === server ? "new-login" : "other-login")
   }
   async function reconnect() {
     login.set("connecting")
-    await chat.connect(chat.base(), chat.selected())
+    goal.set(undefined)
+    inbox.set(undefined)
+    await chat.connect(chat.base() || server, chat.selected() || session)
     login.set("connect-finished")
   }
   // A second pane can sign in while this pane's inbox owns the keyboard.
@@ -40,11 +51,13 @@ function Fixture() {
         <Button id="open-inbox" label="Reports" onPress={reports.open} />
         <If when={!!reports.unread()}><Text testID="unread-count">{String(reports.unread())}</Text></If>
       </If>
-      <If when={manager.opened() && !!manager.entry()}>
-        <ProjectGoalBody scope={manager.entry()!} register={() => {}} close={manager.close} />
+      <If when={!!goal() || (manager.opened() && !!manager.entry())}>
+        <ProjectGoalBody scope={goal() ?? manager.entry()!} register={() => {}}
+          close={lost => { goal.set(undefined); manager.close(lost) }} />
       </If>
-      <If when={reports.opened() && !!reports.entry()}>
-        <ProjectReportsPanel scope={reports.entry()!} close={reports.close} />
+      <If when={!!inbox() || (reports.opened() && !!reports.entry())}>
+        <ProjectReportsPanel scope={inbox() ?? reports.entry()!}
+          close={lost => { inbox.set(undefined); reports.close(lost) }} />
       </If>
     </View>
   )

@@ -130,7 +130,7 @@ test("conversation progress follows live work and opens only the chosen task or 
     activation: { activation_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", attempt: 2, status: "running" } })
   state.snapshot.stream_cursor = cursor(2)
   state.refresh()
-  await expect(agents.locator(".progress-heading")).toHaveAccessibleDescription("已完成 1 / 3 · 运行中")
+  await expect(agents.locator(".progress-heading")).toHaveAccessibleDescription("本会话已完成 1 / 3 · 运行中")
   const pulse = agents.locator(".activity-pulse")
   await expect.poll(() => pulse.evaluate(el => getComputedStyle(el, "::after").animationName)).toBe("activity-breathe")
   await page.emulateMedia({ reducedMotion: "reduce" })
@@ -250,7 +250,7 @@ test("task and agent progress stays in one line while previews float above the e
   await expect(taskToggle).toHaveAccessibleName("展开 · 任务图")
   await expect(agentToggle).toHaveAccessibleName("展开 · 子代理")
   await expect(agents.locator(".progress-count")).toHaveText("1 / 3")
-  await expect(agents.locator(".progress-heading")).toHaveAccessibleDescription("已完成 1 / 3 · 失败")
+  await expect(agents.locator(".progress-heading")).toHaveAccessibleDescription("本会话已完成 1 / 3 · 失败")
   await expect(page.locator("[data-history-viewport] [data-progress-card]")).toHaveCount(0)
   const surface = page.locator("[data-composer-surface]")
   const preview = page.locator("[data-progress-preview]")
@@ -348,6 +348,14 @@ test("progress stays in one line below the goal and loop header when reading ear
     expect(bar.x).toBeGreaterThanOrEqual(editor.x)
     expect(bar.x + bar.width).toBeLessThanOrEqual(editor.x + editor.width)
     expect(bar.y + bar.height).toBeLessThanOrEqual(editor.y)
+    const scope = group.locator(".progress-scope")
+    await expect(scope).toBeVisible()
+    await expect(scope).toHaveText("本会话已完成")
+    expect(await scope.evaluate(label => {
+      const box = label.getBoundingClientRect()
+      const mount = label.closest("[data-progress-mount]")!.getBoundingClientRect()
+      return box.left >= mount.left && box.right <= mount.right && label.scrollWidth <= label.clientWidth
+    })).toBe(true)
     expect(await group.locator(".progress-count").evaluateAll(labels =>
       labels.every(label => label.scrollWidth <= label.clientWidth))).toBe(true)
   }
@@ -1065,5 +1073,86 @@ test("a child approval stays with its selected transcript across split and compa
   await pane.locator("[data-subagents-filter=completed]").click()
   await expect(row).toHaveCount(0)
   await expect(tree.getByRole("treeitem", { name: /请求去重/ })).toBeVisible()
+  expect(state.observation.pageErrors).toEqual([])
+})
+
+for (const count of [4, 48]) test(`delegation scope and session history with ${count} children`, async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "Compare chat and the workbench side by side")
+  const state = await fixture(page, actorSnapshotFixture(rootId, count, cursor(1)))
+  const current = state.snapshot.nodes[1]
+  current.title = "清点蓝色表单"
+  current.logical_state = "active"
+  current.activation!.status = "running"
+  for (const node of state.snapshot.nodes.slice(2)) {
+    node.logical_state = null
+    node.activation = null
+    node.revision.actor_directory_revision = 2
+    node.title = `核对历史记录 ${node.actor_id}。请逐行检查上次清点留下的表格，汇总每种颜色的数量并解释所有不一致的原因。`
+  }
+  state.history.splice(0, state.history.length, user("这次请只清点蓝色表单"), ...spawn("current", "actor-0"))
+  await page.goto(standaloneScenario.entryUrl)
+  const card = page.locator('[data-subagent-id="actor-0"]')
+  const group = page.locator("[data-subagent-group]").filter({ has: card })
+  const agents = page.locator("[data-progress-card=agents]")
+  await expect(card).toHaveAttribute("data-subagent-status", "running")
+  await expect(agents.locator(".progress-count")).toHaveText(`0 / ${count}`)
+  await agents.locator(".progress-heading").click()
+  const pane = page.locator("[data-subagents-pane]")
+  await expect(pane.locator("[data-subagents-filter=running]")).toHaveAccessibleName(/1$/)
+  await expect(pane.locator("[data-team-overview]")).toContainText(String(count + 1))
+  await expect(group).toContainText("本次委派 · 1 个子代理")
+  await expect(agents.locator(".progress-scope")).toHaveText("本会话已完成")
+  await expect(pane.locator("[data-team-overview]")).toContainText("含主代理")
+  await expect(pane).toContainText(`${count - 1} 项缺少执行状态。刷新可查看最新报告。`)
+  const history = page.locator("[data-subagent-records]")
+  const direct = state.snapshot.nodes.filter(node => node.parent_actor_id === rootId).length
+  await expect(history.locator("summary")).toContainText(`其他直属子代理 · ${direct - 1} 项状态未确认`)
+  const earlier = history.locator('[data-subagent-id="actor-1"]')
+  await expect(earlier).toBeHidden()
+  await history.locator("summary").press("Enter")
+  await expect(earlier).toBeVisible()
+  await history.locator("summary").press("Space")
+  await expect(earlier).toBeHidden()
+  const sibling = count > 8 ? "actor-8" : "actor-1"
+  await info.attach("delegation", { body: await group.screenshot(), contentType: "image/png" })
+  await info.attach("session-progress", { body: await agents.screenshot(), contentType: "image/png" })
+  await info.attach("subagent-tree", { body: await pane.screenshot(), contentType: "image/png" })
+  const retained = pane.locator(`[data-actor-id="${sibling}"]`)
+  await expect(retained.locator("[data-actor-title]")).toHaveText("核对历史记录 " + sibling)
+  await expect(retained.locator("[data-actor-placement]")).toHaveCount(0)
+  const running = pane.locator("[data-subagents-filter=running]")
+  await running.press("Space")
+  await expect(retained).toBeHidden()
+  await expect(pane.locator("[role=treeitem]")).toHaveCount(2)
+  await expect(agents.locator(".progress-count")).toHaveText(`0 / ${count}`)
+  const other = pane.locator("[data-subagents-filter=other]")
+  await other.press("Enter")
+  await expect(retained).toBeVisible()
+  await expect(other).toHaveAttribute("aria-pressed", "true")
+  await pane.locator("[data-subagents-filter=all]").press("Enter")
+  await expect(other).toHaveAttribute("aria-pressed", "false")
+  await expect.poll(() => state.treeSubscribed).toBe(true)
+  current.logical_state = "cold"
+  current.activation!.status = "succeeded"
+  current.revision.actor_directory_revision = 3
+  state.snapshot.stream_cursor = cursor(2)
+  state.refresh()
+  await expect(card).toHaveAttribute("data-subagent-status", "done")
+  await expect(agents.locator(".progress-count")).toHaveText(`1 / ${count}`)
+  await expect(running).toHaveAccessibleName(/0$/)
+  await expect(pane.locator("[data-subagents-filter=completed]")).toHaveAccessibleName(/1$/)
+  await agents.locator(".progress-toggle").click()
+  await expect(page.locator("[data-progress-agent]").first()).toHaveAttribute("data-progress-agent", "actor-0")
+  await page.keyboard.press("Escape")
+  const tree = pane.getByRole("tree")
+  await tree.press("Home")
+  await tree.press("ArrowDown")
+  await tree.press("ArrowDown")
+  await tree.press("Enter")
+  const details = pane.locator("[data-subagent-instructions]")
+  await details.locator("summary").press("Enter")
+  await expect(details.locator("p")).toHaveText(state.snapshot.nodes.find(node => node.actor_id === sibling)!.title)
+  await pane.locator("[data-return-to-tree]").press("Enter")
+  await expect(pane.getByRole("tree")).toBeFocused()
   expect(state.observation.pageErrors).toEqual([])
 })

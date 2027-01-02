@@ -60,8 +60,8 @@ function Pane() {
       <View testID="latest" class="h-10" onPress={pane.latest}>
         <Text>{pane.paging() ? "Seeking" : pane.following() ? "Latest" : "Reading"}</Text>
       </View>
-      <Scroll testID="history" class="flex-1" ref={pane.bind} onScroll={pane.onScroll} onLayout={pane.align}>
-        <View onLayout={pane.align}>
+      <Scroll testID="history" class="flex-1" ref={pane.bind} onScroll={pane.onScroll} onLayout={({ bounds }) => pane.viewportLayout(bounds.size.height)}>
+        <View onLayout={({ bounds }) => pane.contentLayout(bounds.size.height)}>
           <Each of={rows()} key={rowKey}>{r => <Item row={r()} />}</Each>
         </View>
       </Scroll>

@@ -35,17 +35,19 @@ export const sameBinding = (a: ScopeBinding, b: ScopeBinding) =>
 
 // A temporary read failure is not a new authority. Call only after a
 // verified scope read, and clear explicitly on a denied or disabled scope.
+// Return true when a dialog holding a copy must also retire its decision.
 export function checkReplyAuthority(visit: ReplyVisit | undefined, previous: TicketScope | undefined, next: TicketScope) {
-  if (!visit) return
+  if (!visit) return false
   const last = visit.last
-  if (next.mutation_enabled !== true || next.health !== "writable" || !next.binding || !next.overview ||
+  const retired = next.mutation_enabled !== true || next.health !== "writable" || !next.binding || !next.overview ||
       next.capabilities?.precise_request_response_v1 !== true || next.capabilities.multi_pending_v1 !== true ||
       (previous && (!previous.binding || !sameBinding(previous.binding, next.binding) ||
         previous.overview?.snapshot.authority_epoch !== next.overview.snapshot.authority_epoch)) ||
-      (last && (!sameBinding(last.binding, next.binding) || last.epoch !== next.overview.snapshot.authority_epoch)))
-    clearReplyTexts(visit)
+      (last && (!sameBinding(last.binding, next.binding) || last.epoch !== next.overview.snapshot.authority_epoch))
+  if (retired) clearReplyTexts(visit)
   if (next.binding && next.overview)
     visit.last = { binding: next.binding, epoch: next.overview.snapshot.authority_epoch }
+  return !!retired
 }
 
 const revision = signal(0)

@@ -211,6 +211,8 @@ describe("parseProviderInstancesConfig", () => {
     },
     { ...validPayload(), features: null },
     { ...validPayload(), features: { provider_model_ref: "yes" } },
+    { ...validPayload(), features: { chat_team_by_default: "false" } },
+    { ...validPayload(), features: { chat_ultra_effort: "ultra" } },
     {
       ...validPayload(),
       defaults: {

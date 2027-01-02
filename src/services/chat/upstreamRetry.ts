@@ -31,5 +31,4 @@ export async function supportsContinuousUpstreamRetry(): Promise<boolean> {
 }
 
 /** Same bounded, graphic header identity accepted by the exact-run Stop route. */
-export const isRetryRunId = (value: unknown): value is string =>
-  typeof value === "string" && /^[!-~]{1,128}$/.test(value)
+export { isRetryRunId } from "./executionEvidence"

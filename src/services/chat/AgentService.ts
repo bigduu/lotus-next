@@ -1,4 +1,5 @@
 import type { ReasoningEffort } from "../../shared/types/providerModelRef";
+import type { TaskItemStatus } from "./taskStatus";
 import {
   readCompactionReceipt, readHistory, readSessionCompactionStatus,
   HISTORY_PAGE_SIZE, SOURCE_PAGE_SIZE, readEventPage, readSourcePage,
@@ -12,6 +13,7 @@ export type {
   SummaryVersionInfo, TokenBudgetUsage,
 } from "./compactionProtocol";
 import { isRetryRunId, type UpstreamRetrySelection } from "./upstreamRetry";
+import { readImageRequestStatus, type ImageRequestStatus } from "./executionEvidence";
 import type { PublicRunDiagnostic } from "./runDiagnostic"
 import { uiText } from "@shared/i18n/text"
 import { setBackendFeatures } from "@/lib/backendFeatures"
@@ -223,7 +225,7 @@ const readContextSummaryInfo = (value: unknown): ContextSummaryInfo | null => {
 };
 
 // TaskList Types
-export type TaskItemStatus = "pending" | "in_progress" | "completed" | "blocked";
+export type { TaskItemStatus } from "./taskStatus";
 
 export interface TaskItem {
   id: string;
@@ -469,6 +471,14 @@ export interface AccountStreamHandlers {
   onError?: () => void;
 }
 
+/** Optimistic concurrency proof captured from a single Root detail read. */
+export interface RootChatModeExpectation {
+  birth_token: string;
+  epoch: number;
+  tool_authority_revision: number;
+  root_orchestration_prompt: boolean;
+}
+
 export interface ChatRequest {
   execution?: ExecuteRequest;
   message: string;
@@ -484,6 +494,9 @@ export interface ChatRequest {
   selected_skill_ids?: string[];
   /** Durable Root tool boundary. Omit on follow-up to keep the saved choice. */
   root_orchestration_only?: boolean;
+  /** Proactive delegation, independent from reasoning and the Root tool boundary. */
+  root_orchestration_prompt?: boolean;
+  expected_root_mode?: RootChatModeExpectation;
   /** Initial Root product mode. Existing Roots use a separate mode operation. */
   thinking_mode?: ThinkingMode;
   images?: Array<{
@@ -903,6 +916,10 @@ export interface SessionSummary {
   root_orchestration_only?: boolean | null;
   /** Authoritative only on session detail, paired with the durable Root bool. */
   thinking_mode?: ThinkingMode | null;
+  /** Omitted on old servers and ineligible Roots. */
+  root_orchestration_prompt?: boolean | null;
+  ultra_reasoning_effort?: ReasoningEffort | null;
+  root_tool_authority_revision?: number | null;
   /** Root mode operation CAS fields; authoritative only on session detail. */
   root_mode_transition_epoch?: number | null;
   root_mode_birth_token?: string | null;
@@ -1295,12 +1312,7 @@ export interface SessionPinnedUpdatedEvent {
   updated_at: string;
 }
 
-const imageDispatch = (value: unknown) => value === "held" || value === "failed" ||
-  value === "attempted" || value === "not_attempted" || value === "unknown" ? value : null;
-export type ImageRequestStatus = {
-  chat: NonNullable<ReturnType<typeof imageDispatch>>;
-  vision: NonNullable<ReturnType<typeof imageDispatch>>;
-};
+export type { ImageRequestStatus } from "./executionEvidence";
 
 export interface AgentEventHandlers {
   onImageRequestStatus?: (runId: string, status: ImageRequestStatus) => void;
@@ -2326,11 +2338,8 @@ export class AgentClient {
         handlers.onExecutionStarted?.(event.run_id || "", event.started_at);
         break;
       case "image_request_status": {
-        const chat = imageDispatch(event.chat);
-        const vision = imageDispatch(event.vision);
-        if (event.session_id === sessionId && isRetryRunId(event.run_id) && chat && chat !== "failed" && vision) {
-          handlers.onImageRequestStatus?.(event.run_id, { chat, vision });
-        }
+        const image = readImageRequestStatus(sessionId, event);
+        if (image) handlers.onImageRequestStatus?.(image.run, image.status);
         break;
       }
       case "upstream_connection_retry":

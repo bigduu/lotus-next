@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page, type TestInfo } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
 const date = "2026-12-28T09:00:00Z"
@@ -34,7 +34,7 @@ function change(repository: string, number: string, head: string, checks: string
   }
 }
 
-test("Project delivery opens only current records and keeps the same Project on refresh", async ({ page }, info) => {
+async function installProject(page: Page, info: TestInfo) {
   const phone = info.project.name === "phone-chromium"
   await page.emulateMedia({ colorScheme: phone ? "dark" : "light" })
   const id = project.project_manager_session_id
@@ -107,6 +107,11 @@ test("Project delivery opens only current records and keeps the same Project on 
         change("calendar/web", "51", "ace45bc7".repeat(5), ["failed"]),
       ],
     } }))
+  return { observation, writes, useOldHost: () => { oldHost = true; empty = true } }
+}
+
+test("Project delivery opens only current records and keeps the same Project on refresh", async ({ page }, info) => {
+  const { observation, writes, useOldHost } = await installProject(page, info)
   await page.goto(standaloneScenario.entryUrl)
   await page.getByRole("button", { name: "工单", exact: true }).first().click()
   const pane = page.locator("#project-work-pane")
@@ -130,12 +135,80 @@ test("Project delivery opens only current records and keeps the same Project on 
   await expect(detail).toHaveAccessibleName("更新团队日历使用说明")
   await detail.press("Escape")
   await expect(overview.getByTestId("project-work-docs")).toBeFocused()
-  oldHost = true
-  empty = true
+  useOldHost()
   await pane.getByRole("button", { name: "刷新", exact: true }).first().click()
   await expect(overview.getByText("记录不可用，请刷新后重试。")).toBeVisible()
   await expect(overview.getByRole("button")).toHaveCount(0)
   await expect(pane.getByText("此视图没有显式关联的工单。")).toBeVisible()
+  expect(writes).toEqual([])
+  expect(observation.pageErrors).toEqual([])
+})
+
+for (const target of ["file", "ticket", "memory"] as const) test("Project sources open a reference-only draft for " + target, async ({ page }, info) => {
+  const { observation, writes } = await installProject(page, info)
+  await page.route("**/api/v1/projects/calendar/worktrees?sources_only=true", route =>
+    route.fulfill({ json: { project_id: project.id, default_root: "/trees", repositories: [] } }))
+  await page.route("**/api/v1/worktrees/preferences", route => route.fulfill({ json: { default_root: "/trees" } }))
+  let revoked = false
+  const actions: string[] = []
+  await page.route("**/api/v1/workspace/files", route => {
+    expect(route.request().postDataJSON().path).toBe(project.project_path)
+    return route.fulfill({ json: [{ name: "notes/plan.md", path: "/workspace/notes/plan.md", is_directory: false }] })
+  })
+  await page.route("**/api/v1/tools/execute", route => {
+    const { tool_name, session_id, parameters } = route.request().postDataJSON()
+    expect(tool_name).toBe("memory")
+    expect(session_id).toBe(project.project_manager_session_id)
+    const action = JSON.parse(parameters.find((param: { name: string }) => param.name === "action").value)
+    actions.push(action)
+    if (revoked) return route.fulfill({ status: 403, json: {} })
+    const item = { id: "memory-42", title: "时区决策", type: "project", scope: "project",
+      project_key: project.id, status: "active", summary: "保留时区偏好", tags: ["decision"] }
+    const result = action === "query" ? {
+      action, success: true, data: { items: [item], returned_count: 1, matched_count: 1, remaining_count: 0, truncated: false },
+    } : {
+      action, id: item.id, memory: { frontmatter: { ...item, created_at: date, updated_at: date,
+        retrieval: { keywords: [], entities: [] } }, body: "决定按用户所在时区展示", body_truncated: false, retrieval_metadata_truncated: false },
+    }
+    return route.fulfill({ json: { result: JSON.stringify({ tool_name, success: true, display_preference: "Default", result: JSON.stringify(result) }) } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  await page.getByRole("button", { name: "工单", exact: true }).first().click()
+  const pane = page.locator("#project-work-pane")
+  const sources = pane.locator("details").filter({ hasText: "项目资料" })
+  await expect(sources).toBeVisible()
+  expect(actions).toEqual([])
+  await sources.locator("summary").click()
+  await expect(sources).toContainText("notes/plan.md")
+  await expect(sources).toContainText("worker-api")
+  await expect(sources).toContainText("sub-api")
+  await expect(sources).toContainText("时区决策")
+  expect(await sources.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  const search = sources.getByRole("searchbox")
+  await search.fill("plan")
+  await search.press("Enter")
+  await expect(sources).not.toContainText("sub-api")
+  await search.fill("")
+  await search.press("Enter")
+  const item = sources.locator('[data-source="' + target + '"]').first()
+  if (target === "memory") {
+    await item.getByRole("button", { name: "查看决策" }).click()
+    await expect(item).toContainText("决定按用户所在时区展示")
+    revoked = true
+    await item.getByRole("button", { name: "在新会话中引用" }).click()
+    await expect(sources).toContainText("无权读取")
+    await expect(sources).not.toContainText("保留时区偏好")
+    revoked = false
+    await search.press("Enter")
+    await expect(item).toContainText("时区决策")
+  }
+  await item.getByRole("button", { name: "在新会话中引用" }).click()
+  await expect(pane).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "项目 · 团队日历", exact: true })).toBeVisible()
+  const editor = page.locator("#lotus-message-input")
+  await expect(editor).toContainText(target === "ticket" ? hash : target === "memory" ? "memory-42" : "@/workspace/notes/plan.md")
+  await expect(editor).not.toContainText(/决定按用户所在时区展示|保留时区偏好|已验证跨时区/)
+  expect(actions.every(action => action === "query" || action === "get")).toBe(true)
   expect(writes).toEqual([])
   expect(observation.pageErrors).toEqual([])
 })

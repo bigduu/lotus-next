@@ -135,7 +135,7 @@ export function SettingsProviders(props: { onModelReady?: () => void; onOpenLimi
   const inFlow = () => adding() || editing() !== null
   const verification = useModelVerification()
   const firstSetup = () => verification.pending() || (supportsFirstRun() && !snapshot()?.defaults?.chat)
-  const readDefaults = () => draftFromDefaults(snapshot()?.defaults, snapshot()?.features?.chat_ultra_by_default === true)
+  const readDefaults = () => draftFromDefaults(snapshot())
   let baseline: DefaultsDraft | undefined
   const resetFlow = () => {
     setChat("")

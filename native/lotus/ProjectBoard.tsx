@@ -7,6 +7,7 @@ import { deadlineInstant, workDeadlineStatus } from "../../src/lib/project-work/
 import type { SprintPage } from "../../src/services/tickets/sprintProtocol"
 import type { ProjectManifest } from "./ProjectService"
 import type { BoardPage, BoardQuery, Ticket } from "./ProjectTickets"
+import { ProjectDeliveryPanel, type DeliveryProps, type DeliveryPosition } from "./ProjectDeliveryPanel"
 
 const muted = "text-xs text-muted-foreground"
 const workStates = ["draft", "ready", "active", "submitted", "accepted", "blocked", "cancelled"] as const
@@ -78,6 +79,8 @@ const modes = [
     icon: "list" as const,
   },
 ]
+const deliveryModes = [...modes, { value: "delivery", get label() { return text("delivery_tab") } }]
+const compactModes = deliveryModes.map(item => ({ value: item.value, get label() { return item.label } }))
 // Same light and dark tones as the Lotus project board.
 export function workColor(state: string) {
   const dark = colorScheme() === "dark"
@@ -144,16 +147,18 @@ export function boardView() {
     search = signal(""),
     status = signal(""),
     context = signal(false)
+  const delivery: DeliveryPosition = { count: 0 }
   function reset() {
     search.set("")
     status.set("")
     localOrder.set("")
     localPriority.set("")
   }
-  return { localOrder, localPriority, criteria, asOf, mode, search, status, context, reset }
+  return { localOrder, localPriority, criteria, asOf, mode, search, status, context, reset, delivery }
 }
 
 type Props = {
+  delivery?: Omit<DeliveryProps, "visible" | "position" | "inspect" | "disabled">
   legacy?: boolean
   sprints: SprintPage | null
   moreSprints: () => void
@@ -330,6 +335,8 @@ export function ProjectBoard(props: Props) {
     })
   })
   const unplaced = computed(() => rows().filter((r) => r.stage === null))
+  const visible = computed(() => new Set(rows().map(row => row.ticket.id)))
+  const delivery = () => view.mode() === "delivery" && !!props.delivery
   const paths = [...new Set([project.project_path, ...project.workspace_bindings.map((w) => w.path)].filter(Boolean))]
   const filtered = () =>
     localFilter() ||
@@ -350,7 +357,7 @@ export function ProjectBoard(props: Props) {
           compact
           id="work"
           value={view.mode()}
-          options={modes}
+          options={props.delivery ? narrow() ? compactModes : deliveryModes : modes}
           change={view.mode.set}
           disabled={props.disabled}
         />
@@ -482,10 +489,16 @@ export function ProjectBoard(props: Props) {
         </View>
         <Text class={muted}>{text("project_work_controls_as_of") + " · " + localTime(view.asOf())}</Text>
       </If>
+      <If when={delivery()}>
+        <Each of={[props.page]} key={page => JSON.stringify([page.snapshot, page.data.rows.length])}>
+          {() => <ProjectDeliveryPanel {...props.delivery!} visible={visible}
+            disabled={() => props.disabled} inspect={props.inspect} position={view.delivery} />}
+        </Each>
+      </If>
       <If
         when={view.mode() === "board"}
         else={
-          <Each of={rows()} key={(r) => r.ticket.id}>
+          <Each of={delivery() ? [] : rows()} key={(r) => r.ticket.id}>
             {(r) => (
               <TicketCard
                 ticket={r().ticket}
@@ -550,7 +563,7 @@ export function ProjectBoard(props: Props) {
           </Each>
         </If>
       </If>
-      <If when={!rows().length}>
+      <If when={!rows().length && (!delivery() || !!localFilter())}>
         <Text class="text-sm text-muted-foreground">
           {filtered() ? projectText("noMatches") : projectText("noTickets")}
         </Text>

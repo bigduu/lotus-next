@@ -167,6 +167,7 @@ export function WorkDetails(props: {
       </dl>
       <div class="mt-4 border-t pt-4">
         <AssignmentHealthPanel workId={ticket().id} generation={ticket().generation} authorityEpoch={scope().snapshot.authority_epoch}
+          contractRevision={ticket().contract_revision}
           currentAssignmentId={ticket().active_assignment} workState={ticket().state} attempts={attempts()}
           patrolStatus={readTargets()?.patrol ? patrolStatus() : { status: "unknown" }}
           runtimeObservation={readTargets()?.observation ? observation() : { status: "unknown" }} sessions={sessions.sessions()}

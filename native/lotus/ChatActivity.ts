@@ -1,8 +1,11 @@
 import { sensitive, safeTool, excerpt } from "./ConversationHistory"
+import { readImageRequestStatus, type ImageRequestStatus } from "../../src/services/chat/executionEvidence"
 import { isRecord, type ToolActivity, type ServerFrame } from "./messageProjection"
 
 export type Activity = {
   run?: string
+  startedAtSeq?: number
+  image?: { run: string; seq: number; status: ImageRequestStatus }
   tools: ToolActivity[]
   reasoning: string
   approvalRevision: number
@@ -15,14 +18,23 @@ const key = (v: unknown): v is string => typeof v === "string" && !!v.trim()
 /** Activity is advisory. The durable history and pending endpoints own all action state. */
 export function projectActivity(sid: string, previous: Activity, frame: ServerFrame): Activity {
   if (frame.ch !== "agent." + sid || !Number.isSafeInteger(frame.seq) || !frame.seq || frame.seq < 1) return previous
-  if (frame.control?.type === "gap" || frame.control?.type === "terminal") return blankActivity(previous.revision + 1)
+  if (frame.control?.type === "gap") return blankActivity(previous.revision + 1)
+  if (frame.control?.type === "terminal")
+    return { ...blankActivity(previous.revision + 1), image: previous.image }
   const e = frame.event
   if (frame.control || !isRecord(e) || (e.session_id != null && e.session_id !== sid)) return previous
   if (e.type === "execution_started" && e.session_id === sid && key(e.run_id)) {
-    return e.run_id === previous.run ? previous : { ...blankActivity(previous.revision + 1), run: e.run_id }
+    return e.run_id === previous.run ? previous :
+      { ...blankActivity(previous.revision + 1), run: e.run_id, startedAtSeq: frame.seq }
   }
   if (previous.run && e.run_id && previous.run !== e.run_id) return previous
   switch (e.type) {
+    case "image_request_status": {
+      const image = readImageRequestStatus(sid, e)
+      if (!image || previous.run !== image.run || frame.seq <= (previous.image?.seq ?? previous.startedAtSeq ?? 0))
+        return previous
+      return { ...previous, image: { ...image, seq: frame.seq } }
+    }
     case "plan_mode_entered":
     case "plan_mode_exited":
     case "need_clarification":

@@ -5,9 +5,9 @@ import { artifactFileForSource, installArtifactRuntime, standaloneScenario } fro
 const id = "all-surface-session"
 const at = "2026-10-25T04:51:29.725Z"
 const timeoutId = "9ab6cd70-bc43-4fed-9f10-50c2873fa287"
-const timeoutError = "Stream timed out: phase=transport_idle, deadline_ms=120000, provider=a2a3cebf-8abc-45cb-8407-66c90fd9a978, model=gpt-6-astra, last_transport_ms_ago=120002, last_semantic_ms_ago=120002ms, semantic_output_started=true, retry_safe=false. Diagnostic ID: " + timeoutId + "."
+const timeoutError = "Stream timed out: phase=transport_idle, deadline_ms=120000, provider=a2a3cebf-8abc-45cb-8407-66c90fd9a978, model=gpt-6-astra, last_transport_ms_ago=120002, last_semantic_ms_ago=120002ms, semantic_output_started=true, retry_safe=false, last_activity=transport_marker. Diagnostic ID: " + timeoutId + "."
 const timeoutDiagnostic = {
-  schema_version: 1, kind: "stream_timeout", diagnostic_id: timeoutId, error_id: timeoutId, observed_at: at,
+  schema_version: 1, kind: "stream_timeout", last_activity: "transport_marker", diagnostic_id: timeoutId, error_id: timeoutId, observed_at: at,
   provider: "a2a3cebf-8abc-45cb-8407-66c90fd9a978", model: "gpt-6-astra",
   session_hash: createHash("sha256").update("bamboo-provider-operational-log-v1\0" + id).digest("hex").slice(0, 16),
   run_id: "b65d9caa-1250-4a89-8d77-2c77b06c634b", phase: "transport_idle", deadline_ms: 120000,
@@ -161,12 +161,13 @@ test("Solid diagnostics load the saved error on open, export the reviewed report
   expect(f.detailReads).toBe(baseline + 1)
   await expect(dialog.getByRole("status")).toContainText("Read from the current saved session error.")
   await expect(dialog.locator("dl")).toContainText("No model stream activity")
+  await expect(dialog.locator("dl")).toContainText("Transport marker")
   await expect(dialog.locator("dl")).toContainText("This request cannot be replayed automatically")
   const json = await preview.textContent() ?? ""
   const report = JSON.parse(json)
   expect(report.error).toBe(timeoutError)
   expect(report.diagnostic).toMatchObject({
-    kind: "stream_timeout", source: "canonical_read", canonical_status: "confirmed", model: "gpt-6-astra",
+    kind: "stream_timeout", last_activity: "transport_marker", source: "canonical_read", canonical_status: "confirmed", model: "gpt-6-astra",
     deadline_ms: 120000, last_transport_ms_ago: 120002, last_semantic_ms_ago: 120002,
     semantic_output_started: true, retry_safe: false,
   })
@@ -191,6 +192,8 @@ test("Solid diagnostics load the saved error on open, export the reviewed report
   const fallback = JSON.parse(await preview.textContent() ?? "null")
   expect(fallback.error).toContain("timed out")
   expect(fallback.diagnostic).not.toHaveProperty("deadline_ms")
+  expect(fallback.diagnostic).not.toHaveProperty("last_activity")
+  await expect(dialog.locator("dl")).not.toContainText("Transport marker")
   expect(fallback.diagnostic).not.toHaveProperty("kind")
   expect(f.detailReads).toBe(baseline + 2)
   f.changeCanonicalFailure()

@@ -1,7 +1,8 @@
-import { appInfo, signal, Text, View } from "nsh"
+import { appInfo, effect, signal, Text, View } from "nsh"
 import { Button, Card, Icon, IconButton, Modal, ProgressBar, typography } from "../lotus-kit"
 import { text } from "./preferences"
 import { desktopText as t } from "./locales/desktopText"
+import { draftWarning } from "./DesktopExitDialog"
 import type { DesktopUpdates, Installation } from "./DesktopUpdates"
 
 export function UpdateNotice(props: { updates: DesktopUpdates; review: () => void }) {
@@ -29,20 +30,21 @@ export function UpdateNotice(props: { updates: DesktopUpdates; review: () => voi
 export function UpdateCard(props: { updates: DesktopUpdates }) {
   const app = appInfo(),
     u = props.updates
+  effect(() => { if (u.canInstall()) void u.reviewDrafts() })
   type Choice = Installation | "download"
-  const selected = signal<{ type: Choice; version: string } | null>(null)
+  const selected = signal<{ type: Choice; version: string; current: () => boolean } | null>(null)
   const action = (type?: Choice) =>
     t(type === "quit" ? "quitInstall" : type === "restart" ? "restartInstall" : "download")
   function ask(type: Choice) {
     const version = u.offer()?.version
-    if (version && !selected()) selected.set({ type, version })
+    if (version && !selected()) selected.set({ type, version, current: u.capture() })
   }
   const confirm = () => {
     const choice = selected()
     selected.set(null)
     if (!choice || u.offer()?.version !== choice.version) return
     if (choice.type === "download") void u.download()
-    else void u.install(choice.type)
+    else void u.install(choice.type, choice.current)
   }
   return (
     <Card gap={3}>
@@ -56,7 +58,9 @@ export function UpdateCard(props: { updates: DesktopUpdates }) {
           {t(u.phase()) + (u.offer() ? " · v" + u.offer()?.version : "")}
         </Text>
         <If when={u.canInstall() && u.blocked()}>
-          <Text class={typography.muted}>{t("blocked")}</Text>
+          <Text class={typography.muted}>
+            {u.reviewing() ? text("loading_4927a53b") : u.unsaved() ? draftWarning() : t("blocked")}
+          </Text>
         </If>
         <If when={u.phase() === "downloading" && u.progress() !== null}>
           <ProgressBar id="update-progress" label={t("downloading")} fraction={u.progress() ?? 0} />
@@ -79,6 +83,9 @@ export function UpdateCard(props: { updates: DesktopUpdates }) {
           <Button compact id="cancel-update" label={text("cancel_2cd0f3be")} onPress={u.cancel} />
         </If>
         <If when={u.canInstall()}>
+          <If when={u.canRecheck()}>
+            <Button compact id="recheck-drafts" label={text("retry_b8784c8d")} onPress={() => void u.reviewDrafts()} />
+          </If>
           <Button compact id="quit-update" disabled={u.blocked()} label={action("quit")} onPress={() => ask("quit")} />
           <Button
             compact
@@ -99,7 +106,7 @@ export function UpdateCard(props: { updates: DesktopUpdates }) {
           action={action(selected()?.type)}
           cancel={() => selected.set(null)}
           confirm={confirm}
-          disabled={selected()?.type === "download" ? !u.canDownload() : !u.canInstall() || u.blocked()}
+          disabled={selected()?.type === "download" ? !u.canDownload() : !u.canInstall() || u.blocked() || !selected()?.current()}
         />
       </If>
     </Card>

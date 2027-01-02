@@ -517,3 +517,83 @@ test("reflows worktree roots and keeps saved preferences separate from one-off c
   await close.click()
   await expect(dialog).toHaveCount(0)
 })
+
+test("saved Worktree preferences remain available while the repository inventory is slow or unavailable", async ({ page }, info) => {
+  const state = await install(page, true)
+  let release: () => void = () => {}
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let pending = false
+  await page.route("**/api/v1/projects/project-1/worktrees", async route => {
+    if (route.request().method() !== "GET") return route.fallback()
+    pending = true
+    await gate
+    await route.fulfill({ status: 503, json: { error: { type: "api_error", message: "Inventory unavailable (fixture)" } } })
+  })
+  const preferences = page.waitForResponse(r => r.url().endsWith("/api/v1/worktrees/preferences") && r.request().method() === "GET" && r.status() === 200)
+  await sidebarAction(page, "Worktree 管理")
+  const dialog = page.getByRole("dialog", { name: "Worktree 管理", exact: true })
+  const global = dialog.getByRole("textbox", { name: "全局 worktree 根目录", exact: true })
+  const save = dialog.getByRole("button", { name: "保存", exact: true }).first()
+  await preferences
+  await expect.poll(() => pending).toBe(true)
+  await expect(global).toHaveValue(globalRoot)
+  await expect(global).toBeEnabled()
+  await expect(save).toBeEnabled()
+  const held = { value: await global.inputValue(), enabled: await global.isEnabled(), save: await save.isEnabled() }
+  await info.attach("preferences-read-inventory-held", { body: await dialog.screenshot({ animations: "disabled" }), contentType: "image/png" })
+  release()
+  await expect(dialog.getByRole("alert")).toContainText("Inventory unavailable (fixture)")
+  const failed = { value: await global.inputValue(), enabled: await global.isEnabled(), save: await save.isEnabled() }
+  await info.attach("preferences-read-inventory-failed", { body: await dialog.screenshot({ animations: "disabled" }), contentType: "image/png" })
+  console.log("PREFERENCES", { held, failed, pageErrors: state.observation.pageErrors })
+  expect(state.preferenceWrites).toEqual([])
+  expect(state.creates).toEqual([])
+  expect(state.observation.pageErrors).toEqual([])
+  expect({held,failed}).toEqual({held:{value:globalRoot,enabled:true,save:true},failed:{value:globalRoot,enabled:true,save:true}})
+  await expect(dialog.locator("form")).toHaveCount(0)
+  const next = "/data/defaults/confirmed"
+  await global.fill(next)
+  await save.click()
+  await expect.poll(() => state.preferenceWrites).toEqual([{ root: next }])
+  await expect(save).toBeEnabled()
+  await page.unroute("**/api/v1/projects/project-1/worktrees")
+  await dialog.getByRole("button", { name: "刷新", exact: true }).click()
+  await expect(dialog.getByRole("alert")).toHaveCount(0)
+  await expect(dialog.getByRole("textbox", { name: "本次创建的根目录", exact: true })).toHaveValue(next)
+  expect(state.creates).toEqual([])
+})
+
+test("a preference write during initial repository discovery wins over the late inventory default", async ({ page }) => {
+  const state = await install(page, true)
+  let release: () => void = () => {}
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let pending = false
+  await page.route("**/api/v1/projects/project-1/worktrees", async route => {
+    if (route.request().method() !== "GET") return route.fallback()
+    pending = true
+    await gate
+    await route.fulfill({ json: { project_id: "project-1", default_root: globalRoot, default_root_source: "global",
+      repositories: [{ path: "/repo/core", error: null, worktrees: [] }] } })
+  })
+  await sidebarAction(page, "Worktree 管理")
+  const dialog = page.getByRole("dialog", { name: "Worktree 管理", exact: true })
+  const global = dialog.getByRole("textbox", { name: "全局 worktree 根目录", exact: true })
+  const save = dialog.getByRole("button", { name: "保存", exact: true }).first()
+  await expect.poll(() => pending).toBe(true)
+  await expect(global).toHaveValue(globalRoot)
+  await expect(save).toBeEnabled()
+  const next = "/data/defaults/confirmed"
+  await global.fill(next)
+  await save.click()
+  await expect.poll(() => state.preferenceWrites).toEqual([{ root: next }])
+  await expect(save).toBeEnabled()
+  await expect(dialog.locator("form")).toHaveCount(0)
+  release()
+  await expect(dialog.getByRole("textbox", { name: "本次创建的根目录", exact: true })).toHaveValue(next)
+  await dialog.getByRole("textbox", { name: "目录名", exact: true }).fill(checkoutName)
+  await dialog.getByRole("textbox", { name: "从当前 HEAD 创建新分支", exact: true }).fill(branchName)
+  await expect(dialog.locator("[data-worktree-target]")).toHaveText(next + "/" + checkoutName)
+  await dialog.getByRole("button", { name: "创建 worktree", exact: true }).click()
+  await expect.poll(() => state.creates).toEqual([{ ...checkout, repository: "/repo/core", root: next }])
+  expect(state.observation.pageErrors).toEqual([])
+})

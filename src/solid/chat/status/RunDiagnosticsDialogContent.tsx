@@ -22,6 +22,15 @@ const stageLabels = {
   semantic_idle: "run_diagnostics_phase_semantic_idle",
 } as const
 
+const activityLabels = {
+  transport_marker: "run_diagnostics_activity_transport",
+  empty_delta: "run_diagnostics_activity_empty",
+  usage: "run_diagnostics_activity_usage",
+  protocol: "run_diagnostics_activity_protocol",
+  semantic: "run_diagnostics_activity_semantic",
+  unknown: "run_diagnostics_activity_unknown",
+} as const
+
 const stopLabels = {
   attempts_exhausted: "run_diagnostics_stop_attempts",
   time_budget_exhausted: "run_diagnostics_stop_time",
@@ -146,6 +155,9 @@ export function RunDiagnosticsDialogContent(props: {
           <Show when={detail()?.kind === "stream_timeout"}>
             <dt>{text("run_diagnostics_deadline")}</dt><dd>{detail()?.deadline_ms} ms</dd>
             <dt>{text("run_diagnostics_transport_gap")}</dt><dd>{detail()?.last_transport_ms_ago} ms</dd>
+            <Show when={detail()?.last_activity}>{(activity) => <>
+              <dt>{text("run_diagnostics_activity")}</dt><dd>{text(activityLabels[activity()])}</dd>
+            </>}</Show>
             <dt>{text("run_diagnostics_semantic_gap")}</dt>
             <dd>{detail()?.semantic_output_started ? `${detail()?.last_semantic_ms_ago} ms` : text("run_diagnostics_output_not_started")}</dd>
             <dt>{text("run_diagnostics_retry_safety")}</dt>

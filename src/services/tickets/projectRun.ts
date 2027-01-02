@@ -3,43 +3,24 @@ import { uiText } from "@shared/i18n/text"
 import { maintenanceOperation, submissionOperation, type MaintenanceDecision } from "./ownerControlReceipts"
 import type { OwnerTicket } from "./projectBoard"
 import type { ScopeBinding, SnapshotRef } from "./types"
+import { acceptedRun, codingIdentity, runRequest, validRunOptions,
+  type RunOptions, type RunReceipt, type RunTarget } from "./projectRunProtocol"
 
-export interface RunTarget {
-  project_id: string
-  scope_id: string
-  work_id: string
-  record_revision: number
-  authority_epoch: number
-}
-interface Checkout { worktree: string; head: string; branch: string }
-export interface RunOptions {
-  coding_available?: boolean
-  target: RunTarget
-  project_revision: number
-  worktrees: Checkout[]
-  sections: { id: string; name: string }[]
-}
+export type { RunOptions, RunTarget } from "./projectRunProtocol"
 function inconsistent(): never { throw new Error(uiText("project_work_inconsistent")) }
 
 export async function runOptions(target: RunTarget, signal: AbortSignal) {
   const result = await apiClient.post<RunOptions>("tickets/project-run", { target }, { signal })
-  if (!result?.target || Object.entries(target).some(([key, value]) => result.target[key as keyof RunTarget] !== value)
-    || !Number.isSafeInteger(result.project_revision) || !Array.isArray(result.worktrees) || !Array.isArray(result.sections)
-    || (result.coding_available !== undefined && typeof result.coding_available !== "boolean")
-    || result.worktrees.some((item) => ![item?.worktree, item?.branch, item?.head].every(s => typeof s === "string" && !!s.trim()))
-    || new Set(result.worktrees.map(item => item.worktree)).size !== result.worktrees.length
-    || result.sections.some((item) => !item.id || !item.name)) inconsistent()
+  if (!validRunOptions(result, target)) inconsistent()
   return result
 }
 
 // Remember only the retry identity. Reopening the form must always require
 // fresh, explicit consent, including when the previous response was lost.
 export function codingOperation(plan: RunOptions, path: string, section: string) {
-  const tree = plan.worktrees.find(t => t.worktree === path)
-  if (!tree || plan.coding_available !== true) inconsistent()
-  const t = plan.target
-  const key = "lotus-next.coding-run." + JSON.stringify([getBackendStorageScope(), t.project_id, t.scope_id, t.work_id,
-    t.authority_epoch, t.record_revision, plan.project_revision, section, path, tree.branch, tree.head])
+  const identity = codingIdentity(plan, path, section)
+  if (!identity) inconsistent()
+  const key = "lotus-next.coding-run." + JSON.stringify([getBackendStorageScope(), ...identity])
   try {
     const saved = sessionStorage.getItem(key)
     const operationId = saved ?? crypto.randomUUID()
@@ -51,17 +32,10 @@ export function codingOperation(plan: RunOptions, path: string, section: string)
 }
 
 export async function runInBamboo(plan: RunOptions, path: string, section: string, operationId: string, coding?: "allow_host_commands") {
-  if (coding !== undefined && (coding !== "allow_host_commands" || plan.coding_available !== true)) inconsistent()
-  const tree = plan.worktrees.find((candidate) => candidate.worktree === path)
-  if (!tree || (plan.sections.length ? !plan.sections.some((s) => s.id === section) : section !== "")) inconsistent()
-  const result = await apiClient.postOnce<{ status: string; work_id: string; operation_id: string; assignment_id: string; errors: unknown[] }>(
-    "tickets/project-run", { target: plan.target, start: {
-      operation_id: operationId, project_revision: plan.project_revision, section_id: section || null,
-      worktree: tree.worktree, head: tree.head, branch: tree.branch,
-      ...(coding ? { coding } : {}),
-    } }, { redirect: "error" })
-  if (result?.operation_id !== operationId || result.work_id !== plan.target.work_id
-    || result.status !== "accepted_for_dispatch" || !result.assignment_id || !Array.isArray(result.errors)) inconsistent()
+  const request = runRequest(plan, path, section, operationId, coding)
+  if (!request) inconsistent()
+  const result = await apiClient.postOnce<RunReceipt>("tickets/project-run", request, { redirect: "error" })
+  if (!acceptedRun(result, operationId, plan.target.work_id)) inconsistent()
   return { assignmentId: result.assignment_id, launchFailed: result.errors.length > 0 }
 }
 

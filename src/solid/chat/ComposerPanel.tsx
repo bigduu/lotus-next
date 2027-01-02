@@ -40,7 +40,8 @@ import type { createChat } from "./createChat"
 import type { SkillDraft } from "./skillDraft"
 import { createComposerCommands } from "./commands/createComposerCommands"
 import { ComposerCommandMenus } from "./commands/ComposerCommandMenus"
-import { QuickPath, classification, type QuickEntry } from "./QuickTaskEntry"
+import { LazyQuickTask } from "./LazyQuickTask"
+import { classification, type QuickEntry } from "./quickTaskChoice"
 import type { HomeActions } from "./home/HomeDashboard"
 import { createDraftPrompt, NewChatProjectControl, NewChatPromptControl } from "./ComposerDraftControls"
 import { ComposerInputHistory } from "./ComposerInputHistory"
@@ -387,6 +388,7 @@ export function ComposerPanel(props: {
     chat: props.chat,
     draftKey,
     root: props.rootAuthority,
+    independentTeam: () => !props.semantic,
     running: () => running() || awaitingInteraction(),
     disabled: () => incompatible() || submitting() || props.chat.submissionPending || props.chat.questionSubmitting || props.chat.approvalSubmitting ||
       queue.busy || queue.hasUnconfirmed || props.ingress.busy || props.ingress.pending || commands.busy,
@@ -775,7 +777,9 @@ export function ComposerPanel(props: {
     const editor = recalled && draftIdentity()
     const sessionCreated = props.captureSessionCreated()
     const origin = worktree.capture()
+    const team = semantic || useQueue ? undefined : models.thinking.teamRequest
     const submission = {
+      team,
       projectId: props.projectId,
       workspacePath: props.workspacePath,
       images: payload,
@@ -784,7 +788,7 @@ export function ComposerPanel(props: {
       rootOrchestrationOnly: newSession
         ? (draft.thinkingMode !== undefined ? draft.thinkingMode === "ultra" : models.requestValue)
         : undefined,
-      thinkingMode: newSession ? draft.thinkingMode : undefined,
+      thinkingMode: newSession ? team ? "standard" as const : draft.thinkingMode : undefined,
       reasoningSelection: newSession ? (handoff() ? models.thinking.ordinaryValue : draft.reasoningEffort) : undefined,
     }
     try {
@@ -892,6 +896,12 @@ export function ComposerPanel(props: {
         ...(intent ? { quickTask: intent } : {}),
         ...(liveBootstrapResume ? { liveBootstrapResume: true } : {}),
       })
+      if (team?.sessionId && draft.team) {
+        const conflict = result.kind === "unconfirmed" && "rejectionCode" in result && result.rejectionCode === "root_chat_mode_conflict"
+        if (conflict) appStore.getState().clearInputTeamIfCurrent(key, draft.team)
+        if ((conflict || result.kind === "accepted") && props.chat.currentSessionId === team.sessionId)
+          void props.rootAuthority.refresh(team.sessionId)
+      }
       if (saved) {
         const failure = props.chat.sendFailure
         const ambiguous = result.kind === "unconfirmed" && !("rejectionCode" in result && result.rejectionCode) &&
@@ -933,6 +943,7 @@ export function ComposerPanel(props: {
         sessionCreated(result.sessionId, !!remaining.content || remaining.attachments.length > 0, preparedPath)
       }
       if (result.navigated && key !== result.sessionId) {
+        if (draft.team) latest.clearInputTeamIfCurrent(key, draft.team)
         if (draft.thinkingModeRevision !== undefined) latest.clearInputThinkingModeIfRevision(key, draft.thinkingModeRevision)
         if (latest.inputStates[key]?.reasoningEffort === draft.reasoningEffort) latest.clearInputReasoningEffort(key)
       }
@@ -1039,7 +1050,7 @@ export function ComposerPanel(props: {
       class="chat-column relative min-w-0 shrink-0 pb-3 pt-1">
       <Show when={!draftKey() && props.quick}>{(entry) => (
         <div data-quick-path="" class="mb-1 flex min-w-0 flex-wrap items-center gap-1 px-2">
-          <QuickPath entry={entry()} />
+          <LazyQuickTask view="QuickPath" entry={entry()} />
         </div>
       )}</Show>
       <Show when={props.chat.quickFeedback && (props.chat.quickFeedback.sessionId ?? "") === draftKey() && props.chat.quickFeedback}>
@@ -1127,9 +1138,25 @@ export function ComposerPanel(props: {
       </p></Show>
       <Show when={imageFailure()?.owner === imageOwner() && imageFailure()}>{failure =>
         <div role="alert" class="mx-2 mb-2 break-words text-xs text-destructive">
-          <For each={failure().groups}>{([reason, names]) =>
-            <p class="line-clamp-2">{text(reason, { names: names.join(", ") })}</p>
-          }</For>
+          <For each={failure().groups}>{([reason, names]) => {
+            // Keep the recovery instruction visible. A batch or a single
+            // lengthy basename gets a compact count and optional detail list.
+            const showNames = names.length > 1 || names[0].length > 48
+            const label = () => showNames ? text("count_files", { count: names.length }) : names[0]
+            return (
+              <div class="mb-1 last:mb-0">
+                <p>{text(reason, { names: label() })}</p>
+                <Show when={showNames}>
+                  <details>
+                    <summary class="cursor-pointer underline">{text("image_attach_affected_filenames")}</summary>
+                    <ul class="max-h-24 list-disc overflow-y-auto break-all pl-5">
+                      <For each={names}>{name => <li>{name}</li>}</For>
+                    </ul>
+                  </details>
+                </Show>
+              </div>
+            )
+          }}</For>
         </div>
       }</Show>
       <Show when={allowAnalysis() && hasPath() && !keepAsText()}>
@@ -1386,7 +1413,7 @@ export function ComposerPanel(props: {
               const id = props.chat.currentSessionId
               if (id) props.onOpenUsage(id)
             }} />
-            <ComposerModelControls controls={models} onRestoreFocus={focusEditor} />
+            <ComposerModelControls controls={models} compact={compactToolbar()} onRestoreFocus={focusEditor} />
             <Show when={queuedSend() && !loopDraft()}><GuidanceTimingControl queue={queue} compact={compactDelivery()} disabled={blocked() || submitting()} /></Show>
             <Show when={running() || (props.chat.sending && !props.chat.submissionPending)}>
               <Button size="icon" class="composer-touch composer-primary size-8 rounded-full" type="button"

@@ -1,10 +1,26 @@
 import { View, Text, Scroll, type ViewRef, type JSX, windowSize } from "nsh"
-import { Dialog } from "nsh/base"
+import { Dialog, Sheet } from "nsh/base"
 import { Icon } from "./Glyph"
 import { Button } from "./Button"
 import { labels } from "./labels"
 import { trackDialog } from "./DialogPresence"
 import { focusRing, fitWidth, overlay } from "./tokens"
+
+/** Mounted only while open. The platform traps Tab and dismisses the top sheet first. */
+export function SideSheet(props: { title: string; width: number; dismiss: () => void; children?: JSX.Element }) {
+  return (
+    <Sheet
+      side="left"
+      open
+      accessibilityLabel={props.title}
+      backdropStyle={{ backgroundColor: overlay.softBackdrop }}
+      popupStyle={{ width: props.width }}
+      onOpenChange={({ open }) => { if (!open) props.dismiss() }}
+    >
+      {props.children}
+    </Sheet>
+  )
+}
 
 export interface DialogFrameProps {
   title: string

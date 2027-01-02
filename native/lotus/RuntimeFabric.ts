@@ -3,7 +3,7 @@ import type { Snapshot, Line } from "./RuntimeService"
 import { text } from "./preferences"
 import { bool, numberIn, post, required, str, type Action, type Field, type Values } from "./CatalogActions"
 import { pathId } from "./CatalogService"
-import { ensure, object, unconfirmed } from "./ProviderAPI"
+import { ensure, unconfirmed } from "./ProviderAPI"
 import { credentialChange, isMaskedSecret } from "../../src/lib/maskedSettingsValue"
 
 type Secret = "password" | "private_key" | "passphrase"
@@ -18,6 +18,7 @@ type Host = {
 type Deployment = {
   artifact_path?: string
   artifact_sha256?: string
+  tls_ca_cert?: string
   remote_dir?: string
   default_role?: string
   workspace?: string
@@ -31,7 +32,7 @@ type Node = {
   trust_level: string
   placement: Host
   deploy?: Deployment
-  state?: { status: string }
+  state?: { status: string; worker_id?: string; remote_pid?: number }
 }
 type Team = { name: string; description?: string; node_ids?: string[] }
 export type Fabric = {
@@ -50,6 +51,7 @@ const root = "bamboo/settings/"
 export function readFabric(raw: Fabric): Fabric {
   const credential_status: NonNullable<Fabric["credential_status"]> = Object.create(null)
   const nodes = raw.nodes.map(({ id, label, enabled, trust_level, placement: p, deploy: d, state }) => {
+    ensure(d?.tls_ca_cert == null || typeof d.tls_ca_cert === "string")
     const ssh = p.type === "ssh"
     const auth =
       ssh && p.auth
@@ -84,6 +86,7 @@ export function readFabric(raw: Fabric): Fabric {
         ? {
             artifact_path: d.artifact_path,
             artifact_sha256: d.artifact_sha256,
+            tls_ca_cert: d.tls_ca_cert ?? undefined,
             remote_dir: d.remote_dir,
             default_role: d.default_role,
             model: d.model,
@@ -91,7 +94,7 @@ export function readFabric(raw: Fabric): Fabric {
             auto_recover: d.auto_recover,
           }
         : undefined,
-      state: state ? { status: state.status } : undefined,
+      state: state ? { status: state.status, worker_id: state.worker_id, remote_pid: state.remote_pid } : undefined,
     }
   })
   const clusters = (raw.clusters || []).map(({ name, description, node_ids }) => ({
@@ -211,6 +214,7 @@ function nodeEditor(base: string, source: Snapshot, node?: Node): RuntimeCommand
       deploy: {
         artifact_path: v.artifact.trim() || undefined,
         artifact_sha256: v.hash.trim() || undefined,
+        tls_ca_cert: deploy?.tls_ca_cert,
         remote_dir: v.directory.trim() || undefined,
         default_role: v.role.trim() || undefined,
         model: v.model.trim() || undefined,
@@ -351,45 +355,6 @@ export function fabricCommands(base: string, source: Snapshot, row?: Line): Runt
         secrets.every((k) => ["configured", "missing", "from_env"].includes(states[k].state)))
     )
       list.push(nodeEditor(base, source, node))
-    for (const [action, title] of [
-      ["test", nativeText("testConnection")],
-      ["deploy", text("deploy_3ca77185")],
-      ["stop", text("stop_ca4d973c")],
-    ]) {
-      if (action === "deploy" && !node.enabled) continue
-      list.push({
-        id: action,
-        title,
-        fields: [],
-        danger: action !== "test",
-        action: title,
-        review: () =>
-          title +
-          "「" +
-          row.name +
-          "」？" +
-          (action === "deploy"
-            ? "将在目标节点启动工作进程。"
-            : action === "stop"
-              ? "正在运行的任务可能被中断。"
-              : "将由 Bamboo 检查目标连接。"),
-        async apply() {
-          const result = await post(base, path() + "/" + action + query, "POST", {}, 120000)
-          ensure(
-            result.id === id &&
-              (action === "test"
-                ? result.ok === true
-                : object(result.state) && result.state.status === (action === "stop" ? "stopped" : "running")),
-            unconfirmed,
-          )
-          return (next) =>
-            !!next.fabric?.nodes.some(
-              (n) =>
-                n.id === id && (action === "test" || n.state?.status === (action === "stop" ? "stopped" : "running")),
-            )
-        },
-      })
-    }
   }
   list.push({
     id: "delete",

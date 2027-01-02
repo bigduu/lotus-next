@@ -1,9 +1,8 @@
 import { CalendarClock } from "@lucide/solid"
-import { createSignal, lazy, Loading, Show } from "solid-js"
+import { createSignal, Show } from "solid-js"
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "../ui/dialog"
+import { LazyScheduleRuns } from "../schedules/LazyScheduleRuns"
 import { createUiText } from "./uiText"
-
-const ScheduleRuns = lazy(() => import("../settings/schedules/ScheduleRuns"), { export: "ScheduleRuns" })
 
 export function ScheduleHistory(props: {
   scheduleId: string
@@ -19,12 +18,10 @@ export function ScheduleHistory(props: {
     <DialogContent responsive class="gap-3 overflow-y-auto p-4" closeLabel={text("close_3fd47edc")}>
       <DialogTitle>{text("schedule_history")}</DialogTitle>
       <Show when={open()}>
-        <Loading fallback={<p role="status">{text("loading_run_history_0ea0960f")}</p>}>
-          <ScheduleRuns scheduleId={props.scheduleId} revision={0} onOpenRun={(id, messageId) => {
-            setOpen(false)
-            props.onOpenRun(id, messageId)
-          }} />
-        </Loading>
+        <LazyScheduleRuns scheduleId={props.scheduleId} revision={0} onOpenRun={(id, messageId) => {
+          setOpen(false)
+          props.onOpenRun(id, messageId)
+        }} />
       </Show>
     </DialogContent>
   </Dialog>

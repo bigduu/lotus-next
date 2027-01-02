@@ -1,4 +1,5 @@
 import { uiText } from "@shared/i18n/text"
+import { observableMcpConfig, reconnectShape, sortedStrings } from "./editReceipt"
 import {
   DEFAULT_HEALTHCHECK_INTERVAL_MS,
   DEFAULT_REQUEST_TIMEOUT_MS,
@@ -7,7 +8,6 @@ import {
   type McpImportRequest,
   type McpImportResult,
   type McpServer,
-  type McpServerConfig,
 } from "./types";
 
 import {
@@ -15,6 +15,7 @@ import {
   isMcpString as string, isMcpStringArray as strings, isMcpInteger as integer,
   type McpImportPreviewServer, type McpImportValidation,
 } from "./importParser"
+export { observableMcpConfig } from "./editReceipt"
 export {
   MAX_MCP_IMPORT_BYTES, isMcpRecord, mcpIdsKey, previewMcpImport,
   type McpImportPreviewServer, type McpImportValidation, type ParsedMcpImport,
@@ -23,22 +24,12 @@ export function parseMcpImport(text:string):McpImportValidation {
   return parseMcpImportLocalized(text,uiText)
 }
 
-const sortedStrings = (values: Iterable<string>) => [...new Set(values)].sort();
 const stringKeys = (value: unknown): string[] => isMcpRecord(value) ? Object.keys(value) : [];
 const headerNames = (value: unknown): string[] => {
   if (Array.isArray(value)) {
     return value.flatMap((header) => isMcpRecord(header) && typeof header.name === "string" ? [header.name] : []);
   }
   return stringKeys(value);
-};
-const reconnectShape = (value: unknown) => {
-  const reconnect = isMcpRecord(value) ? value : {};
-  return {
-    enabled: typeof reconnect.enabled === "boolean" ? reconnect.enabled : true,
-    initial_backoff_ms: typeof reconnect.initial_backoff_ms === "number" ? reconnect.initial_backoff_ms : 1000,
-    max_backoff_ms: typeof reconnect.max_backoff_ms === "number" ? reconnect.max_backoff_ms : 30_000,
-    max_attempts: typeof reconnect.max_attempts === "number" ? reconnect.max_attempts : 0,
-  };
 };
 
 function comparableImportedServer(
@@ -85,35 +76,6 @@ function comparableImportedServer(
     connect_timeout_ms: typeof transport.connect_timeout_ms === "number"
       ? transport.connect_timeout_ms
       : DEFAULT_HTTP_CONNECT_TIMEOUT_MS,
-  } };
-}
-
-// List reads expose credential names only. Never retain or compare submitted values.
-export function observableMcpConfig(config: McpServerConfig) {
-  const common = {
-    name: typeof config.name === "string" ? config.name : null,
-    enabled: config.enabled,
-    request_timeout_ms: config.request_timeout_ms,
-    healthcheck_interval_ms: config.healthcheck_interval_ms,
-    reconnect: reconnectShape(config.reconnect),
-    allowed_tools: sortedStrings(config.allowed_tools),
-    denied_tools: sortedStrings(config.denied_tools),
-  };
-  if (config.transport.type === "stdio") {
-    return { ...common, transport: {
-      type: "stdio",
-      command: config.transport.command,
-      args: config.transport.args,
-      cwd: config.transport.cwd ?? null,
-      env_names: sortedStrings(Object.keys(config.transport.env)),
-      startup_timeout_ms: config.transport.startup_timeout_ms ?? DEFAULT_STDIO_STARTUP_TIMEOUT_MS,
-    } };
-  }
-  return { ...common, transport: {
-    type: config.transport.type,
-    url: config.transport.url,
-    header_names: sortedStrings(config.transport.headers.map((header) => header.name)),
-    connect_timeout_ms: config.transport.connect_timeout_ms ?? DEFAULT_HTTP_CONNECT_TIMEOUT_MS,
   } };
 }
 

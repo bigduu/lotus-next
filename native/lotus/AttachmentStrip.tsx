@@ -1,6 +1,7 @@
-import { ImageDialog, IconButton } from "../lotus-kit"
+import { ImageDialog, IconButton, focusRing } from "../lotus-kit"
 import { Image, Scroll, Text, View, signal } from "nsh"
 import { attachmentSource, imageTypeForName, type Attachment } from "./attachments"
+import { ImagePrivacy } from "./ImagePrivacy"
 import type { Conversation } from "./conversation"
 import { localize as l } from "./preferences"
 
@@ -48,6 +49,7 @@ export function AttachmentStrip(props: { chat: Conversation }) {
                     role="button"
                     accessible
                     focusable
+                    focusVisibleStyle={focusRing()}
                     accessibilityLabel={label(file())}
                     testID={"photo-" + index()}
                     onPress={() => preview.set(file().id)}
@@ -61,6 +63,7 @@ export function AttachmentStrip(props: { chat: Conversation }) {
                     role="button"
                     accessible
                     focusable
+                    focusVisibleStyle={focusRing()}
                     accessibilityLabel={l("移除", "Remove", "移除", "削除", "Retirer", "हटाएँ") + " " + label(file())}
                     testID={"remove-photo-" + index()}
                     class="absolute -right-1 -top-1 size-5 items-center justify-center rounded-full bg-foreground"
@@ -80,6 +83,7 @@ export function AttachmentStrip(props: { chat: Conversation }) {
           </Text>
         </If>
       </If>
+      <ImagePrivacy chat={c} />
       <If when={!!active()}>
         <ImageDialog
           title={active() ? label(active()!) : "图片预览"}

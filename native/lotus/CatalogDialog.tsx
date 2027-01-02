@@ -11,7 +11,7 @@ export function CatalogDialog(props: {
   busy: boolean
   dirty: (dirty: boolean) => void
   cancel: () => void
-  submit: (values: Values) => Promise<void>
+  submit: (values: Values) => Promise<void | { recheck: string }>
 }) {
   const action = props.action
   const initial = Object.fromEntries(action.fields.map((f) => [f.key, f.value ?? ""]))
@@ -61,7 +61,7 @@ export function CatalogDialog(props: {
           try {
             const result = await props.preflight(values())
             if (!alive) return
-            notice.set(message + "\n" + result)
+            notice.set(result ? message + "\n" + result : message)
           } catch (error) {
             if (alive) errorText(error)
             return
@@ -72,7 +72,13 @@ export function CatalogDialog(props: {
         review.set(true)
         return
       }
-      await props.submit(values())
+      const retry = await props.submit(values())
+      if (alive && retry) {
+        // A failed preflight sent nothing. Keep the fields and ask for a fresh review.
+        review.set(false)
+        notice.set("")
+        error.set(retry.recheck)
+      }
     } catch (failure) {
       if (!alive) return
       error.set(failure instanceof SettingError ? failure.message : unconfirmed)

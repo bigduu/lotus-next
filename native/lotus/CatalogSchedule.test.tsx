@@ -86,6 +86,7 @@ test("schedule edits convert interval units and retain project membership, ancho
   })
   await app.press("id:catalog-card-0")
   await app.press("id:catalog-action-edit")
+  await app.waitFor("id:catalog-field-seconds")
   expect(app.value("id:catalog-field-seconds")).toBe("1")
   await app.press("id:catalog-field-unit")
   await app.press("text:分钟")
@@ -126,7 +127,9 @@ for (const stale of [true, false])
           }),
           ["POST " + inventory + "/preview"]: { body: { timezone: "UTC", next_fire_at: once.at } },
           ["POST " + inventory]: (r) => {
-            task = { ...normal, ...JSON.parse(r.body!) }
+            const body = JSON.parse(r.body!)
+            // 2026.12.41 returns the default even for a one-shot workflow.
+            task = { ...normal, ...body, run_config: { ...body.run_config, isolated_context: false } }
             return { body: task }
           },
         },
@@ -134,6 +137,7 @@ for (const stale of [true, false])
       )
       await app.press("id:schedule-workflow")
       await app.waitFor("id:catalog-field-once")
+      expect(app.count("id:catalog-field-context")).toBe(0)
       await app.type("id:catalog-field-name", "单次工作流")
       await app.type("id:catalog-field-once", once.at)
       await app.press("id:catalog-field-enabled")
@@ -174,6 +178,7 @@ test("time-only edits preserve a project workflow without crossing scopes or exp
   })
   await app.press("id:catalog-card-0")
   await app.press("id:catalog-action-edit")
+  await app.waitFor("id:catalog-field-once")
   expect(app.texts().join("").includes("report")).toBe(false)
   await app.clear("id:catalog-field-once")
   await app.type("id:catalog-field-once", "2099-01-01T09:00:00Z")
@@ -190,6 +195,7 @@ test("confirmation detects a different saved trigger even with matching type and
   })
   await app.press("id:catalog-card-0")
   await app.press("id:catalog-action-edit")
+  await app.waitFor("id:catalog-field-seconds")
   await app.clear("id:catalog-field-seconds")
   await app.type("id:catalog-field-seconds", "4")
   await app.press("id:confirm")
@@ -356,6 +362,7 @@ test("a new stop marker cannot arm a repeating task on an older host", async () 
   })
   await app.press("id:catalog-card-0")
   await app.press("id:catalog-action-edit")
+  await app.waitFor("id:catalog-field-marker")
   await app.clear("id:catalog-field-marker")
   await app.type("id:catalog-field-marker", "FINISHED")
   await app.press("id:catalog-field-enabled")
@@ -364,12 +371,95 @@ test("a new stop marker cannot arm a repeating task on an older host", async () 
   await app.waitFor("text:请先关闭按计划触发并保存，确认服务端已保留结束标记后再开启。")
   expect(app.requests().some((r) => r.method === "PATCH")).toBe(false)
 })
+
+for (const policy of ["absent", "explicit false", "unknown", "unexpected true", "different model"]) {
+  test("shared schedule verifies only the equivalent server policy " + policy, async () => {
+    let task: unknown
+    const app = await fixture({
+      [inventory]: () => ({ body: { schedules: task ? [task] : [] } }),
+      ["POST " + inventory]: (r) => {
+        const body = JSON.parse(r.body!)
+        const saved = { ...body.run_config }
+        if (policy === "absent") delete saved.isolated_context
+        else saved.isolated_context = policy === "unknown" ? "false" : policy === "unexpected true"
+        if (policy === "different model") saved.model = "other"
+        task = { ...normal, ...body, run_config: saved }
+        return { body: task }
+      },
+    })
+    await app.press("id:catalog-create")
+    await app.type("id:catalog-field-name", "每日进度")
+    await app.type("id:catalog-field-message", "总结")
+    await app.press("id:confirm")
+    await app.press("id:confirm")
+    const equivalent = policy === "absent" || policy === "explicit false"
+    await app.waitFor("text:" + (equivalent ? "已保存并核对设置" : unconfirmed))
+    expect(app.requests().filter(r => r.method === "POST" && r.url === inventory).length).toBe(1)
+  })
+}
+
+for (const change of ["preserve", "share", "isolate", "dropped", "legacy host"]) {
+  test("the confirmed recurring conversation policy is retained on edit " + change, async () => {
+    const initial = change === "preserve" || change === "share"
+    let task = { ...normal, run_config: { ...normal.run_config, isolated_context: initial } }
+    const app = await fixture({
+      [inventory]: () => ({ body: { schedules: [task] } }),
+      ["PATCH " + inventory + "/sync"]: (r) => {
+        task = { ...task, ...JSON.parse(r.body!) }
+        if (change === "dropped") task.run_config.isolated_context = false
+        if (change === "legacy host") Reflect.deleteProperty(task.run_config, "isolated_context")
+        return { body: task }
+      },
+    })
+    const shared = "共享上下文", isolated = "每次使用独立上下文"
+    expect(app.texts().join("").includes(initial ? isolated : shared)).toBe(true)
+    await app.press("id:catalog-card-0")
+    await app.press("id:catalog-action-edit")
+    await app.waitFor("id:catalog-field-context")
+    expect(app.shows("id:catalog-field-context")).toBe(true)
+    const choice = change === "share" ? shared : isolated
+    if (change !== "preserve") {
+      await app.press("id:catalog-field-context")
+      await app.press("text:" + choice)
+    }
+    await app.press("id:confirm")
+    await app.waitUntil(() => app.texts().some(line => line.includes(choice) && line.includes("测试任务")))
+    await app.press("id:confirm")
+    const ignored = change === "dropped" || change === "legacy host"
+    await app.waitFor("text:" + (ignored ? unconfirmed : "已保存并核对设置"))
+    const writes = app.requests().filter(r => r.method === "PATCH")
+    expect(writes.length).toBe(1)
+    expect(JSON.parse(writes[0].body!).run_config).toEqual({ ...normal.run_config, isolated_context: choice === isolated })
+  })
+}
+
+test("no chat context for one-shot triggers or an empty task, and no unverified live isolation", async () => {
+  const app = await fixture()
+  await app.press("id:catalog-create")
+  expect(app.count("id:catalog-field-context")).toBe(0)
+  await app.type("id:catalog-field-name", "定时汇报")
+  await app.type("id:catalog-field-message", "总结")
+  expect(app.shows("id:catalog-field-context")).toBe(true)
+  await app.press("id:catalog-field-type")
+  await app.press("text:单次")
+  expect(app.count("id:catalog-field-context")).toBe(0)
+  await app.press("id:catalog-field-type")
+  await app.press("text:固定间隔")
+  await app.press("id:catalog-field-enabled")
+  await app.press("text:开启 >> nth=1")
+  await app.press("id:catalog-field-context")
+  await app.press("text:每次使用独立上下文")
+  await app.press("id:confirm")
+  await app.waitFor("id:catalog-action-error")
+  expect(app.requests().every(r => r.method === "GET")).toBe(true)
+})
 test("enabled schedule edits require a preview with a future occurrence before any write", async () => {
   const app = await fixture({
     ["POST " + inventory + "/preview"]: { body: { timezone: "UTC", next_fire_at: null } },
   })
   await app.press("id:catalog-card-0")
   await app.press("id:catalog-action-edit")
+  await app.waitFor("id:catalog-field-enabled")
   await app.press("id:catalog-field-enabled")
   await app.press("text:开启 >> nth=1")
   await app.press("id:confirm")

@@ -1,9 +1,18 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
+import { Dynamic } from "@solidjs/web"
+import { CircleCheck, Clock3, TriangleAlert } from "@lucide/solid"
 import { orchestrationClient, sameDelivery, type Until, type Receipt, type Observation, type Orchestration as Snapshot, type WaitRoute } from "@services/chat/orchestration"
 import { liveNavigation, type ScopedAction } from "@services/scopedActions"
 import type { ChatItem } from "@shared/types/chatMessages"
 import { Process } from "./Process"
 import { createUiLocale, createUiText } from "../../shell/uiText"
+
+const deliveryStates = {
+  completed_with_open_loops: { label: "org_open", icon: TriangleAlert, tone: "bg-amber-500/10 text-amber-800 dark:text-amber-300" },
+  awaiting_evidence: { label: "org_missing", icon: Clock3, tone: "bg-muted text-muted-foreground" },
+  verified: { label: "org_verified", icon: CircleCheck, tone: "bg-emerald-500/10 text-emerald-800 dark:text-emerald-300" },
+  untracked: undefined,
+} as const
 
 interface Navigation {
   projectId?: string | null
@@ -26,6 +35,15 @@ const details = {
   approval_revision_unproven: "org_review_unproven", access_unavailable: "org_no_access",
   rate_limited: "org_rate_limited", merge_unproven: "org_merge_unproven", environment_mismatch: "org_environment_mismatch",
 } as const
+
+function deploymentEnvironment(request: Until) {
+  const source = request.delivery_v3?.source
+  return source?.provider === "gitlab" ? source.environment_id : undefined
+}
+
+function eventTimestamp(value: unknown): value is string {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value))
+}
 
 function requirementTitle(request: Until) {
   const spec = request.delivery_v3
@@ -168,7 +186,7 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
     groups.sort((a, b) => order.get(a.request.delivery_task)! - order.get(b.request.delivery_task)!)
     return groups
   })
-  const status = () => data().delivery_status
+  const status = () => deliveryStates[data().delivery_status]
   const conditionLabel = (request: Until, kind: string) => {
     if (request.delivery_v3?.source.provider === "gitlab") {
       if (kind === "pr_created" || kind === "change_created") return text("org_mr_created")
@@ -176,8 +194,6 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
     }
     return text(Object.hasOwn(conditions, kind) ? conditions[kind as keyof typeof conditions] : "org_condition")
   }
-  const statusLabel = () => text(status() === "verified" ? "org_verified"
-    : status() === "completed_with_open_loops" ? "org_open" : "org_missing")
   const resultLabel = (result: string) => text(result === "satisfied" ? "org_met" :
     Object.hasOwn(reasons, result) ? reasons[result as keyof typeof reasons] : "org_unavailable")
   const conditionTitle = (request: Until, item: Observation) =>
@@ -192,15 +208,38 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
     if (!closed && kind !== "pr_merged" && kind !== "change_merged") return
     const proof = receipt?.evidence?.[index]
     const at = closed ? proof?.closedAt : proof?.mergedAt
-    if (typeof at !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(at) || !Number.isFinite(Date.parse(at))) return
+    if (!eventTimestamp(at)) return
     return { at, label: closed ? "org_closed_at" : "org_merged_at" } as const
   }
+  const unfinishedTasks = createMemo(() => {
+    const { delivery_status, pending_delivery_tasks, delivery_targets } = data()
+    if (delivery_status !== "completed_with_open_loops" && delivery_status !== "awaiting_evidence") return []
+    if (!Array.isArray(pending_delivery_tasks) || !pending_delivery_tasks.length) return []
+    const ids = new Set<string>()
+    for (const target of delivery_targets ?? []) {
+      const id = target.request.delivery_task
+      if (target.satisfied && !target.timed_out && id && pending_delivery_tasks.includes(id)) ids.add(id)
+    }
+    return [...ids].map(id => text("org_delivery_task_pending", { id }))
+  })
   const handoff = createMemo(() => {
-    if (status() === "untracked") return
-    const lines: string[] = []
+    const state = status()
+    if (!state) return
+    const lines = unfinishedTasks().map(label => "[ ] " + label)
     for (const { source, request, receipt, observations } of plans()) {
       if ((source === "last" || source === "active") && !request.delivery) continue
       if (request.repository || request.delivery_v3) lines.push(requirementTitle(request))
+      const environment = deploymentEnvironment(request)
+      if (environment) {
+        const fields = [text("org_deployment_environment", { id: String(environment) })]
+        const deployment = source !== "active" && receipt?.satisfied && !receipt.timed_out &&
+          observations[0] === "satisfied" && request.conditions[0]?.target !== "unbound"
+          ? receipt.evidence?.[0]?.deployment : undefined
+        const job = deployment?.jobId
+        if (job && Number.isSafeInteger(job) && job > 0) fields.push(text("org_deployment_job", { id: String(job) }))
+        if (eventTimestamp(deployment?.finishedAt)) fields.push(text("org_deployment_finished", { time: deployment.finishedAt }))
+        lines.push(fields.join(" · "))
+      }
       if (request.conditions[0]?.target === "unbound") lines.push(text("org_awaiting_binding"))
       if (source !== "active" && receipt?.timed_out) lines.push(text("org_expired"))
       for (const [index, item] of request.conditions.entries()) {
@@ -214,7 +253,7 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
         lines.push([check + " " + conditionTitle(request, item), resultLabel(result), reason, time].filter(Boolean).join(" · "))
       }
     }
-    if (lines.length) return [text("org_responsible", { id: data().session_id }), statusLabel(), ...lines].join("\n")
+    if (lines.length) return [text("org_responsible", { id: data().session_id }), text(state.label), ...lines].join("\n")
   })
   const next = () => {
     const key = data().next_action
@@ -224,7 +263,7 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
     const date = Date.parse(wait()?.next_deadline ?? "")
     return Number.isFinite(date) ? new Date(date).toLocaleString(locale(), { dateStyle: "short", timeStyle: "short" }) : null
   })
-  const visible = () => !!data().process_v1 || actions().length > 0 || props.resumed || wait() || data().last_wait || next() || data().ready.length > 0 || data().blocked.length > 0 || status() !== "untracked"
+  const visible = () => !!data().process_v1 || actions().length > 0 || props.resumed || wait() || data().last_wait || next() || data().ready.length > 0 || data().blocked.length > 0 || !!status()
   return <Show when={visible()}>
     <div class="min-w-0 space-y-1.5 py-2 text-xs [overflow-wrap:anywhere]" data-orchestration>
       <div class="flex flex-wrap items-center justify-between gap-1">
@@ -232,16 +271,22 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
         <button type="button" class="rounded px-1 py-1 text-primary hover:underline focus-visible:ring-2" onClick={() => props.refresh()}>{text("refresh_aee88743")}</button>
       </div>
       <p class="text-muted-foreground">{text("org_responsible", { id: data().session_id })}</p>
-      <Show when={status() !== "untracked"}>
-        <p class="font-medium">{statusLabel()}</p>
-        <Show when={handoff()}>{(summary) =>
-          <details data-delivery-handoff>
-            <summary class="cursor-pointer py-1 text-primary">{text("org_handoff")}</summary>
-            <textarea class="mt-1 w-full rounded border border-border bg-transparent p-2 font-mono" rows={8}
-              aria-label={text("org_handoff")} readonly value={summary()} onFocus={event => event.currentTarget.select()} />
-          </details>
-        }</Show>
-      </Show>
+      <Show when={status()}>{state =>
+        <p role="status" aria-label={text("org_delivery")} class={`flex items-start gap-2 rounded-md px-2 py-1.5 font-medium ${state().tone}`}>
+          <Dynamic component={state().icon} class="mt-px size-3.5 shrink-0" aria-hidden="true" />
+          <span class="min-w-0">
+            {text(state().label)}
+            <For each={unfinishedTasks()}>{label => <span class="block font-normal">{label}</span>}</For>
+          </span>
+        </p>
+      }</Show>
+      <Show when={handoff()}>{(summary) =>
+        <details data-delivery-handoff>
+          <summary class="cursor-pointer py-1 text-primary">{text("org_handoff")}</summary>
+          <textarea class="mt-1 w-full rounded border border-border bg-transparent p-2 font-mono" rows={8}
+            aria-label={text("org_handoff")} readonly value={summary()} onFocus={event => event.currentTarget.select()} />
+        </details>
+      }</Show>
       <Show when={data().process_v1}>{plan =>
         <Process plan={plan()} snapshot={data()} />
       }</Show>
@@ -276,10 +321,7 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
         const checked = () => dateText(group().receipt?.observed_at)
         const expired = () => group().source !== "active" && group().receipt?.timed_out
           && (group().source !== "last" || !wait())
-        const environment = () => {
-          const source = request().delivery_v3?.source
-          return source?.provider === "gitlab" ? source.environment_id : undefined
-        }
+        const environment = () => deploymentEnvironment(request())
         const deployment = () => group().receipt?.evidence?.[0]?.deployment
         return <>
         <Show when={request().repository || request().delivery_v3}>

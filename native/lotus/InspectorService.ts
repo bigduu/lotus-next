@@ -8,6 +8,8 @@ import {
   type HistoryChange,
 } from "../../src/services/chat/compactionProtocol"
 import { localize as l } from "./preferences"
+import { decodeSession, matchesLifetime, SessionIdentityError } from "./BambooSession"
+import { isRecord } from "./messageProjection"
 import { sendRequest } from "./Transport"
 import { checkOwner } from "./settingsCatalog"
 import { ensure, safeId } from "./ProjectService"
@@ -145,7 +147,8 @@ export function inspectorService(chat: InspectorHost, alive: () => boolean) {
   const base = chat.base(),
     id = chat.selected(),
     created = chat.info()?.created,
-    key = JSON.stringify([base, id, created])
+    birth = chat.info()?.birth,
+    key = JSON.stringify([base, id, created, birth])
   const path = "sessions/" + encodeURIComponent(id),
     compact = path + "/compact"
   const valid = () =>
@@ -156,8 +159,9 @@ export function inspectorService(chat: InspectorHost, alive: () => boolean) {
     !chat.connecting() &&
     chat.selected() === id &&
     chat.base() === base &&
+    chat.info()?.birth === birth &&
     chat.info()?.created === created
-  async function call<T>(suffix: string, method = "GET", body?: unknown, timeout = 15000): Promise<T> {
+  async function exchange(suffix: string, method = "GET", body?: unknown, timeout = 15000) {
     ensure(valid())
     const response = await sendRequest(
       base + "/api/v1/" + suffix,
@@ -172,6 +176,10 @@ export function inspectorService(chat: InspectorHost, alive: () => boolean) {
     if ([409, 412].includes(response.status)) throw Error("conflict")
     if (response.status === 404) throw Error("unavailable")
     if (!response.ok) throw Error("request")
+    return response
+  }
+  async function call<T>(suffix: string, method = "GET", body?: unknown, timeout = 15000): Promise<T> {
+    const response = await exchange(suffix, method, body, timeout)
     const data: T = await response.json()
     ensure(valid())
     return data
@@ -187,22 +195,16 @@ export function inspectorService(chat: InspectorHost, alive: () => boolean) {
   async function verify(requireIdle = true) {
     ensure(valid() && created && !chat.busy() && (!requireIdle || idle()))
     if (!(await checkOwner(base))) throw Error("denied")
-    const { session: s } = await call<{
-      session: {
-        id: string
-        kind: string
-        created_at: string
-        chat_transport?: string
-        is_running: boolean
-        running_child_count?: number
-        has_pending_question: boolean
-        has_pending_approval?: boolean
-        activity: string
-      }
-    }>(path)
+    // Both witnesses are session details. Compare the same decoded lifetime
+    // even on older hosts which omit the token from both responses.
+    const { snapshot, raw: s } = await decodeSession({ base, session: id }, await exchange(path)).catch(error => {
+      if (error instanceof SessionIdentityError) throw Error("conflict")
+      throw error
+    })
     if (
-      s.id !== id ||
-      s.created_at !== created ||
+      !isRecord(s) ||
+      !matchesLifetime({ created, birth }, snapshot) ||
+      (s.root_mode_birth_token != null && s.root_mode_birth_token !== snapshot.birth) ||
       s.kind !== "root" ||
       s.chat_transport === "local-jsonl" ||
       !valid() ||
@@ -215,8 +217,8 @@ export function inspectorService(chat: InspectorHost, alive: () => boolean) {
         s.is_running !== false ||
         s.has_pending_question !== false ||
         s.has_pending_approval === true ||
-        (s.running_child_count ?? 0) > 0 ||
-        !["idle", "terminal"].includes(s.activity))
+        (s.running_child_count ?? 0) !== 0 ||
+        (s.activity !== "idle" && s.activity !== "terminal"))
     )
       throw Error("conflict")
   }

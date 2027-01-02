@@ -433,18 +433,19 @@ function visible(app: App, id: string) {
   const row = app.layout(id)
   return !!(viewport && row && row.y >= viewport.y - 1 && row.y + row.height <= viewport.y + viewport.height + 1)
 }
-function mixedHistory(total: number) {
+function mixedHistory(total: number, systemPrefix = false) {
   const network: Network = {}
   const messages = Array.from({ length: total }, (_, i) =>
     i % 2
       ? { ...answer, id: "a" + i, content: "第 " + i + " 组数据\n\n~~~ts\nconst value = " + i + "\n~~~\n\n**核对完成**" }
       : { ...user, id: "u" + i, content: "请检查第 " + i + " 组数据" },
   )
-  for (let end = total; end > 0; end -= 100) {
+  if (systemPrefix) messages.unshift({ id: "s0", role: "system", content: "hidden system row", created_at })
+  for (let end = messages.length; end > 0; end -= 100) {
     const start = Math.max(0, end - 100)
-    const chunk = page(messages.slice(start, end), start, start ? "u" + start : null)
-    chunk.body.total_message_count = total
-    network[end === total ? history : history + "?limit=100&before_message_id=u" + end] = chunk
+    const chunk = page(messages.slice(start, end), start, start ? messages[start]!.id : null)
+    chunk.body.total_message_count = messages.length
+    network[end === messages.length ? history : history + "?limit=100&before_message_id=" + messages[end]!.id] = chunk
   }
   return network
 }
@@ -479,6 +480,58 @@ test("history navigation leaves the focused editor and the unsent draft alone", 
   expect(app.value(input)).toBe("未发草稿")
   expect(app.requests().some((r) => r.url === api + "chat")).toBe(false)
 }, 20000)
+for (const count of [100, 200]) {
+  test("one End after a system-only history page restores following · " + count, async () => {
+    const app = await start(mixedHistory(count, true))
+    const last = "id:assistant-a" + (count - 1)
+    const following = () => visible(app, last) && !app.count(latest)
+    await app.waitUntil(following)
+    await app.type("id:message-input", "未发草稿")
+    await app.keyboard.press("tab")
+    for (let cursor = count - 100; cursor >= 0; cursor -= 100) {
+      await toEdge(app, "home")
+      await app.waitFor(latest)
+      await app.press(earlier)
+      if (cursor) await app.waitFor("id:assistant-a1")
+      else await app.waitUntil(() => !app.count(earlier))
+      // Let the rows and the header settle before the next independent key.
+      await app.wait(180)
+      expect(visible(app, last)).toBe(false)
+      expect(app.count(latest)).toBe(1)
+      await toEdge(app, "end")
+      await app.waitUntil(following)
+      await app.wait(240)
+      expect(following()).toBe(true)
+    }
+    expect(app.value("id:message-input")).toBe("未发草稿")
+    expect(app.requests().some((r) => r.url === api + "chat")).toBe(false)
+    expect(app.requests().filter((r) => r.url.includes("before_message_id=")).length).toBe(count / 100)
+    expect(app.shows("text:hidden system row")).toBe(false)
+  }, 24000)
+}
+test("one End resumes following after a stationary viewport resize", async () => {
+  const app = await start(mixedHistory(100, true))
+  const following = () => visible(app, "id:assistant-a99") && !app.count(latest)
+  await app.waitUntil(following)
+  await app.type("id:message-input", "未发草稿")
+  await app.keyboard.press("tab")
+  for (const height of [970, 740]) {
+    await toEdge(app, "home")
+    await app.waitFor(latest)
+    const before = app.layout(transcript)!.height
+    await app.setViewport(1180, height)
+    await app.waitUntil(() => app.layout(transcript)!.height !== before)
+    await app.wait(180)
+    expect(visible(app, earlier)).toBe(true)
+    expect(app.count(latest)).toBe(1)
+    await toEdge(app, "end")
+    await app.waitUntil(following)
+    await app.wait(240)
+    expect(following()).toBe(true)
+  }
+  expect(app.value("id:message-input")).toBe("未发草稿")
+  expect(app.requests().some((r) => r.url.includes("before_message_id=") || r.url === api + "chat")).toBe(false)
+}, 24000)
 test("mixed history keeps the same message in place through all five pages and returns to latest", async () => {
   const app = await start(mixedHistory(500), {}, 1550)
   const last = "id:assistant-a499"
@@ -588,6 +641,7 @@ test("distant replies keep their readable text and menu until a search reveals t
   await app.waitUntil(() => visible(app, "id:assistant-a17"))
   expect(app.count("id:transcript-text-a17")).toBe(0)
   await app.press("id:message-actions-a17")
+  await app.waitFor("id:message-menu-a17-copy")
   await app.press("id:message-menu-a17-copy")
   const raw = "第 17 组数据\n\n~~~ts\nconst value = 17\n~~~\n\n**核对完成**"
   await app.waitUntil(() => app.clipboard() === raw)
@@ -886,6 +940,29 @@ test("link choices normalize web addresses and block credentials, deceptive cont
   ])
     expect(linkAddress(bad)).toBe(null)
 })
+test("only assistant replies get rich controls, while message copy and tool details keep their original source", async () => {
+  const sample = (label: string) => '~~~lotus-jsx\nconst [v,setV]=useState(3)\nreturn <Stack><Metric label="' +
+    label + '" value={v} unit="GBP"/><Button onClick={() => setV(7)}>Update</Button></Stack>\n~~~'
+  const content = sample("Assistant")
+  const app = await start({ [history]: page([
+    { ...user, content: sample("User") },
+    { ...answer, content, tool_calls: [{ id: "observation", function: { name: "read_file", arguments: "{}" } }] },
+    { id: "output", role: "tool", tool_call_id: "observation", content: sample("Tool") },
+  ]) })
+  const button = "id:assistant-reply-region-0-1-button"
+  await app.waitFor(button)
+  await app.press(button)
+  await app.waitFor("text:7 GBP")
+  await app.press("id:tool-observation")
+  expect(app.count("text:Update")).toBe(1)
+  expect(app.count("id:user-u1")).toBe(1)
+  await app.press("id:message-actions-reply")
+  await app.press("id:message-menu-reply-copy")
+  await app.waitUntil(() => app.clipboard() === content)
+  expect(app.requests().some(request => request.url === api + "chat")).toBe(false)
+  expect(app.value("id:message-input")).toBe("")
+})
+
 test("a chat link waits for an explicit destination and cancel leaves the conversation untouched", async () => {
   const app = await start({ [history]: page([{ ...answer, content: "[查看网页](https://example.org/docs)" }]) })
   await app.waitFor("id:assistant-reply")

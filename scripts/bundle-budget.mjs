@@ -132,6 +132,9 @@ const optionalFeatureEntries = Object.freeze([
   { label: "ImagePreviewDialog", source: "src/solid/shell/ImagePreviewDialog.tsx" },
   { label: "WorkspacePicker", source: "src/solid/shell/WorkspacePicker.tsx" },
   { label: "NewChatWorktreeControl", source: "src/solid/workspace/NewChatWorktreeControl.tsx" },
+  { label: "ScheduleRuns", source: "src/solid/schedules/ScheduleRuns.tsx" },
+  { label: "QuickTaskEntry", source: "src/solid/chat/QuickTaskEntry.tsx" },
+  { label: "ChatTicketWork", source: "src/solid/workbench/work/ChatTicketWork.tsx" },
   { label: "SupervisorOverview", source: "src/solid/workbench/work/SupervisorOverview.tsx" },
   { label: "BrowserPane", source: "src/solid/workbench/browser/BrowserPane.tsx" },
   { label: "ComposerEditor", source: "src/solid/composer/ComposerEditor.tsx" },
@@ -149,10 +152,21 @@ const solidMarkdownCore = ["unified", "remark-parse", "rehype-sanitize"]
 const deferredMarkdownPackages = /^(?:@shikijs\/[^/]+|shiki|mermaid|jspdf|html2canvas)$/
 
 const forbiddenStartupModulePaths = Object.freeze([
+  "src/solid/ui/searchable-picker.tsx",
+  "src/solid/ui/command.tsx",
   "src/solid/workspace/NewChatWorktreeControl.tsx?worktree-retry",
+  "src/solid/chat/QuickTaskEntry.tsx?quick-task-retry",
   "src/solid/workbench/browser/createBrowserSession.ts",
   "src/services/browser/BrowserService.ts",
   "src/services/tickets/projectBoard.ts",
+  "src/services/tickets/client.ts",
+  "src/services/tickets/availability.ts",
+  "src/services/tickets/state.ts",
+  "src/services/tickets/workTimeline.ts",
+  "src/solid/workbench/work/createTicketWork.ts",
+  "src/solid/workbench/work/conversationTicket.ts",
+  "src/solid/workbench/work/ChatTicketWork.tsx",
+  "src/solid/workbench/work/TicketWorkAvailability.tsx",
   "src/components/app/ProjectWorkBoard.tsx",
   "src/components/app/BrowserPane.tsx",
   "src/components/chat/ComposerEditor.tsx",
@@ -375,6 +389,7 @@ export function analyzeBundleBudget(distDirectory = defaultDistDirectory) {
       file: manifest[key].file,
       isDynamicEntry: manifest[key].isDynamicEntry === true,
       inStartupClosure: closure.has(key),
+      additionalImports: (manifest[key].imports ?? []).filter(imported => !closure.has(imported)),
     }
   })
   const settings = optionalFeatures.find((feature) => feature.label === "Settings")
@@ -511,6 +526,10 @@ export function findBundleBudgetViolations(report) {
   for (const feature of report.optionalFeatures) {
     if (!feature.isDynamicEntry && feature.source) {
       violations.push(`${feature.label} must remain a dynamic feature entry.`)
+    }
+    // Changing the entry URL cannot retry a failed static dependency.
+    if ((feature.label === "ChatTicketWork" || feature.label === "ScheduleRuns") && feature.additionalImports.length) {
+      violations.push(`${feature.label} retry depends on unloaded chunks: ${feature.additionalImports.join(", ")}.`)
     }
     if (feature.inStartupClosure) {
       violations.push(`${feature.label} leaked into the ordinary-chat startup closure.`)

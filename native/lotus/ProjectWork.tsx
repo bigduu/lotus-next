@@ -1,9 +1,14 @@
+import { behindReply, clearReplyTexts, reconcileReplies, type ReplyVisit } from "./TicketReplies"
 import { ticketSummary, projectText, type ProjectMessage } from "./locales/project"
 import { supervisorLabels } from "./SupervisorLabels"
 import { text } from "./preferences"
-import { SupervisorWork } from "./SupervisorWork"
-import { clearReplyTexts, reconcileReplies, type ReplyVisit } from "./TicketReplies"
+import { SupervisorWork, type SupervisorVisit } from "./SupervisorWork"
 import { ProjectHistory } from "./ProjectHistory"
+import { ProjectPatrolPanel } from "./ProjectPatrolPanel"
+import { dispatchRun, prepareRun, UnconfirmedCodingRun, type RunChoice, type RunOptions } from "./ProjectRun"
+import { ProjectRunDialog } from "./ProjectRunDialog"
+import { sameAuthorization, watchAuthorization } from "./Transport"
+import { profileVisit } from "./ProfileIdentity"
 import { Button, Card, Checkbox, Modal, SelectField, TextField } from "../lotus-kit"
 import { localClaim, outputPaths, registeredPaths, validDeadline, validOutputs } from "./ProjectDelivery"
 import { initialization, initializeScope } from "./ProjectScope"
@@ -11,7 +16,7 @@ import { boardView, priorities, ProjectBoard } from "./ProjectBoard"
 import { ProjectSprints, projectSprintClient } from "./ProjectSprints"
 import type { SprintPage } from "../../src/services/tickets/sprintProtocol"
 import { reviewable, type RequestDecision } from "./ProjectReview"
-import { Clipboard, Text, View, signal, computed, cleanup, effect, untracked } from "nsh"
+import { Clipboard, Text, View, signal, computed, cleanup, effect, network, untracked } from "nsh"
 import {
   projectErrorKey,
   supervisorId,
@@ -24,18 +29,19 @@ import {
   legacyBoard,
   projectTickets,
   ticketActions,
-  workUnavailable,
+  replyScopeRevoked,
   workUnavailableKey,
   type TicketScope,
   type Command,
   type BoardPage,
   type Details,
-  type RunPlan,
 } from "./ProjectTickets"
 
 const muted = "text-sm text-muted-foreground"
 const title = "text-base font-medium text-foreground"
 interface Props {
+  visit?: SupervisorVisit
+  patrolScope?: () => { key: string; ready: boolean }
   pending?: (id: string, birth: string) => void
   api: ProjectClient
   origin: string
@@ -46,6 +52,7 @@ interface Props {
   reference?: (request: { work_id: string; id: string; title: string }) => void
   managerReplies?: ReplyVisit
   initialTicketId?: string
+  delivery?: { select: (id: string) => void; manager?: Pick<ProjectSession, "id" | "created_at" | "root_mode_birth_token"> }
   locked: boolean
   lock: (v: boolean) => void
 }
@@ -55,12 +62,17 @@ export function ProjectWork(props: Props) {
     api = props.api,
     replies = props.managerReplies ?? {},
     service = projectTickets(api, p, props.origin, replies)
+  const patrolKey = props.patrolScope?.().key
+  const canReadPatrol = () => {
+    const access = props.patrolScope?.()
+    return !!access?.ready && access.key === patrolKey
+  }
   const scope = signal<TicketScope | null>(null),
     notice = signal<ProjectMessage>("")
   const page = signal<BoardPage | null>(null),
     selected = signal(""),
     view = signal<Details | null>(null),
-    error = signal<ProjectMessage>(""),
+    error = signal<ProjectMessage | "codingUnconfirmed">(""),
     message = signal<ProjectMessage>("")
   const row = computed(() => page()?.data.rows.find((r) => r.ticket.id === selected())?.ticket)
   const board = boardView()
@@ -99,8 +111,40 @@ export function ProjectWork(props: Props) {
     deadline = signal(""),
     consent = signal(false),
     command = signal(""),
-    plan = signal<RunPlan | null>(null),
-    section = signal("")
+    plan = signal<RunOptions | null>(null)
+  const selection = () => ({
+    base: props.origin, project: p, page: page()!, scope: scope()!, ticket: row()!, details: view()!,
+    observeScope,
+  })
+  const account = sameAuthorization(props.origin), watch = watchAuthorization(props.origin), profile = profileVisit(props.origin)
+  const activeVisit = () => alive && account()
+  const ready = () => (!props.patrolScope || canReadPatrol()) && network().kind !== "none" && (!profile || profile.current())
+  const reports = { selection, allowed: () => alive && account() && ready() && api.admitted(), revoke: clearAccess }
+  function delivery() {
+    const host = props.delivery, board = page(), status = scope()
+    if (!host || !board || !status || p.status !== "active") return
+    return {
+      source: { base: props.origin, project: p, page: board, scope: status, manager: host.manager, observeScope },
+      allowed: () => reports.allowed() && page() === board && scope() === status && !selected(),
+      revoke: clearAccess,
+      select: host.select,
+    }
+  }
+  let interrupted = 0
+  const confirmedRun = () => message() === "runSent" || message() === "assignmentFailed"
+  const currentStream = () => {
+    const revision = interrupted
+    return () => activeVisit() && revision === interrupted
+  }
+  const currentReview = (coding = false) => {
+    const current = currentStream(), source = selection()
+    return () => current() && (!profile || profile.current()) && (!coding || ready()) &&
+      page() === source.page && scope() === source.scope && row() === source.ticket && view() === source.details
+  }
+  function dismissRun() {
+    plan.set(null)
+    action.set(null)
+  }
   let sprintCommit = 0
   const sprintMode = signal(false)
   const replyAllowed = (req: RequestDecision["request"]) =>
@@ -109,16 +153,21 @@ export function ProjectWork(props: Props) {
     scope()?.mutation_enabled === true &&
     !!row() &&
     reviewable(scope()!, row()!, req)
+  function observeScope(next: TicketScope) {
+    // A reply dialog may already hold its own copy. Withdraw the old
+    // controls with it, without denying a board opened for reading only.
+    if (service.observeScope(next) && view()?.requests.some(replyAllowed)) throw Error("forbidden")
+  }
   async function sendReply(decision: RequestDecision): Promise<"retry" | undefined> {
-    const original = view()
-    if (!original || disabled() || !replyAllowed(decision.request)) return
+    const current = currentReview()
+    if (!view() || disabled() || !replyAllowed(decision.request)) return
     let retry = false
     await run(async () => {
       let send: () => Promise<number>
       try {
         send = await service.prepareReply(page()!, row()!, decision, scope()!)
       } catch (e) {
-        if (!alive || view() !== original) return
+        if (!current()) return
         const failure = projectErrorKey(e)
         if (failure === "loadFailed" && api.admitted()) {
           retry = true
@@ -129,7 +178,7 @@ export function ProjectWork(props: Props) {
         error.set(failure)
         return
       }
-      if (!alive || view() !== original || !api.admitted()) return
+      if (!current() || !api.admitted()) return
       const seq = await send()
       if (!alive) return
       await load()
@@ -153,8 +202,8 @@ export function ProjectWork(props: Props) {
     action.set(null)
     session.set(null)
   }
-  async function run(work: () => Promise<void>, write = false) {
-    if (!alive || busy() || props.locked) return
+  async function run(work: () => Promise<void>, write: boolean | "coding" = false) {
+    if (!activeVisit() || busy() || props.locked) return
     opening = false
     busy.set(true)
     props.lock(true)
@@ -163,11 +212,12 @@ export function ProjectWork(props: Props) {
     try {
       await work()
     } catch (e) {
-      if (alive) {
-        if (write || (e instanceof Error && e.message === "forbidden")) {
-          hideBoard()
-        }
-        error.set(projectErrorKey(e, write))
+      if (activeVisit()) {
+        // Coding preflight uses a separate client. Its denial cannot reach
+        // this board's owner listener, even when both inspect the same scope.
+        if (write === "coding" && e instanceof Error && e.message === "forbidden") clearAccess()
+        else if (write || (e instanceof Error && e.message === "forbidden")) hideBoard()
+        error.set(e instanceof UnconfirmedCodingRun ? "codingUnconfirmed" : projectErrorKey(e, write === true && !confirmedRun()))
       }
     } finally {
       if (alive) {
@@ -185,35 +235,46 @@ export function ProjectWork(props: Props) {
   }
   cleanup(api.onAccessLost(clearAccess))
   function clearAccess() {
+    clearReplyTexts(replies)
     if (alive) {
-      clearReplyTexts(replies)
       hideBoard()
       message.set("")
       notice.set("")
       error.set("forbidden")
     }
   }
-  async function loadSprints(snapshot: BoardPage["snapshot"], more = false) {
+  effect(() => {
+    const authorized = watch()
+    if (authorized && ready()) return
+    interrupted++
+    untracked(() => {
+      if (action() === "start") dismissRun()
+      if (confirmedRun()) message.set("")
+      if (!authorized) clearAccess()
+    })
+  })
+  async function loadSprints(snapshot: BoardPage["snapshot"], more = false, current = activeVisit) {
     try {
       const next = await sprintClient.list(p.id, more ? (sprints() ?? undefined) : undefined, snapshot)
-      if (alive) sprints.set(next)
+      if (current()) sprints.set(next)
     } catch (e) {
       // Older hosts may have a board without Sprints. Never publish a board
       // following an access denial or an unverifiable Sprint selection.
       if (more || board.criteria().sprintFilter || (e instanceof Error && e.message === "forbidden")) throw e
-      if (alive) sprintError.set(projectErrorKey(e))
+      if (current()) sprintError.set(projectErrorKey(e))
     }
   }
-  async function load(more = false, linkedPage?: BoardPage) {
+  async function load(more = false, linkedPage?: BoardPage, active = activeVisit) {
     if (!more) {
       hideBoard()
       board.asOf.set(board.criteria().overdueAsOf ?? new Date().toISOString())
       notice.set("")
       const status = await api.call<TicketScope>("tickets/scope")
-      if (!alive) return
+      if (!active()) return
       service.observeScope(status)
       const unavailable = workUnavailableKey(status)
       if (unavailable) {
+        if (status.availability?.kind === "forbidden") message.set("")
         notice.set(unavailable)
         return
       }
@@ -221,14 +282,22 @@ export function ProjectWork(props: Props) {
       if (status.health !== "writable" || status.mutation_enabled !== true) notice.set("readOnly")
     }
     const next = await service.read(more && page() ? page()! : undefined, board.criteria())
-    if (linkedPage && (!alive || !opening || page() !== linkedPage)) return
-    if (alive && next.data.rows.some((r) => r.ticket.scope_id !== scope()?.binding?.scope_id)) throw Error("invalid")
+    if (!active() || (linkedPage && (!opening || page() !== linkedPage))) return
+    if (next.data.rows.some((r) => r.ticket.scope_id !== scope()?.binding?.scope_id)) throw Error("invalid")
     if (next.snapshot.seq < sprintCommit) {
       if (alive) message.set("sprintSent")
       return
     }
-    if (alive && !more) await loadSprints(next.snapshot)
-    if (alive) page.set(next)
+    if (!more) await loadSprints(next.snapshot, false, active)
+    if (!active()) return
+    const current = scope()
+    if (current && (behindReply(props.origin, current, next.snapshot) ||
+      (current.overview && behindReply(props.origin, current, current.overview.snapshot)))) {
+      hideBoard()
+      message.set("refreshResult")
+      return
+    }
+    page.set(next)
   }
   // Follow only this board's verified cursor. Leave the visible rows usable
   // between pages and yield the selection and busy state to a manual action.
@@ -294,8 +363,7 @@ export function ProjectWork(props: Props) {
       }
     }
     if (alive) {
-      const current = scope()
-      if (current) reconcileReplies(props.origin, current, result.requests)
+      if (scope()) reconcileReplies(props.origin, scope()!, result.requests)
       view.set(result)
     }
   }
@@ -312,20 +380,23 @@ export function ProjectWork(props: Props) {
     deadline.set(row()?.expected_completion_at ?? "")
     consent.set(false)
     command.set("")
-    section.set("")
     plan.set(null)
     if (cmd !== "start") {
       action.set(cmd)
       return
     }
     void run(async () => {
-      const options = await service.plan(page()!, row()!)
-      if (!alive) return
+      const current = currentReview()
+      if (!current()) throw Error("forbidden")
+      const options = await prepareRun(api, selection())
+      if (!current()) return
       if (!options.worktrees.length) {
         error.set("linkTreeFirst")
         return
       }
-      plan.set(options)
+      // A local Host can still serve an ordinary run without a chat stream.
+      // A disconnected review must never offer or recover coding consent.
+      plan.set(ready() ? options : { ...options, coding_available: false })
       action.set(cmd)
     })
   }
@@ -333,7 +404,6 @@ export function ProjectWork(props: Props) {
     !disabled() &&
     !!action() &&
     commands().includes(action()!) &&
-    (action() !== "start" || (!!draft() && (!plan()?.sections.length || !!section()))) &&
     (!["pause", "resolve_draft_questions"].includes(action()!) || !!draft().trim()) &&
     (action() !== "reject" || (!!draft().trim() && draft().trim().length <= 512)) &&
     (action() !== "associate" || registeredPaths(p).includes(draft())) &&
@@ -341,12 +411,14 @@ export function ProjectWork(props: Props) {
     (action() !== "planning" ||
       (validDeadline(deadline()) &&
         (draft() !== (row()?.priority ?? "medium") || deadline().trim() !== (row()?.expected_completion_at ?? ""))))
-  function submit() {
+  function submit(choice?: RunChoice) {
     if (!ok()) return
     const cmd = action()!,
       t = row()!,
       snapshot = page()!
+    if (cmd === "start" && (!choice || choice.plan !== plan())) return
     action.set(null)
+    plan.set(null)
     void run(async () => {
       let outcome: ProjectMessage = "ticketUpdated",
         seq = 0
@@ -355,8 +427,15 @@ export function ProjectWork(props: Props) {
         if (alive) command.set(prepared)
         return
       }
-      if (cmd === "start") outcome = await service.start(snapshot, t, plan()!, draft(), section())
-      else if (cmd === "bind") outcome = await service.bind(snapshot, t, session()!)
+      if (cmd === "start") {
+        const current = currentReview(choice!.coding)
+        outcome = await dispatchRun(api, selection(), choice!, current)
+        if (!current()) return
+        // The receipt is final. A failed read-back must not invite a retry.
+        message.set(outcome)
+        await load(false, undefined, currentStream())
+        return
+      } else if (cmd === "bind") outcome = await service.bind(snapshot, t, session()!)
       else seq = await service.update(snapshot, t, cmd, draft(), view()!, scope()!, deadline())
       if (!alive) return
       await load()
@@ -376,7 +455,7 @@ export function ProjectWork(props: Props) {
         outcome = "linkedFolder"
       }
       if (alive && page()) message.set(page()!.snapshot.seq >= seq ? outcome : "ticketSent")
-    }, true)
+    }, choice?.coding ? "coding" : true)
   }
   return (
     <View class="gap-3">
@@ -429,7 +508,7 @@ export function ProjectWork(props: Props) {
       </If>
       <If when={!!error()}>
         <Text testID="work-error" class="text-sm text-destructive">
-          {projectText(error())}
+          {error() === "codingUnconfirmed" ? text("project_coding_uncertain") : projectText(error() as ProjectMessage)}
         </Text>
       </If>
       <If
@@ -530,15 +609,19 @@ export function ProjectWork(props: Props) {
           </Card>
         </If>
         <If when={!!view()}>
+          <If when={!!props.patrolScope && !!row() && !!scope() && !!page() && !disabled() && !action() && !command()}>
+            <ProjectPatrolPanel allowed={canReadPatrol} selection={selection()} revoke={clearAccess} />
+          </If>
           <Card>
             <Text class={title}>{projectText("runHistory")}</Text>
             <ProjectHistory
-              scope={scope()}
               visit={replies}
+              reports={reports}
               data={view()!}
               api={api}
               origin={props.origin}
               disabled={disabled()}
+              scope={scope()}
               replyAllowed={replyAllowed}
               respond={sendReply}
             />
@@ -568,6 +651,7 @@ export function ProjectWork(props: Props) {
       </If>
       <If when={!!page() && !selected() && !sprintMode()}>
         <ProjectBoard
+          delivery={delivery()}
           page={page()!}
           project={p}
           sprints={sprints()}
@@ -587,7 +671,10 @@ export function ProjectWork(props: Props) {
           }
         />
       </If>
-      <If when={!!action()}>
+      <If when={action() === "start" && !!plan()}>
+        <ProjectRunDialog plan={plan()!} title={row()!.contract.title} disabled={!ok()} cancel={dismissRun} submit={submit} />
+      </If>
+      <If when={!!action() && action() !== "start"}>
         <Modal
           title={labels[action()!]}
           subject={row()?.contract.title}
@@ -600,11 +687,9 @@ export function ProjectWork(props: Props) {
                   ? projectText("outputHint")
                   : action() === "bind"
                     ? projectText("bindHint") + session()?.title
-                    : action() === "start"
-                      ? projectText("runHint")
-                      : action() === "cancel"
-                        ? projectText("cancelHint")
-                        : projectText("confirmEdit")
+                    : action() === "cancel"
+                      ? projectText("cancelHint")
+                      : projectText("confirmEdit")
           }
           cancel={() => action.set(null)}
           confirm={submit}
@@ -691,29 +776,6 @@ export function ProjectWork(props: Props) {
               onChange={consent.set}
             />
           </If>
-          <If when={action() === "start"}>
-            <SelectField
-              id="work-tree"
-              label={projectText("tree")}
-              placeholder={projectText("pickTree")}
-              options={
-                plan()?.worktrees.map((t) => ({ value: t.worktree, label: t.branch + " · " + t.worktree })) ?? []
-              }
-              value={draft()}
-              onChange={draft.set}
-              searchable
-            />
-            <If when={!!plan()?.sections.length}>
-              <SelectField
-                id="work-section"
-                label={text("org_plan_group")}
-                placeholder={projectText("pickSection")}
-                options={plan()?.sections.map((s) => ({ value: s.id, label: s.name })) ?? []}
-                value={section()}
-                onChange={section.set}
-              />
-            </If>
-          </If>
           <If when={action() === "pause" || action() === "resolve_draft_questions"}>
             <TextField
               testID="work-reason"
@@ -730,6 +792,7 @@ export function ProjectWork(props: Props) {
 }
 
 function Supervisor(props: Props) {
+  const focused = signal(!!props.initialTicketId)
   const approvals = signal<Awaited<ReturnType<ProjectClient["approvals"]>> | null>(null)
   const scope = signal<TicketScope | null>(null),
     loading = signal(true),
@@ -776,8 +839,9 @@ function Supervisor(props: Props) {
         .call<TicketScope>("tickets/scope")
         .then((s) => {
           if (!alive) return
+          const unavailable = workUnavailableKey(s)
           if (
-            !workUnavailable(s) &&
+            !unavailable &&
             s.readable === true &&
             s.binding?.supervisor_session_id === supervisorId &&
             s.overview &&
@@ -788,12 +852,17 @@ function Supervisor(props: Props) {
           )
             scope.set(s)
           else {
+            if (replyScopeRevoked(s, unavailable)) clearReplyTexts(props.visit)
             eligible.set(initialization(s))
-            error.set(eligible() ? "uninitialized" : workUnavailableKey(s) || "incomplete")
+            error.set(eligible() ? "uninitialized" : unavailable || "incomplete")
           }
         })
         .catch((e) => {
-          if (alive) error.set(projectErrorKey(e))
+          if (alive) {
+            const key = projectErrorKey(e)
+            if (key === "forbidden") clearReplyTexts(props.visit)
+            error.set(key)
+          }
         })
         .finally(() => {
           if (alive) loading.set(false)
@@ -801,78 +870,82 @@ function Supervisor(props: Props) {
   )
   return (
     <View class="gap-2">
-      <Card>
-        <If when={!!approvals()?.length}>
-          <Text class={title}>{projectText("pendingSessions")}</Text>
-          <Each of={approvals() ?? []} key={(item) => item.session_id}>
-            {(item) => (
-              <Button
-                id={"pending-" + item().session_id}
-                disabled={props.locked}
-                label={item().title || projectText("unnamed")}
-                onPress={() => props.pending?.(item().session_id, item().created_at)}
-              />
-            )}
-          </Each>
-        </If>
-        <Text class={title}>{projectText("overview")}</Text>
-        <If when={!!eligible()}>
-          <Button
-            id="scope-initialize"
-            label={projectText("initScope")}
-            disabled={loading() || props.locked}
-            onPress={() => confirm.set(true)}
-          />
-          <If when={confirm()}>
-            <Modal
-              title={projectText("initSupervisor")}
-              description={projectText("initHint")}
-              action={projectText("confirmInit")}
-              danger
-              cancel={() => confirm.set(false)}
-              confirm={() => void initialize()}
-              disabled={loading() || props.locked}
-            >
-              <Text class={muted}>{projectText("supervisorId") + " · " + eligible()?.incarnation_id}</Text>
-              <Text class={muted}>{projectText("bindingRevision") + " · " + eligible()?.binding_revision}</Text>
-            </Modal>
+      <If when={!focused() || !scope()}>
+        <Card>
+          <If when={!!approvals()?.length}>
+            <Text class={title}>{projectText("pendingSessions")}</Text>
+            <Each of={approvals() ?? []} key={(item) => item.session_id}>
+              {(item) => (
+                <Button
+                  id={"pending-" + item().session_id}
+                  disabled={props.locked}
+                  label={item().title || projectText("unnamed")}
+                  onPress={() => props.pending?.(item().session_id, item().created_at)}
+                />
+              )}
+            </Each>
           </If>
-        </If>
-        <If
-          when={!!stats()}
-          else={<Text class={muted}>{loading() ? projectText("loading") : projectText(error())}</Text>}
-        >
-          <Text class={muted}>
-            {text("project_work_title") +
-              " " +
-              stats()?.work_count +
-              " · " +
-              supervisorLabels.submitted +
-              " " +
-              stats()?.needs_acceptance}
-          </Text>
-          <Text class={muted}>
-            {projectText("pendingAnswer") +
-              " " +
-              stats()?.open_questions +
-              " · " +
-              text("project_work_approval") +
-              " " +
-              stats()?.open_approvals}
-          </Text>
-          <Text class={muted}>
-            {scope()?.dispatch_enabled ? projectText("dispatchOn") : projectText("dispatchOff")}
-          </Text>
-        </If>
-      </Card>
+          <Text class={title}>{projectText("overview")}</Text>
+          <If when={!!eligible()}>
+            <Button
+              id="scope-initialize"
+              label={projectText("initScope")}
+              disabled={loading() || props.locked}
+              onPress={() => confirm.set(true)}
+            />
+            <If when={confirm()}>
+              <Modal
+                title={projectText("initSupervisor")}
+                description={projectText("initHint")}
+                action={projectText("confirmInit")}
+                danger
+                cancel={() => confirm.set(false)}
+                confirm={() => void initialize()}
+                disabled={loading() || props.locked}
+              >
+                <Text class={muted}>{projectText("supervisorId") + " · " + eligible()?.incarnation_id}</Text>
+                <Text class={muted}>{projectText("bindingRevision") + " · " + eligible()?.binding_revision}</Text>
+              </Modal>
+            </If>
+          </If>
+          <If
+            when={!!stats()}
+            else={<Text class={muted}>{loading() ? projectText("loading") : projectText(error())}</Text>}
+          >
+            <Text class={muted}>
+              {text("project_work_title") +
+                " " +
+                stats()?.work_count +
+                " · " +
+                supervisorLabels.submitted +
+                " " +
+                stats()?.needs_acceptance}
+            </Text>
+            <Text class={muted}>
+              {projectText("pendingAnswer") +
+                " " +
+                stats()?.open_questions +
+                " · " +
+                text("project_work_approval") +
+                " " +
+                stats()?.open_approvals}
+            </Text>
+            <Text class={muted}>
+              {scope()?.dispatch_enabled ? projectText("dispatchOn") : projectText("dispatchOff")}
+            </Text>
+          </If>
+        </Card>
+      </If>
       <If when={!!scope()}>
         <SupervisorWork
+          visit={props.visit}
           api={props.api}
           origin={props.origin}
           initial={scope()!}
           updated={scope.set}
           initialOpen={props.global}
           focus={props.initialTicketId}
+          focused={focused.set}
           locked={props.locked}
           lock={props.lock}
           reference={props.reference}

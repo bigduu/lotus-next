@@ -1,4 +1,4 @@
-import { Scroll, Text, View } from "nsh"
+import { Scroll, Text, View, windowSize } from "nsh"
 import { Button } from "../lotus-kit"
 import type { Conversation } from "./conversation"
 import type { createComposerSuggestions } from "./ComposerSuggestions"
@@ -6,6 +6,8 @@ import { localize as l, text as tr } from "./preferences"
 
 export function PathReview(props: { chat: Conversation; editor: ReturnType<typeof createComposerSuggestions> }) {
   const r = props.chat.pathReview
+  // In a short window, show two rows at a time so the photo buttons remain visible.
+  const listHeight = () => props.chat.images.items().length && windowSize().height < 640 ? 40 : 84
   return (
     <Each of={r?.pending() ? [r.pending()!] : []} key={item => item}>
       {item => (
@@ -20,7 +22,7 @@ export function PathReview(props: { chat: Conversation; editor: ReturnType<typeo
               "केवल पथ जोड़ें। फ़ाइलें पढ़ी नहीं जातीं। भेजने से पहले बदल सकते हैं।",
             )}
           </Text>
-          <Scroll style={{ maxHeight: 84 }} class="shrink">
+          <Scroll style={{ maxHeight: listHeight() }} class="shrink">
             <Text testID="path-review" class="text-sm text-foreground">{item().names.join("\n")}</Text>
           </Scroll>
           <View class="flex-row flex-wrap items-center gap-2">

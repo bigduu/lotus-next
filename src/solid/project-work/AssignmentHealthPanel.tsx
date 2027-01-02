@@ -1,3 +1,4 @@
+import { assignmentProgress } from "@/lib/project-work/assignmentProgress"
 import { createMemo, createUniqueId, For, Show } from "solid-js"
 import type { JSX } from "@solidjs/web"
 
@@ -17,6 +18,7 @@ export interface AssignmentHealthPanelProps {
   workId: string
   workState?: WorkState
   generation: number
+  contractRevision?: number
   authorityEpoch: number
   currentAssignmentId: string | null
   attempts: HealthRead<readonly AssignmentAttempt[]>
@@ -94,7 +96,7 @@ export function AssignmentHealthPanel(props: AssignmentHealthPanelProps) {
   })
   const owner = createMemo(() => currentAssignment({
     workId: props.workId, generation: props.generation, authorityEpoch: props.authorityEpoch,
-    currentAssignmentId: props.currentAssignmentId, attempts: attemptRead(), nowMs: props.nowMs,
+    currentAssignmentId: props.currentAssignmentId, contractRevision: props.contractRevision, attempts: attemptRead(), nowMs: props.nowMs,
   }))
   const status = () => healthReadStatus(attemptRead(), props.nowMs)
   const reason = () => {
@@ -108,68 +110,41 @@ export function AssignmentHealthPanel(props: AssignmentHealthPanelProps) {
     ) : []
   })
   // An observed HTTP snapshot does not assert execution or recovery state.
-  const runtime = createMemo(() => props.runtimeObservation.status === "sample" ? props.runtimeObservation.facts : undefined)
+  const evidence = createMemo(() => assignmentProgress({
+    workId: props.workId, generation: props.generation, currentId: owner().attempt?.id, nowMs: props.nowMs,
+    observation: props.runtimeObservation, patrol: props.patrolStatus,
+  }))
+  const runtime = () => evidence().runtime
   const processReport = () => {
     const read = props.runtimeObservation
     if (!("process" in read) || !read.process) return
     if (read.process === "running_reported") return copy().reportedRunning
     return read.process === "stopped" ? copy().reportedStopped : copy().unknown
   }
-  const openIncident = createMemo(() => {
-    const read = props.patrolStatus
-    const incident = "checkpoint" in read ? read.checkpoint.incident : null
-    if (!incident || incident.phase === "resolved" || incident.workId !== props.workId
-      || incident.generation !== props.generation || incident.assignmentId !== owner().attempt?.id) return
-    return incident
-  })
-  const observedProgress = createMemo(() => {
-    const incident = openIncident()
-    const facts = runtime()
-    const progress = facts?.progress
-    if (!incident?.opened || incident.opened.at > props.nowMs || facts?.startedAt == null
-      || facts.startedAt > props.nowMs || facts.outcomeUnknown || (progress && progress.at > props.nowMs)) return
-    // A known sample can explicitly report no progress (null).
-    return facts.progress
-  })
-  const incidentProgress = createMemo(() => {
-    const incident = openIncident()
-    if (!incident) return
-    const progress = observedProgress()
-    if (!incident.opened || progress === undefined) return copy().unknown
-    // Compare runtime evidence against the saved baseline. Only patrol can record resolution.
-    return progress && progress.sequence > incident.progressSequence && progress.at >= incident.opened.at
-      ? copy().progress_observed : copy().noNewProgress
-  })
-  const diagnosisProgress = createMemo(() => {
-    const incident = openIncident()
-    if (incident?.lastDiagnosis == null) return
-    const { lastDiagnosis, diagnosis } = incident
-    const progress = observedProgress()
-    if (!diagnosis || lastDiagnosis > props.nowMs || progress === undefined) return copy().unknown
-    // A write can follow the diagnostic input snapshot while the diagnosis is still running.
-    if (!progress || progress.at <= lastDiagnosis) return copy().noNewProgress
-    if (progress.sequence <= diagnosis.cursor || progress.sequence <= incident.progressSequence) return copy().unknown
-    return copy().progress_observed
-  })
+  const incidentProgress = () => {
+    const key = evidence().incidentProgress
+    return key && copy()[key]
+  }
+  const diagnosisProgress = () => {
+    const key = evidence().diagnosisProgress
+    return key && copy()[key]
+  }
   const wait = () => runtime()?.wait
-  const allowanceAtCheck = createMemo(() => {
-    const recorded = wait()
-    const patrol = props.patrolStatus
-    if (!recorded || runtime()?.outcomeUnknown || patrol.status !== "available") return copy().unknown
-    // Both reads use the same assignment and snapshot. Compare Host times,
-    // independent of the viewer's clock and the incident's resolution.
-    const checked = patrol.checkpoint.lastCheck
-    if (checked < recorded.issuedAt) return copy().unknown
-    return checked < recorded.allowanceUntil ? copy().withinAllowance : copy().allowanceElapsed
-  })
+  const allowanceAtCheck = () => copy()[evidence().allowanceAtCheck]
   const format = createMemo(() => new Intl.DateTimeFormat(props.locale, { dateStyle: "medium", timeStyle: "long" }))
   const time = (value: string | null | undefined) => {
     const at = timestampMs(value)
     return at === null ? <span class="text-muted-foreground">{copy().notRecorded}</span>
       : <time datetime={value!}>{format().format(at)}</time>
   }
+  const observationFormat = createMemo(() => new Intl.DateTimeFormat(props.locale, {
+    year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+    second: "2-digit", fractionalSecondDigits: 3, timeZoneName: "short",
+  }))
+  const observationTime = (at: number) =>
+    <time datetime={new Date(at).toISOString()}>{observationFormat().format(at)}</time>
   const runtimeTime = (value: number | null | undefined) => value == null
-    ? <span class="text-muted-foreground">{copy().unknown}</span> : time(new Date(value).toISOString())
+    ? <span class="text-muted-foreground">{copy().unknown}</span> : observationTime(value)
 
   return (
     <section aria-labelledby={titleId} class="@container min-w-0 text-sm" data-testid="assignment-health-panel">
@@ -239,7 +214,7 @@ export function AssignmentHealthPanel(props: AssignmentHealthPanelProps) {
           </ul>
         </Show>
       </details>
-      <PatrolStatusSummary read={props.patrolStatus} locale={props.locale} />
+      <PatrolStatusSummary read={props.patrolStatus} renderTime={observationTime} />
     </section>
   )
 }

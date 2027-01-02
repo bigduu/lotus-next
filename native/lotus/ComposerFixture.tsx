@@ -82,6 +82,7 @@ function Restarts(props: {
       </View>
       <View class="flex-row gap-1">
         <DeferredRecovery />
+        <DeferredPhoto chat={c} />
         <If when={!c.base()}>
           <Button id="another-text" label={changed() ? "Replaced" : "New text"} onPress={() => void replaceBackup(true)} />
           <Button id="another-time" label="New time" onPress={() => void replaceBackup(false)} />
@@ -123,6 +124,33 @@ function DeferredRecovery() {
       <If when={held()}><Button id="fail-recovery" label="Fail" onPress={() => release?.(false)} /></If>
     </View>
   )
+}
+
+// Delay only the local byte read. Keep the real paste, validation, conversion
+// and editor lifetime checks in the test.
+function DeferredPhoto(p: { chat: ReturnType<typeof createConversation> }) {
+  const label = signal("Delay photo")
+  let release: (() => void) | undefined
+  function toggle() {
+    if (release) return release()
+    const images = p.chat.images
+    const add = images.add
+    const gate = new Promise<void>(resolve => { release = resolve })
+    images.add = files => {
+      images.add = add
+      return add(files?.map(file => ({
+        name: file.name, type: file.type, size: file.size,
+        async arrayBuffer() {
+          const bytes = await file.arrayBuffer()
+          label.set("Photo pending")
+          await gate
+          return bytes
+        },
+      } as File))).finally(() => { label.set("Photo settled") })
+    }
+    label.set("Photo armed")
+  }
+  return <Button id="defer-photo" label={label()} onPress={toggle} />
 }
 
 function Fixture() {

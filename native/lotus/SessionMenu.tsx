@@ -1,4 +1,4 @@
-import { hint, Icon, Menu, Modal, TextField, type Glyph } from "../lotus-kit"
+import { focusRing, hint, Icon, Menu, Modal, TextField, type Glyph } from "../lotus-kit"
 import { isLocalTextChatId } from "./LocalChat"
 import { originOf, type Origin } from "./SessionPlacement"
 import { canDream, dreamRunning, runProjectDream } from "./ProjectDream"
@@ -6,8 +6,9 @@ import { PlacementDialog } from "./PlacementDialog"
 import { QuickTaskDialog } from "./QuickTaskDialog"
 import { text } from "./preferences"
 import { shell } from "./locales/shell"
-import { Clipboard, Text, View, signal, token } from "nsh"
+import { Clipboard, Text, View, cleanup, effect, signal, token, untracked } from "nsh"
 import type { SessionItem } from "./BambooChat"
+import { failedSchedule } from "./SessionInbox"
 import { changeHistory, historyOwner, historyTarget, sameTarget, type BatchItem } from "./SessionBatch"
 import { request, sessionURL } from "./BambooSession"
 import type { Conversation } from "./conversation"
@@ -18,14 +19,18 @@ type Pending = { target: BatchItem | null; kind: Operation; base: string; sid: s
 
 async function apply(c: Conversation, task: Pending) {
   const { base, sid: id, kind: action, target } = task
+  if (c.sidebarChecks?.has(id)) return
   if (c.busy() || c.connecting() || c.peerLocked?.() || base !== c.base() || !c.list().some((s) => s.id === id)) return
+  const account = c.captureAccount()
+  const active = () => task.current() && account() && base === c.base()
+  if (!active()) return
   const url = sessionURL({ base, session: id })
   c.busy.set(true)
   c.notice.set("")
   try {
     if (action !== "generate") {
       const stillCurrent = () => {
-        if (!target || !task.current() || c.base() !== base || c.connecting() || c.peerLocked?.()) return false
+        if (!target || !active() || c.sidebarChecks?.has(id) || c.connecting() || c.peerLocked?.()) return false
         if (action === "delete" && c.hasDetachedDraft?.(id)) return false
         const rows = c.list().filter((s) => s.id === id)
         if (rows.length !== 1 || rows[0].is_running || rows[0].thinking_mode === "ultra") return false
@@ -36,7 +41,7 @@ async function apply(c: Conversation, task: Pending) {
         return sameTarget(latest, target)
       }
       const result = target ? await changeHistory(target, action, stillCurrent) : "changed"
-      if (base !== c.base()) return
+      if (!active()) return
       if (result === "changed") throw Error(shell("sessionChanged"))
       if (!stillCurrent()) throw Error(shell("unconfirmed"))
       if (action === "delete" && typeof result === "object") c.forgetSession(id, result.deleted)
@@ -44,26 +49,31 @@ async function apply(c: Conversation, task: Pending) {
       else throw Error(shell("unconfirmed"))
     } else {
       const receipt = await (await request(url + "/regenerate-title?wait=true", { method: "POST" }, 35000)).json()
+      if (!active()) return
       c.reloadSession(id)
       if (receipt?.status !== "updated" || (receipt.session_id && receipt.session_id !== id)) {
         c.notice.set(shell("titlePending"))
       }
     }
-    await c.refreshList()
+    if (active()) await c.refreshList()
   } catch (error) {
-    if (base === c.base()) c.notice.set(error instanceof Error ? error.message : shell("unconfirmed"))
+    if (active()) c.notice.set(error instanceof Error ? error.message : shell("unconfirmed"))
   } finally {
     c.busy.set(false)
   }
 }
 
-export function SessionRow(props: { session: SessionItem; chat: Conversation; close: () => void }) {
+export function SessionRow(props: {
+  session: SessionItem; chat: Conversation; close: () => void
+  groupSize?: number; expanded?: boolean; toggleHistory?: () => void
+  hold?: (id: string) => () => void
+}) {
   const c = props.chat
   const id = () => props.session.id
   const title = () => props.session.title || shell("untitled")
   const active = () => id() === c.selected()
   const open = signal(false),
-    editing = signal(false),
+    editing = signal<ReturnType<Conversation["beginRename"]> | null>(null),
     name = signal("")
   const placement = signal<{ origin: Origin; title: string; kind: "section" | "category" } | null>(null)
   const quick = signal("")
@@ -74,18 +84,26 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
   const local = () => props.session.chat_transport === "local-jsonl" || isLocalTextChatId(id())
   const history = () => historyTarget(c.base(), props.session, active() ? c.info()?.birth : undefined, c.historyLifetimes?.(id()))
   const pending = signal<Pending | null>(null)
+  const hold = props.hold
+  if (hold) effect(() => {
+    // Holding a row changes the list projection. Only observe the editor's own lifecycle.
+    if (open() || editing() || placement() || quick() || pending())
+      untracked(() => { if (props.session.created_by_schedule_id) cleanup(hold(id())) })
+  })
   const remove = () => pending()?.kind === "delete"
   const generate = () => pending()?.kind === "generate"
   const locked = () => c.busy() || c.connecting() || !!c.peerLocked?.()
   const ongoing = () => props.session.is_running || (active() && c.running())
   const restricted = () =>
     !history() || ongoing() || props.session.thinking_mode === "ultra" || (active() && c.info()?.mode === "ultra")
+  // Keep navigation and copying available while an edit is unresolved.
+  const awaitingEdit = () => !!c.sidebarChecks?.has(id())
   const blocked = (key: string) => restricted() || (key === "delete" && c.hasDetachedDraft?.(id()))
   function canConfirm(task: Pending | null) {
     return (
       !!task &&
       task.current() &&
-      !locked() &&
+      !locked() && !awaitingEdit() &&
       task.base === c.base() &&
       task.sid === id() &&
       task.title === title() &&
@@ -96,11 +114,11 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
     id: key,
     label,
     danger,
-    disabled: danger && blocked(key),
+    disabled: (danger && blocked(key)) || (key !== "copy" && awaitingEdit()),
     glyph: <Icon name={icon} color={token(danger ? "destructive" : "muted-foreground")} />,
   })
   function choose(key: string) {
-    if (locked() || (local() && key !== "copy" && !(key === "delete" && history()))) return
+    if (locked() || (key !== "copy" && awaitingEdit()) || (local() && key !== "copy" && !(key === "delete" && history()))) return
     if (key === "category" || key === "section") {
       const selected = origin()
       if (selected && (key === "category" ? supported() : selected.project))
@@ -111,7 +129,7 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
     if (key === "pin") void c.pin(id(), !props.session.pinned)
     if (key === "rename") {
       name.set(title())
-      editing.set(true)
+      editing.set(c.beginRename(id()))
     }
     if (key === "copy")
       void Clipboard.writeText(id())
@@ -140,7 +158,7 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
       style={{ borderLeftWidth: 2, borderColor: active() ? token("foreground") : "transparent" }}
     >
       <If
-        when={editing()}
+        when={!!editing()}
         else={
           <>
             <View
@@ -164,17 +182,27 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
                       ? "help"
                       : props.session.is_running
                         ? "bolt"
-                        : props.session.last_run_status === "error"
+                          : props.session.last_run_status === "error" || failedSchedule(props.session)
                           ? "alert"
                           : "chat"
                 }
                 size={14}
                 color={
-                  props.session.last_run_status === "error" && !props.session.pinned ? token("destructive") : undefined
+                  (props.session.last_run_status === "error" || failedSchedule(props.session)) && !props.session.pinned
+                    ? token("destructive") : undefined
                 }
               />
               <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{title()}</Text>
             </View>
+            <If when={(props.groupSize ?? 0) > 1}>
+              <View testID={"schedule-group-" + id()} accessibilityLabel={text("schedule_history") + " " + props.groupSize}
+                accessible focusable role="button" accessibilityState={{ expanded: props.expanded }}
+                onPress={props.toggleHistory} focusVisibleStyle={focusRing()}
+                class="h-7 flex-row items-center gap-1 rounded-lg px-1 hover:bg-card">
+                <Icon name={props.expanded ? "down" : "next"} size={12} />
+                <Text class="text-xs text-muted-foreground">{props.groupSize}</Text>
+              </View>
+            </If>
             <Menu
               id={"actions-" + id()}
               open={open()}
@@ -222,7 +250,7 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
                                   dreamRunning(c) ? text("project_dream_running") : text("project_dream_run"),
                                   "stars",
                                 ),
-                                disabled: dreamRunning(c),
+                                disabled: awaitingEdit() || dreamRunning(c),
                               },
                             ]
                           : []),
@@ -248,13 +276,14 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
           variant="compact"
           class="h-8 flex-1 px-2"
           onKeyDown={(e) => {
-            if (e.key === "Escape") editing.set(false)
+            if (e.key === "Escape") editing.set(null)
           }}
-          onBlur={() => editing.set(false)}
+          onBlur={() => editing.set(null)}
           onSubmit={() => {
-            if (name().trim())
-              void c.rename(id(), name()).then((ok) => {
-                if (ok) editing.set(false)
+            const save = editing()
+            if (save && name().trim())
+              void save(name()).then((ok) => {
+                if (ok && editing() === save) editing.set(null)
               })
           }}
         />

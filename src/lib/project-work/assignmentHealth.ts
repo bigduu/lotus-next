@@ -1,6 +1,12 @@
-import type { BoardAssignment, BoardWorkView, OwnerTicket } from "@services/tickets/projectBoard"
-import type { RuntimeObservationMode } from "@services/tickets/runtimeObservation"
-import type { Work } from "@services/tickets/types"
+import type { BoardAssignment, BoardWorkView as Inspection } from "../../services/tickets/assignmentTypes"
+import type { RuntimeObservationMode } from "../../services/tickets/runtimeObservationProtocol"
+import type { Work as Ticket } from "../../services/tickets/types"
+
+// Both clients pin these selector fields. Older inspectors can omit acceptance
+// metadata, which must remain absent when deciding terminal proof.
+type Work = Pick<Ticket, "scope_id" | "id" | "state" | "record_revision" | "contract_revision" | "generation"
+  | "active_assignment" | "current_submission"> & { kind: string; accepted_submission?: string | null }
+type BoardWorkView = Omit<Inspection, "ticket"> & { ticket: Work }
 
 // Presentation inputs only. The parent owns authenticated reads, fixed snapshots,
 // freshness and navigation checks; this module never grants or persists ownership.
@@ -92,6 +98,7 @@ export function sameFence(value: AssignmentFence, expected: AssignmentFence): bo
 
 export function currentAssignment(input: {
   workId: string; generation: number; authorityEpoch: number; currentAssignmentId: string | null
+  contractRevision?: number
   attempts: HealthRead<readonly AssignmentAttempt[]>; nowMs: number
 }): { status: "confirmed" | "none" | "unsupported" | "unknown"; attempt?: AssignmentAttempt } {
   const status = healthReadStatus(input.attempts, input.nowMs)
@@ -102,6 +109,7 @@ export function currentAssignment(input: {
   const attempt = matches[0]
   const supportedState = ["admitted", "running", "blocked", "cancelling", "outcome_unknown"].includes(attempt.state)
   if (attempt.work_id !== input.workId || attempt.generation !== input.generation || attempt.authority_epoch !== input.authorityEpoch
+    || (input.contractRevision !== undefined && attempt.contract_revision !== undefined && attempt.contract_revision !== input.contractRevision)
     || !Number.isSafeInteger(input.generation) || input.generation < 1 || !Number.isSafeInteger(input.authorityEpoch) || input.authorityEpoch < 1
     || (attempt.role !== undefined && attempt.role !== "executor") || attempt.process_stopped || !supportedState
     || !attempt.runtime?.session_id || !attempt.runtime.run_id) return { status: "unknown" }
@@ -130,7 +138,7 @@ export function scopedAttempts(work: Work, view: BoardWorkView, authorityEpoch: 
 
 // The Ticket can be paused or cancelled before the runtime releases the
 // active slot. Use only the pinned, current attempt for this summary.
-export function controlStopStatus(work: OwnerTicket, view: BoardWorkView | null, authorityEpoch: number):
+export function controlStopStatus(work: Work & { paused?: boolean }, view: BoardWorkView | null, authorityEpoch: number):
   "unconfirmed" | "unresolved" | "stopped" | "held" | "waiting" | undefined {
   if (!work.paused && work.state !== "cancelled") return
   if (work.generation === 0 && work.active_assignment === null && !work.current_submission) return

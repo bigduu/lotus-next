@@ -1,4 +1,5 @@
 import { expect, test, type App } from "nsh/test"
+import { chooseSplit } from "./chatMenuHarness"
 import { api, bootstrap, feature, goalSession, now, origin, preview, type Network } from "./ProjectGoalFixture"
 import { supervisorId as id } from "./ProjectService"
 
@@ -279,8 +280,7 @@ test("unread project count has one visible and accessible entry across widths an
   await app.setViewport(1280, 750)
   await app.waitFor(separate)
   expect(app.count(badge)).toBe(0)
-  await app.press("id:more-chat")
-  await app.press("id:chat-menu-split")
+  await chooseSplit(app)
   await app.waitFor(badge)
   expect(app.count(separate)).toBe(0)
   expect(app.requests().filter(r => r.url === inbox + "/status").length).toBe(1)

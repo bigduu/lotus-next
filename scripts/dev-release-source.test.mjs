@@ -270,11 +270,11 @@ describe("publication trusts normal protected Dev admission", () => {
     ["skipped aggregate step", s => s.replace("        run: node scripts/feature-acceptance.mjs summarize", "        if: false\n        run: node scripts/feature-acceptance.mjs summarize")],
     ["forged runtime result", s => s.replace("REAL_BAMBOO_RESULT: ${{ needs.real-bamboo.result }}", "REAL_BAMBOO_RESULT: success")],
     ["quoted conditional override", s => s.replace("    name: Real Bamboo / Node 24", "    'if': false\n    name: Real Bamboo / Node 24")],
-    ["verify matrix excludes the Unit lane", s => s.replace("      matrix:\n        node:\n", "      matrix:\n        exclude:\n          - node: 22\n        node:\n")],
-    ["verify matrix adds an included lane", s => s.replace("      matrix:\n        node:\n", "      matrix:\n        include:\n          - node: 22\n        node:\n")],
-    ["browser matrix excludes a shard", s => s.replace("        shard:\n", "        exclude:\n          - node: 24\n            shard: 1\n        shard:\n")],
-    ["browser matrix includes an extra shard", s => s.replace("        shard:\n", "        include:\n          - node: 24\n            shard: 5\n        shard:\n")],
-    ["verify matrix has a quoted exclusion", s => s.replace("      matrix:\n        node:\n", "      matrix:\n        'exclude':\n          - node: 22\n        node:\n")],
+    ["conditional unit suite", s => s.replace("        run: npm run test:run", "        if: false\n        run: npm run test:run")],
+    ["verify adds a Node matrix", s => s.replace("  verify:\n", "  verify:\n    strategy:\n      matrix:\n        node: [22, 24]\n")],
+    ["browser matrix excludes a shard", s => s.replace("        shard:\n", "        exclude:\n          - shard: 1\n        shard:\n")],
+    ["browser matrix includes an extra shard", s => s.replace("        shard:\n", "        include:\n          - shard: 5\n        shard:\n")],
+    ["browser matrix has a quoted exclusion", s => s.replace("        shard:\n", "        'exclude':\n          - shard: 1\n        shard:\n")],
     ["browser matrix repeats the shard key", s => s.replace("        shard:\n", "        shard:\n          - 1\n        shard:\n")],
   ])("rejects incomplete gate wiring: %s", (_name, mutate) => {
     expect(() => verify(fixture(), mutate(workflow))).toThrow()
@@ -289,7 +289,7 @@ describe("split Dev feature receipt", () => {
       head: { sha: head, repo: { full_name: "bigduu/lotus-next" } }, merge_commit_sha: source, merged_at: "2026-10-28T12:00:00Z" }
     const run = { id: 10, run_attempt: 2, workflow_id: 1, path: ".github/workflows/ci.yml", event: "pull_request", head_sha: head,
       repository: { full_name: "bigduu/lotus-next" }, head_repository: { full_name: "bigduu/lotus-next" }, status: "completed", conclusion: "success" }
-    const steps = { "Node 22": ["Verify Node 22 Unit compatibility"], "Node 24": ["Verify architecture, build, and package contents"],
+    const steps = { "Node 24": ["Run unit tests", "Verify architecture, build, and package contents"],
       "Real Bamboo / Node 24": ["Verify a real chat round trip with the pinned Bamboo candidate"],
       "Prepare pinned Bamboo candidate": ["Build the exact Bamboo candidate", "Upload the verified Bamboo candidate"],
       "Prepare real Bamboo test package": ["Pack the exact-source test artifact", "Upload the original test package"],
@@ -313,6 +313,11 @@ describe("split Dev feature receipt", () => {
   const verify = x => verifyDevAcceptance(x.source, x.pr, x.run, x.jobs, x.receipt, x.merged, x.tested, 1, workflow)
   it("accepts earlier successful siblings and the original package with a later HTTPS result", () => {
     expect(() => verify(fixture())).not.toThrow()
+  })
+  it.each(["Run unit tests", "Verify architecture, build, and package contents"])("rejects a skipped Node 24 step: %s", name => {
+    const x = fixture()
+    x.jobs.jobs.find(job => job.name === "Node 24").steps.find(step => step.name === name).conclusion = "skipped"
+    expect(() => verify(x)).toThrow()
   })
   it.each(["Prepare pinned Bamboo candidate", "Prepare real Bamboo test package", "Real Bamboo / Node 24", "Real Bamboo local / Node 24", "Real Bamboo remote / Node 24"])(
     "rejects an incomplete split owner: %s", name => {

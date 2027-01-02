@@ -59,14 +59,14 @@ function expectStableRightEdge(actual: { x: number; y: number; width: number; he
   expect(actual!.height).toBeCloseTo(expected!.height, 2)
 }
 
-async function installPickerRuntime(page: Page, modelNames: string[]) {
+async function installPickerRuntime(page: Page, modelNames: string[], team = false) {
   const observation = await installArtifactRuntime(page, standaloneScenario, [], {
     providerInstancesResponse: {
       default_provider_instance_id: provider,
       instances: [{ id: provider, type: "openai", label: "Fixture provider", enabled: true,
         config: { model: defaultModel, runtime_models: modelNames } }],
       defaults: { chat: { provider, model: defaultModel } },
-      features: { provider_model_ref: true },
+      features: { provider_model_ref: true, ...(team && { chat_team_by_default: false }) },
     },
   })
   const models = modelNames.map((model) => ({
@@ -81,15 +81,16 @@ async function installPickerRuntime(page: Page, modelNames: string[]) {
   return observation
 }
 
-async function setup(page: Page, beforeSessionRestoration?: () => Promise<void>, beforeModeCommit?: () => Promise<void>, running = false, pendingQuestion = false) {
+async function setup(page: Page, beforeSessionRestoration?: () => Promise<void>, beforeModeCommit?: () => Promise<void>, running = false, pendingQuestion = false, team = false) {
   await page.addInitScript((id) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_next_last_session", id)
   }, mainId)
-  const observation = await installPickerRuntime(page, [defaultModel, alternateModel])
+  const observation = await installPickerRuntime(page, [defaultModel, alternateModel], team)
   const session = (id: string, title: string, effort: string) => ({
     id, title, kind: "root", title_version: 1, root_session_id: id,
     parent_session_id: null, spawn_depth: 0, root_orchestration_only: false,
+    ...(team && { root_orchestration_prompt: false, root_tool_authority_revision: 0 }),
     thinking_mode: "standard", root_mode_transition_epoch: 0, root_mode_birth_token: birth,
     model: "fixture-model", model_ref: { provider: "fixture-provider", model: "fixture-model" },
     reasoning_effort: effort as string | undefined,
@@ -167,9 +168,80 @@ async function setup(page: Page, beforeSessionRestoration?: () => Promise<void>,
   else await expect(page.getByRole("banner")).toContainText(main.title)
   await expect(modelEffortPicker(page)).toContainText("fixture-model")
   await expect(modelEffortPicker(page)).toContainText("中")
-  await expect(page.getByRole("status").filter({ hasText: "服务器已确认普通模式" })).toHaveText("服务器已确认普通模式")
+  if (team) await expect(page.getByRole("button", { name: "小队", exact: true })).toHaveAttribute("aria-pressed", "false")
+  else await expect(page.getByRole("status").filter({ hasText: "服务器已确认普通模式" })).toHaveText("服务器已确认普通模式")
   return { observation, main, side, patches, operations }
 }
+
+test("Team sits beside the model and stays independent of reasoning effort", async ({ page }, info) => {
+  const { observation, patches, operations } = await setup(page, undefined, undefined, false, false, true)
+  const team = page.getByRole("button", { name: "小队", exact: true })
+  const picker = modelEffortPicker(page)
+  const draft = page.getByRole("textbox", { name: "消息", exact: true })
+  await draft.fill("分别核对两个模块的测试覆盖率")
+  await team.click()
+  await expect(team).toHaveAttribute("aria-pressed", "true")
+  await expect(team).toHaveAttribute("title", /下条.*消息生效/)
+  await expect(picker).toContainText("中")
+  expect(patches).toEqual([])
+  await picker.click()
+  await expect(page.getByRole("slider", { name: "推理强度" })).toHaveAttribute("max", "6")
+  await selectEffort(page, "低")
+  await expect(picker).toContainText("低")
+  await expect(team).toHaveAttribute("aria-pressed", "true")
+  await expectComposerText(draft, "分别核对两个模块的测试覆盖率")
+  const toolbar = page.locator("[data-composer-surface]")
+  await expect.poll(() => team.evaluate(el => {
+    const model = el.nextElementSibling!
+    const rect = el.getBoundingClientRect()
+    const next = model.getBoundingClientRect()
+    return model.matches('[data-testid="model-effort-picker"]') && next.x >= rect.right && next.x - rect.right < 10
+      && Math.abs(rect.y + rect.height / 2 - next.y - next.height / 2) < 2
+      && el.closest(".composer-delivery")!.scrollWidth <= el.closest(".composer-delivery")!.clientWidth
+  })).toBe(true)
+  await toolbar.screenshot({ path: info.outputPath("team-picker.png"), animations: "disabled" })
+  await team.press("Space")
+  await expect(team).toHaveAttribute("aria-pressed", "false")
+  await expect(team).not.toHaveAttribute("title", /下条.*消息生效/)
+  await expect(picker).toContainText("低")
+  await team.press("Enter")
+  await selectEffort(page, "关闭")
+  await expect(picker).toContainText("关闭推理")
+  await expect(team).toHaveAttribute("aria-pressed", "true")
+  expect(patches.map(p => p.body)).toEqual([{ reasoning_effort: "low" }, { reasoning_effort: "none" }])
+  expect(operations).toHaveLength(0)
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("Team sends low effort and proactive delegation together on a new chat", async ({ page }, info) => {
+  if (info.project.name === "phone-chromium") await page.setViewportSize({ width: 320, height: 800 })
+  await page.addInitScript(() => { localStorage.setItem("bodhi_onboarded_v1", "1") })
+  await installPickerRuntime(page, [defaultModel], true)
+  await page.route("**/api/v1/sessions?*", route =>
+    route.fulfill({ json: { sessions: [], total: 0, limit: 200, offset: 0 } }))
+  await page.route("**/api/v1/chat", route => route.fulfill({ json: { session_id: mainId, status: "started" } }))
+  await page.goto(standaloneScenario.entryUrl)
+  const team = page.getByRole("button", { name: "小队", exact: true })
+  await expect(team).toHaveAttribute("aria-pressed", "false")
+  await selectEffort(page, "低")
+  await team.click()
+  await expect(modelEffortPicker(page)).toContainText("低")
+  await expect(team).toHaveAttribute("aria-pressed", "true")
+  await page.getByRole("textbox", { name: "消息", exact: true }).fill("请并行核对两份文档")
+  await expect.poll(() => team.evaluate((button) => {
+    const row = button.closest(".composer-delivery")!
+    const model = row.querySelector("[data-model-name]")!
+    return model.clientWidth > 0 && row.scrollWidth <= row.clientWidth
+  })).toBe(true)
+  await page.locator("[data-composer-surface]").screenshot({ path: info.outputPath("team-new.png"), animations: "disabled" })
+  const sent = page.waitForRequest("**/api/v1/chat")
+  await page.getByRole("button", { name: "发送消息", exact: true }).click()
+  const request = (await sent).postDataJSON()
+  expect(request).toMatchObject({
+    thinking_mode: "standard", reasoning_effort: "low", root_orchestration_prompt: true, root_orchestration_only: false,
+  })
+  expect(request).not.toHaveProperty("expected_root_mode")
+})
 
 test("running conversation applies model and ordinary effort while keeping the draft", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop-chromium", "desktop composer")

@@ -23,6 +23,8 @@ export interface SessionItem {
   root_session_id?: string
   title: string
   project_id?: string | null
+  created_by_schedule_id?: string | null
+  schedule_run_id?: string | null
   workspace_path?: string | null
   pinned?: boolean
   is_running?: boolean
@@ -32,6 +34,9 @@ export interface SessionItem {
   updated_at?: string
   last_run_status?: string
   has_pending_question?: boolean
+  plan_mode?: { status?: string } | null
+  running_child_count?: number
+  root_mode_birth_token?: string
   thinking_mode?: string
   chat_transport?: string
   created_at?: string

@@ -1392,7 +1392,7 @@ test("Bodhi drops explain desktop access, size and format errors without exposin
   await dragFiles(editor, ["C:\\private\\frame_85s_menu.png", "/private/large.jpg", "/private/invalid.webp", "/private/missing.png"])("drop")
   const alert = page.getByRole("alert").filter({ hasText: "frame_85s_menu.png" })
   await expect(alert).toContainText("Update the desktop app")
-  await expect(alert).toContainText("large.jpg exceeds 10 MiB")
+  await expect(alert).toContainText("large.jpg: 10 MiB limit exceeded")
   await expect(alert).toContainText("Could not recognize invalid.webp")
   await expect(alert).toContainText("Could not read missing.png")
   await expect(alert).not.toContainText("private")
@@ -1768,7 +1768,9 @@ test("draft transfer never predicts imported text or captions and resumes for a 
   await editor.fill("Edited private text")
   await page.clock.runFor(900)
   expect.soft(predictions).toEqual([])
-  await editor.fill("")
+  // Two fills can become a single protected replacement. Confirm that
+  // ProseMirror received the deletion before starting an ordinary draft.
+  await clearComposerDraft(editor, "Edited private text")
   await editor.fill("Ordinary again")
   await page.clock.runFor(900)
   await expect.poll(() => predictions).toContain("Ordinary again")
@@ -2206,4 +2208,79 @@ test("desktop draft restores a question and image without restoring folder acces
   await expect(page.getByRole("button", { name: "Analyze files" })).toBeVisible()
   expect(validations).toBe(before)
   expect(chats).toEqual([])
+})
+
+test("image-drop recovery remains visible for long and batched basenames", async ({ page }, info) => {
+  const reads: string[] = []
+  await installBodhiDrops(page, async path => {
+    reads.push(path)
+    if (path.endsWith("allowed.png")) return "data:image/png;base64," + pixel
+    if (path.endsWith("large.png")) throw new Error("preview_large")
+    if (path.endsWith("bad.png")) throw new Error("preview_unsupported")
+    if (path.endsWith("denied.png")) throw new Error("preview_denied")
+    throw new Error("Command read_local_image not allowed by ACL")
+  })
+  const { editor, chats, observation } = await openComposer(page, [], { selectRoot: true })
+  await editor.fill("Keep")
+  const shots = Array.from({ length: 3 }, (_, i) =>
+    "Screen Recording 2026-12-30 at 09.28.15 - project notes and session workflow " + i + ".png")
+  const paths = [workspace + "/README.md", ...shots.map(name => "/tmp/synthetic/" + name),
+    "/tmp/large.png", "/tmp/bad.png", "/tmp/denied.png", "/tmp/allowed.png"]
+  const drag = dragFiles(editor, paths)
+  await drag("enter")
+  await expect(page.getByText("Drop to attach images and reference files")).toBeVisible()
+  expect(reads).toEqual([])
+  await drag("drop")
+  const warning = page.getByRole("alert").filter({ hasText: "Update the desktop app" })
+  const remedy = "Update the desktop app or use the attachment button."
+  const line = warning.locator("p").filter({ hasText: remedy })
+  await expect(line).toBeVisible()
+  const visible = () => line.evaluate((node, phrase) => {
+    const box = node.getBoundingClientRect()
+    const text = node.firstChild
+    const start = node.textContent?.indexOf(phrase) ?? -1
+    if (!text || text.nodeType !== Node.TEXT_NODE || start < 0) return false
+    const range = document.createRange()
+    range.setStart(text, start)
+    range.setEnd(text, start + phrase.length)
+    const rects = Array.from(range.getClientRects())
+    return rects.length > 0 && rects.every(r => r.bottom <= box.bottom + 1 && r.top >= box.top - 1)
+      && node.scrollHeight <= node.clientHeight + 1
+  }, remedy)
+  expect(await visible()).toBe(true)
+  await expect(line).toContainText("3 files")
+  await expect(warning).toContainText("large.png: 10 MiB limit exceeded")
+  await expect(warning).toContainText("Could not recognize bad.png")
+  await expect(warning).toContainText("Could not read denied.png")
+  await expect(warning).not.toContainText("/tmp/")
+  const names = warning.locator("details")
+  await expect(names).toHaveCount(1)
+  const summary = names.locator("summary")
+  await expect(summary).toHaveText("Affected filenames")
+  const entries = names.locator("li")
+  await expect(entries).toHaveText(shots)
+  await expect(entries.first()).not.toBeVisible()
+  if (info.project.name === "phone-chromium") await summary.click()
+  else { await summary.focus(); await summary.press("Enter") }
+  await expect(entries.first()).toBeVisible()
+  await expect(entries.last()).toBeVisible()
+  await summary.click()
+  await expect(entries.first()).not.toBeVisible()
+
+  // A single long basename gets the same recoverable presentation.
+  await dragFiles(editor, ["/tmp/synthetic/" + shots[0]])("drop")
+  await expect(line).toContainText("1 file")
+  expect(await visible()).toBe(true)
+  await expect(names.locator("li")).toHaveText([shots[0]])
+  await expect(editor.locator('[data-type="mention"]')).toHaveText(["@README.md"])
+  const previews = page.locator("[data-composer-attachments] img")
+  await expect(previews).toHaveCount(1)
+  await expect(previews).toHaveAttribute("alt", "allowed.png")
+  expect(chats).toHaveLength(0)
+  await editor.press("Enter")
+  await expect.poll(() => chats.length).toBe(1)
+  expect(chats[0].message.trim()).toBe("Keep @README.md")
+  expect(chats[0].images).toEqual([expect.objectContaining({ name: "allowed.png", type: "image/png", base64: pixel })])
+  expect(JSON.stringify(chats)).not.toContain("/tmp/")
+  expect(observation.pageErrors).toEqual([])
 })

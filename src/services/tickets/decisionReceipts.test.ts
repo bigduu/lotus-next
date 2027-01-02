@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from "vitest"
-import { readDecisionReceipts, saveDecisionReceipt } from "./decisionReceipts"
+import { hasPendingTicketDecision, readDecisionReceipts, saveDecisionReceipt } from "./decisionReceipts"
 import { applyTicketSnapshot, responseCommand } from "./state"
 import { ticketSnapshot } from "./testFixtures"
 
@@ -15,6 +15,19 @@ it("recovers complete question and approval commands unchanged", () => {
   saveDecisionReceipt("root", value)
   expect(readDecisionReceipts("root")["q-A"]).toEqual(value)
 })
+it("keeps a dotted session ID distinct from a shorter chat with the same prefix", () => {
+  const value = command()
+  value.binding.supervisor_session_id = "root.other"
+  saveDecisionReceipt("root.other", value)
+  expect(hasPendingTicketDecision("root")).toBe(false)
+  expect(readDecisionReceipts("root")).toEqual({})
+  expect(hasPendingTicketDecision("root.other")).toBe(true)
+  expect(readDecisionReceipts("root.other")["q-A"]).toEqual(value)
+  value.target.request_id = "different-request"
+  sessionStorage.setItem("lotus-next.ticket-decision.root.other.q-A", JSON.stringify(value))
+  expect(hasPendingTicketDecision("root")).toBe(true)
+  expect(() => readDecisionReceipts("root")).toThrow()
+})
 it.each([
   ["operation_id", 1], ["binding.scope_id", null], ["binding.binding_revision", 0],
   ["binding.binding_revision", 1.5], ["target.work_id", null], ["target.assignment_id", undefined],
@@ -27,6 +40,7 @@ it.each([
   target[parts.at(-1)!] = value
   const key = "lotus-next.ticket-decision.root.q-A"
   sessionStorage.setItem(key, JSON.stringify(source))
+  expect(hasPendingTicketDecision("root")).toBe(true)
   expect(() => readDecisionReceipts("root")).toThrow("请求回执无法核对")
   expect(sessionStorage.getItem(key)).not.toBeNull()
 })

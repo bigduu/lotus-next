@@ -45,6 +45,47 @@ export const shellShared = {
     "La requête est trop volumineuse. Raccourcissez le texte, retirez des images ou compressez des copies.",
     "पूरा अनुरोध बहुत बड़ा है। पाठ छोटा करें, कुछ चित्र हटाएँ या उनकी प्रतियाँ संपीड़ित करें।",
   ],
+  // In-reply visualizations. Forms and calculated values never leave the view.
+  jsx_local: [
+    "模型生成 · 僅供本機互動", "モデル生成 · 端末内のみの操作",
+    "Généré par le modèle · Interactions locales", "मॉडल ने बनाया · केवल स्थानीय इंटरैक्शन",
+  ],
+  jsx_unavailable: [
+    "無法安全顯示此檢視。以下是原始碼。", "安全に表示できないため、ソースを表示します。",
+    "Impossible d’afficher cette vue en toute sécurité. Voici sa source.",
+    "यह दृश्य सुरक्षित रूप से नहीं दिखाया जा सकता। इसका स्रोत नीचे है।",
+  ],
+  comparison_source: ["檢視原始碼", "ソースを表示", "Voir la source", "स्रोत देखें"],
+  comparison_all: ["全部", "すべて", "Tout", "सभी"],
+  comparison_blank: ["（空白）", "（空欄）", "(Vide)", "(खाली)"],
+  activity_no_matches: ["沒有相符的項目。", "一致する項目はありません。", "Aucun résultat.", "कोई मिलान नहीं मिला।"],
+  answer_data_search: ["搜尋資料列", "行を検索", "Rechercher une ligne", "पंक्तियाँ खोजें"],
+  answer_data_choose: ["選擇", "選択", "Choisir", "चुनें"],
+  answer_data_input_hint: [
+    "表單由模型生成。請勿輸入密碼或金鑰，分享前請核對填寫內容。",
+    "モデルが生成したフォームです。パスワードや秘密鍵は入力せず、共有前に回答を確認してください。",
+    "Formulaire généré par le modèle. Ne saisissez aucun mot de passe ni secret. Vérifiez vos réponses avant tout partage.",
+    "यह फ़ॉर्म मॉडल ने बनाया है। पासवर्ड या गोपनीय कुंजी न भरें। साझा करने से पहले अपने उत्तर जाँचें।",
+  ],
+  answer_data_review: ["核對填寫內容", "回答を確認", "Vérifier les réponses", "उत्तर जाँचें"],
+  answer_data_incomplete: [
+    "請核對標示的欄位與必填項目。", "強調表示された項目と必須項目を確認してください。",
+    "Vérifiez les champs signalés et les réponses obligatoires.", "चिह्नित और ज़रूरी फ़ील्ड जाँचें।",
+  ],
+  ui_value_unavailable: ["暫時無法計算", "計算できません", "Calcul indisponible", "गणना उपलब्ध नहीं है"],
+  library_patch: ["建議變更", "変更案", "Modifications proposées", "प्रस्तावित बदलाव"],
+  library_model: ["模型建議 · 尚未套用", "モデルの提案 · 未適用", "Suggestion du modèle · non appliquée", "मॉडल का सुझाव · लागू नहीं हुआ"],
+  library_loading: ["正在載入檢視…", "読み込み中…", "Chargement de la vue…", "दृश्य लोड हो रहा है…"],
+  task_view_title: ["目前工作階段的任務", "このセッションのタスク", "Tâches de cette session", "मौजूदा सत्र के कार्य"],
+  task_view_current: [
+    "較早的回覆也會顯示最新任務資料。", "以前の回答にも最新のタスク情報を表示します。",
+    "État actuel des tâches, même dans les réponses antérieures.", "पुराने उत्तरों में भी कार्यों की मौजूदा स्थिति दिखती है।",
+  ],
+  task_view_unavailable: ["無法取得任務資料", "タスク情報を取得できません", "Données des tâches indisponibles", "कार्य का डेटा उपलब्ध नहीं है"],
+  task_view_total: ["總計", "合計", "Total", "कुल"],
+  task_view_progress: ["完成進度", "完了率", "Avancement", "प्रगति"],
+  task_view_no_match: ["沒有符合篩選條件的任務。", "条件に合うタスクはありません。", "Aucune tâche ne correspond à ce filtre.", "इस फ़िल्टर से कोई कार्य नहीं मिला।"],
+  task_view_prerequisites: ["先決條件", "前提タスク", "Prérequis", "पूर्वापेक्षाएँ"],
   // Reply-specific lesson review
   lesson_pending_source: ["待同步的經驗", "同期を待っている教訓", "Leçon en attente de synchronisation", "सिंक की प्रतीक्षा में सीख"],
   lesson_historical: [

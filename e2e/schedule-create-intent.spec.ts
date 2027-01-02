@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
-import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+import { artifactFileForSource, installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 import { selectSettingsCategory } from "./support/settingsNavigation.ts"
 import type { ScheduleTimingRequest } from "../src/services/chat/AgentService"
 
@@ -69,8 +69,37 @@ async function installSchedules(
     schedules.push(saved)
     return route.fulfill({ json: saved })
   })
-  return { observation, writes, otherActions }
+  return { observation, schedules, writes, otherActions }
 }
+
+test("Settings can reopen schedule history after a download failure and retry a list error separately", async ({ page }) => {
+  const { observation, schedules, writes, otherActions } = await installSchedules(page, "zh-CN")
+  schedules.push({
+    id: "review", name: "Review", enabled: false, trigger: { type: "interval", every_seconds: 3600 },
+    misfire_policy: { type: "skip" }, overlap_policy: { type: "queue_one" },
+  })
+  const original = await artifactFileForSource("src/solid/schedules/ScheduleRuns.tsx")
+  await page.route("**/" + original, route => route.abort("failed"))
+  let reads = 0
+  await page.route("**/api/v1/schedules/review/runs", route => ++reads === 1
+    ? route.fulfill({ status: 400, json: { error: "Unavailable" } })
+    : route.fulfill({ json: { schedule_id: "review", runs: [] } }))
+  const settings = await openSchedules(page, locales["zh-CN"])
+  const toggle = settings.getByRole("button", { name: "运行记录", exact: true })
+  await toggle.click()
+  await expect(settings.getByRole("alert")).toContainText("定时任务执行历史")
+  expect(reads).toBe(0)
+  await toggle.click()
+  await expect(settings.getByRole("alert")).toHaveCount(0)
+  await toggle.click()
+  await expect.poll(() => reads).toBe(1)
+  await settings.getByRole("button", { name: "重试", exact: true }).click()
+  await expect(settings.getByText("暂无运行记录")).toBeVisible()
+  expect(reads).toBe(2)
+  expect(writes).toEqual([])
+  expect(otherActions).toEqual([])
+  expect(observation.pageErrors).toEqual([])
+})
 
 for (const [locale, copy] of Object.entries(locales)) {
   test(`New schedules default to disabled and cancelling does not submit in ${locale}`, async ({ page }) => {

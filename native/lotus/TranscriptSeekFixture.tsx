@@ -13,15 +13,20 @@ const ids = rows.map(row => row.id)
 if (scenario === "hidden") ids.push("row-400")
 const notice = signal("")
 const searchJump = signal<ReturnType<Conversation["searchJump"]>>(null)
-const show = signal(true), actor = signal("original")
+const show = signal(true), authorized = signal(true), actor = signal("original")
+const schedule = signal("schedule")
 const approached = signal(0), reads = signal(0)
 const externalKey = signal("")
 const jump = (index: number) => searchJump.set({
   session: "history", message: "row-" + index,
+  fromSide: scenario === "side" ? { current: authorized, matches: row => row.historyIndex === start + index } : undefined,
+  scheduled: scenario === "moved" || scenario === "removed"
+    ? { schedule: "schedule", created: "time", birth: "original", index: start + 80 } : undefined,
 })
 const chat = {
   base: () => "fixture", selected: () => "history",
-  info: () => ({ birth: actor(), created: "time" }),
+  info: () => ({ birth: actor(), scheduleId: schedule(), created: "time" }),
+  owner: authorized, sidebarView: () => ({ authorized }), sideTarget: () => "scope",
   rows: () => rows, loading: () => false, notice, searchJump,
   lines: () => ({ window: { before: start ? "earlier" : null, start, ids } }),
   async loadOlder() { reads.update(n => n + 1) },
@@ -47,13 +52,15 @@ function Pane() {
     timer = setTimeout(() => exposed.set(true), scenario === "manual" || scenario === "page" ? 300 : 30)
   }
   function anchor(index: number, ref: ViewRef) {
-    if (index === 80 && ["duplicate", "actor", "changed", "reject"].includes(String(scenario))) {
+    if (index === 80 && ["revoke", "duplicate", "actor", "changed", "reject", "moved"].includes(String(scenario))) {
       const real = ref
       ref = { measure: async () => {
         const result = await real.measure()
+        if (scenario === "revoke") authorized.set(false)
         if (scenario === "duplicate") ids[54] = ids[80]
         if (scenario === "changed") ids[80] = "other"
         if (scenario === "actor") actor.set("replacement")
+        if (scenario === "moved") schedule.set("another")
         if (scenario === "reject") throw Error("Row detached")
         return result
       } } as unknown as ViewRef
@@ -61,7 +68,7 @@ function Pane() {
     pane.register(rowKey(rows[index]), ref)
   }
   return (
-    <Scroll testID="history" ref={pane.bind} class="flex-1" onLayout={pane.align}
+    <Scroll testID="history" ref={pane.bind} class="flex-1" onLayout={({ bounds }) => pane.viewportLayout(bounds.size.height)}
       onWheel={pane.noteInput} onScrollDragStart={pane.beginGesture} onScrollDragEnd={pane.endGesture}
       onKeyDown={({ key }) => {
         if (["Home", "End", "PageUp", "PageDown", "ArrowUp", "ArrowDown"].includes(key)) pane.noteInput()
@@ -77,7 +84,7 @@ function Pane() {
         pane.onScroll(e)
         arrive(e.offset.y)
       }}>
-      <View onLayout={pane.align}>
+      <View onLayout={({ bounds }) => pane.contentLayout(bounds.size.height)}>
         <Each of={rows} key={rowKey}>
           {(row, index) => (
             <If when={index() < 32 || (index() >= 157 && scenario !== "tail") || exposed() || (partial() && index() === 79)}

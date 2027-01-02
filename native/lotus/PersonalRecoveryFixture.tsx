@@ -23,7 +23,7 @@ function PersonalRecoveryFixture() {
     <View class="flex-1">
       <Button id="release" label={held() ? "Holding recovery" : "Wait"} onPress={() => release?.()} />
       <PersonalHome state={personal} />
-      <Composer chat={c} personal={personal} />
+      <Composer chat={c} />
     </View>
   )
 }

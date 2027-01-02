@@ -30,7 +30,7 @@ describe("English UI localization", () => {
     expect(uiText("team_usage")).toBe(team)
     expect(uiText("cleared_session_subagents", { count: 2 })).toContain("2")
     expect(uiText("subagent_open_conversation", { title: "検証 / A" })).toContain("検証 / A")
-    for (const key of ["team_members", "child_tool_elapsed", "subagent_finished_page", "team_coverage"] as const) {
+    for (const key of ["subagent_delegation", "subagent_other_records", "subagent_other_states", "subagent_status_help", "team_members", "child_tool_elapsed", "subagent_finished_page", "team_coverage"] as const) {
       expect(placeholders(uiText(key)), key).toEqual(placeholders(uiEnUs[key]))
     }
   })

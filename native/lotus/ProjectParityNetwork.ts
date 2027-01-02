@@ -5,6 +5,26 @@ export const work = api + "tickets/"
 const supervisor = "bamboo-default-supervisor"
 export const owner = api + "sessions/" + supervisor
 export const approvals = api + "supervisor/default/approvals"
+export const permission = {
+  has_pending_question: true,
+  interaction_kind: "permission",
+  tool_call_id: "call",
+  question: "Approve?",
+  options: [],
+  allow_custom: false,
+  permission_request: {
+    request_id: "call",
+    session_id: "one",
+    request_generation: "g",
+    policy_revision: 7,
+    tool_name: "read",
+    permission_type: "read",
+    operation_summary: "读取文本",
+    resource: "a.txt",
+    allowed_decisions: ["allow_once", "deny_once", "allow_session"],
+    suggested_matchers: [{ kind: "exact_resource", id: "exact_resource" }],
+  },
+}
 export const manager = api + "sessions/manager"
 export const worker = api + "sessions/one"
 export const created_at = "2026-01-01T00:00:00.000Z"

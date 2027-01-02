@@ -1,4 +1,5 @@
-import { expect, open, test } from "nsh/test"
+import { expect, open, test, type App } from "nsh/test"
+import { pressWhenReady } from "./settingsTestActions"
 import { settingsScopes } from "../../src/solid/shell/settingsSections"
 import { filterGroups, groups } from "./settingsCatalog"
 
@@ -109,6 +110,12 @@ async function start(
   return app
 }
 
+async function openProviders(app: App) {
+  await pressWhenReady(app, "id:show-settings")
+  await app.waitFor("id:configure-model")
+  await pressWhenReady(app, "id:tab-providers")
+}
+
 test("settings has one destination for each Lotus section, including search in simple mode", () => {
   expect(groups.flatMap((g) => g.tabs).sort()).toEqual(Object.keys(settingsScopes).sort())
   expect(
@@ -148,7 +155,7 @@ test("appearance, locale and palette follow settings back into a preserved draft
 test("fold, deep search and unlock advanced sections without loading private config for a non-owner", async () => {
   const app = await start(1180, false)
   await app.press("id:show-settings")
-  await app.press("id:settings-fold")
+  await pressWhenReady(app, "id:settings-fold")
   await app.waitUntil(() => !app.shows("id:tab-general"))
   await app.press("id:mode-simple")
   await app.type("id:settings-search", "skills")
@@ -167,7 +174,7 @@ test("fold, deep search and unlock advanced sections without loading private con
 test("searchable category at compact height selects with Return and fits the window", async () => {
   const app = await start(560, false)
   await app.press("id:show-settings")
-  await app.press("id:settings-category")
+  await pressWhenReady(app, "id:settings-category")
   await app.waitFor("id:settings-category-search")
   await app.type("id:settings-category-search", "MCP")
   await app.waitFor("role:option[MCP]")
@@ -186,9 +193,7 @@ for (const hasDraft of [false, true])
   test("verified defaults refresh only a pristine chat, drafted=" + hasDraft, async () => {
     const app = await start()
     if (hasDraft) await app.type("id:message-input", "保留当前模型和权限")
-    await app.press("id:show-settings")
-    await app.waitFor("id:configure-model")
-    await app.press("id:tab-providers")
+    await openProviders(app)
     await app.waitFor("id:chat-model")
     await app.press("id:chat-model")
     await app.waitFor("id:chat-model-search")
@@ -256,7 +261,7 @@ test("Magpie rechecks an unchanged binding after reconnecting to the same origin
   const reads = (url: string) => app.requests().filter((r) => r.url === url).length
   await app.waitUntil(() => app.texts().join("").includes("beta"))
   await app.press("id:show-settings")
-  await app.press("id:tab-system")
+  await pressWhenReady(app, "id:tab-system")
   await app.waitFor("id:connect")
   const before = reads(route)
   await app.press("id:connect")
@@ -287,16 +292,16 @@ for (const disconnect of [true, false])
         await app.waitUntil(() => reads() > before, { timeout: 12000 })
         await app.waitUntil(() => app.enabled("id:magpie-review"))
       }
-      await app.press("id:show-settings")
-      await app.press("id:tab-providers")
+      await openProviders(app)
       if (!disconnect) {
-        await app.waitFor("id:magpie-review")
-        await app.press("id:magpie-review")
+        await pressWhenReady(app, "id:magpie-review")
       }
       const action = disconnect ? "id:magpie-disconnect" : "id:magpie-apply"
-      await app.waitFor(action)
-      await app.press(action)
-      await app.press("id:confirm")
+      await pressWhenReady(app, action)
+      const confirm = "id:modal >> id:confirm"
+      await app.waitUntil(() => app.shows(confirm) && app.enabled(confirm))
+      expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+      await pressWhenReady(app, confirm)
       const receipt = disconnect ? "Magpie 不再是新会话的默认供应商。" : "Magpie 供应商已保存，聊天默认供应商未更改。"
       await app.waitFor("text:" + receipt)
       // A stale poll at the receipt revision cannot restore the previous follow.
@@ -324,8 +329,7 @@ for (const disconnect of [true, false])
 test("Magpie refreshes a clean provider form and new chat from the confirmed Host binding without writing", async () => {
   const magpie = { model: "alpha" }
   const app = await start(1180, true, false, "default", false, false, magpie)
-  await app.press("id:show-settings")
-  await app.press("id:tab-providers")
+  await openProviders(app)
   await app.waitFor("id:magpie-disconnect")
   expect(app.shows("id:magpie-apply")).toBe(false)
   magpie.model = "beta"
@@ -340,8 +344,7 @@ test("Magpie refreshes a clean provider form and new chat from the confirmed Hos
 test("Magpie defers a provider refresh until editing is cancelled at the same revision", async () => {
   const magpie = { model: "alpha" }
   const app = await start(1180, true, false, "default", false, false, magpie)
-  await app.press("id:show-settings")
-  await app.press("id:tab-providers")
+  await openProviders(app)
   await app.waitFor("id:magpie-disconnect")
   await app.press("id:instance-edit-local")
   await app.waitFor("id:modal")
@@ -365,7 +368,7 @@ test("draft prediction is opt-in, ignores slash commands, and only inserts a sug
   await app.wait(800)
   expect(app.requests().some((r) => r.url === predict)).toBe(false)
   await app.press("id:show-settings")
-  await app.press("id:draft-completion")
+  await pressWhenReady(app, "id:draft-completion")
   await app.press("id:settings-back")
   await app.clear("id:message-input")
   await app.type("id:message-input", "/help")
@@ -401,6 +404,7 @@ test("a photo-only draft never silently inherits a new automatic permission defa
   await app.paste("id:message-input", { files: ["./fixtures/icon.png"] })
   await app.waitFor("id:photo-0")
   await app.press("id:show-settings")
+  await app.waitFor("id:settings-search")
   await app.type("id:settings-search", "permissions")
   await app.press("id:tab-permissions")
   await app.waitFor("id:catalog-mode")
@@ -423,6 +427,7 @@ for (const failed of [false, true])
     await app.waitFor("text:不再询问")
     await app.type("id:message-input", "草稿")
     await app.press("id:show-settings")
+    await app.waitFor("id:settings-search")
     await app.type("id:settings-search", "permissions")
     await app.press("id:tab-permissions")
     await app.waitFor("id:catalog-mode")
@@ -675,9 +680,10 @@ test("opt-in remote shortcut never sends a request until sign-in and never persi
   expect(app.value("id:backend-url")).toBe(host)
   expect(app.value("id:auth-value")).toBe("")
   await app.press("id:auth-method")
-  await app.press("role:option[设备令牌]")
+  await pressWhenReady(app, "role:option[设备令牌]")
   await app.type("id:auth-value", "ephemeral")
   await app.press("id:connect")
+  await app.waitFor("id:permission")
   await app.waitUntil(() => app.enabled("id:permission"))
   expect(app.storage()[key]).toBe(host)
   expect(JSON.stringify(app.storage()).includes("ephemeral")).toBe(false)
@@ -694,9 +700,9 @@ test("remote open policy is rejected and an invalid saved address cannot trigger
   })
   await app.waitFor("id:open-connection")
   expect(app.count("id:signin-saved")).toBe(0)
-  await app.press("id:open-connection")
-  await app.press("id:connection-mode")
-  await app.press("role:option[远程 HTTPS]")
+  await pressWhenReady(app, "id:open-connection")
+  await pressWhenReady(app, "id:connection-mode")
+  await pressWhenReady(app, "role:option[远程 HTTPS]")
   await app.clear("id:backend-url")
   await app.type("id:backend-url", host)
   await app.press("id:connect")
@@ -730,13 +736,13 @@ test("a new remote address is remembered only after explicit opt-in and successf
     },
   })
   await app.waitFor("id:open-connection")
-  await app.press("id:open-connection")
-  await app.press("id:connection-mode")
-  await app.press("role:option[远程 HTTPS]")
+  await pressWhenReady(app, "id:open-connection")
+  await pressWhenReady(app, "id:connection-mode")
+  await pressWhenReady(app, "role:option[远程 HTTPS]")
   await app.clear("id:backend-url")
   await app.type("id:backend-url", host + "/api/v1")
   await app.press("id:auth-method")
-  await app.press("role:option[设备令牌]")
+  await pressWhenReady(app, "role:option[设备令牌]")
   await app.press("id:remember-address")
   await app.type("id:auth-value", "rejected-test")
   await app.press("id:connect")
@@ -794,12 +800,12 @@ test("unchecking remember on an authenticated loopback host removes its saved ad
   await app.waitFor("id:signin-saved")
   await app.press("id:signin-saved")
   await app.press("id:auth-method")
-  await app.press("role:option[设备令牌]")
+  await pressWhenReady(app, "role:option[设备令牌]")
   await app.type("id:auth-value", "verified-test")
   await app.press("id:connect")
   await app.waitFor("id:settings")
   await app.press("id:settings")
-  await app.press("id:tab-system")
+  await pressWhenReady(app, "id:tab-system")
   await app.waitFor("id:remember-address")
   await app.press("id:remember-address")
   await app.waitUntil(() => !(key in app.storage()))

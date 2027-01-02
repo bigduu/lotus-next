@@ -5,6 +5,7 @@ import type { ReasoningEffortSelection } from "@shared/utils/reasoningEffort"
 import { getErrorMessage } from "@services/api/errors"
 import { createStoreSelector } from "../../state/createStoreSelector"
 import { createExternalSnapshot } from "../snapshots"
+import type { ReasoningEffort } from "@services/chat/AgentService"
 import type { createRootModeAuthority } from "./createRootModeAuthority"
 
 export type ThinkingPickerSelection = ReasoningEffortSelection | "ultra"
@@ -26,6 +27,9 @@ export function createThinkingMode(input: {
   disabled: Accessor<boolean>
   running?: Accessor<boolean>
   defaultChatUltra: Accessor<boolean>
+  independentTeam?: Accessor<boolean>
+  defaultTeam?: Accessor<boolean | undefined>
+  defaultUltraEffort?: Accessor<ReasoningEffort | null | undefined>
 }) {
   const { sessionId, draftKey, ordinarySelection, root, disabled, defaultChatUltra } = input
   const key = () => {
@@ -45,10 +49,29 @@ export function createThinkingMode(input: {
   onSettled(() => () => { mounted = false })
   const [failure, setFailure] = createSignal<{ scope: typeof navigation; message: string } | null>(null)
   const draftMode = createStoreSelector(appStore, (state) => {
-    const draft = draftKey()
-    return state.inputStates[draft]?.thinkingMode
-      ?? state.getInputState(draft).thinkingMode ?? (defaultChatUltra() ? "ultra" : "standard")
+    const key = draftKey()
+    const draft = state.inputStates[key] ?? state.getInputState(key)
+    if (draft.thinkingMode) return draft.thinkingMode
+    // A later settings refresh cannot turn an explicit draft into legacy Ultra.
+    if (draft.team || draft.reasoningEffort) return "standard"
+    return defaultChatUltra() ? "ultra" : "standard"
   })
+  const draftTeam = createStoreSelector(appStore, (state) => state.inputStates[draftKey()]?.team)
+  const supportsTeam = () => input.independentTeam?.() !== false && root.isRoot && !root.localText
+    && (sessionId() ? Boolean(root.authority?.teamProof) : typeof input.defaultTeam?.() === "boolean")
+  // A legacy draft can target a different model from the one whose ceiling
+  // Bamboo returned. Keep Ultra visible until the user chooses a known tier.
+  const teamAvailable = () => supportsTeam() && (Boolean(sessionId()) || draftMode() !== "ultra"
+    || input.defaultUltraEffort?.() !== undefined)
+  const savedTeam = () => sessionId() ? root.authority?.teamProof?.root_orchestration_prompt
+    : draftMode() === "ultra" || input.defaultTeam?.() === true
+  const teamOverride = () => {
+    const choice = draftTeam()
+    return choice && choice.birthToken === (sessionId() ? root.authority?.birthToken : undefined) ? choice : undefined
+  }
+  const teamEnabled = () => teamAvailable() && (teamOverride()?.enabled ?? savedTeam()) === true
+  const teamPending = () => Boolean(sessionId() && teamAvailable() && teamOverride() && teamEnabled() !== savedTeam())
+  const legacyEffort = () => (sessionId() ? root.authority?.ultraEffort : input.defaultUltraEffort?.()) ?? "auto"
   const selected = () => sessionId() ? root.selected : draftMode() === "ultra"
   const thinkingMode = () => {
     if (!sessionId()) return draftMode()
@@ -67,6 +90,16 @@ export function createThinkingMode(input: {
   const running = () => Boolean(input.running?.() || root.authority?.isRunning)
   const controlDisabled = () => root.localText || disabled() || busy() || blocked() || syncing()
     || running() && (!root.liveModelSelection || selected() === true)
+  const teamDisabled = () => !teamAvailable() || controlDisabled() || running()
+  // Only an authoritative read can satisfy a staged change. An acknowledgement
+  // may precede the queued actor checkpoint that commits it.
+  createEffect(() => {
+    const choice = teamOverride()
+    return sessionId() && teamAvailable() && !blocked() && choice?.enabled === savedTeam()
+      ? choice : undefined
+  }, (choice) => {
+    if (choice) appStore.getState().clearInputTeamIfCurrent(draftKey(), choice)
+  })
   createEffect(
     () => [sessionId(), key(), completion(), root.child] as const,
     ([id, scopeKey, version, child]) => {
@@ -81,20 +114,23 @@ export function createThinkingMode(input: {
     },
   )
 
-  const choose = async (selection: ThinkingPickerSelection) => {
+  const apply = async (selection: ThinkingPickerSelection, turnOffLegacyTeam = false) => {
     const scope = captureScope()
     const id = sessionId()
-    if (controlDisabled() || active.has(scope.key) || selection === "ultra" && (!root.isRoot || running())) return
+    if (controlDisabled() || active.has(scope.key) || selection === "ultra" && (teamAvailable() || !root.isRoot || running())) return
     const current = () => mounted && captureScope() === scope
     const report = (message: string) => { if (current()) setFailure({ scope, message }) }
     setFailure(null)
     if (!id) {
       const store = appStore.getState()
       const draft = draftKey()
-      if (!store.setInputThinkingMode(draft, selection === "ultra" ? "ultra" : "standard")) {
+      const split = supportsTeam()
+      const wasUltra = draftMode() === "ultra"
+      if ((!split || wasUltra) && !store.setInputThinkingMode(draft, selection === "ultra" ? "ultra" : "standard")) {
         report(uiText("could_not_save_the_draft_s_thinking_mode_check_browser__14cd9961"))
         return
       }
+      if (split && wasUltra && selection !== "ultra") store.setInputTeam(draft, { enabled: !turnOffLegacyTeam })
       if (selection !== "ultra") store.setInputReasoningEffort(draft, selection)
       return
     }
@@ -106,9 +142,9 @@ export function createThinkingMode(input: {
     const wasUltra = initial?.thinkingMode === "ultra"
     const child = root.child
     try {
-      if (!child && running()) {
+      if (!child && (running() || initial?.teamProof && !wasUltra && teamAvailable())) {
         const proof = await root.refresh(id)
-        if (!current() || !proof || !root.liveModelSelection || proof.birthToken !== birthToken
+        if (!current() || !proof || running() && !root.liveModelSelection || proof.birthToken !== birthToken
           || proof.thinkingMode !== "standard" || root.unsafe) return
       } else if (!child) {
         const result = await root.change(selection === "ultra")
@@ -128,6 +164,10 @@ export function createThinkingMode(input: {
         }
         if (selection === "ultra") return
         exitedUltra = wasUltra
+        if (wasUltra && initial?.teamProof && proof.teamProof && teamAvailable()
+          && proof.teamProof.root_orchestration_prompt !== !turnOffLegacyTeam) {
+          appStore.getState().setInputTeam(id, { enabled: !turnOffLegacyTeam, birthToken })
+        }
         if (proof.isRunning && !root.liveModelSelection) throw new Error(uiText("the_session_is_running_wait_for_it_to_finish_before_sel_d3b71735"))
       }
       if (selection === "ultra") return
@@ -155,6 +195,16 @@ export function createThinkingMode(input: {
     }
   }
 
+  const choose = (selection: ThinkingPickerSelection) => apply(selection)
+  const toggleTeam = async () => {
+    if (teamDisabled()) return
+    if (selected()) return apply(legacyEffort(), true)
+    const store = appStore.getState()
+    const prior = teamOverride()
+    if (prior && sessionId()) store.clearInputTeamIfCurrent(draftKey(), prior)
+    else store.setInputTeam(draftKey(), { enabled: !teamEnabled(), birthToken: sessionId() ? root.authority?.birthToken : undefined })
+  }
+
   const retry = async () => {
     const scope = captureScope()
     if (active.has(scope.key)) return
@@ -165,20 +215,32 @@ export function createThinkingMode(input: {
   return {
     get selected() { return syncing() ? null : selected() },
     get thinkingMode() { return syncing() ? null : thinkingMode() },
+    get teamAvailable() { return teamAvailable() },
+    get teamEnabled() { return teamEnabled() },
+    get teamPending() { return teamPending() },
+    get teamDisabled() { return teamDisabled() },
+    get teamRequest() {
+      if (!teamAvailable() || selected()) return
+      const id = sessionId()
+      if (!id) return { enabled: teamEnabled() }
+      if (teamPending()) return { enabled: teamEnabled(), sessionId: id, expected: root.authority?.teamProof }
+      return undefined
+    },
     get ordinaryValue() {
+      if (teamAvailable() && selected()) return legacyEffort()
       return sessionId() && !root.child && root.authority
         ? root.authority.ordinaryEffort ?? "auto" : ordinarySelection()
     },
     get busy() { return busy() },
     get blocked() { return blocked() || syncing() },
     get disabled() { return controlDisabled() },
-    get allowUltra() { return !root.localText && root.isRoot && (!running() || syncing() || selected() !== false) },
+    get allowUltra() { return !teamAvailable() && !root.localText && root.isRoot && (!running() || syncing() || selected() !== false) },
     get error() {
       const local = failure()
       if (local?.scope === captureScope()) return local.message
       return busy() && root.errorIsPendingNotice ? null : root.error
     },
     get requestValue() { return sessionId() ? undefined : draftMode() === "ultra" },
-    choose, retry,
+    choose, retry, toggleTeam,
   }
 }

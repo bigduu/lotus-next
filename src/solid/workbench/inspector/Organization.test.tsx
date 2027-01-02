@@ -130,7 +130,9 @@ it("shows outstanding delivery evidence in both languages and refreshes to verif
     next_action: "none", delivery: { ...item.delivery!, satisfied: true, observations: ["satisfied", "satisfied"] } })
   dispose = render(() => <Organization session={session("reader")} />, mount())
   await settle()
-  expect(document.body.textContent).toContain("Run ended with requirements still open")
+  const indicator = () => document.querySelector('[data-orchestration] [role="status"][aria-label]')
+  expect(indicator()?.textContent).toBe("Run ended with requirements still open")
+  expect(indicator()?.querySelector("svg.lucide-triangle-alert")?.getAttribute("aria-hidden")).toBe("true")
   expect(document.body.textContent).toContain("Revision changed")
   expect(handoff()?.readOnly).toBe(true)
   expect(handoff()?.value).toContain("Run ended with requirements still open")
@@ -142,7 +144,8 @@ it("shows outstanding delivery evidence in both languages and refreshes to verif
   expect(handoff()?.value).toContain("[ ] 合并 PR · 17 · 版本已变化")
   document.querySelector<HTMLButtonElement>("[data-orchestration] button")!.click()
   await settle()
-  expect(document.body.textContent).toContain("交付已验证")
+  expect(indicator()?.textContent).toBe("交付已验证")
+  expect(indicator()?.querySelector("svg.lucide-circle-check")).not.toBeNull()
   expect(document.body.textContent).not.toContain("版本已变化")
   expect(handoff()?.value).toContain("[x] 合并 PR · 17 · 已确认")
   expect(handoff()?.value).not.toContain("版本已变化")
@@ -211,6 +214,7 @@ it("keeps a timed-out delivery visible and leaves ordinary waits out of the hand
   document.querySelector<HTMLButtonElement>("[data-orchestration] button")!.click()
   await settle()
   expect(handoff()).toBeNull()
+  expect(document.querySelector('[data-orchestration] [role="status"][aria-label]')).toBeNull()
 })
 
 it("shows only the event time for each satisfied condition and removes it on refresh", async () => {
@@ -484,6 +488,80 @@ it("rechecks only a Host-issued requirement reference and preserves the evidence
   expect(area.textContent).toContain("Revision changed")
 })
 
+
+it("shows the unfinished owner once even when both delivery checks passed", async () => {
+  const item = delivery("reader")
+  const check = (id: string) => ({
+    request: { delivery: true, delivery_task: "ship", delivery_v3: { id, revision: 1, source: { provider: "host" as const } },
+      conditions: [{ kind: "process_succeeded", target: id }] },
+    satisfied: true, timed_out: false, observations: ["satisfied"],
+  })
+  const targets = [check("build"), check("test")]
+  const current = { ...item, delivery: targets[1], delivery_targets: targets }
+  const pending = { ...current, pending_delivery_tasks: ["ship", "ship", "other"] }
+  vi.mocked(orchestrationClient.read)
+    .mockResolvedValueOnce(pending)
+    .mockResolvedValueOnce({ ...current, delivery_status: "awaiting_evidence" })
+    .mockResolvedValueOnce({ ...pending, delivery_status: "verified" })
+  dispose = render(() => <Organization session={session("reader")} />, mount())
+  await settle()
+  const banner = () => document.querySelector('[data-orchestration] [role="status"][aria-label]')?.textContent
+  expect(handoff()?.value?.match(/\[x\]/g)).toHaveLength(2)
+  expect(handoff()?.value?.match(/\[ \] Task ship is still open/g)).toHaveLength(1)
+  expect(banner()).toContain("Task ship is still open")
+  expect(banner()).not.toContain("other")
+  await changeLocale("zh-CN")
+  await settle()
+  expect(handoff()?.value).toContain("[ ] 任务 ship 尚未完成")
+  expect(banner()).toContain("任务 ship 尚未完成")
+  for (const status of ["等待交付证据", "交付已验证"]) {
+    document.querySelector<HTMLButtonElement>("[data-orchestration] button")!.click()
+    await settle()
+    expect(banner()).toBe(status)
+    expect(handoff()?.value).not.toContain("[ ]")
+  }
+})
+
+it("keeps each deployment environment in the handoff and drops old jobs when waiting again", async () => {
+  const item = delivery("reader")
+  const finishedAt = "2026-12-12T18:00:00.123+08:00"
+  const deployment = (environment: number, job: number) => ({
+    request: { delivery: true, delivery_task: "release", repository: "example/lotus", head: "a".repeat(40),
+      delivery_v3: { id: "deploy-" + environment, revision: 1, source: { provider: "gitlab" as const,
+        instance: "gitlab.com", project_id: 72, environment_id: environment } },
+      conditions: [{ kind: "deployment_succeeded", target: String(job + 10) }] },
+    observations: ["satisfied"], timed_out: false, satisfied: true,
+    evidence: { "0": { deployment: { jobId: job, finishedAt } } },
+  })
+  const staging = deployment(81, 25)
+  const production = deployment(82, 26)
+  vi.mocked(orchestrationClient.read)
+    .mockResolvedValueOnce({ ...item, delivery: staging, delivery_status: "verified", delivery_targets: [staging, production] })
+    .mockResolvedValueOnce({ ...item, delivery: staging, delivery_targets: [staging,
+      { ...production, timed_out: true, satisfied: false, observations: ["pending"] }],
+      wait: { reason: "conditions", waited_on: ["35"], elapsed_seconds: 2, until: staging.request } })
+  dispose = render(() => <Organization session={session("reader")} />, mount())
+  await settle()
+  expect(handoff()?.value).toContain(`Environment #81 · Job #25 · Finished ${finishedAt}`)
+  expect(handoff()?.value).toContain(`Environment #82 · Job #26 · Finished ${finishedAt}`)
+  for (const [locale, expected] of [
+    ["fr-FR", "Environnement n° 81 · Job n° 25 · Fin le "],
+    ["hi-IN", "एनवायरमेंट #81 · जॉब #25 · समाप्ति का समय "],
+    ["ja-JP", "環境 #81 · ジョブ #25 · 終了日時 "],
+    ["zh-TW", "環境 #81 · 作業 #25 · 結束於 "],
+    ["zh-CN", "环境 #81 · 作业 #25 · 结束于 "],
+  ] as const) {
+    await changeLocale(locale)
+    await settle()
+    expect(handoff()?.value).toContain(expected + finishedAt)
+  }
+  document.querySelector<HTMLButtonElement>("[data-orchestration] button")!.click()
+  await settle()
+  expect(handoff()?.value).toContain("环境 #81")
+  expect(handoff()?.value).toContain("环境 #82")
+  expect(handoff()?.value).not.toContain("作业 #")
+  expect(handoff()?.value).not.toContain(finishedAt)
+})
 
 it("shows the historical deployment job and leaves an unproven digest open in both languages", async () => {
   const item = delivery("reader")

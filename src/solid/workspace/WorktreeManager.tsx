@@ -29,6 +29,11 @@ export interface WorktreeManagerProps {
 }
 
 const canOpen = (entry: GitWorktree) => !entry.prunable && entry.path_encoding !== "escaped" && entry.openable !== false
+const withDefault = (inventory: ProjectWorktrees, prefs: WorktreePreferences, id: string): ProjectWorktrees => {
+  const override = prefs.project_roots?.[id]
+  return { ...inventory, default_root: override ?? prefs.default_root ?? null,
+    default_root_source: override ? "project" : prefs.default_root ? "global" : null }
+}
 const usableRepositories = (inventory: ProjectWorktrees | null) => inventory?.repositories.filter((entry) => !entry.error) ?? []
 
 export function WorktreeManager(props: WorktreeManagerProps) {
@@ -47,6 +52,9 @@ export function WorktreeManager(props: WorktreeManagerProps) {
   const [branch, setBranch] = createSignal("")
   const [busy, setBusy] = createSignal(false)
   const [loading, setLoading] = createSignal(false)
+  const [preferencesLoading, setPreferencesLoading] = createSignal(false)
+  const [preferencesError, setPreferencesError] = createSignal<string | null>(null)
+  const [inventoryError, setInventoryError] = createSignal<string | null>(null)
   const [error, setError] = createSignal<string | null>(null)
   const [createdPath, setCreatedPath] = createSignal<string | null>(null)
   const activeProjects = createMemo(() => Object.values(projects()).filter((project) => project.status === "active"))
@@ -60,9 +68,10 @@ export function WorktreeManager(props: WorktreeManagerProps) {
   const selectedProject = createMemo(() => projects()[selectedProjectId()])
   const defaultRoot = createMemo(() => effectiveWorktreeRoot(listing(), preferences()))
   const root = () => checkoutRoot() ?? defaultRoot()?.path ?? ""
-  const showInventory = () => Boolean(selectedProjectId() && (loading() || listing()))
-  const preferenceDisabled = () => loading() || busy() || !preferences()
+  const showInventory = () => Boolean(selectedProjectId())
+  const preferenceDisabled = () => preferencesLoading() || busy() || !preferences()
   let contextVersion = 0
+  let savedPreferences: WorktreePreferences | undefined
   let actionInFlight = false
   let repositoryProjectId: string | undefined
   let dialogElement: HTMLDivElement | undefined
@@ -89,32 +98,54 @@ export function WorktreeManager(props: WorktreeManagerProps) {
     setRepository(options.some((option) => option.path === previous) ? previous : options[0]?.path ?? "")
   }
 
+  // Discovery never owns the mutation lock. An in-flight read can be
+  // shared by a later save, and can finish after the dialog has closed.
+  const refresh = async (id: string) => {
+    if (!id) return
+    const version = contextVersion
+    setLoading(true)
+    setInventoryError(null)
+    try {
+      const next = await worktreeService.list(id)
+      if (!inContext(version, id)) return
+      // The confirmed write owns the default until the next preference read.
+      setListing(savedPreferences ? withDefault(next, savedPreferences, id) : next)
+      retainRepository(id, next)
+    } catch (failure) {
+      if (inContext(version, id)) setInventoryError(getErrorMessage(failure))
+    } finally {
+      if (inContext(version, id)) setLoading(false)
+    }
+  }
+
   createEffect(() => [props.open, selectedProjectId()] as const, ([open, id]) => {
     const version = ++contextVersion
     if (!open) { restoreOpener(); return }
     const isCurrent = () => inContext(version, id)
-    setLoading(true)
+    if (!id) setLoading(false)
+    setPreferencesLoading(true)
     setError(null)
+    setInventoryError(null)
+    setPreferencesError(null)
     setCreatedPath(null)
     setListing(null)
     setPreferences(null)
-    void Promise.all([
-      worktreeService.preferences(),
-      id ? worktreeService.list(id) : Promise.resolve(null),
-    ]).then(([prefs, next]) => {
+    setGlobalRoot("")
+    setProjectRoot("")
+    setCheckoutRoot(null)
+    savedPreferences = undefined
+    void worktreeService.preferences().then((prefs) => {
       if (!isCurrent()) return
       setPreferences(prefs)
       setGlobalRoot(prefs.default_root ?? "")
       setProjectRoot(prefs.project_roots?.[id] ?? "")
-      setListing(next)
-      retainRepository(id, next)
-      setCheckoutRoot(null)
-    }).catch((failure) => { if (isCurrent()) setError(getErrorMessage(failure)) })
-      .finally(() => { if (isCurrent()) setLoading(false) })
+    }).catch((failure) => { if (isCurrent()) setPreferencesError(getErrorMessage(failure)) })
+      .finally(() => { if (isCurrent()) setPreferencesLoading(false) })
+    void refresh(id)
   })
 
-  const run = async (action: (id: string, isCurrent: () => boolean) => Promise<void>) => {
-    if (actionInFlight || !props.open || loading()) return
+  const run = async (action: (id: string, isCurrent: () => boolean) => Promise<void>, allowInventoryLoading = false) => {
+    if (actionInFlight || !props.open || (loading() && !allowInventoryLoading)) return
     const version = contextVersion
     const id = selectedProjectId()
     const isCurrent = () => inContext(version, id)
@@ -141,32 +172,21 @@ export function WorktreeManager(props: WorktreeManagerProps) {
     }
   }
 
-  const refresh = async (id: string, isCurrent: () => boolean, repositoriesOnly = false) => {
-    if (!id || !isCurrent()) return
-    const next = await worktreeService.list(id)
-    if (!isCurrent()) return
-    setListing((current) => repositoriesOnly && current ? { ...current, repositories: next.repositories } : next)
-    retainRepository(id, next)
-  }
-
   const saveRoot = (projectScope: boolean) => run(async (id, isCurrent) => {
     if (projectScope && !id) return
     const value = projectScope ? projectRoot() : globalRoot()
     const next = await worktreeService.saveRoot(value.trim() ? value : null, projectScope ? id : undefined)
     props.onRootSaved?.()
     if (!isCurrent()) return
+    savedPreferences = next
     setPreferences(next)
     setGlobalRoot(next.default_root ?? "")
     const override = next.project_roots?.[id]
     setProjectRoot(override ?? "")
     // The save has committed even when the inventory read fails or is stale.
-    setListing((current) => current && {
-      ...current,
-      default_root: override ?? next.default_root ?? null,
-      default_root_source: override ? "project" : next.default_root ? "global" : null,
-    })
-    await refresh(id, isCurrent, true)
-  })
+    setListing((current) => current && withDefault(current, next, id))
+    if (listing() && !loading()) void refresh(id)
+  }, true)
 
   const saveNewChatDefault = (enabled: boolean) => run(async (id, isCurrent) => {
     if (!id) return
@@ -190,7 +210,7 @@ export function WorktreeManager(props: WorktreeManagerProps) {
     if (isCurrent()) props.onOpen(id, entry.path)
   })
 
-  const canCreate = () => !!(selectedProjectId() && root().trim() && name().trim() && branch().trim()
+  const canCreate = () => !!(preferences() && !preferencesLoading() && !loading() && selectedProjectId() && root().trim() && name().trim() && branch().trim()
     && repositoryOptions().some((option) => option.value === repository()))
   const createWorktree = () => run(async (id, isCurrent) => {
     if (!canCreate()) return
@@ -199,7 +219,7 @@ export function WorktreeManager(props: WorktreeManagerProps) {
     setCreatedPath(result.path)
     setName("")
     setBranch("")
-    await refresh(id, isCurrent)
+    void refresh(id)
   })
 
   return (
@@ -234,6 +254,12 @@ export function WorktreeManager(props: WorktreeManagerProps) {
         <div class={managementBody}>
           <div class={managementPane}>
             <section class="space-y-2">
+              <Show when={preferencesError()}>
+                <p role="alert" class="break-words text-sm text-destructive">{preferencesError()}</p>
+              </Show>
+              <Show when={preferencesLoading() && selectedProjectId() && !loading()}>
+                <p role="status" class="text-sm text-muted-foreground">{text("loading_4927a53b")}</p>
+              </Show>
               <WorktreeRootField id="worktree-global-root" label={text("worktrees_global_root")} value={globalRoot()}
                 disabled={preferenceDisabled()} onChange={setGlobalRoot} placeholder="/Volumes/External/worktree">
                 <Button variant="outline" disabled={preferenceDisabled()} onClick={() => void saveRoot(false)}>{text("save_a3030bf8")}</Button>
@@ -272,12 +298,15 @@ export function WorktreeManager(props: WorktreeManagerProps) {
               <Show when={showInventory()}>
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <h3 class="text-base font-semibold">{text("worktrees_repositories")}</h3>
-                  <Button variant="ghost" size="sm" disabled={loading() || busy()} onClick={() => void run(refresh)}>
+                  <Button variant="ghost" size="sm" disabled={loading() || busy()} onClick={() => void refresh(selectedProjectId())}>
                     <RefreshCw class="size-4" />{text("worktrees_refresh")}
                   </Button>
                 </div>
               </Show>
-              <Show when={loading()}>
+              <Show when={inventoryError()}>
+                <p role="alert" class="break-words text-sm text-destructive">{inventoryError()}</p>
+              </Show>
+              <Show when={(loading() && !listing()) || (!selectedProjectId() && preferencesLoading())}>
                 <div role="status">
                   <span class="sr-only">{text("loading_4927a53b")}</span>
                   <Show when={selectedProjectId()} fallback={<Skeleton aria-hidden="true" class="bg-muted-foreground/20 h-4 w-1/3" />}>
@@ -315,7 +344,7 @@ export function WorktreeManager(props: WorktreeManagerProps) {
                             <div class="font-medium">{entry().branch ?? text("worktrees_detached")}</div>
                             <div class="break-all text-xs text-muted-foreground">{entry().path}</div>
                           </div>
-                          <Button size="sm" variant="ghost" disabled={busy() || !canOpen(entry())} onClick={() => void openWorktree(entry())}>
+                          <Button size="sm" variant="ghost" disabled={loading() || busy() || !canOpen(entry())} onClick={() => void openWorktree(entry())}>
                             {text("worktrees_open")}
                           </Button>
                         </div>

@@ -25,7 +25,8 @@ const waiting: Routes = {
   ["POST " + guidance]: req => ({ body: { activation_pending: false, id: JSON.parse(req.body!).id } }),
 }
 const writes = (a: App) => a.requests().filter(r => r.method === "POST")
-async function picture(a: App) {
+async function picture(a: App, waitForSession = true) {
+  if (waitForSession) await a.waitFor("text:First session")
   await a.waitUntil(() => a.enabled("id:attach-photo"))
   await a.paste("id:message-input", { files: ["./fixtures/icon.png"] })
   await a.waitFor("id:photo-0")
@@ -49,7 +50,7 @@ for (const mode of ["first", "existing", "guidance"]) {
   test(mode + " blocks explicitly unsupported photos while leaving text editable", async () => {
     const a = await start({ [settings]: { body: config(false) } })
     if (queued) await a.waitFor(send)
-    await picture(a)
+    await picture(a, mode !== "first")
     await a.type("id:message-input", "Keep me")
     expect(a.enabled(send)).toBe(false)
     expect(a.shows("text:当前模型不能识别图片。请选择支持图片的模型，或在设置中配置视觉模型。")).toBe(true)
@@ -63,7 +64,7 @@ for (const mode of ["first", "existing", "guidance"]) {
     let fallback = false
     const a = await start({ [settings]: () => ({ body: config(!fallback, fallback) }) })
     if (queued) await a.waitFor(send)
-    await picture(a)
+    await picture(a, mode !== "first")
     await a.type("id:message-input", "Keep me")
     await a.waitUntil(() => a.enabled(send))
     fallback = true
@@ -195,17 +196,21 @@ for (const ultra of [false, true]) {
       ...root, id, title: "Supervisor", root_orchestration_only: ultra, thinking_mode: ultra ? "ultra" : "standard",
     }
     const a = await composerApp(id, {
+      // This host predates semantic work. A failed scope read, unlike a
+      // confirmed absent endpoint, must not authorize an ordinary upload.
+      [api + "tickets/scope"]: { status: 404 },
       [api + "sessions?kind=root&limit=60&offset=0"]: { body: { sessions: [supervisor], total: 1 } },
       [api + "sessions/" + id]: { headers: { etag: '"1"' }, body: { session: supervisor } },
       [api + "history/" + id]: { body: { session_id: id, messages: [] } },
     })
     await a.waitFor("text:Supervisor")
-    await picture(a)
+    await picture(a, false)
     await a.waitUntil(() => a.enabled("id:send"))
     await a.press("id:send")
     await a.waitUntil(() => !a.shows("id:photo-0"))
     const body = JSON.parse(writes(a)[0].body!)
     expect(body.session_id).toBe(id)
+    expect(body.correlation_id).toBe(undefined)
     expect(body.expected_root_mode?.birth_token).toBe(ultra ? undefined : root.root_mode_birth_token)
   })
 }
@@ -225,20 +230,30 @@ for (const change of ["chat-url", "fallback-url", "fallback", "hidden", "query",
       })
       return { body }
     }
+    let release!: () => void
+    const hold = new Promise<void>(resolve => { release = resolve })
     const a = await composerApp("one", {
       ...waiting,
       [settings]: routed(false),
-      ["POST " + guidance]: request => ({
-        status: 503, body: { id: JSON.parse(request.body!).id, activation_retry_required: true },
-      }),
+      ["POST " + guidance]: async request => {
+        await hold
+        return { status: 503, body: { id: JSON.parse(request.body!).id, activation_retry_required: true } }
+      },
     })
     await a.waitFor("id:guide-send")
     await picture(a)
     await a.waitUntil(() => a.enabled("id:save-draft"))
     await a.press("id:save-draft")
     await a.waitUntil(() => a.shows("id:forget-draft") && a.enabled("id:guide-send"))
-    await a.press("id:guide-send")
-    await a.waitUntil(() => a.enabled("id:check-delivery"))
+    try {
+      await a.press("id:guide-send")
+      await a.waitUntil(() => writes(a).length === 1)
+      expect(a.shows("id:check-delivery") && a.enabled("id:check-delivery")).toBe(false)
+    } finally {
+      release()
+    }
+    await a.waitUntil(() => a.shows("id:check-delivery") && a.enabled("id:check-delivery"))
+    expect(writes(a).length).toBe(1)
     const original = writes(a)[0].body!
     const saved = a.storage()
     expect(saved[retentionKey].includes(endpoint)).toBe(false)
@@ -259,7 +274,9 @@ for (const change of ["chat-url", "fallback-url", "fallback", "hidden", "query",
       expect(writes(b).length).toBe(0)
       expect(b.shows("id:guide-changed")).toBe(true)
       expect(b.shows("id:photo-0")).toBe(true)
+      await b.waitUntil(() => b.shows("id:check-delivery") && b.enabled("id:check-delivery"))
       expect(b.enabled("id:check-delivery")).toBe(true)
+      expect(writes(b).length).toBe(0)
       expect(b.storage()[retentionKey]).toBe(saved[retentionKey])
     }
   })

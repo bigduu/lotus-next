@@ -1,14 +1,28 @@
-import type { Orchestration, Receipt } from "@services/chat/orchestration"
-import type { BoardWorkView, ProjectBoardRow, ProjectBoardTicket } from "@services/tickets/projectBoard"
-import type { Submission, Work } from "@services/tickets/types"
-import type { ProjectWorktrees } from "@services/workspace/WorktreeService"
+import type { Orchestration, Receipt } from "../../services/chat/orchestrationProtocol"
+import type { BoardWorkView as Inspector } from "../../services/tickets/assignmentTypes"
+import type { Submission, Work } from "../../services/tickets/types"
 import { scopedAttempts } from "./assignmentHealth"
 
-const finished = (t: ProjectBoardTicket) => t.state === "accepted" || t.state === "cancelled"
+// These fields carry the same meaning in the Web and Native inspectors.
+// Older Hosts may omit dependencies and the accepted submission ID.
+type DeliveryTicket = Pick<Work, "id" | "scope_id" | "state" | "generation" | "record_revision" |
+  "contract_revision" | "archived" | "active_assignment" | "current_submission"> & {
+  kind: string
+  depends_on?: string[]
+  accepted_submission?: string | null
+}
+type BoardWorkView = Omit<Inspector, "ticket"> & { ticket: DeliveryTicket }
+type Inventory = { project_id: string; repositories: {
+  path: string; error?: string | null; worktrees: {
+    path: string; branch: string | null; prunable: boolean; path_encoding?: string; error?: string | null
+  }[]
+}[] }
+
+const finished = (t: DeliveryTicket) => t.state === "accepted" || t.state === "cancelled"
 
 // Compute waves from outstanding prerequisites. Missing rows (including later
 // pages), cancelled prerequisites and cycles leave their descendants unranked.
-export function deliveryOrder(rows: ProjectBoardRow[]) {
+export function deliveryOrder<T extends DeliveryTicket>(rows: { ticket: T }[]) {
   const tickets = new Map(rows.map(({ ticket }) => [ticket.id, ticket]))
   const children = new Map<string, string[]>()
   const remaining = new Map<string, number>()
@@ -45,12 +59,12 @@ export function deliveryOrder(rows: ProjectBoardRow[]) {
   return order.sort((a, b) => score(a.step) - score(b.step))
 }
 
-export const needsInspection = (t: ProjectBoardTicket) =>
+export const needsInspection = (t: DeliveryTicket) =>
   t.kind === "work" && (t.state === "blocked" || !!(t.active_assignment || t.current_submission || t.accepted_submission))
 
 // A Worker can yield a question, stop and release its active assignment.
 // Use the same request identity in the overview and the Ticket inspector.
-export function openWorkRequests(ticket: Work, view: BoardWorkView) {
+export function openWorkRequests(ticket: DeliveryTicket, view: BoardWorkView) {
   return view.requests.filter(item => item.status === "open" && item.work_id === ticket.id
     && item.generation === ticket.generation && item.contract_revision === ticket.contract_revision
     && (!item.assignment_id || item.assignment_id === ticket.active_assignment
@@ -59,7 +73,7 @@ export function openWorkRequests(ticket: Work, view: BoardWorkView) {
         && attempt.contract_revision === item.contract_revision && attempt.awaiting_request === item.id))))
 }
 
-export function deliveryFacts(t: ProjectBoardTicket, view: BoardWorkView, epoch: number) {
+export function deliveryFacts(t: DeliveryTicket, view: BoardWorkView, epoch: number) {
   const v = view.ticket
   if (!v || v.id !== t.id || !t.scope_id || v.scope_id !== t.scope_id || t.kind !== "work" || v.kind !== "work"
     || t.archived !== false || v.archived !== false
@@ -101,13 +115,14 @@ export function deliveryFacts(t: ProjectBoardTicket, view: BoardWorkView, epoch:
   if (submission?.runtime !== undefined && (!runtime || submission.runtime?.session_id !== runtime.session_id
     || submission.runtime.run_id !== runtime.run_id)) return
   if (admission && (!runtime || admission.target_session_id !== runtime.session_id
-    || admission.run_id !== runtime.run_id || !Number.isFinite(Date.parse(admission.target_created_at)))) return
+    || admission.run_id !== runtime.run_id || typeof admission.target_created_at !== "string"
+    || !Number.isFinite(Date.parse(admission.target_created_at)))) return
   const session = admission && runtime ? { session_id: runtime.session_id, run_id: runtime.run_id,
     assignment_id: assignmentId, createdAt: admission.target_created_at } : undefined
   return { attempt, session, submission, waiting }
 }
 
-export function repositoryFor(trees: ProjectWorktrees | undefined, project: string, checkout: string, branch: string) {
+export function repositoryFor(trees: Inventory | undefined, project: string, checkout: string, branch: string) {
   if (!trees || trees.project_id !== project || !checkout || !branch) return
   const repos = trees.repositories.flatMap(repo => repo.error || !repo.path ? [] : repo.worktrees.filter(w =>
     w && !w.error && !w.prunable && w.path_encoding !== "escaped" && w.path === checkout && w.branch === branch)
@@ -158,7 +173,7 @@ function proofLink(receipt: Receipt, number: string, repository: string) {
   } catch { /* An invalid forge address grants no navigation. */ }
 }
 
-export function projectChanges(data: Orchestration, tickets: ProjectBoardTicket[], elapsed: number) {
+export function projectChanges<T extends DeliveryTicket>(data: Orchestration, tickets: T[], elapsed: number) {
   const targets = deliveryReceipts(data)
   // Anchor age to the Host clock so local timezone and clock skew do not
   // extend the lifetime of a receipt after the page has opened.
@@ -194,8 +209,23 @@ export function projectChanges(data: Orchestration, tickets: ProjectBoardTicket[
       return tickets.filter(t => t.kind === "work" && !t.archived && t.id === reports[0].target
         && (t.state === "accepted" ? t.accepted_submission : t.current_submission) === source.submission)
     }) : []
-    return [{ repository, number, base, head, task, at: receipt.observed_at, gitlab: plan.delivery_v3?.source.provider === "gitlab",
+    return [{ repository, number, base, head, task, requirement: plan, at: receipt.observed_at,
+      gitlab: plan.delivery_v3?.source.provider === "gitlab",
       url: fresh ? expected : undefined, tests: result("ci_passed", "checks_passed"), review: result("review_passed"),
       merged: result("pr_merged", "change_merged") === "satisfied", ticket: linked.length === 1 ? linked[0] : undefined }]
   })
+}
+
+// Worker-provided destinations stay separate from verified Host observations.
+// The caller shows the entire URL for confirmation before opening it.
+export function reportReviewLinks(body: string) {
+  const links = new Set<string>()
+  for (const [address] of body.matchAll(/https:\/\/[^\s<>"'\x60()[\]]+/gu)) {
+    try {
+      const url = new URL(address)
+      if (!url.username && !url.password && /\/(?:pulls?|merge_requests)\/\d+\/?$/.test(url.pathname)) links.add(url.href)
+    } catch { /* Unrecognized references stay plain text. */ }
+    if (links.size === 6) break
+  }
+  return [...links]
 }

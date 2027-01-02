@@ -10,9 +10,11 @@ import { checkOwner, groups, glyph, title, filterGroups, hintFor } from "./setti
 import type { DesktopUpdates } from "./DesktopUpdates"
 import type { startDesktop } from "./DesktopEngine"
 import { SwitchBack } from "./HandoffScreen"
+import { workExitWarning } from "./SupervisorDelivery"
 import { GeneralSettings } from "./GeneralSettings"
 import { ProviderSettings } from "./ProviderSettings"
 import { CatalogSettings } from "./CatalogSettings"
+import { CatalogRetry, createCatalogGrant } from "./CatalogVisit"
 import { RuntimeSettings } from "./RuntimeSettings"
 import type { Conversation } from "./conversation"
 
@@ -48,7 +50,7 @@ function ConnectionSettings(props: {
   const method = signal<"password" | "device">("password"),
     secret = signal("")
   const locked = () => props.writing || c.busy() || c.connecting() || c.peerLocked()
-  type Change = { action: "connect" | "disconnect"; requested: string; review?: ReturnType<Conversation["reviewCredentials"]> }
+  type Change = { action: "connect" | "disconnect"; current(): boolean; review?: ReturnType<Conversation["reviewCredentials"]> }
   const leaving = signal<Change | null>(null)
   function cancel() {
     leaving()?.review?.cancel()
@@ -56,9 +58,11 @@ function ConnectionSettings(props: {
     secret.set("")
   }
   cleanup(() => leaving()?.review?.cancel())
+  let formOrigin = c.base()
   effect(() => {
-    const change = leaving()
-    if (change?.review && (!change.review.current() || change.requested !== c.address())) cancel()
+    const change = leaving(), origin = c.base()
+    if (origin !== formOrigin || (change && !change.current())) cancel()
+    formOrigin = origin
   })
   function change(action: Change["action"], confirmed?: Change) {
     if (locked()) return
@@ -66,10 +70,14 @@ function ConnectionSettings(props: {
     if (!confirmed) {
       const review = action === "connect" && (secret() || remote()) ? c.reviewCredentials(requested, remote()) : undefined
       if (c.base() || review) {
-        leaving.set({ action, requested, review })
+        const account = c.captureAccount()
+        leaving.set({
+          action, review,
+          current: () => account() && requested === c.address() && (!review || review.current()),
+        })
         return
       }
-    } else if (confirmed.review && (!confirmed.review.current() || confirmed.requested !== requested)) {
+    } else if (!confirmed.current()) {
       return cancel()
     }
     const input = { remote: remote(), method: method(), secret: secret() }
@@ -177,7 +185,10 @@ function ConnectionSettings(props: {
           <Modal
             title={leaving()?.action === "connect" ? nativeText("reconnectTitle") : nativeText("disconnectTitle")}
             description={leaving()?.review ? nativeText("credentialReviewWarning") : nativeText("disconnectWarning")}
-            detail={leaving()?.review && !leaving()?.review?.suspend && c.base() ? nativeText("disconnectWarning") : undefined}
+            detail={[
+              leaving()?.review && !leaving()?.review?.suspend && c.base() ? nativeText("disconnectWarning") : "",
+              c.supervisor?.unsaved() ? workExitWarning() : "",
+            ].filter(Boolean).join("\n")}
             action={leaving()?.review ? nativeText("credentialReviewAction") :
               leaving()?.action === "connect" ? nativeText("reconnect") : nativeText("confirmDisconnect")}
             danger
@@ -228,9 +239,12 @@ export function Settings(props: {
   const writing = signal(false),
     dirty = signal(false),
     leave = signal<{ tab: SettingsTab | null } | null>(null)
-  const owner = () => access() === "owner"
+  const grant = createCatalogGrant()
+  const owner = () => access() === "owner" && grant.open(c.base())
   const advanced = () => c.preferences.prefs().advanced
-  const matches = () => filterGroups(query().trim(), advanced())
+  const matches = () => filterGroups(query().trim(), advanced(), owner())
+  const needsAdvanced = (id: SettingsTab) =>
+    !advanced() && !(id === "masking" && owner()) && ADVANCED_ONLY_SETTINGS_TABS.has(id)
   const allFolded = () => matches().every((g) => folded().includes(g.id))
   let search: InputRef | undefined,
     gone = false,
@@ -244,14 +258,27 @@ export function Settings(props: {
     const seq = ++requestId
     access.set(base ? "loading" : "device")
     if (!base) return
+    const confirm = grant.begin(base)
     try {
       const ok = await checkOwner(base)
-      if (!gone && seq === requestId && base === c.base()) access.set(ok ? "owner" : "device")
+      if (!gone && seq === requestId && base === c.base()) {
+        if (ok) confirm()
+        access.set(ok ? "owner" : "device")
+      }
     } catch {
       if (!gone && seq === requestId && base === c.base()) access.set("error")
     }
   }
   effect(() => void verify(c.base()))
+  // A server editor is disposed with its old login. Its late callback can
+  // no longer release the navigation lock or resolve a discard decision.
+  effect(() => {
+    if (access() === "owner" && !owner() && settingsScopes[tab()] !== "device") {
+      writing.set(false)
+      dirty.set(false)
+      leave.set(null)
+    }
+  })
   void Storage.getItem(foldedKey)
     .then((v) => {
       if (gone || changed || !v) return
@@ -271,7 +298,7 @@ export function Settings(props: {
       c.panel.set(null)
       return
     }
-    if (!advanced() && ADVANCED_ONLY_SETTINGS_TABS.has(id)) c.preferences.change({ advanced: true })
+    if (needsAdvanced(id)) c.preferences.change({ advanced: true })
     const group = groups.find((g) => g.tabs.includes(id))
     if (group && folded().includes(group.id)) fold(folded().filter((key) => key !== group.id))
     tab.set(id)
@@ -350,7 +377,7 @@ export function Settings(props: {
                 label={text("system_settings_68ea5dd4")}
                 searchable
                 value={tab()}
-                options={filterGroups("", advanced()).flatMap((g) =>
+                options={filterGroups("", advanced(), owner()).flatMap((g) =>
                   g.tabs.map((id) => ({ value: id, label: title(id), group: text(g.id) })),
                 )}
                 onChange={(id) => choose(id as SettingsTab)}
@@ -466,7 +493,7 @@ export function Settings(props: {
                               >
                                 {title(item())}
                               </Text>
-                              <If when={!advanced() && ADVANCED_ONLY_SETTINGS_TABS.has(item())}>
+                              <If when={needsAdvanced(item())}>
                                 <Text class="text-xs text-muted-foreground">{text("advanced_d6e61888")}</Text>
                               </If>
                             </View>
@@ -519,7 +546,7 @@ export function Settings(props: {
                 </If>
                 <If
                   when={canOpenSettingsTab(current(), owner())}
-                  else={
+                  else={access() === "owner" ? <CatalogRetry origin={c.base()} grant={grant} /> :
                     <View class="items-start gap-4 rounded-2xl border border-border bg-background p-6">
                       <Text class="text-sm text-foreground">{ask()}</Text>
                       <If when={access() !== "loading"}>
@@ -534,6 +561,7 @@ export function Settings(props: {
                 >
                   <If when={provider.includes(current())}>
                     <ProviderSettings
+                      owner={owner() && c.owner() && !c.connecting()}
                       capabilities={c.capabilities()}
                       reviewMagpie={reviewMagpie}
                       magpie={c.capabilities().includes("magpie.handoff.v1")}
@@ -581,6 +609,7 @@ export function Settings(props: {
                     }
                   >
                     <CatalogSettings
+                      grant={grant}
                       chat={c}
                       secondary={props.secondary}
                       onMcp={() => choose("mcp")}

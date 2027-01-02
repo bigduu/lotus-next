@@ -1,10 +1,15 @@
-import { createEditorBinding } from "./EditorBinding"
+import { appendSideAnswer, SIDE_CHAT_FEATURE } from "../../src/services/chat/sideChatProtocol"
 import type { SideIntent } from "./SideExchange"
 import type { ProjectTicketLink } from "./ProjectService"
 import { createGoalMemory } from "./ProjectGoalMemory"
 import { separateDraft, type DetachedDraft } from "./DetachedDraft"
+import { sideReference, matchesReference, type SideReference } from "./SideReference"
+import { createEditorBinding } from "./EditorBinding"
+import { IngressProblem, type WorkBinding, type WorkReference } from "./SupervisorIngress"
+import { supervisorOutbox, type SuspendedWork } from "./SupervisorOutbox"
+import { createExitReview } from "./DesktopExit"
 import { DEFAULT_SUPERVISOR_SESSION_ID, PERSONAL_ASSISTANT_FEATURE } from "../../src/lib/supervisor"
-import { drafts as recoveryRecords, forProfile } from "./LocalRecovery"
+import { drafts as recoveryRecords, forProfile, sameRecoveryScope, type RecoveryScope } from "./LocalRecovery"
 import { discardDiscussionDrafts } from "./DiscussionRecovery"
 import { composerRecovery, type Recalled, type TextCheckpoint } from "./ComposerRecovery"
 import { draftScope, hasContent, type DraftContent } from "./DraftStorage"
@@ -17,7 +22,7 @@ import { commandWait, canCancelCommand, cancelCommand } from "./CommandObservati
 import { createDock } from "./WorkbenchLayout"
 import { pendingImports } from "./PendingImports"
 import { isLocalTextChatId, loopback, observeLocalTurn } from "./LocalChat"
-import { isBundledEngine, managedOrigin, sameAuthorization, signIn, signOut, type SignIn } from "./Transport"
+import { connectionAuthorization, hasSignIn, isBundledEngine, managedOrigin, sameAuthorization, signIn, signOut, watchAuthorization, type SignIn } from "./Transport"
 import { exceedsChatLimit } from "../../src/lib/chatImagePolicy"
 import { imageAdmission, reviewImages } from "./ImageAdmission"
 import { imageDraft, type Attachment } from "./attachments"
@@ -46,12 +51,14 @@ import {
   emptyMessageTranscript,
   messageTranscriptToUi,
   type MessageTranscriptState,
+  type TranscriptRow,
 } from "./messageProjection"
 import type { ModelGroup, PickerModelRef, PickerSelection, OrdinaryEffort } from "./modelEffort"
+import { editSidebar, SidebarChanged, sidebarTarget, verifySidebarVersion, type SidebarCheck, type SidebarEdit, type SidebarView } from "./SidebarReceipt"
+import { createSidebarChecks } from "./SidebarRecheck"
+import { sameTarget } from "./SessionBatch"
 import {
   BambooResponseError,
-  editSidebar,
-  type SidebarEdit,
   type PermissionMode,
   readGroups,
   readSession,
@@ -70,16 +77,25 @@ type Appearance = "system" | "light" | "dark"
 const backendKey = "lotus.backend"
 const sessionKey = (base: string) => "lotus.session." + base
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
-type WorkReference = { work_id: string; id: string; title: string }
 type ManagedVisit = NonNullable<ReturnType<typeof profileVisit>> & {
   owner: boolean
   credential: boolean
   memory: string
   sameAccount(): boolean
 }
-type DraftPosition = { prefix: string; session: string; project: string; path: string; quick: boolean; unsaved: boolean }
+type DraftPosition = {
+  interruption?: symbol
+  prefix: string; session: string; project: string; path: string; quick: boolean; unsaved: boolean; work?: SuspendedWork
+}
 type FirstDelivery = { id: string; current(): boolean }
+type DraftMark = {
+  token: symbol
+  copy?: string
+  automatic?: { scope: RecoveryScope; value: string }
+}
 type Draft = {
+  quitMark?: DraftMark
+  separateMark?: DraftMark
   firstDelivery?: FirstDelivery
   photo?: { from: PhotoOrigin; before: Draft }
   refusedPhotos?: boolean
@@ -102,7 +118,7 @@ type Draft = {
   skillIds?: string[]
   sideQuestion?: string
   sideIntent?: SideIntent
-  sideQuote?: string
+  sideQuote?: SideReference
   prompt?: string
   signature?: string
   id?: string
@@ -119,6 +135,7 @@ export interface AutomationActions {
   loopTitle(): string
 }
 interface Companion {
+  sidebarView(sid: string): SidebarView
   base(): string
   busy(): boolean
   connecting(): boolean
@@ -135,11 +152,15 @@ interface Companion {
   refreshDefaults(snapshot?: ProviderSnapshot): Promise<void>
   resumeProfile(origin: string): void
   forgetSuspended(id: string): void
+  interruptions(): symbol[]
+  temporaryDrafts(saved?: ReadonlySet<symbol>): symbol[]
   disconnect(): void
 }
 interface Primary {
   base(): string
   recoverableProfile(): string | undefined
+  supervisorKey(origin: string): string | undefined
+  supervisor: ReturnType<typeof supervisorOutbox>
 }
 interface CredentialReview {
   origin: string
@@ -165,7 +186,9 @@ export function createConversation(primary: Primary | false = false, restoreBack
     inspect("work")
   }
   function referenceWork(request: WorkReference) {
-    if (!base() || !selected() || !owner() || localText() || busy() || connecting() || retention.editingBlocked() || !request.work_id || !request.id)
+    if (!base() || !selected() || !owner() || localText() || busy() || connecting() || supervisor.blocked() ||
+        (request.binding && request.binding.supervisor_session_id !== selected()) ||
+        retention.editingBlocked() || !request.work_id || !request.id)
       return
     if (files.pending() || files.items().length) {
       notice.set(l("引用工单前请先移除文件。", "Remove the files before citing a work item."))
@@ -176,7 +199,12 @@ export function createConversation(primary: Primary | false = false, restoreBack
     else panel.set(null)
   }
   const editor = createEditorBinding()
-  const searchJump = signal<{ session: string; message: string } | null>(null)
+  const searchJump = signal<{
+    session: string
+    message: string
+    fromSide?: { current(): boolean; matches(row: TranscriptRow): boolean; index?: number }
+    scheduled?: { schedule: string; project?: string; created: string; birth?: string; index: number }
+  } | null>(null)
   function mirror(other: Companion) {
     if (!auxiliary) companion = other
   }
@@ -195,10 +223,17 @@ export function createConversation(primary: Primary | false = false, restoreBack
   const routingStale = () => routingInvalid() || pendingImports.has(base())
   const owner = signal(false),
     capabilities = signal<string[]>([])
+  // Each successful connect publishes a fresh capability list, even for
+  // read-only sessions. Mounting a panel alone cannot authorize a new login.
+  const sessionAccount = connectionAuthorization(() => {
+    capabilities()
+    return base()
+  })
+  const sessionAccess = () => !!sessionAccount()?.()
   const magpieReview = signal<MagpieHandoff | null>(null)
   const magpieConnection = signal<MagpieConnection | null>(null)
   const sideQuestion = signal(""),
-    sideQuote = signal(""),
+    sideQuote = signal<SideReference | undefined>(undefined),
     sideIntent = signal<SideIntent | undefined>(undefined),
     command = signal<{ id: number; text: string } | null>(null)
   const skillIds = signal<string[]>([]),
@@ -212,10 +247,9 @@ export function createConversation(primary: Primary | false = false, restoreBack
   const rows = computed(() => messageTranscriptToUi(lines()))
   const detached = signal<DetachedDraft | undefined>(undefined)
   let activeLifetime: SessionLifetime | undefined
-  // A temporary detail outage can overlap an acknowledged queue deletion.
-  // Retain only the prior witness for that receipt. Live actions and recovery
-  // still require a successful read of the current session.
-  let interruptedWithdrawal: SessionSnapshot | undefined
+  // The last confirmed detail can identify an unfinished edit or receipt
+  // during a temporary outage. It cannot authorize a read, display or write.
+  const interruptedSession = signal<SessionSnapshot | undefined>(undefined)
   const draft = signal(""),
     draftModel = signal<PickerModelRef | undefined>(undefined),
     draftEffort = signal<OrdinaryEffort>("auto")
@@ -267,8 +301,16 @@ export function createConversation(primary: Primary | false = false, restoreBack
     taskLoading = signal(false)
   const drafts = new Map<string, Draft>()
   const firstDelivery = signal<FirstDelivery | undefined>(undefined)
-  const connected = signal<ManagedVisit | undefined>(undefined)
+  // A successful ordinary connection owns a login too. Only a managed
+  // visit additionally supplies a verified profile for suspended drafts.
+  const admission = signal<ManagedVisit | "ordinary" | undefined>(undefined)
+  const connected = () => {
+    const visit = admission()
+    return visit === "ordinary" ? undefined : visit
+  }
   const suspended = signal(new Map<string, DraftPosition>())
+  // These tokens are independent of the presence of drafts or receipts.
+  const interruptions = () => [...suspended().values()].flatMap(p => p.interruption ? [p.interruption] : [])
   function takeSuspended(id: string) {
     const position = suspended().get(id)
     if (position) {
@@ -279,8 +321,11 @@ export function createConversation(primary: Primary | false = false, restoreBack
     return position
   }
   const admittedHere = () => {
-    const visit = connected()
-    return !visit || (visit.current() && visit.sameAccount() && visit.owner === owner())
+    const visit = admission()
+    // A profile can remain bound while a second client replaces its login.
+    // Listen for the retired account in both modes, including a rollback.
+    return !visit || (sessionAccess() &&
+      (visit === "ordinary" || (visit.current() && visit.sameAccount() && visit.owner === owner())))
   }
   let serviceVersion = "",
     serviceGeneration = 0,
@@ -326,11 +371,15 @@ export function createConversation(primary: Primary | false = false, restoreBack
     if (sid === selected() && activeLifetime) return activeLifetime
     return drafts.get(draftKey(sid))?.lifetime
   }
+  // Menus and pending sidebar checks must react to a newly loaded detail.
+  // Otherwise retain the last known lifetime, even while a read is pending.
+  const visibleLifetime = (sid: string): SessionLifetime | undefined =>
+    (sid === selected() ? info() : null) ?? observedLifetime(sid) ?? sidebarChecks.previous(sid, list())
   // Deleting a row also drops parked edits and the split pane's copy.
   // Only share their witnesses, never the drafts themselves.
   function historyLifetimes(sid: string): SessionLifetime[] {
     const known = peer()?.historyLifetimes(sid) ?? []
-    const seen = (sid === selected() ? info() : null) ?? observedLifetime(sid)
+    const seen = visibleLifetime(sid)
     if (seen) known.push({ birth: seen.birth, created: seen.created })
     return known
   }
@@ -345,8 +394,12 @@ export function createConversation(primary: Primary | false = false, restoreBack
   const activePhotoSource = () => photoSource(base(), selected(), info(), refusedPhotos())
   const canStagePhotos = () => owner() && admittedHere() && localText() && !!activePhotoSource()
   const textOnlyPhotos = () => localText() || refusedPhotos()
+  // A recovery read can start between paste and conversion. It blocks new
+  // edits, but the accepted local read still belongs to this editor.
+  const photoLocked = () => attachmentsLocked() || (localText() && !canStagePhotos())
   const images = imageDraft(draftKey, {
-    add: () => cannotAttach() || (localText() && !canStagePhotos()),
+    start: () => photoLocked() || retention.editingBlocked(),
+    complete: photoLocked,
     // A Quick chat can become read-only or disappear with a local photo still blocking handoff.
     remove: attachmentsLocked,
   }, notice.set)
@@ -355,9 +408,9 @@ export function createConversation(primary: Primary | false = false, restoreBack
     const current = info()
     return current?.provider && current.model ? { provider: current.provider, model: current.model } : null
   })
-  const fileTarget = (seen = info()) =>
+  const fileTarget = (seen = info(), key = draftKey()) =>
     JSON.stringify([
-      draftKey(), seen?.birth, seen?.created, seen?.projectId, seen?.workspace,
+      key, seen?.birth, seen?.created, seen?.projectId, seen?.workspace,
       selected() ? seen?.provider : draftModel()?.provider, selected() ? seen?.model : draftModel()?.model,
       seen?.expectedRootMode, selected() ? seen?.mode : draftUltra(),
       selected() ? seen?.permission : draftPermission(), selected() ? seen?.dispatchInherits : undefined,
@@ -409,7 +462,8 @@ export function createConversation(primary: Primary | false = false, restoreBack
     void files.pick()
   }
   const protectedScope = signal<string | undefined>(undefined)
-  const authority = () => JSON.stringify([draftKey(), info()?.birth, info()?.created])
+  const authority = (sid = selected(), seen: SessionLifetime | null = info()) =>
+    JSON.stringify([draftKey(sid), seen?.birth, seen?.created])
   const content = (): DraftContent => ({ text: draft(), images: images.items(), files: files.items() })
   // Native Undo can bring back the old text after a full deletion. Keep
   // edits private until this input's undo history is retired. An empty input
@@ -464,6 +518,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       return [key.slice(prefix.length)]
     })
   }
+  let supervisor: ReturnType<typeof supervisorOutbox>
   const retention: ReturnType<typeof createRetention> = createRetention({
     origin: base,
     session: selected,
@@ -478,7 +533,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       return route && JSON.stringify([fileTarget(), route])
     },
     allowed: storeAllowed,
-    manualReceipt: () => !!firstDelivery(),
+    manualReceipt: () => !!firstDelivery() || supervisor?.restored(),
     quick: localText,
     photoOrigin: () => photoReview()?.from.session,
     stale: () => protectedScope() !== undefined && hasContent(content()) && protectedScope() !== authority(),
@@ -501,7 +556,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       for (const [key, previous] of drafts)
         if (previous.id === id) drafts.set(key, { ...previous, id: undefined, signature: undefined })
     },
-    pendingElsewhere: () => !!firstDelivery() || hasDraftContent() || !!separateDraftKind() || !!workReference() ||
+    pendingElsewhere: () => !!firstDelivery() || hasDraftContent() || !!separateDraftKind() || !!workReference() || supervisor?.unsaved() ||
       waitingDrafts().length > 0,
   })
   const recovery = composerRecovery({
@@ -515,12 +570,172 @@ export function createConversation(primary: Primary | false = false, restoreBack
     session: selected,
     info,
     draft,
-    hasWork: () => !!workReference(),
+    hasWork: () => !!workReference() || supervisor?.restored(),
     copiesReady: retention.copiesReady,
+    pendingPhoto: images.loading,
     transient: () => !!firstDelivery() || protectedDraft() || !!retention.current() || !!images.items().length || !!files.items().length || !!skillIds().length || !!prompt(),
   })
   const valid = (g: number) => !destroyed && g === generation
+  // Unlike text equality, this witness also retires when the user types
+  // then clears a newer draft, or leaves and returns to the same session.
+  const workEditor = computed(() => ({
+    visit: editor.visit(), text: draft(), reference: workReference(), recall: recovery.recall(),
+    images: images.items(), files: files.items(), skills: skillIds(), prompt: prompt(),
+  }))
+  // Only the marker, never the editor contents, enters quit confirmation.
+  // Re-entering the same text is a new decision even if the bytes match.
+  const editToken = computed(() => { workEditor(); return Symbol() })
+  function draftMark(): DraftMark | undefined {
+    const editor = workEditor()
+    if (!editor.images.length && !editor.files.length) {
+      if (!editor.text.trim() && !editor.recall?.original.trim()) return
+      const automatic = recovery.expectedText()
+      if (automatic) return { token: editToken(), automatic }
+    }
+    const copy = retention.matches() && !retention.memoryOnly() ? retention.current()?.value.revision : undefined
+    return { token: editToken(), copy }
+  }
+  // Independent editors are never covered by the main draft's saved copy.
+  // Read every source so a second edit also invalidates a pending decision.
+  const separateMark = computed(() => {
+    const side = sideQuestion(), intent = sideIntent(), quote = sideQuote()
+    const original = detachedDraft(), withdrawn = withdrawals.items()
+    return side || intent || quote || original || withdrawn.length ? { token: Symbol() } : undefined
+  })
+  function draftMarks() {
+    if (!admission() || !base() || !admittedHere()) return []
+    const prefix = draftPrefix(), active = draftKey()
+    const marks: DraftMark[] = []
+    const collect = (mark?: DraftMark) => {
+      if (mark && (!mark.copy || !retention.rows().some(row => row.value.revision === mark.copy))) marks.push(mark)
+    }
+    collect(draftMark())
+    collect(separateMark())
+    // Only scan parked editors at a quit/update check. A copy that expired
+    // or was removed while its session was hidden no longer covers it.
+    for (const [key, item] of drafts) {
+      if (key === active || !key.startsWith(prefix)) continue
+      collect(item.quitMark)
+      collect(item.separateMark)
+    }
+    return marks
+  }
+  function temporaryDrafts(saved?: ReadonlySet<symbol>) {
+    // Before flushing, let automatic text try to save. Afterwards only
+    // exact readbacks count, including for editors in the background.
+    return draftMarks().flatMap(mark => mark.automatic && (!saved || saved.has(mark.token)) ? [] : [mark.token])
+  }
+  async function flushForQuit() {
+    const saved = new Set<symbol>()
+    if (!storeAllowed()) return saved
+    const visit = serviceGeneration
+    const pending = draftMarks().filter(mark => mark.automatic)
+    await recovery.flush()
+    if (!pending.length || !sameService(visit) || !storeAllowed()) return saved
+    // inspect joins the same queue as leave(). It does not repair or
+    // evict other records when the four-slot store is full or unreadable.
+    const rows = await recoveryRecords.inspect(base(), actor => pending.some(mark => mark.automatic?.scope.actor === actor))
+    if (!rows || !sameService(visit) || !storeAllowed()) return saved
+    for (const { token, automatic } of pending) {
+      if (automatic && rows.some(row => sameRecoveryScope(row, automatic.scope) && row.value === automatic.value))
+        saved.add(token)
+    }
+    return saved
+  }
+  // A split can join after several primary logins. Use the verified primary
+  // visit for shared delivery, while keeping each pane's draft keys local.
+  const supervisorKey = (origin: string) => origin === base() && owner() && admittedHere() && sessionAccess()
+    ? draftKey(DEFAULT_SUPERVISOR_SESSION_ID) : undefined
+  const workKey = () => primary ? primary.supervisorKey(base()) : supervisorKey(base())
+  const workOwner = (seen: SessionLifetime) => JSON.stringify([workKey(), seen.birth, seen.created])
+  const supervisorAccess = () => selected() === DEFAULT_SUPERVISOR_SESSION_ID && owner() && admittedHere() &&
+    sessionAccess() && !!workKey()
+  const supervisorOwner = (seen = info()) => seen?.dialogueRoot && supervisorAccess() ? workOwner(seen) : ""
+  const workTarget = (seen = info()) => JSON.stringify([fileTarget(seen, workKey()), seen?.rootMode])
+  const runningTarget = () => running() && supervisorOwner() && online() && info()?.executionAllowed &&
+    info()?.running && !info()?.waiting && !executionBlocked() ? JSON.stringify([generation, workTarget()]) : ""
+  supervisor = supervisorOutbox({
+    origin: base,
+    visit: () => generation,
+    owner: supervisorOwner,
+    // The first empty history page can beat the session detail. Keep a
+    // place while that detail is pending. Only supervisorOwner can display
+    // the receipt or request another page, after checking both lifetimes.
+    observing: (origin, expected) => {
+      const known = info() ?? interruptedSession()
+      if (known) return supervisorOwner(known) === expected
+      return loading() && !inaccessible() && base() === origin && supervisorAccess()
+    },
+    syncHistory: () => void refreshHistory(generation),
+    grant: () => sessionAccount()!,
+    ready: () => !destroyed && !busy() && !connecting() && (running() ? !!runningTarget() : !!info()?.canSend) && online() &&
+      !executionBlocked() && !images.loading() && !files.pending() && !pathReview.pending() && !retention.busy(),
+    ordinaryOnly: () => protectedDraft() || !!retention.current() || !!files.items().length,
+    runningTarget,
+    destination: workTarget,
+    imageRoute: vision.routeKey,
+    history: () => lines().history,
+    control: editor.ready,
+    editor: workEditor,
+    empty: () => !hasDraftContent() && !workReference() && !retention.current() && !recovery.recall() &&
+      !retention.busy() && !pathReview.pending() && !protectedDraft() && !!editor.ready(),
+    take(focus) {
+      recovery.submit()
+      recovery.finish(true)
+      editor.reset()
+      drafts.delete(draftKey())
+      workReference.set(undefined)
+      draft.set("")
+      images.replace([])
+      skillIds.set([])
+      prompt.set("")
+      if (!focus) return
+      const visit = editor.visit()
+      requestAnimationFrame(() => {
+        if (!destroyed && visit === editor.visit() && !panel()) editor.ready()?.focus()
+      })
+    },
+    restore({ text, options, recall }) {
+      draft.set(text)
+      images.replace(options.images ?? [])
+      workReference.set(options.reference)
+      skillIds.set(options.skillIds ?? [])
+      prompt.set(options.prompt ?? "")
+      recovery.recall.set(recall)
+    },
+    async verify(message, active) {
+      if (message.options.images?.length && !await vision.verifyRoute(base(), message.route, active))
+        throw new IngressProblem(reviewImages())
+      if (!active()) throw Error()
+      const fresh = await readSession(target())
+      const allowed = running() ? fresh.running && !fresh.waiting && fresh.executionAllowed : fresh.canSend
+      if (!allowed || !fresh.dialogueRoot || !fresh.permission || !fresh.birth || !fresh.created || !Number.isFinite(Date.parse(fresh.created)) ||
+          message.destination !== workTarget(fresh)) throw Error()
+    },
+    accepted(run) {
+      closeStream?.resumeActivity()
+      if (run && !lines().terminal) {
+        runId.set(run)
+        running.set(true)
+      }
+      refreshCurrent()
+      if (sibling?.base() === base()) void sibling.refreshList()
+    },
+    refresh: refreshCurrent,
+    error: notice.set,
+  }, primary ? primary.supervisor.store : undefined)
+  const quitReview = createExitReview({
+    work: supervisor.exit,
+    interruptions: () => interruptions().concat(companion?.interruptions() ?? []),
+    drafts: saved => temporaryDrafts(saved).concat(peer()?.temporaryDrafts(saved) ?? []),
+  })
   const sameService = (g: number) => !destroyed && g === serviceGeneration
+  // Even a disconnected or interrupted visit may close its window. Bind
+  // that decision to the service and login observed at the time of review.
+  function captureDesktopVisit() {
+    const service = serviceGeneration, account = sessionAccount(), active = account?.()
+    return () => sameService(service) && account === sessionAccount() && active === account?.()
+  }
   function captureAccount() {
     const service = serviceGeneration, visit = connected(), admitted = owner()
     const account = sameAuthorization(base())
@@ -567,29 +782,34 @@ export function createConversation(primary: Primary | false = false, restoreBack
     if (photo && !suspending && !firstDelivery() && !retention.current() && matchesContext() && !files.items().length &&
       (!photoMismatch() || !hasDraftContent())) {
       if (photoMismatch()) drafts.delete(key)
-      else drafts.set(key, { ...photo.before, text: draft(), images: images.items() })
+      else drafts.set(key, {
+        ...photo.before, text: draft(), images: images.items(), quitMark: draftMark(), separateMark: separateMark(),
+      })
       return
     }
+    const submitted = supervisor.restored(suspending)
     drafts.set(key, {
       ...old,
+      quitMark: submitted ? undefined : draftMark(),
+      separateMark: separateMark(),
       firstDelivery: firstDelivery() ?? old?.firstDelivery,
       photo: photoReview(),
       refusedPhotos: refusedPhotos(),
       lifetime: activeLifetime ?? old?.lifetime,
       detached: detached(),
-      recall: recovery.recall(),
+      recall: submitted ? undefined : recovery.recall(),
       checkpoint: suspending ? recovery.checkpoint() : undefined,
-      text: draft(),
-      reference: workReference(),
-      images: images.items(),
+      text: submitted ? "" : draft(),
+      reference: submitted ? undefined : workReference(),
+      images: submitted ? [] : images.items(),
       files: files.items(),
       withdrawn: withdrawals.items(),
       protectedScope: protectedDraft() ? protectedScope() : undefined,
-      skillIds: skillIds(),
+      skillIds: submitted ? [] : skillIds(),
       sideQuestion: sideQuestion(),
       sideIntent: sideIntent(),
       sideQuote: sideQuote(),
-      prompt: prompt(),
+      prompt: submitted ? "" : prompt(),
       pickedModel,
       pickedPermission,
       pickedEffort,
@@ -707,6 +927,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       if (!valid(g) || seq !== infoRead) return
       const previous = observedLifetime(ref.session)
       if (previous && !matchesLifetime(previous, value)) {
+        if (ref.session === DEFAULT_SUPERVISOR_SESSION_ID) supervisor.forget(base(), workOwner(previous))
         // A recycled ID must not inherit a reply, pending command, stream, attachment or send token.
         // Preserve the old text outside the active composer until explicitly copied or dismissed.
         const original = separateDraft(
@@ -723,8 +944,10 @@ export function createConversation(primary: Primary | false = false, restoreBack
         return
       }
       activeLifetime = { birth: value.birth, created: value.created }
-      interruptedWithdrawal = undefined
-      info.set(value)
+      batch(() => {
+        info.set(value)
+        interruptedSession.set(undefined)
+      })
       void recovery.attach()
       if (list().some((item) => item.id === ref.session && item.is_running !== value.running)) {
         list.update((items) =>
@@ -763,7 +986,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
         const temporary = e instanceof BambooResponseError
           ? e.status === 408 || e.status === 429 || e.status >= 500
           : e instanceof TypeError || (e instanceof Error && e.name === "AbortError")
-        interruptedWithdrawal = temporary ? info() ?? interruptedWithdrawal : undefined
+        interruptedSession.set(temporary ? info() ?? interruptedSession() : undefined)
         // A failure of the later active-run lookup says nothing about the session.
         const status = readingSession && e instanceof BambooResponseError ? e.status : undefined
         if (readingSession && !temporary) forgetGoals()
@@ -821,8 +1044,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
   async function loadOlder(more?: (window: HistoryWindow) => boolean) {
     const start = lines().window
     if (!start?.before) return
-    const ref = target(), g = generation, wasOwner = owner()
-    const authorized = () => valid(g) && !connecting() && base() === ref.base && owner() === wasOwner
+    const ref = target(), authorized = sidebarView(ref.session).authorized
     if (!authorized()) return
     const page = await readHistoryPrefix(start, cursor => api.history(ref, cursor), edge => {
       const current = lines().window
@@ -862,8 +1084,8 @@ export function createConversation(primary: Primary | false = false, restoreBack
     clearStream()
     const g = ++generation
     activeLifetime = undefined
-    interruptedWithdrawal = undefined
     batch(() => {
+      interruptedSession.set(undefined)
       editor.reset()
       // Invalidate the previous generation's admission and release its busy state together.
       sessionBusy.set(false)
@@ -889,7 +1111,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
       workReference.set(saved?.reference)
       sideQuestion.set(saved?.sideQuestion ?? "")
       sideIntent.set(saved?.sideIntent)
-      sideQuote.set(saved?.sideQuote ?? "")
+      sideQuote.set(saved?.sideQuote)
       images.replace(saved?.images ?? [])
       files.replace(saved?.files ?? [])
       inaccessible.set(false)
@@ -1010,6 +1232,8 @@ export function createConversation(primary: Primary | false = false, restoreBack
     const key = draftKey(sid)
     if (sid === selected()) remember()
     const previous = drafts.get(key)
+    if (cleared && sid === DEFAULT_SUPERVISOR_SESSION_ID && previous?.lifetime)
+      supervisor.forget(base(), workOwner(previous.lifetime))
     if (cleared && previous) drafts.set(key, { ...previous, id: undefined, signature: undefined })
     if (sid === selected()) {
       if (cleared) forgetGoals()
@@ -1019,6 +1243,8 @@ export function createConversation(primary: Primary | false = false, restoreBack
   function forgetSession(sid: string, deleted: SessionLifetime) {
     peer()?.forgetSession(sid, deleted)
     if (!base() || !sid || destroyed) return
+    if (sid === DEFAULT_SUPERVISOR_SESSION_ID) supervisor.forget(base(), workOwner(deleted))
+    sidebarChecks.forget(sid)
     const key = draftKey(sid)
     drafts.delete(key)
     // A single confirmed deletion names one lifetime. An unbound local
@@ -1038,7 +1264,9 @@ export function createConversation(primary: Primary | false = false, restoreBack
     // individual lifetimes. Only this bulk action removes all their copies.
     if (ids) {
       const gone = new Set(ids)
+      if (gone.has(DEFAULT_SUPERVISOR_SESSION_ID)) supervisor.forget(base())
       for (const sid of gone) {
+        sidebarChecks.forget(sid)
         drafts.delete(draftKey(sid))
         recovery.forget(base(), sid)
         retention.forget(base(), sid)
@@ -1131,18 +1359,29 @@ export function createConversation(primary: Primary | false = false, restoreBack
   // drafts, including copies persisted under the verified identity.
   function detach(interrupted: boolean) {
     const visit = connected()
+    const replaced = interrupted && (!visit || (visit.current() && !visit.sameAccount()))
+    if (admission() === "ordinary") {
+      // A deliberate sign-out invalidates its own grant. Stop observing
+      // this pane before that happens. Never sign out a replacement login.
+      admission.set(undefined)
+      if (interrupted) forgetUnbound("all")
+    }
     if (interrupted && visit?.id && visit.memory === visit.id) {
       remember(true)
+      const work = auxiliary || replaced ? undefined : supervisor.suspend()
       suspended.set(new Map(suspended()).set(visit.id, {
+        interruption: visit.stoppedByApp() ? undefined : Symbol(),
         prefix: draftPrefix(), session: photoReview()?.from.session || selected(), project: projectId(), path: workspacePath(), quick: quickDraft(),
         // Loss of admission hides the copy action before suspension runs.
         // Keep the guard for the old profile even if its editors are empty.
-        unsaved: retention.blocksHandoff() || detached()?.scope === draftPrefix(),
+        work, unsaved: !!work || retention.blocksHandoff() || detached()?.scope === draftPrefix(),
       }))
     }
+    if (!auxiliary) supervisor.forget(base())
     magpieConnection.set(null)
     magpieReview.set(null)
     serviceGeneration++
+    sidebarChecks.reset()
     ++defaultsRead
     if (interrupted) {
       // The host may stay alive while this particular account loses access.
@@ -1170,7 +1409,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     defaultUltra = false
     batch(() => {
       base.set("")
-      connected.set(undefined)
+      admission.set(undefined)
       enter("")
       groups.set([])
       list.set([])
@@ -1180,20 +1419,23 @@ export function createConversation(primary: Primary | false = false, restoreBack
       features.set([])
       total.set(0)
       supportsStateFirst.set(false)
-      panel.set(auxiliary || interrupted ? null : "connection")
+      panel.set(auxiliary || (interrupted && !replaced) ? null : "connection")
+      if (!auxiliary && replaced) notice.set(nativeText("connectionReplaced"))
     })
     if (!interrupted && !auxiliary) void Storage.removeItem(backendKey).catch(() => {})
   }
   effect(() => {
-    if (!admittedHere()) untracked(() => detach(true))
+    if (!admittedHere()) untracked(() => batch(() => detach(true)))
   })
   function disconnect() {
     if (busy() || connecting() || peerLocked()) return
     // Explicit sign-out retires both live editors before dropping credentials.
     // A pane orphaned by loss of its primary connection is only suspended.
     const interrupted = !admittedHere() || (!!primary && primary.base() !== base())
-    if (!interrupted) peer()?.disconnect()
-    detach(interrupted)
+    batch(() => {
+      if (!interrupted) peer()?.disconnect()
+      detach(interrupted)
+    })
   }
   function resumeProfile(origin: string) {
     const id = nativeProfileScope(origin)
@@ -1217,7 +1459,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     }
     const visit = profileVisit(origin)
     if (!visit?.id || !visit.current()) return
-    const sameAccount = sameAuthorization(origin), connection = serviceGeneration
+    const sameAccount = watchAuthorization(origin), connection = serviceGeneration
     const review: CredentialReview = {
       origin,
       suspend: origin === base() && recoverableProfile() === visit.id,
@@ -1292,6 +1534,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
         !auxiliary &&
         !auth?.secret &&
         !auth?.remote &&
+        !hasSignIn(origin) &&
         loopback(origin) &&
         (!base() || base() !== origin || localRecovery())
       const [page, catalog, defaults, last, provider] = await Promise.all([
@@ -1329,6 +1572,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
         retention.forget(origin)
       }
       serviceGeneration++
+      sidebarChecks.reset()
       serviceVersion = version
       defaultModel = defaults?.model
       defaultUltra = provider?.ultra ?? false
@@ -1340,14 +1584,16 @@ export function createConversation(primary: Primary | false = false, restoreBack
         const memory = visit?.id && admitted && (restoreLocal || (primary && primary.recoverableProfile() === visit.id))
           ? visit.id : undefined
         const position = memory ? takeSuspended(memory) : undefined
-        connected.set(visit && {
+        admission.set(visit ? {
           ...visit, owner: admitted, sameAccount, credential, memory: memory ?? visit.ephemeral + "." + serviceGeneration,
-        })
+        } : "ordinary")
         localRecovery.set(restoreLocal)
         base.set(origin)
         owner.set(admitted)
         vision.update(provider)
         capabilities.set(caps)
+        if (position?.work && admitted && restoreLocal && position.prefix === draftPrefix())
+          supervisor.resume(position.work)
         address.set(origin)
         list.set(page.items)
         total.set(page.total)
@@ -1598,9 +1844,9 @@ export function createConversation(primary: Primary | false = false, restoreBack
     // A rejected picture still leaves independent file references reviewable.
     pathReview.drop(references, end)
   }
-  const canSend = () =>
+  const canCompose = (work: boolean) =>
     Boolean(
-      base() && !pathReview.pending() &&
+      base() && !pathReview.pending() && !supervisor.blocked() &&
       !firstBlocked() &&
       !retention.blocksSend() &&
       !photoOffer() &&
@@ -1623,9 +1869,60 @@ export function createConversation(primary: Primary | false = false, restoreBack
       !images.loading() &&
       !busy() &&
       !connecting() &&
-      !running() &&
-      (!selected() || (online() && info()?.canSend)),
+      (work
+        ? runningTarget() && supervisor.channel.binding() && draft().trim() && !draft().trimStart().startsWith("/") &&
+          !protectedDraft() && !retention.current() && !files.items().length && !!editor.ready()
+        : !running() && (!selected() || (online() && info()?.canSend))),
     )
+  const canSend = () => canCompose(false)
+  const canSendWork = () => canCompose(true)
+  function sendWork() {
+    const binding = supervisor.channel.binding()
+    if (binding && canSendWork()) void submitDraft(binding)
+  }
+  // Include the visit, not just the displayed session id. Replacing a
+  // session or reconnecting to the same address invalidates pending reads.
+  function sideTarget(seen = info()) {
+    if (destroyed || !owner() || !base() || !selected() || selected() === DEFAULT_SUPERVISOR_SESSION_ID ||
+        !features().includes(SIDE_CHAT_FEATURE) || localText() || connecting() || !seen?.dialogueRoot ||
+        !seen.created || !Number.isFinite(Date.parse(seen.created)) || !seen.expectedRootMode) return ""
+    return JSON.stringify([generation, fileTarget(seen)])
+  }
+  function askInSide(row: TranscriptRow, selection?: string) {
+    if (!sideTarget() || busy() || loading() || executionBlocked() || sideIntent()) return
+    const committed = rows().find(item => item.id === row.id && item.historyIndex === row.historyIndex)
+    if (!committed || committed.content !== row.content) return
+    const next = sideReference(committed, lines().window?.ids, selection)
+    if (!next) return
+    const previous = sideQuote()
+    if (previous && !matchesReference(previous, next)) {
+      notice.set(l(
+        "侧聊已有引用，请先移除原引用。", "Remove the existing side chat quote first.",
+        "側聊已有引用，請先移除原引用。", "先にサイドチャットの引用を削除してください。",
+        "Retirez d’abord la citation existante de l’aparté.", "पहले साइड चैट से मौजूदा उद्धरण हटाएँ।",
+      ))
+    } else sideQuote.set(next)
+    inspect("side")
+  }
+  function sideDraftReady() {
+    return !!sideTarget() && !!editor.ready() && !locked() && !loading() && !executionBlocked() &&
+      !retention.busy() && !retention.blocksSend() && !retention.current() && !detachedDraft() &&
+      matchesContext() && !contextOpen() && !recovery.canRestore() && !images.items().length && !files.items().length &&
+      !draft().trimStart().startsWith("/")
+  }
+  function appendSideQuote(scope: string, before: string, answer: string, floating: boolean) {
+    const input = editor.ready()
+    if (!input || !scope || scope !== sideTarget() || !sideDraftReady() || before !== draft() || !answer.trim()) return false
+    const value = appendSideAnswer(before, answer)
+    applyDraft({ text: value, images: [], files: [] })
+    if (floating) dock.close()
+    notice.set(tr("side_chat_added_to_draft"))
+    // NSH orders the caret command after the text and panel changes. Waiting for
+    // a frame would lose the next key or take focus back from a newer edit.
+    if (editor.ready() === input && sideTarget() === scope && !locked() && draft() === value &&
+        (!panel() || (panel() === "session" && inspectorTab() === "side"))) input.focus()
+    return true
+  }
   function personalTarget() {
     const seen = info()
     if (destroyed || !base() || selected() !== DEFAULT_SUPERVISOR_SESSION_ID || !owner() || connecting() ||
@@ -1649,8 +1946,12 @@ export function createConversation(primary: Primary | false = false, restoreBack
     return true
   }
   async function send() {
-    if (pathReview.pending() || images.loading()) return
-    if (busy() || connecting() || running() || executionBlocked() || files.pending() || retention.blocksSend() || firstBlocked()) return
+    if (pathReview.pending() || images.loading() || supervisor.blocked()) return
+    if (running()) {
+      if (info()?.mode === "ultra" || workReference()) sendWork()
+      return
+    }
+    if (busy() || connecting() || executionBlocked() || files.pending() || retention.blocksSend() || firstBlocked()) return
     const input = draft().trim()
     if (photoOffer() || (photoReview() && !canSend())) return
     if (files.items().length && /^\/(compact|workflow|side|loop|goal)(?:\s|$)/i.test(input)) {
@@ -1711,7 +2012,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
         return
       }
       if (/^\/side(?:\s|$)/i.test(input)) {
-        if (!features().includes("session_side_chat")) {
+        if (!features().includes(SIDE_CHAT_FEATURE)) {
           notice.set("此服务不支持侧聊")
           return
         }
@@ -1756,7 +2057,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     if (!canSend()) return
     await submitDraft()
   }
-  function preparedSend() {
+  function preparedSend(work = false) {
     const original = draft(),
       reviewed = files.items(),
       text = fileMessage(original, reviewed),
@@ -1771,7 +2072,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     const destination = fileTarget()
     // Bamboo treats a bound Ultra Supervisor as ticket ingress, even without
     // a thread ID. That endpoint rejects the ordinary Root precondition.
-    const ordinaryPhoto = images.items().length && !workReference() &&
+    const ordinaryPhoto = images.items().length && !work && !workReference() &&
       !(oldSid === "bamboo-default-supervisor" && info()?.mode === "ultra")
     const options = {
       expectedRootMode: oldSid && (guarded || ordinaryPhoto) ? info()?.expectedRootMode : undefined,
@@ -1801,10 +2102,20 @@ export function createConversation(primary: Primary | false = false, restoreBack
     ])
     return { original, reviewed, text, oldSid, key, guarded, destination, options, sig, inheritedUpload, policyChanged }
   }
-  async function submitDraft() {
-    const { original, reviewed, text, oldSid, key, guarded, destination, options, sig, inheritedUpload, policyChanged } = preparedSend()
+  async function submitDraft(runningWork?: WorkBinding) {
+    const { original, reviewed, text, oldSid, key, guarded, destination, options, sig, inheritedUpload, policyChanged } = preparedSend(!!runningWork)
     const old = drafts.get(key)
     const id = old?.signature === sig && old.id ? old.id : crypto.randomUUID()
+    if (oldSid === DEFAULT_SUPERVISOR_SESSION_ID && !guarded && !retention.current() &&
+        (runningWork || options.reference || info()?.mode === "ultra")) {
+      const current = captureVisit(), source = editor.ready(), draftIdentity = workEditor()
+      if (await supervisor.submit({
+        id, text, options, destination: workTarget(), recall: recovery.recall(), route: vision.routeKey(),
+      }, undefined, runningWork)) return
+      if (!current() || !source || source !== editor.ready() || draftIdentity !== workEditor() ||
+          destination !== fileTarget() || !canSend() || retention.current() || protectedDraft()) return
+    }
+    if (runningWork) return
     if (options.images.length && exceedsChatLimit(api.chatRequest(oldSid || undefined, text, id, options))) {
       notice.set(tr("image_request_rejected"))
       return
@@ -2051,50 +2362,98 @@ export function createConversation(primary: Primary | false = false, restoreBack
     draftPermission.set(mode)
     return true
   }
-  async function sidebar(sid: string, edit: SidebarEdit) {
+  function sidebarRow(sid: string) {
+    return sidebarTarget(base(), list(), sid, visibleLifetime(sid))
+  }
+  function sidebarView(sid: string): SidebarView {
+    // Drafts can survive a new visit to the same profile. Bind edits and
+    // their receipts to the live authorization at the start of this visit.
+    const g = generation, service = serviceGeneration, origin = base(), wasOwner = owner()
+    const indexAtStart = listRead, detailAtStart = infoRead
+    const visit = profileVisit(origin), sameAccount = watchAuthorization(origin)
+    const connected = () => sameService(service) && base() === origin && owner() === wasOwner &&
+      admittedHere() && sameAccount() && (!visit || visit.current())
+    const authorized = () => valid(g) && !connecting() && connected()
+    const target = sidebarRow(sid)
+    return {
+      target,
+      participates: !!target || sid === selected() || !!visibleLifetime(sid) || list().some(row => row.id === sid),
+      connected,
+      authorized,
+      detail: () => sid === selected() ? info() : null,
+      current: () => {
+        // Only supersede a read issued before this operation. A later index or
+        // selected detail may still reveal a replacement, even if it is slow.
+        if (!authorized() || indexAtStart !== listRead || (sid === selected() && detailAtStart !== infoRead)) return false
+        const latest = sidebarRow(sid)
+        return sameTarget(target, latest) && target?.witnessed === latest?.witnessed &&
+          target?.title_version === latest?.title_version &&
+          target?.title_generated === latest?.title_generated
+      },
+      publish: ({ snapshot, fields }, readOnly) => {
+        sidebarChecks.remember(sid, snapshot, connected)
+        // Keep loaded pages. An older index request must not undo the confirmed row.
+        ++listRead
+        list.update((items) => items.map((s) => (s.id === sid ? { ...s, ...fields } : s)))
+        if (sid !== selected()) return
+        if (info() && activeLifetime) {
+          ++infoRead
+          activeLifetime = { birth: snapshot.birth, created: snapshot.created }
+          info.set(snapshot)
+        } else if (!readOnly) {
+          // An edit receipt cannot validate a restored draft or pending mode
+          // recovery. A manual check must never initiate a recovery POST.
+          void refreshInfo(g)
+        }
+      },
+    }
+  }
+  function sidebarPeer(sid: string) {
+    const other = peer()?.sidebarView(sid)
+    return other?.participates ? other : undefined
+  }
+  const sidebarChecks = createSidebarChecks({
+    view: sidebarView, peer: sidebarPeer, target: sidebarRow,
+    offPage: ({ session, birth, created }) => {
+      if (list().length >= total() || list().some(row => row.id === session)) return false
+      const seen = visibleLifetime(session)
+      return !seen || (seen.birth === birth && seen.created === created)
+    },
+    blocked: () => busy() || connecting() || peerLocked(),
+  })
+  async function sidebar(sid: string, edit: SidebarEdit, view = sidebarView(sid)) {
     const g = generation
-    if (busy() || connecting() || !base() || !list().some((s) => s.id === sid)) return false
+    if (busy() || peerLocked() || !base() || !view.authorized() || sidebarChecks.has(sid)) return false
+    const split = sidebarPeer(sid), detailAtStart = infoRead
+    let submitted: SidebarCheck | undefined
     sessionBusy.set(true)
     notice.set("")
     try {
-      const listed = list().find((item) => item.id === sid)
-      const seen = observedLifetime(sid)
-      const fresh = await editSidebar(
-        { base: base(), session: sid },
-        edit,
-        seen,
-        listed?.created_at,
-        () => valid(g),
-      )
-      if (!valid(g)) return false
-      if (sid === selected()) {
-        if (info() && activeLifetime) {
-          ++infoRead
-          activeLifetime = { birth: fresh.birth, created: fresh.created }
-          info.set(fresh)
-        } else {
-          // A sidebar receipt cannot validate a restored draft or replace a pending mode recovery.
-          await refreshInfo(g)
-          if (!valid(g)) return false
-        }
-      }
-      list.update((items) => items.map((s) => (s.id === sid ? { ...s, ...edit } : s)))
-      if (peer()?.selected() === sid) peer()?.refreshCurrent()
-      else void peer()?.refreshList()
-      void refreshList()
+      const receipt = await editSidebar(view, split, edit, check => { submitted = check })
+      verifySidebarVersion(receipt, view, split)
+      batch(() => {
+        view.publish(receipt)
+        split?.publish(receipt)
+      })
       return true
     } catch (e) {
-      if (valid(g)) {
-        notice.set(messageOf(e))
-        if (sid === selected()) await refreshInfo(g)
+      if (view.authorized()) {
+        const message = messageOf(e)
+        notice.set(message)
+        if (submitted) sidebarChecks.add(submitted, view, () => {
+          if (valid(g) && notice() === message) notice.set("")
+        })
+        if (e instanceof SidebarChanged && sid === selected() && infoRead === detailAtStart) await refreshInfo(g)
       }
       return false
     } finally {
       if (valid(g)) sessionBusy.set(false)
     }
   }
-  const rename = (sid: string, title: string) =>
-    title.trim() ? sidebar(sid, { title: title.trim() }) : Promise.resolve(false)
+  const beginRename = (sid: string) => {
+    const view = sidebarView(sid)
+    return (name: string) => name.trim() ? sidebar(sid, { title: name.trim() }, view) : Promise.resolve(false)
+  }
   const pin = (sid: string, pinned: boolean) => sidebar(sid, { pinned })
   function chooseModel(model: PickerModelRef) {
     if (selected()) void save({ model })
@@ -2161,27 +2520,35 @@ export function createConversation(primary: Primary | false = false, restoreBack
       .catch(() => {})
   return {
     preferences,
+    supervisor,
+    quitReview,
     goalMemory,
     resumeProfile,
     reviewCredentials,
     recoverableProfile,
+    supervisorKey,
     forgetSuspended,
+    interruptions,
+    temporaryDrafts,
     dock,
     localText,
     photoReview, photoOffer, photoMismatch, separateDraftKind, canMovePhotos, movePhotos, canReturnPhotos, returnPhotos, canStagePhotos,
     localRecovery,
     reviewRoom,
     flushForReturn: recovery.flush,
+    flushForQuit,
     unsavedForHandoff,
     retention,
     firstDelivery,
     firstBlocked,
     discardFirstDelivery,
     withdrawals,
+    captureAccount,
+    captureDesktopVisit,
     captureVisit,
-    withdrawalWitness: () => interruptedWithdrawal,
+    interruptedSession,
     protectedDraft,
-    editor,
+    editor, sideTarget, sideDraftReady, appendSideQuote, askInSide,
     personalTarget, personalBlock, fillPersonalDraft,
     textSaveFailed: recovery.saveFailed,
     priorText: recovery.priorText,
@@ -2216,6 +2583,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
     command,
     owner,
     capabilities,
+    sessionAccess,
     magpieReview,
     features,
     projectId,
@@ -2230,6 +2598,12 @@ export function createConversation(primary: Primary | false = false, restoreBack
     palette,
     images,
     imageStatus: vision.status,
+    canPreviewImages: () => !destroyed && admittedHere() && owner() && !localText(),
+    imageRequestStatus: () => {
+      const image = lines().activity?.image
+      if (!image || localText() || !admittedHere() || (runId() && image.run !== runId())) return
+      return image.status
+    },
     checkImages,
     files,
     canDiscardFiles,
@@ -2253,7 +2627,9 @@ export function createConversation(primary: Primary | false = false, restoreBack
     forgetSession,
     historyLifetimes,
     hasDetachedDraft,
-    rename,
+    beginRename,
+    sidebarView,
+    sidebarChecks,
     pin,
     permission,
     choosePermission,
@@ -2285,6 +2661,8 @@ export function createConversation(primary: Primary | false = false, restoreBack
     todoError,
     taskLoading,
     canSend,
+    canSendWork,
+    sendWork,
     send,
     stop,
     monitoredCommand,

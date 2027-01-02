@@ -1,12 +1,18 @@
 // The harness supplies isolated storage and network fixtures.
 import { createPreferences } from "./preferences"
-import { mount, Scroll, signal, Text, View } from "nsh"
+import { host, mount, Scroll, signal, Text, View } from "nsh"
+import { signIn } from "./Transport"
 import { ProviderSettings } from "./ProviderSettings"
 import { installTheme } from "../lotus-theme"
 function Fixture() {
   const prefs = createPreferences()
   const tab = signal("")
-  const ready = signal(false)
+  const owner = signal(true), other = signal(false)
+  const ready = signal(false), replaced = signal(false)
+  async function replace() {
+    await signIn("http://127.0.0.1:19329", { remote: false, method: "device", secret: "" })
+    replaced.set(true)
+  }
   const dirty = signal(false),
     saved = signal(0)
   return (
@@ -27,11 +33,21 @@ function Fixture() {
         </If>
         <Text>{(dirty() ? "edited" : "clean") + "-" + saved()}</Text>
       </View>
-      <Scroll class="flex-1">
+      <If when={host.params.switchHost === true}>
+        <View class="flex-row gap-4">
+          <View testID="replace-provider-login" onPress={() => void replace()}>
+            <Text>{replaced() ? "Replaced" : "Login"}</Text>
+          </View>
+          <View testID="switch-provider-host" onPress={() => other.set(!other())}><Text>Host</Text></View>
+          <View testID="toggle-provider-owner" onPress={() => owner.set(!owner())}><Text>Owner</Text></View>
+        </View>
+      </If>
+      <Scroll testID="provider-scroll" class="flex-1">
         <ProviderSettings
           magpie
           tab={tab()}
-          base="http://127.0.0.1:19329"
+          base={other() ? "http://127.0.0.1:19330" : "http://127.0.0.1:19329"}
+          owner={owner()}
           onModelReady={() => ready.set(true)}
           onDirty={(value) => dirty.set(value)}
           onSaved={() => saved.set(saved() + 1)}

@@ -1,4 +1,5 @@
-import { expect, open, test } from "nsh/test"
+import { expect, open, test, type OpenOptions } from "nsh/test"
+import { actorSnapshotFixture, actorSnapshotV2Fixture } from "../../src/test/fixtures/actorSnapshot"
 import { diffRows } from "../lotus-kit"
 
 const base = "http://127.0.0.1:19383",
@@ -37,8 +38,13 @@ const tasks = [
 ]
 const long = "const value = " + "word ".repeat(70)
 const diff = ["--- a/layout.ts", "+++ b/layout.ts", "@@ -8,3 +11,4 @@", "-old", "+new", "+" + long, " ", " done"]
-const change = 'id:review-["root","run",1,"call"]'
-function start(read = () => tasks, truncated = false) {
+const change = "id:review-file-0"
+function start(
+  read = () => tasks,
+  truncated = false,
+  extra: Exclude<NonNullable<OpenOptions["network"]>, string> = {},
+  fixture = "./App.tsx",
+) {
   const messages = [
     { id: "question", role: "user", content: "Update layout", created_at },
     {
@@ -68,7 +74,7 @@ function start(read = () => tasks, truncated = false) {
     },
     { id: "answer", role: "assistant", content: "Updated", created_at },
   ]
-  return open("./App.tsx", {
+  return open(fixture, {
     platform: "macos",
     width: 1380,
     height: 1030,
@@ -86,7 +92,52 @@ function start(read = () => tasks, truncated = false) {
         body: { session_id: "root", messages, is_delta: false, total_message_count: messages.length },
       },
       [api + "respond/root/pending"]: { body: { has_pending_question: false } },
+      ...extra,
     },
+  })
+}
+
+for (const recovery of ["same", "denied", "missing", "changed workspace"]) {
+  test("a review note waits for confirmed session details after a background refresh · " + recovery, async () => {
+    let status = 200, current = session
+    const app = await start(undefined, false, {
+      [api + "sessions/root"]: () => status === 200
+        ? { headers: { etag: '"1"' }, body: { session: current } }
+        : { status },
+    }, "./ProjectGoalRefreshFixture.tsx")
+    await app.waitFor("text:Updated")
+    await app.press("id:inspector")
+    await app.waitFor("id:workbench-tab")
+    await app.press("id:workbench-tab")
+    await app.press("text:审查更改")
+    await app.waitFor(change)
+    await app.press(change)
+    await app.press("id:mark-reviewed")
+    await app.press("id:review-discuss")
+    await app.type("id:review-note", "Verify spacing")
+    for (const failure of [503, recovery === "denied" ? 403 : recovery === "missing" ? 404 : 429]) {
+      status = failure
+      await app.keyboard.press("mod+u")
+      await app.waitUntil(() => app.texts().some(label => label.includes("HTTP " + failure)))
+      await app.waitFor("id:review-unavailable")
+      expect(app.count("id:review-note") + app.count(change) + app.count("id:review-comment")).toBe(0)
+    }
+    if (recovery === "changed workspace") current = { ...session, workspace_path: "/elsewhere" }
+    status = 200
+    await app.keyboard.press("mod+u")
+    await app.waitFor(change)
+    const same = recovery === "same"
+    expect(app.texts().join("").includes(same ? "已看 1 / 1" : "已看 0 / 1")).toBe(true)
+    if (same) {
+      await app.waitFor("id:review-note")
+      expect(app.value("id:review-note")).toBe("Verify spacing")
+    } else {
+      expect(app.count("id:review-note")).toBe(0)
+      await app.press(change)
+      await app.press("id:review-discuss")
+      expect(app.value("id:review-note")).toBe("")
+    }
+    expect(app.requests().every(r => r.method === "GET")).toBe(true)
   })
 }
 
@@ -258,3 +309,71 @@ for (const partial of [false, true]) {
     },
   )
 }
+
+test("real inspector opens a read-only agent hierarchy without changing the main draft", async () => {
+  const app = await start(undefined, false, {
+    [api + "bootstrap"]: { body: {
+      schema_version: 1, server: { product: "bamboo" }, api: { canonical_base_path: "/api/v1" },
+      auth: { policy: "open", password_enabled: false, device_auth_enabled: false, request_state: "local_bypass" },
+    } },
+    [api + "actors/root/snapshot?subtree_id=root"]: {
+      headers: { "content-type": "application/vnd.bamboo.actor-snapshot.v2+json" },
+      body: actorSnapshotV2Fixture("stop_unconfirmed"),
+    },
+    [api + "sessions/root/orchestration"]: { body: { session_id: "root" } },
+  })
+  await app.waitFor("text:Updated")
+  await app.type("id:message-input", "unfinished text")
+  await app.press("id:inspector")
+  await app.waitFor("id:workbench-tab")
+  await app.press("id:workbench-tab")
+  await app.press("text:子代理")
+  await app.waitFor("id:actor-status-actor-0")
+  expect(app.texts().some(label => label.includes("停止待确认"))).toBe(true)
+  await app.press("id:process-plan")
+  await app.waitFor("text:暂无流程计划")
+  await app.press("id:close-panel")
+  await app.waitFor("id:message-input")
+  expect(app.value("id:message-input")).toBe("unfinished text")
+  expect(app.requests().every(r => r.method === "GET")).toBe(true)
+})
+
+test("the workbench counts already verified pending children once and does not start its own approval reads", async () => {
+  const request = {
+    parent_session_id: "root", child_session_id: "actor-0", request_id: "approval", child_attempt: 1,
+    version: 11, tool_name: "Write", permission: "edit", resource: "local.txt", state: "pending",
+  }
+  const app = await start(undefined, false, {
+    [api + "bootstrap"]: { body: {
+      schema_version: 1, server: { product: "bamboo" }, api: { canonical_base_path: "/api/v1" },
+      auth: { policy: "open", password_enabled: false, device_auth_enabled: false, request_state: "local_bypass" },
+    } },
+    [api + "subagents/snapshot"]: { body: { schema_version: 1, approvals: [
+      request,
+      { ...request, request_id: "retry", child_attempt: 2 },
+      { ...request, request_id: "new", child_session_id: "actor-2" },
+      { ...request, request_id: "other", child_session_id: "actor-1", parent_session_id: "other" },
+      { ...request, request_id: "done", child_session_id: "actor-3", state: "delivered" },
+    ] } },
+    [api + "actors/root/snapshot?subtree_id=root"]: {
+      headers: { "content-type": "application/json" }, body: actorSnapshotFixture("root", 8),
+    },
+  })
+  const reads = () => app.requests().filter(r => r.url === api + "subagents/snapshot").length
+  await app.waitFor('id:approve-["root","actor-0",1,"approval"]')
+  const before = reads()
+  await app.press("id:inspector")
+  await app.waitFor("id:workbench-tab")
+  await app.press("id:workbench-tab")
+  await app.press("text:子代理")
+  await app.waitFor("id:actor-fold-root")
+  await app.press("id:actor-fold-root")
+  await app.waitFor("text:已折叠 8 名 · 待授权 2")
+  await app.press("id:actor-filter-attention")
+  expect(app.shows("id:child-messages-actor-0")).toBe(true)
+  expect(app.shows("id:child-messages-actor-2")).toBe(true)
+  expect(app.count("id:child-messages-actor-3")).toBe(0)
+  expect(app.count("id:child-messages-actor-1")).toBe(0)
+  expect(reads()).toBe(before)
+  expect(app.requests().every(r => r.method === "GET")).toBe(true)
+})

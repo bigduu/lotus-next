@@ -55,9 +55,15 @@ async function arrange(pane: Pane, missing: Missing) {
   return { app, state, editor }
 }
 
+// Protected actions must stay disabled, so wait only for their controls to mount.
+async function openRowMenu(app: App) {
+  await app.press("id:more-one")
+  await app.waitFor("id:actions-one-delete")
+}
+
 async function openAction(app: App, action: "row" | "delete" | "pin") {
   if (action === "row") {
-    await app.press("id:more-one")
+    await openRowMenu(app)
     if (!app.enabled("id:actions-one-delete")) {
       await app.press("id:more-one")
       return false
@@ -65,15 +71,34 @@ async function openAction(app: App, action: "row" | "delete" | "pin") {
     await app.press("id:actions-one-delete")
   } else {
     await app.press("id:select-sessions")
+    await app.waitFor("id:select-session-one")
     if (!app.enabled("id:select-session-one")) {
+      await app.waitFor("id:batch-cancel")
       await app.press("id:batch-cancel")
+      await app.waitFor("id:session-one")
       return false
     }
     await app.press("id:select-session-one")
+    await app.waitUntil(() => app.shows("id:batch-actions") && app.enabled("id:batch-actions"))
     await app.press("id:batch-actions")
-    await app.press("id:batch-" + action)
+    const option = "id:batch-" + action
+    await app.waitFor(option)
+    const row = app.layout(option)!
+    expect(row.hidden || row.clipped).toBe(false)
+    expect(row.width > 0 && row.height >= 32).toBe(true)
+    if (action === "pin") {
+      // On a locked Mac, NSH 0.11.1 can deliver a center press above the first row.
+      await app.press(option, { position: { x: row.width / 2, y: row.height * 0.75 } })
+    } else await app.press(option)
   }
   await app.waitFor("id:confirm")
+  if (action !== "row") {
+    const labels = app.texts()
+    expect(app.texts("id:confirm")).toEqual([action === "pin" ? "确认置顶" : "确认删除"])
+    expect(labels.includes(action === "pin" ? "置顶 1 个会话" : "删除 1 个会话")).toBe(true)
+    expect(labels.some(text => text.endsWith("First session · one"))).toBe(true)
+    expect(writes(app)).toEqual([])
+  }
   return true
 }
 
@@ -115,6 +140,9 @@ for (const pane of ["unseen", "parked"] as const)
     await app.press("id:confirm")
     await app.waitUntil(() => !app.shows("id:confirm"))
     expect(writes(app)).toEqual(["PATCH"])
+    const patch = app.requests().find(r => r.method === "PATCH")!
+    expect(patch.url).toBe(url)
+    expect(JSON.parse(patch.body!)).toEqual({ pinned: true })
     expect(app.shows("text:已确认 0 项，跳过 0 项，未确认 1 项")).toBe(true)
   })
 
@@ -137,7 +165,7 @@ test("an empty lifetime survives parking and separates the main and side drafts 
   await app.waitUntil(() => app.count("text:First session") === 2)
   expect(app.value("id:main-text")).toBe("")
   expect(app.shows("id:copy-detached")).toBe(true)
-  await app.press("id:more-one")
+  await openRowMenu(app)
   expect(app.enabled("id:actions-one-delete")).toBe(false)
   await app.press("id:more-one")
   await app.press("id:drop-detached")
@@ -152,7 +180,7 @@ test("an editor with no successful detail can still bind on its first successful
   await app.press("id:session-one")
   await app.waitUntil(() => app.count("text:First session") === 2)
   expect(app.shows("id:drop-detached")).toBe(false)
-  await app.press("id:more-one")
+  await openRowMenu(app)
   expect(app.enabled("id:actions-one-delete")).toBe(true)
   expect(writes(app)).toEqual([])
 })

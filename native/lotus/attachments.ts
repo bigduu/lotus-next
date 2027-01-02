@@ -9,7 +9,7 @@ export interface Attachment {
   base64: string
 }
 export const fileLimit = 10 * 1024 * 1024
-const countLimit = 8
+export const imageCountLimit = 8
 export const supportedImage = /^image\/(png|jpe?g|webp|gif)$/i
 
 // The same raster group as desktop chat. SVG source files stay references.
@@ -19,7 +19,7 @@ export function imageTypeForName(name: string) {
 }
 
 export function checkImageCount(total: number) {
-  if (total > countLimit) throw Error(l(
+  if (total > imageCountLimit) throw Error(l(
     "一次最多添加 8 张图片", "Attach up to 8 images.", "一次最多新增 8 張圖片",
     "画像は最大 8 枚です。", "Ajoutez jusqu’à 8 images.", "अधिकतम 8 चित्र जोड़ें।",
   ))
@@ -61,7 +61,7 @@ export async function attachImages(current: Attachment[], files: File[]): Promis
 
 export function imageDraft(
   identity: () => string,
-  locked: { add(): boolean; remove(): boolean },
+  locked: { start(): boolean; complete(): boolean; remove(): boolean },
   report: (message: string) => void,
 ) {
   const items = signal<Attachment[]>([]),
@@ -87,7 +87,7 @@ export function imageDraft(
     read: (current: Attachment[], valid: () => boolean) => Promise<Attachment[] | undefined>,
     active?: () => boolean,
   ) {
-    if (loading() || locked.add() || (active && !active())) return false
+    if (loading() || locked.start() || (active && !active())) return false
     const key = identity(),
       seq = ++revision
     const valid = () => seq === revision && key === identity() && (!active || active())
@@ -96,7 +96,7 @@ export function imageDraft(
     report("")
     try {
       const result = await read(items(), valid)
-      if (result && valid() && !locked.add()) items.set(result)
+      if (result && valid() && !locked.complete()) items.set(result)
     } catch (err) {
       if (valid()) report(err instanceof Error ? err.message : "无法读取图片")
     } finally {
@@ -110,7 +110,7 @@ export function imageDraft(
   function add(files?: File[]) {
     return load(async (current, valid) => {
       const selected = files ??
-        (await Picker.pickImages({ multiple: true, limit: countLimit, maxDimension: 4096, quality: 0.94 })).map(p => p.file)
+        (await Picker.pickImages({ multiple: true, limit: imageCountLimit, maxDimension: 4096, quality: 0.94 })).map(p => p.file)
       if (selected.length && valid()) return attachImages(current, selected)
     })
   }

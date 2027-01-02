@@ -77,15 +77,15 @@ export function createProjectScan(projectId: Accessor<string>, options: { pollWh
     target.read = read
     try {
       const result = await apiClient.getOnce<ScanStatus>(path(target.id), { signal: read.signal })
-      if (current(target) && !read.signal.aborted && result.project_id === target.id) {
-        setStatus(result)
+      if (current(target) && !read.signal.aborted) {
+        setStatus(result.project_id === target.id ? result : null)
         setUnsupported(false)
         setError(null)
       }
     } catch (failure) {
       if (!current(target) || read.signal.aborted) return
+      setStatus(null)
       if (isApiError(failure) && [404, 405].includes(failure.status)) {
-        setStatus(null)
         setUnsupported(true)
         setError(null)
       } else {
@@ -143,7 +143,10 @@ export function createProjectScan(projectId: Accessor<string>, options: { pollWh
     sending,
     command,
     refresh() {
-      if (scope) void refresh(scope)
+      if (!scope) return
+      // Invalidate the old dispatch before dependent session reads restart.
+      setStatus(null)
+      void refresh(scope)
     },
   }
 }

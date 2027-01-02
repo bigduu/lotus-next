@@ -23,6 +23,9 @@ const featureEntries = [
   ["src/solid/shell/ImagePreviewDialog.tsx", "ImagePreviewDialog"],
   ["src/solid/shell/WorkspacePicker.tsx", "WorkspacePicker"],
   ["src/solid/workspace/NewChatWorktreeControl.tsx", "NewChatWorktreeControl"],
+  ["src/solid/schedules/ScheduleRuns.tsx", "ScheduleRuns"],
+  ["src/solid/chat/QuickTaskEntry.tsx", "QuickTaskEntry"],
+  ["src/solid/workbench/work/ChatTicketWork.tsx", "ChatTicketWork"],
   ["src/solid/workbench/work/SupervisorOverview.tsx", "SupervisorOverview"],
   ["src/solid/workbench/browser/BrowserPane.tsx", "BrowserPane"],
   ["src/solid/composer/ComposerEditor.tsx", "ComposerEditor"],
@@ -182,13 +185,25 @@ describe("ordinary-chat production bundle budget", () => {
     expect(report.missingSettingsOwnedModules).toEqual([])
     expect(report.missingSettingsOwnedPackages).toEqual([])
     expect(report.optionalFeatures.every((feature) => !feature.inStartupClosure)).toBe(true)
-    // Freeze the pako level/header contract so the Node 22/24 CI matrix proves
-    // identical deterministic gzip accounting rather than merely passing a
-    // generous ceiling with different compressor output.
+    // Pin the pako level and header so changes to gzip accounting are visible
+    // even when the compressed bundle stays within budget.
     expect(report.javascript).toEqual({ rawBytes: 104, gzipBytes: 224 })
     expect(report.css).toEqual({ rawBytes: 17, gzipBytes: 37 })
     expect(report.codeHighlighting.rawBytes).toBe(24)
     expect(findBundleBudgetViolations(report)).toEqual([])
+  })
+
+  it("rejects independently cached dependencies on retryable Work and schedule history entries", async () => {
+    const directory = await createFixture()
+    const file = path.join(directory, "asset-manifest.json")
+    const manifest = JSON.parse(await readFile(file, "utf8"))
+    manifest["src/solid/schedules/ScheduleRuns.tsx"].imports.push("src/solid/settings/SettingsPage.tsx")
+    manifest["src/solid/workbench/work/ChatTicketWork.tsx"].imports.push("src/solid/project-work/ProjectWorkBoard.tsx")
+    await writeFile(file, JSON.stringify(manifest))
+    expect(findBundleBudgetViolations(analyzeBundleBudget(directory))).toEqual([
+      "ScheduleRuns retry depends on unloaded chunks: src/solid/settings/SettingsPage.tsx.",
+      "ChatTicketWork retry depends on unloaded chunks: src/solid/project-work/ProjectWorkBoard.tsx.",
+    ])
   })
 
   it("budgets highlighter imports that are additional to startup and plain Markdown", async () => {
@@ -254,6 +269,14 @@ describe("ordinary-chat production bundle budget", () => {
     "src/solid/workbench/browser/createBrowserSession.ts",
     "src/services/browser/BrowserService.ts",
     "src/services/tickets/projectBoard.ts",
+    "src/services/tickets/client.ts",
+    "src/services/tickets/availability.ts",
+    "src/services/tickets/state.ts",
+    "src/services/tickets/workTimeline.ts",
+    "src/solid/workbench/work/createTicketWork.ts",
+    "src/solid/workbench/work/conversationTicket.ts",
+    "src/solid/workbench/work/ChatTicketWork.tsx",
+    "src/solid/workbench/work/TicketWorkAvailability.tsx",
     "src/solid/project-work/ProjectWorkBoard.tsx",
     "src/solid/settings/SettingsPage.tsx",
     "src/solid/workbench/ReviewPane.tsx",
@@ -263,7 +286,11 @@ describe("ordinary-chat production bundle budget", () => {
     "src/solid/shell/ImagePreviewDialog.tsx",
     "src/solid/shell/WorkspacePicker.tsx",
     "src/solid/workspace/NewChatWorktreeControl.tsx",
+    "src/solid/chat/QuickTaskEntry.tsx",
+    "src/solid/ui/searchable-picker.tsx",
+    "src/solid/ui/command.tsx",
     "src/solid/workspace/NewChatWorktreeControl.tsx?worktree-retry",
+    "src/solid/chat/QuickTaskEntry.tsx?quick-task-retry",
     "src/solid/workbench/browser/BrowserPane.tsx",
     "src/services/plugin/PluginService.ts",
     "src/services/metrics/MetricsService.ts",

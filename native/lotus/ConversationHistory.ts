@@ -122,6 +122,7 @@ export function parseConversationHistory(
       } else {
         if (!call.failed) visibleResult?.(call, text, start + i)
         call.result = excerpt(text)
+        if (call.result !== text) call.resultTruncated = true
         call.images = images(target, parts)
       }
       calls.delete(call.id)

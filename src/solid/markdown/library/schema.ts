@@ -1,4 +1,4 @@
-import type { TaskItemStatus } from "@services/chat/AgentService"
+import type { TaskItemStatus } from "../../../services/chat/taskStatus"
 import { readDataBlock, type DataBlock } from "./data/model"
 
 export const taskStates = ["completed", "in_progress", "blocked", "pending"] as const satisfies readonly TaskItemStatus[]
