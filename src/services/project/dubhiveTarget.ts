@@ -16,3 +16,18 @@ export function dubhiveTarget(client: DubhiveClient | undefined): string {
     return ""
   }
 }
+
+export function boardLaunch({ url, code }: { url: string; code: string }, caller: string, embedded: boolean) {
+  const target = new URL(url)
+  const parent = new URL(caller)
+  if (target.origin !== url || target.protocol !== "http:" || !target.port || target.port === "0" ||
+      target.hostname !== (embedded ? parent.hostname : "127.0.0.1") ||
+      !["localhost", "127.0.0.1"].includes(target.hostname) || typeof code !== "string" ||
+      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(code) || target.origin === parent.origin) {
+    throw Error("Invalid local board")
+  }
+  target.pathname = "/lotus-launch.html"
+  if (embedded) target.searchParams.set("parent", parent.origin)
+  target.hash = code
+  return target
+}

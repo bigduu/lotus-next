@@ -16,9 +16,9 @@ Quitting Bamboo stops checks. After you reopen it, choose **Resume checks**. Mis
 
 ## Dubhive
 
-Open **Dubhive · My tickets** in Lotus to create tickets, set dependencies and assign an Agent. The Hub and Client run separately. Pair a Dubhive Client with the project and select Bamboo ACP as the executor. The Client starts Bamboo in an isolated session. Check the result in Dubhive to accept it or request another revision.
+Open **Dubhive** from Lotus. The embedded board uses a one-time launch from the local Bamboo Host, with no separate sign-in. Install a matching Dubhive CLI with `lotus-host` support next to Bamboo or set `BAMBOO_DUBHIVE_CLI` to its absolute path.
 
-The default address is `http://127.0.0.1:4317/`. For a remote browser or phone, set `VITE_DUBHIVE_URL` to the Hub address reachable from that device when building Lotus Web. The native app opens the local Hub. Each service handles its own login. Existing Bamboo ticket files stay on disk and are not imported.
+In Lotus Web, add a remote instance and pair it with the device command from that Hub. Sign in on the remote site. Bind each Bamboo project to its own instance and Dubhive project. The paired Client uses Bamboo ACP to run assignments. Review the results in Dubhive. Old Bamboo tickets are ignored.
 
 ## Kanban
 

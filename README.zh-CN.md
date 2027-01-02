@@ -16,9 +16,9 @@ Lotus Next 是 [Bamboo](https://github.com/bigduu/Bamboo-agent/blob/dev/README.z
 
 ## Dubhive
 
-在 Lotus 侧栏打开 **Dubhive · 我的工单**，创建工单、设置依赖并指派 Agent。Hub 和 Client 需单独运行。将 Dubhive Client 与项目配对，选择 Bamboo ACP 作为执行端。Client 会启动隔离会话。交付后，在 Dubhive 中查看结果、验收或要求返工。
+在 Lotus 中打开 **Dubhive**。内置看板通过本机 Bamboo Host 的一次性凭据进入，无需单独登录。请将支持 `lotus-host` 的 Dubhive CLI 放在 Bamboo 可执行文件旁，或通过 `BAMBOO_DUBHIVE_CLI` 指定其绝对路径。
 
-默认地址为 `http://127.0.0.1:4317/`。从手机或另一台电脑访问时，构建 Lotus 网页版前请将 `VITE_DUBHIVE_URL` 设为该设备可访问的 Hub 地址。原生版打开本机 Hub。两个服务独立登录。Bamboo 旧工单文件保留在原处，不自动导入。
+Lotus 网页版可添加多个远端实例。在对应站点登录，使用该 Hub 提供的设备命令配对。每个 Bamboo 项目都能独立选择实例和 Dubhive 项目。配对的 Client 通过 Bamboo ACP 执行任务，验收在 Dubhive 中完成。旧 Bamboo 工单会被忽略。
 
 ## Kanban
 

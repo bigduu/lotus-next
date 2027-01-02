@@ -1,14 +1,27 @@
+import { boardLaunch } from "../../src/services/project/dubhiveTarget"
+import { projectClient } from "./ProjectService"
 import { openUrl } from "nsh"
 import { localize } from "./preferences"
 import type { Conversation } from "./conversation"
 
-export async function openDubhive(c: Conversation, url = "http://127.0.0.1:4317/") {
-  if (!c.owner() || !url) return
+export async function openDubhive(c: Conversation, remote?: string) {
+  if (!c.owner() || remote === "") return
+  const base = c.base()
+  const current = () => c.base() === base && c.owner()
   try {
-    if ((await openUrl(url)).opened) return
+    let url = remote
+    if (url === undefined) {
+      const api = projectClient(base, current)
+      await api.owner()
+      const launch = await api.call<{ url: string; code: string }>("dubhive/workspace", "POST", {
+        op: "open", embedded: false,
+      })
+      url = boardLaunch(launch, base, false).href
+    }
+    if (!current() || (await openUrl(url)).opened) return
   } catch {
-    // Leave the address available when macOS cannot open the browser.
+    // Launch URLs contain a one-time credential.
   }
-  c.notice.set(localize("无法打开 Dubhive", "Could not open Dubhive", "無法開啟 Dubhive",
-    "Dubhive を開けません", "Impossible d’ouvrir Dubhive", "Dubhive नहीं खुला") + " · " + url)
+  if (current()) c.notice.set(localize("无法打开 Dubhive", "Could not open Dubhive", "無法開啟 Dubhive",
+    "Dubhive を開けません", "Impossible d’ouvrir Dubhive", "Dubhive नहीं खुला"))
 }

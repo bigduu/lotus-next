@@ -1,5 +1,5 @@
 import { expect, it } from "vitest"
-import { dubhiveTarget } from "./dubhiveTarget"
+import { boardLaunch, dubhiveTarget } from "./dubhiveTarget"
 
 it("only opens scoped runtime links for the selected project", () => {
   const target = "8ebfab0a-e4e4-4eec-87ec-83ae6b98010a"
@@ -17,4 +17,15 @@ it("only opens scoped runtime links for the selected project", () => {
   }
   expect(link("https://hub.example" + suffix + "&next=other")).toBe("")
   expect(link("https://hub.example" + suffix.replace(target, device))).toBe("")
+})
+
+it("opens a one-time native board only on the dedicated loopback port", () => {
+  const base = "http://127.0.0.1:8081"
+  const url = "http://127.0.0.1:49230"
+  const code = "8140032c-4182-4c95-b2d9-e83ebf78fba7"
+  expect(boardLaunch({ url, code }, base, false).href).toBe(url + "/lotus-launch.html#" + code)
+  for (const bad of [base, url + "/path", "http://localhost:49230", "https://remote.example:8080", url + "#token"]) {
+    expect(() => boardLaunch({ url: bad, code }, base, false)).toThrow()
+  }
+  expect(() => boardLaunch({ url, code: code + "&extra" }, base, false)).toThrow()
 })

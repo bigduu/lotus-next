@@ -1,3 +1,4 @@
+import { boardLaunch } from "./dubhiveTarget"
 import { apiClient } from "../api"
 
 import type { DubhiveClient } from "./types"
@@ -32,15 +33,7 @@ export function workspace<T>(action: Record<string, unknown>) {
 
 export async function launch(embedded: boolean) {
   const { url, code } = await workspace<{url: string; code: string}>({ op: "open", embedded })
-  const target = new URL(url)
-  if (target.origin !== url || target.protocol !== "http:" || !target.port ||
-      target.hostname !== (embedded ? location.hostname : "127.0.0.1") ||
-      !["localhost", "127.0.0.1"].includes(target.hostname) || !/^[a-f0-9-]{36}$/.test(code) ||
-      target.origin === location.origin) throw Error("Invalid local board")
-  target.pathname = "/lotus-launch.html"
-  if (embedded) target.searchParams.set("parent", location.origin)
-  target.hash = code
-  return target
+  return boardLaunch({ url, code }, location.origin, embedded)
 }
 
 export async function dubhiveSnapshot(): Promise<Snapshot> {
