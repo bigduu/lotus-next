@@ -489,6 +489,7 @@ export const uiEnUs = {
   "org_delivery": "Progress and delivery",
   "org_verified": "Delivery verified",
   "org_open": "Run ended with requirements still open",
+  "org_delivery_task_pending": "Task {{id}} is still open",
   "org_missing": "Waiting for delivery evidence",
   "org_responsible": "Agent {{id}}",
   "org_children": "Waiting for subagents",

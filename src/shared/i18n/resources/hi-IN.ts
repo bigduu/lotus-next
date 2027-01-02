@@ -605,6 +605,7 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     "org_handoff": "डिलीवरी हैंडओवर की सूची",
     "org_verified": "डिलीवरी की पुष्टि हुई",
     "org_open": "रन पूरा हुआ, कुछ शर्तें अभी बाकी हैं",
+    "org_delivery_task_pending": "कार्य {{id}} अभी अधूरा है",
     "org_missing": "डिलीवरी के प्रमाण की प्रतीक्षा है",
     "org_responsible": "एजेंट {{id}}",
     "org_expired": "प्रतीक्षा का समय समाप्त हो गया",

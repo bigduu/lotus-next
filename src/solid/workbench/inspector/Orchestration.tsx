@@ -211,10 +211,21 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
     if (!eventTimestamp(at)) return
     return { at, label: closed ? "org_closed_at" : "org_merged_at" } as const
   }
+  const unfinishedTasks = createMemo(() => {
+    const { delivery_status, pending_delivery_tasks, delivery_targets } = data()
+    if (delivery_status !== "completed_with_open_loops" && delivery_status !== "awaiting_evidence") return []
+    if (!Array.isArray(pending_delivery_tasks) || !pending_delivery_tasks.length) return []
+    const ids = new Set<string>()
+    for (const target of delivery_targets ?? []) {
+      const id = target.request.delivery_task
+      if (target.satisfied && !target.timed_out && id && pending_delivery_tasks.includes(id)) ids.add(id)
+    }
+    return [...ids].map(id => text("org_delivery_task_pending", { id }))
+  })
   const handoff = createMemo(() => {
     const state = status()
     if (!state) return
-    const lines: string[] = []
+    const lines = unfinishedTasks().map(label => "[ ] " + label)
     for (const { source, request, receipt, observations } of plans()) {
       if ((source === "last" || source === "active") && !request.delivery) continue
       if (request.repository || request.delivery_v3) lines.push(requirementTitle(request))
@@ -263,7 +274,10 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
       <Show when={status()}>{state =>
         <p role="status" aria-label={text("org_delivery")} class={`flex items-start gap-2 rounded-md px-2 py-1.5 font-medium ${state().tone}`}>
           <Dynamic component={state().icon} class="mt-px size-3.5 shrink-0" aria-hidden="true" />
-          <span class="min-w-0">{text(state().label)}</span>
+          <span class="min-w-0">
+            {text(state().label)}
+            <For each={unfinishedTasks()}>{label => <span class="block font-normal">{label}</span>}</For>
+          </span>
         </p>
       }</Show>
       <Show when={handoff()}>{(summary) =>

@@ -605,6 +605,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     "org_handoff": "Liste de passation de la livraison",
     "org_verified": "Livraison vérifiée",
     "org_open": "Exécution terminée avec des exigences en suspens",
+    "org_delivery_task_pending": "La tâche {{id}} reste à terminer",
     "org_missing": "En attente des justificatifs de livraison",
     "org_responsible": "Agent {{id}}",
     "org_expired": "Délai d’attente dépassé",

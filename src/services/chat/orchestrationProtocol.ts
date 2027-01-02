@@ -34,6 +34,7 @@ export interface Orchestration {
   review_outline?: unknown
   scoped_actions_v2?: { project_id: string, items: ScopedAction[] }
   delivery_targets?: Receipt[]
+  pending_delivery_tasks?: string[]
   delivery_refresh_v3?: { reference: string, delivery_task: string, id: string }[]
   wait_routes?: { project_id: string, items: WaitRoute[] }
   session_id: string

@@ -238,3 +238,35 @@ test("delivery handoff keeps the target environment when deployment confirmation
   await expect(panel.getByText(/Environment #81 · Job #25/)).toBeVisible()
   expect(observation.pageErrors).toEqual([])
 })
+
+test("the handoff distinguishes confirmed checks from an unfinished task", async ({ page }, info) => {
+  let complete = false
+  const { panel, observation } = await openDeliveryInspector(page, () => {
+    const targets = ["build", "test"].map(id => ({
+      request: { delivery: true, delivery_task: "ship",
+        delivery_v3: { id, revision: 1, source: { provider: "host" } },
+        conditions: [{ kind: "process_succeeded", target: id }] },
+      observations: ["satisfied"], satisfied: true, timed_out: false,
+    }))
+    return {
+      next_action: complete ? "none" : "verify_evidence",
+      delivery_status: complete ? "verified" : "completed_with_open_loops",
+      delivery: targets[1], delivery_targets: targets, pending_delivery_tasks: complete ? undefined : ["ship"],
+    }
+  })
+  const status = panel.getByRole("status", { name: "Progress and delivery" })
+  await expect(status).toContainText("Task ship is still open")
+  const handoff = panel.locator("[data-delivery-handoff]")
+  await handoff.locator("summary").click()
+  const checklist = handoff.getByRole("textbox", { name: "Delivery handoff checklist" })
+  await expect(checklist).toHaveValue(/\[ \] Task ship is still open/)
+  expect((await checklist.inputValue()).match(/\[x\] Command success · Confirmed/g)).toHaveLength(2)
+  await info.attach("unfinished-task", { body: await panel.screenshot(), contentType: "image/png" })
+  complete = true
+  await panel.getByRole("button", { name: "Refresh", exact: true }).click()
+  await expect(status).toHaveText("Delivery verified")
+  await handoff.locator("summary").click()
+  await expect(checklist).not.toHaveValue(/\[ \]/)
+  expect((await checklist.inputValue()).match(/\[x\]/g)).toHaveLength(2)
+  expect(observation.pageErrors).toEqual([])
+})

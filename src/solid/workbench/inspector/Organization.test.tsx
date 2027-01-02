@@ -489,6 +489,39 @@ it("rechecks only a Host-issued requirement reference and preserves the evidence
 })
 
 
+it("shows the unfinished owner once even when both delivery checks passed", async () => {
+  const item = delivery("reader")
+  const check = (id: string) => ({
+    request: { delivery: true, delivery_task: "ship", delivery_v3: { id, revision: 1, source: { provider: "host" as const } },
+      conditions: [{ kind: "process_succeeded", target: id }] },
+    satisfied: true, timed_out: false, observations: ["satisfied"],
+  })
+  const targets = [check("build"), check("test")]
+  const current = { ...item, delivery: targets[1], delivery_targets: targets }
+  const pending = { ...current, pending_delivery_tasks: ["ship", "ship", "other"] }
+  vi.mocked(orchestrationClient.read)
+    .mockResolvedValueOnce(pending)
+    .mockResolvedValueOnce({ ...current, delivery_status: "awaiting_evidence" })
+    .mockResolvedValueOnce({ ...pending, delivery_status: "verified" })
+  dispose = render(() => <Organization session={session("reader")} />, mount())
+  await settle()
+  const banner = () => document.querySelector('[data-orchestration] [role="status"][aria-label]')?.textContent
+  expect(handoff()?.value?.match(/\[x\]/g)).toHaveLength(2)
+  expect(handoff()?.value?.match(/\[ \] Task ship is still open/g)).toHaveLength(1)
+  expect(banner()).toContain("Task ship is still open")
+  expect(banner()).not.toContain("other")
+  await changeLocale("zh-CN")
+  await settle()
+  expect(handoff()?.value).toContain("[ ] 任务 ship 尚未完成")
+  expect(banner()).toContain("任务 ship 尚未完成")
+  for (const status of ["等待交付证据", "交付已验证"]) {
+    document.querySelector<HTMLButtonElement>("[data-orchestration] button")!.click()
+    await settle()
+    expect(banner()).toBe(status)
+    expect(handoff()?.value).not.toContain("[ ]")
+  }
+})
+
 it("keeps each deployment environment in the handoff and drops old jobs when waiting again", async () => {
   const item = delivery("reader")
   const finishedAt = "2026-12-12T18:00:00.123+08:00"
