@@ -95,6 +95,7 @@ export const parseNovaAppSetup = (value: unknown): NovaAppSetupReport => {
     typeof host.supported !== "boolean" || !nullableString(host.reason) ||
     !isRecord(connector) || typeof connector.state !== "string" || !["missing", "installing", "unverified", "verified"].includes(connector.state) ||
     !nullableString(connector.version) || !nullableString(connector.reason) ||
+    (connector.migration_block !== undefined && !nonemptyString(connector.migration_block)) ||
     !isRecord(capability) || typeof capability.supported !== "boolean" || !nullableString(capability.reason) ||
     !isRecord(install) || typeof install.available !== "boolean" || !nullableString(install.reason) ||
     !nonemptyString(value.manual_guidance) || value.desktop_readiness !== "not_tested" ||

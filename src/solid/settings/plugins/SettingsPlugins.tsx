@@ -12,7 +12,7 @@ import {
   type PluginStatus,
   type RegisteredResources,
 } from "@services/plugin"
-import { getErrorMessage, isApiError } from "@services/api"
+import { getApiErrorCode, getErrorMessage, isApiError } from "@services/api/errors"
 import { mcpService, type McpServer } from "@services/mcp"
 import { Badge } from "../../ui/badge"
 import { Button } from "../../ui/button"
@@ -80,6 +80,16 @@ interface FormState {
   pluginName?: string
   integration?: boolean
   initialSource?: PluginSourceSpec | null
+}
+
+function novaMigrationMessage(code: string | undefined, uiText: ReturnType<typeof createUiText>) {
+  switch (code) {
+    case "nova_registration_unverified": return uiText("plugin_nova_unverified_registration")
+    case "nova_mcp_modified": return uiText("plugin_nova_restore_mcp")
+    case "nova_preset_modified": return uiText("plugin_nova_restore_preset")
+    case "nova_official_source_required": return uiText("plugin_nova_use_npm")
+    default: return null
+  }
 }
 
 /** Render a rejected Nova.app install with the server's finite reason when known. */
@@ -258,6 +268,15 @@ export function SettingsPlugins() {
   const novaSource = createMemo(() => targets().nova === undefined ? undefined : officialSource("nova", targets().nova))
   const availableVersion = (plugin: InstalledPluginView) => plugin.id === "nova" ? targets().nova : targets().jiandu
   const updateSource = (plugin: InstalledPluginView) => officialUpdate(plugin, availableVersion(plugin))
+  const migrationWarning = (plugin: InstalledPluginView) => {
+    const connector = novaSetup()?.connector
+    if (plugin.id !== "nova" || !isOfficialSource(plugin) || plugin.version !== connector?.version ||
+      !plugin.registered.mcp_server_ids?.includes("nova-chrome-devtools")) return null
+    // 0.3.9 was the first desktop-only release. Older targets keep the sidecar.
+    const target = updateSource(plugin)
+    if (target?.type !== "npm" || compareStableTarget("0.3.8", target.version) !== 1) return null
+    return novaMigrationMessage(connector.migration_block, uiText)
+  }
   const updateStatus = (plugin: InstalledPluginView) => {
     const version = availableVersion(plugin)
     if (version === undefined) return uiText("loading_4927a53b")
@@ -454,8 +473,11 @@ export function SettingsPlugins() {
         await pluginService.installPlugin(source)
       }
     } catch (e) {
-      failure = selectedForm.mode === "install" && isApiError(e) && e.status === 409
-        ? uiText("already_installed_use_update_a919ad86", { v0: getErrorMessage(e) }) : getErrorMessage(e)
+      failure = getErrorMessage(e)
+      if (isApiError(e) && e.status === 409) {
+        if (selectedForm.mode === "install") failure = uiText("already_installed_use_update_a919ad86", { v0: failure })
+        else if (selectedForm.pluginId === "nova") failure = novaMigrationMessage(getApiErrorCode(e), uiText) ?? failure
+      }
     }
     await finishOperation()
     if (!mounted) return
@@ -599,6 +621,7 @@ export function SettingsPlugins() {
                 <For each={plugins()} keyed={(plugin) => plugin.id}>{(plugin) => {
                   const name = createMemo(() => pluginName(plugin()))
                   const official = createMemo(() => isOfficialSource(plugin()))
+                  const warning = createMemo(() => migrationWarning(plugin()))
                   const chips = createMemo(() => registeredChips(plugin().registered, uiText))
                   const source = createMemo(() => isOfficialSource(plugin()) && plugin().source.type === "url"
                     ? uiText("app_official_integration") : sourceSummary(plugin().source, uiText))
@@ -630,13 +653,14 @@ export function SettingsPlugins() {
                           )}</For>
                         </div>
                       ) : null}
+                      {warning() ? <p role="status" class="mt-3 text-xs leading-relaxed">{warning()}</p> : null}
                       <div class="mt-3 flex flex-wrap items-center justify-end gap-2">
-                        {isOfficialSource(plugin()) ? <p class="mr-auto text-xs text-muted-foreground">{updateStatus(plugin())}</p> : null}
+                        {official() && !warning() ? <p class="mr-auto text-xs text-muted-foreground">{updateStatus(plugin())}</p> : null}
                         <Button
                           size="sm"
                           variant="secondary"
                           class="h-7 px-2 text-xs"
-                          disabled={!confirmed() || operation() !== null || plugin().status === "installing" || !updateSource(plugin())}
+                          disabled={!confirmed() || operation() !== null || plugin().status === "installing" || !updateSource(plugin()) || Boolean(warning())}
                           onClick={() =>
                             setForm({
                               mode: "update",

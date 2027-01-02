@@ -646,6 +646,62 @@ describe("official plugin center", () => {
     expect(remove).toHaveBeenCalledTimes(1)
   })
 
+  function legacyNova(version: string, block?: string) {
+    inventory = [{ ...nova(), version, registered: { mcp_server_ids: ["nova", "nova-chrome-devtools"] },
+      source: { type: "url", url: `https://github.com/bigduu/Nova/releases/download/v${version}/nova-plugin-v${version}.tar.gz` } }]
+    novaAppSetup = { ...missingNovaPlugin(), npm_version: "0.3.9",
+      connector: { version, state: "verified", reason: null, migration_block: block } }
+    return novaAppSetup
+  }
+
+  it("explains a Nova migration conflict in the dialog and after a refresh", async () => {
+    const report = legacyNova("0.3.8")
+    post.mockImplementationOnce(async () => {
+      const code = "nova_registration_unverified"
+      novaAppSetup = { ...report, connector: { ...report.connector, state: "unverified", reason: "unverified_install", migration_block: code } }
+      throw new ApiError("Conflict", 409, "Conflict", JSON.stringify({ error: { type: "api_error", code, message: "/private/detail" } }))
+    })
+    await mount(); await installed(); await click("更新")
+    const dialog = document.querySelector('[role="dialog"]')!
+    await clickElement([...dialog.querySelectorAll<HTMLButtonElement>("button")].at(-1)!)
+    expect(dialog.textContent).toContain("无法验证 Nova 的原始注册信息")
+    expect(dialog.textContent).not.toContain("/private/detail")
+    await click("取消")
+    await click("刷新")
+    expect(button("更新").disabled).toBe(true)
+    expect(document.body.textContent).toContain("重新安装")
+    expect(button("移除").disabled).toBe(false)
+    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/nova/update", { source: officialSource("nova", "0.3.9") })
+  })
+
+  it.each([["nova_mcp_modified", "恢复原始 MCP 设置"], ["nova_preset_modified", "恢复原始桌面预设"]])(
+    "clears the Nova migration warning after restoring defaults for %s", async (code, guidance) => {
+      legacyNova("0.3.3", code)
+      await mount(); await installed()
+      expect(button("更新").disabled).toBe(true)
+      expect(document.body.textContent).toContain(guidance)
+      legacyNova("0.3.3")
+      await click("刷新")
+      expect(button("更新").disabled).toBe(false)
+      expect(document.body.textContent).not.toContain(guidance)
+      expect(post).not.toHaveBeenCalled()
+    })
+
+  it.each(["older host", "stale version", "custom source", "sidecar retained", "no sidecar", "unknown code"])(
+    "keeps a valid update action for %s", async variant => {
+      const report = legacyNova("0.3.3", "nova_mcp_modified")
+      if (variant === "older host") delete report.connector.migration_block
+      if (variant === "stale version") report.connector.version = "0.3.8"
+      if (variant === "custom source") inventory[0].source = { type: "url", url: "https://example.test/nova.zip" }
+      if (variant === "sidecar retained") report.npm_version = "0.3.8"
+      if (variant === "no sidecar") inventory[0].registered.mcp_server_ids = ["nova"]
+      if (variant === "unknown code") report.connector.migration_block = "/private/detail"
+      await mount(); await installed()
+      expect(button("更新").disabled).toBe(false)
+      expect(document.body.textContent).not.toContain("恢复原始 MCP 设置")
+      expect(document.body.textContent).not.toContain("/private/detail")
+    })
+
   it("offers an exact npm update for a previously recorded official URL", async () => {
     inventory = [{ ...nova(), version: "0.3.1", source: { type: "url", url: "https://github.com/bigduu/Nova/releases/download/v0.3.1/nova-plugin-v0.3.1.tar.gz" } }]
     await mount(); await installed(); await click("更新")
