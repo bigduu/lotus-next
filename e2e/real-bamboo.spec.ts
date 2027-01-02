@@ -1097,7 +1097,12 @@ test("production UI completes and rehydrates one real Bamboo chat round trip", a
     ).toHaveValue("gpt-4o-mini");
     const providerRow = page.locator("li.provider-connection").filter({ hasText: "Lotus real Bamboo E2E" });
     await expect(providerRow.getByText("Lotus real Bamboo E2E", { exact: true })).toBeVisible();
-    await expect(providerRow.getByText("OpenAI", { exact: true })).toBeVisible();
+    const capabilities = asRecord(first.bootstrapDocuments.at(-1))?.capabilities;
+    const wireLabel = Array.isArray(capabilities) && capabilities.includes("providers.openai_wire_protocol.v1")
+      ? "兼容模式（自动选择）"
+      : "OpenAI";
+    await expect(providerRow.getByText(wireLabel, { exact: true })).toBeVisible();
+    await expect(providerRow.getByText("默认对话", { exact: true })).toBeVisible();
     await expect(providerRow.getByRole("button", { name: "设为默认" })).toHaveCount(0);
     await expect(page.getByText("OpenAI · 默认", { exact: true })).toHaveCount(0);
     await providerRow.getByRole("button", { name: "编辑", exact: true }).click();

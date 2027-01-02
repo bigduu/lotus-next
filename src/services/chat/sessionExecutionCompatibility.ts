@@ -1,5 +1,6 @@
 import { isApiError } from "../api/errors"
-import { agentClient } from "./AgentService"
+import { isReasoningEffort } from "@shared/utils/reasoningEffort"
+import { agentClient, type ReasoningEffort } from "./AgentService"
 
 export interface SessionExecutionCompatibility {
   session_version: number | null
@@ -15,10 +16,29 @@ export interface SessionCompatibilitySnapshot {
   legacy: boolean
   loading: boolean
   readError: boolean
+  childReasoning?: {
+    createdAt: string
+    effort: ReasoningEffort | null
+    fromModel?: { provider: string; model: string }
+  }
 }
 const record = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null
 const u32 = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffffff
+
+function readChildReasoning(session: Record<string, unknown>): SessionCompatibilitySnapshot["childReasoning"] {
+  if (session.kind !== "child" || typeof session.created_at !== "string" || !session.created_at) return
+  const createdAt = session.created_at
+  if (session.reasoning_effort != null) {
+    if (!isReasoningEffort(session.reasoning_effort)) return
+    return { createdAt, effort: session.reasoning_effort }
+  }
+  const ref = record(session.model_ref)
+  if (!ref) return { createdAt, effort: null }
+  if (typeof ref.provider !== "string" || typeof ref.model !== "string") return
+  if (ref.reasoning_effort != null && !isReasoningEffort(ref.reasoning_effort)) return
+  return { createdAt, effort: ref.reasoning_effort ?? null, fromModel: { provider: ref.provider, model: ref.model } }
+}
 
 export function decodeSessionExecutionCompatibility(value: unknown): SessionExecutionCompatibility | null {
   const body = record(value)
@@ -67,6 +87,7 @@ export function completeSessionCompatibilityRead(id: string, generation: number,
   const invalid = session.execution_compatibility != null && !report
   publish(id, { report: report ?? (previous.report?.status === "conflict" ? previous.report : null), observed: true,
     legacy: !report && session.session_version == null, loading: false, readError: invalid,
+    childReasoning: readChildReasoning(session),
   })
   return !invalid
 }

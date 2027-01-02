@@ -12,6 +12,7 @@ import {
   type HistoryResponse,
   type SessionSummary,
 } from "@services/chat/AgentService";
+import { readSessionExecutionDetail } from "@services/chat/sessionExecutionCompatibility";
 import { ApiError, getBackendStorageScope } from "@services/api";
 import { getApiErrorCode } from "@services/api/errors";
 import { ConversationClearError, readClearedConversation, requestConversationClear } from "@services/chat/conversationClear";
@@ -450,7 +451,8 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
           : { clear_reasoning_effort: true },
       );
     } catch (error) { writeError = error; writeFailed = true; }
-    const { session } = await agentClient.getSession(sessionId);
+    const child = get().chats.find((chat) => chat.id === sessionId)?.kind === "child";
+    const { session } = await (child ? readSessionExecutionDetail(sessionId) : agentClient.getSession(sessionId));
     if (session.id !== sessionId || session.reasoning_effort != null && !isReasoningEffort(session.reasoning_effort)) {
       throw new Error(uiText("the_server_did_not_return_a_valid_standard_reasoning_le_6ca8bf7b"));
     }

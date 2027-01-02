@@ -2677,8 +2677,8 @@ test("Quick task clears an acknowledged worktree draft without taking back the c
   expect(sends[0]).toMatchObject({ message: "prepared task", session_id: created.id })
 })
 
-test("Quick task takes the foreground Project when the previous chat is hidden", async ({ page }, info) => {
-  test.skip(info.project.name !== "desktop-chromium", "narrow desktop with full-page Work board")
+test("Quick task follows the selected Project until a draft pins its destination", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "narrow desktop project switch")
   await page.setViewportSize({ width: 1024, height: 800 })
   await installSectionFixture(page, { bootstrapCapabilities: taskCapabilities })
   await page.route("**/api/v1/projects/*/session-categories", (route) => route.fulfill({ json: { categories: [] } }))
@@ -2687,11 +2687,11 @@ test("Quick task takes the foreground Project when the previous chat is hidden",
   await page.locator(".sidebar-quick > summary").click()
   const entry = page.locator("[data-quick-task]")
   await expect(entry).toContainText("Project Alpha")
-  await page.getByRole("button", { name: "Project Beta 工单看板", exact: true }).click()
-  await expect(page.locator("#project-work-pane")).toBeVisible()
+  await row(project(page, betaId), "beta-session").getByRole("button", { name: "Beta independent", exact: true }).click()
+  await expect(page.locator("header h1")).toContainText("Beta independent")
   await expect(entry).toContainText("Project Beta")
   await entry.getByRole("textbox", { name: "快速任务" }).fill("Keep Beta")
-  await page.getByRole("button", { name: "Project Beta 工单看板", exact: true }).click()
+  await row(project(page, alphaId), "all-surface-session").getByRole("button", { name: "Alpha current", exact: true }).click()
   await expect(page.locator("header h1")).toContainText("Alpha current")
   await expect(entry).toContainText("Project Beta")
 })

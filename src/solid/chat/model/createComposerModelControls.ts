@@ -41,6 +41,14 @@ export function createComposerModelControls(input: {
     const id = sessionId()
     if (!id) return draftEffort() ?? providerSnapshot()?.defaults?.chat?.reasoning_effort ?? "auto"
     const current = input.chat.currentChat
+    if (current?.kind === "child" && current.id === id) {
+      const detail = input.chat.executionCompatibility.childReasoning
+      if (detail && detail.createdAt === current.createdAtExact) {
+        const ref = current.config?.model_ref
+        const source = detail.fromModel
+        if (!source || (source.provider === ref?.provider && source.model === ref.model)) return detail.effort ?? "auto"
+      }
+    }
     return current?.config?.reasoningEffort ?? current?.config?.model_ref?.reasoning_effort ?? "auto"
   })
 
