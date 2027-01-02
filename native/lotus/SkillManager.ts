@@ -21,7 +21,7 @@ type Attachment = { skill: ManagedSkill; previous: string[]; same: () => boolean
 export function canApplySkills(c: Conversation) {
   // A photo transfer needs an empty context both to send and to return to its source.
   return c.owner() && !c.connecting() && !c.busy() && !c.running() && !c.localText() && !c.executionBlocked() &&
-    !c.retention?.editingBlocked() && !c.workReference() && !c.photoReview() && (!c.selected() || c.info()?.editable === true)
+    !c.retention?.editingBlocked() && !c.photoReview() && (!c.selected() || c.info()?.editable === true)
 }
 
 export function draftTarget(c: Conversation) {

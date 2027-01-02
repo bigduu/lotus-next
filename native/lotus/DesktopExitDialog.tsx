@@ -1,7 +1,6 @@
 import { Modal } from "../lotus-kit"
 import { localize as l } from "./preferences"
 import type { createExitReview } from "./DesktopExit"
-import { workExitWarning } from "./SupervisorDelivery"
 
 // Every interrupted managed visit gets the same message, including an
 // empty editor. A replacement login cannot infer whether there is a draft.
@@ -27,7 +26,6 @@ export function DesktopExitDialog(props: { review: ReturnType<typeof createExitR
   const quit = props.review
   const message = () => [
     quit.interrupted() && interruptedWarning(),
-    quit.work() && workExitWarning(),
     quit.drafts() && draftWarning(),
   ].filter(Boolean).join("\n\n")
   return (

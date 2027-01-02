@@ -1,4 +1,5 @@
-import { Activity, NotebookTabs, Archive, ArchiveRestore, Clock3, CheckCheck, ChevronRight, CircleHelp, Cog, FolderClosed, FolderOpen, GitBranch, GripVertical, Hash, Kanban, List, ListChecks, MessageSquarePlus, Moon, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, Sun, X } from "@lucide/solid"
+import { DubhiveLink } from "./DubhiveLink"
+import { Activity, NotebookTabs, Archive, ArchiveRestore, Clock3, CheckCheck, ChevronRight, CircleHelp, Cog, FolderClosed, FolderOpen, GitBranch, GripVertical, Hash, List, ListChecks, MessageSquarePlus, Moon, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, Sun, X } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, omit, onSettled, Show, untrack } from "solid-js"
 import type { JSX } from "@solidjs/web"
 import { LazyQuickTask } from "../chat/LazyQuickTask"
@@ -37,7 +38,6 @@ import { ConfirmActionDialog } from "../ui/confirm-action-dialog"
 import { createSidebarContextMenu } from "./createSidebarContextMenu"
 import { createWorktreeMergeStates } from "./createWorktreeMergeStates"
 import type { createProjectSections } from "./createProjectSections"
-import { ProjectManagerEntry } from "./ProjectManagerEntry"
 import { ProjectSectionDialog, sectionWriteErrorText } from "./ProjectSectionDialog"
 import { createSidebarProjectDragMoves } from "./project-drag/createSidebarProjectDragMoves"
 import { SidebarProjectTree } from "./project-drag/SidebarProjectTree"
@@ -115,9 +115,6 @@ type Props = {
   onDelete: (chat: ChatItem) => void
   deletion?: SessionDeletion
   onOpenProjectManager: (opener: HTMLButtonElement) => void
-  onOpenProjectManagerChat: (projectId: string) => Promise<void>
-  activeProjectWorkId?: string
-  onOpenProjectWork: (projectId: string) => void
   onEditProject?: (projectId: string) => void
   onOpenOnboarding?: () => void
   ledger?: { active: boolean; pending: number; open: () => void }
@@ -393,16 +390,6 @@ export function Sidebar(props: Props) {
   const projectMode = () => grouping() === "project"
   const boardProjects = createMemo(() => Object.values(props.projects))
   const projectDragAvailable = () => projectMode() && props.ownerAccess && boardProjects().some((project) => project.status === "active")
-  let boardMenuTrigger: HTMLButtonElement | undefined
-  let selectedBoardProject: string | undefined
-  const openBoardAfterProjectChoice = (event: Event) => {
-    const id = selectedBoardProject
-    selectedBoardProject = undefined
-    if (!id || !props.projects[id]) return
-    event.preventDefault()
-    boardMenuTrigger?.focus({ preventScroll: true })
-    queueMicrotask(() => props.onOpenProjectWork(id))
-  }
   const rootChats = createMemo(() => props.chats.filter((chat) => !chat.parentSessionId && !isDefaultSupervisor(chat)))
   const discussionSessions = createMemo(() => new Map(rootChats().map(chat => [chat.id, chat])))
   const discussionsByProject = createMemo((): Map<string | null, DiscussionBinding[]> => {
@@ -432,16 +419,6 @@ export function Sidebar(props: Props) {
   }
   const roomsIn = (id: string | null, section?: string | null) => shownDiscussions(id)
     .filter(binding => !id || discussionSection(binding, id) === section)
-  const hasManagerEntry = (project: ProjectManifest | undefined) => props.ownerAccess && project?.status === "active"
-  const managerProjects = createMemo(() => {
-    const bySession = new Map<string, string>()
-    for (const project of Object.values(props.projects)) {
-      if (hasManagerEntry(project) && project.project_manager_session_id) {
-        bySession.set(project.project_manager_session_id, project.id)
-      }
-    }
-    return bySession
-  })
   const runningIds = createMemo(() => {
     const ids = new Map<string, string>()
     for (const chat of rootChats()) {
@@ -457,27 +434,13 @@ export function Sidebar(props: Props) {
   const projectSessionCounts = createMemo(() => {
     const counts = new Map<string, number>()
     if (!projectMode()) return counts
-    const managers = managerProjects()
-    // Bound managers already have a row even before their summary is loaded.
-    for (const projectId of managers.values()) counts.set(projectId, 1)
-    // Count each schedule once, including its pinned shortcuts.
     for (const chat of rootChats()) {
-      if (managers.has(chat.id) || schedules().parent.has(chat.id)) continue
+      if (schedules().parent.has(chat.id)) continue
       const projectId = chat.config?.projectId?.trim()
       if (projectId) counts.set(projectId, (counts.get(projectId) ?? 0) + 1)
     }
     return counts
   })
-  const managerChat = (project: ProjectManifest) =>
-    project.project_manager_session_id
-      ? rootChats().find((chat) => chat.id === project.project_manager_session_id)
-      : undefined
-  const matchesManager = (project: ProjectManifest | undefined) => {
-    if (!project || !hasManagerEntry(project) || !project.project_manager_session_id) return false
-    const chat = managerChat(project)
-    return text("project_manager_chat").toLowerCase().includes(query())
-      || project.project_manager_session_id.toLowerCase().includes(query()) || !!chat && matchesQuery(chat)
-  }
   const mergeStates = createWorktreeMergeStates(rootChats)
   const supervisor = createMemo(() => props.chats.find(isDefaultSupervisor))
   function clearShortcut(next: Map<string, string>, id: string, birth: string) {
@@ -542,8 +505,7 @@ export function Sidebar(props: Props) {
     if (ungrouped()) return []
     return rootChats().filter((chat) =>
       (needsApproval(chat) || ids.has(chat.id) || actionableSchedule(chat)
-        || (pending.get(chat.id) === sessionBirth(chat) && !quietSchedule(chat)))
-      && !(projectMode() && managerProjects().has(chat.id)))
+        || (pending.get(chat.id) === sessionBirth(chat) && !quietSchedule(chat))))
   })
   const priorityChats = createMemo(() => {
     const candidates = priorityCandidates()
@@ -584,7 +546,7 @@ export function Sidebar(props: Props) {
       return projectLabel(project)
     }, order()).map((group) => ({
       ...group,
-      chats: group.chats.filter((chat) => !managerProjects().has(chat.id) && (group.key === "__pinned" || homeRow(chat))),
+      chats: group.chats.filter((chat) => group.key === "__pinned" || homeRow(chat)),
     }))
     const pinnedSessions = grouped.find((group) => group.key === "__pinned" && group.chats.length > 0)
     const projectGroups = grouped.filter((group) => group.key !== "__pinned")
@@ -598,12 +560,12 @@ export function Sidebar(props: Props) {
     projectGroups.sort((left, right) => Number(pinned.has(right.key)) - Number(pinned.has(left.key)))
     return pinnedSessions ? [pinnedSessions, ...projectGroups] : projectGroups
   })
-  const activeManagerProject = () => projectMode() ? managerProjects().get(props.currentSessionId ?? "") : undefined
+
   const activeGroup = createMemo(() => {
     const discussion = props.discussions?.selected
     const discussionProject = discussion && [...discussionsByProject()].find(([, bindings]) =>
       bindings.some((binding) => binding.group_id === discussion))?.[0]
-    const project = activeManagerProject() ?? discussionProject
+    const project = discussionProject
     return groups().find(group => group.key === project || group.chats.some(chat =>
       chat.id === homeId() && (group.key !== "__pinned" || pinIsHome(chat))))
   })
@@ -641,7 +603,7 @@ export function Sidebar(props: Props) {
         return true
       }),
     })).filter(group => group.chats.length > 0 ||
-      projectMode() && (matchesManager(props.projects[group.key]) || shownDiscussions(group.key).length > 0))
+      projectMode() && (shownDiscussions(group.key).length > 0))
     return { visible, hasMore }
   })
   const shownGroups = createMemo(() => searchResults()?.visible ?? (projectMode() ? groups() : groups().slice(0, recentGroupCount())))
@@ -691,10 +653,10 @@ export function Sidebar(props: Props) {
     const inProject = projectMode()
     const project = group && inProject ? props.projects[group.key] : undefined
     const preferences = props.sections.preferences()
-    const manager = !!activeManagerProject()
+
     const room = project && discussionsByProject().get(project.id)?.find(binding => binding.group_id === props.discussions?.selected)
     const location = project && room ? discussionSection(room, project.id) : undefined
-    const section = project && id && !manager ? getSessionSection(preferences, project.id, id, project.section) : location ?? null
+    const section = project && id ? getSessionSection(preferences, project.id, id, project.section) : location ?? null
     const hasSections = !!project && getProjectSections(preferences, project.id, project.section).length > 0
     const bucket = project && hasSections ? group?.chats.filter((chat) =>
       getSessionSection(preferences, project.id, chat.id, project.section) === section) : group?.chats
@@ -709,7 +671,7 @@ export function Sidebar(props: Props) {
     const previewRows = preview ? bucketIndex + 1 - PROJECT_PREVIEW_COUNT : 0
     const olderIndex = older().findIndex((item) => item.key === group?.key)
     const selection = props.booted ? JSON.stringify([props.currentSessionId, props.discussions?.selected]) : null
-    return [group?.key, project?.id, section, olderIndex, selection, inProject, preview, previewRows, (!!id && !manager) || location !== undefined] as const
+    return [group?.key, project?.id, section, olderIndex, selection, inProject, preview, previewRows, !!id || location !== undefined] as const
   }, { equals: (previous, next) => previous?.every((value, index) => value === next[index]) ?? false })
   let previousSelection: string | null = null
   let navigated = false
@@ -1117,10 +1079,6 @@ export function Sidebar(props: Props) {
 
   const renderGroup = (group: () => ChatGroup, drag?: SidebarDragParts) => {
     const project = () => projectMode() ? props.projects[group().key] : undefined
-    const manager = createMemo(() => {
-      const current = project()
-      return current && hasManagerEntry(current) ? managerChat(current) : undefined
-    })
     const sessionCount = () => {
       const current = project()
       return current ? projectSessionCounts().get(current.id) ?? 0
@@ -1142,13 +1100,7 @@ export function Sidebar(props: Props) {
         class="rounded-md feedback-motion switch-feedback">{header}</DropTarget>
     )
     const context = createSidebarContextMenu(() => hasProject() && !drag?.pending())
-    let openWorkAfterMenu: string | undefined
-    const onProjectMenuClosed = () => {
-      const id = openWorkAfterMenu
-      openWorkAfterMenu = undefined
-      context.restoreFocus()
-      if (id) queueMicrotask(() => props.onOpenProjectWork(id))
-    }
+    const onProjectMenuClosed = () => context.restoreFocus()
     const expanded = () => !!query() || (projectMode()
       ? disclosures().get(projectKey(group().key)) ?? !hasProject()
       : !closedDates().has(group().key))
@@ -1171,17 +1123,6 @@ export function Sidebar(props: Props) {
         compact={hasProject() && props.compactHeaders} detail={countLabel()} dateCount={projectMode() ? undefined : sessionCount()} stackedDetail={discussionCount() > 0}
         wrapHeader={hasProject() ? wrapProjectHeader : undefined}
         actions={<Show when={project()}>{(current) => <>
-          <button type="button" aria-expanded={props.activeProjectWorkId === current().id ? "true" : "false"}
-            aria-controls={props.activeProjectWorkId === current().id ? "project-work-pane" : undefined}
-            aria-label={text("project_work_open_board", { project: current().name })}
-            title={text("project_work_open_board", { project: current().name })}
-            onClick={(event) => {
-              event.currentTarget.focus({ preventScroll: true })
-              props.onOpenProjectWork(current().id)
-            }}
-            class="shrink-0 whitespace-nowrap rounded px-1.5 py-1 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-accent aria-expanded:text-foreground">
-            <Kanban aria-hidden="true" class="size-3.5" /><span class="sr-only">{text("project_work_board")}</span>
-          </button>
           <button type="button" aria-label={text("new_session_in_1e893198", { v0: current().name })}
             disabled={drag?.pending() || current().status !== "active"} onClick={() => openNewProjectChat(current().id)}
             class="shrink-0 rounded p-1 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default">
@@ -1196,9 +1137,6 @@ export function Sidebar(props: Props) {
             <DropdownMenuContent class="min-w-40 rounded-xl" onCloseAutoFocus={onProjectMenuClosed}>
               <DropdownMenuItem disabled={current().status === "archived"} onSelect={() => openNewProjectChat(current().id)}>
                 <Plus />{text("new_session_58e21b87")}
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => { openWorkAfterMenu = current().id }}>
-                <List />{text("project_work_title")}
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setCategoryProject({ id: current().id })}>
                 <List />{text("project_browse_categories")}
@@ -1243,21 +1181,7 @@ export function Sidebar(props: Props) {
         <Show when={project()} fallback={<SessionBucket chats={group().chats} disclosureKey={group().key} drag={drag} />}>
           {(current) => {
             const sections = createMemo(() => getProjectSections(props.sections.preferences(), current().id, current().section))
-            const managerId = () => current().project_manager_session_id
-            const managerActive = () => !!managerId() && managerId() === props.currentSessionId
-            const managerUnread = () => {
-              const chat = manager()
-              return !managerActive() && !!chat && isSessionUnread(chat, readMarkers())
-            }
             return <>
-              <Show when={hasManagerEntry(current()) && (!query() || matchesManager(current()))}>
-                <ProjectManagerEntry projectId={current().id} sessionId={managerId()}
-                  active={managerActive()} running={runningIds().has(managerId() ?? "")}
-                  activityUnconfirmed={props.activityUnconfirmed}
-                  unread={managerUnread()}
-                  disabled={!props.booted || !!props.suspended || !!drag?.pending()}
-                  onOpen={() => props.onOpenProjectManagerChat(current().id)} />
-              </Show>
               <Show when={roomsIn(current().id).length > 0}>
                 <div class="ms-3"><DiscussionRows pending={drag?.pending()} projectId={current().id} /></div>
               </Show>
@@ -1373,7 +1297,6 @@ export function Sidebar(props: Props) {
           "sidebar-drawer z-50 flex flex-col bg-sidebar",
           props.mobile ? "fixed inset-y-0 left-0 w-[85%] max-w-[21rem]" : "w-[var(--sidebar-w)]",
           sidebarHidden() && (props.mobile ? "-left-full -translate-x-full" : "hidden"),
-          props.mobile && props.activeProjectWorkId && !props.open && "invisible",
         )}
       >
         <div class="sidebar-tools flex shrink-0 items-center px-3 py-2.5">
@@ -1453,6 +1376,9 @@ export function Sidebar(props: Props) {
           </div>
         </div>
         <div class="sidebar-status mx-3" data-activity={priorityChats().length > 0 ? "" : undefined}>
+          <Show when={props.ownerAccess}>
+            <DubhiveLink onClose={props.onClose} />
+          </Show>
           <SupervisorEntry chat={supervisor()} active={props.currentSessionId === DEFAULT_SUPERVISOR_SESSION_ID}
             personalBotEnabled={props.personalBotEnabled}
             unread={Boolean(supervisor() && isSessionUnread(supervisor()!, readMarkers()))}
@@ -1610,21 +1536,6 @@ export function Sidebar(props: Props) {
             <Button variant="ghost" title={text("system_settings_68ea5dd4")} class="min-w-0 flex-1 justify-start gap-2" onClick={(event) => { props.onOpenSettings(event.currentTarget); props.onClose() }}>
               <Cog class="size-4" /><span class="truncate">{text("system_settings_68ea5dd4")}</span>
             </Button>
-            <Show when={boardProjects().length > 0}>
-              <DropdownMenu>
-                <DropdownMenuTrigger as={Button} ref={(element: HTMLButtonElement) => { boardMenuTrigger = element }}
-                  variant="ghost" size="icon" title={text("project_work_choose_board")} aria-label={text("project_work_choose_board")}>
-                  <Kanban class="size-4" aria-hidden="true" /><span class="sr-only">{text("project_work_choose_board")}</span>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent class="min-w-40" onCloseAutoFocus={openBoardAfterProjectChoice}>
-                  <For each={boardProjects()} keyed={(project) => project.id}>{(project) => (
-                    <DropdownMenuItem onSelect={() => { selectedBoardProject = project().id }}>
-                      {project().status === "archived" ? text("archived_01a84e81", { v0: project().name }) : project().name}
-                    </DropdownMenuItem>
-                  )}</For>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </Show>
             <Show when={props.onOpenWorktrees}>
               <Button variant="ghost" size="icon" title={text("worktrees_title")} aria-label={text("worktrees_title")} onClick={() => { props.onOpenWorktrees?.(); props.onClose() }}>
                 <GitBranch class="size-4" /><span class="sr-only">{text("worktrees_title")}</span>

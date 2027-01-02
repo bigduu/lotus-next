@@ -1,5 +1,4 @@
 import { expect, test, type App } from "nsh/test"
-import { chooseSplit } from "./chatMenuHarness"
 import { api, bootstrap, feature, goalSession, now, origin, preview, type Network } from "./ProjectGoalFixture"
 import { supervisorId as id } from "./ProjectService"
 
@@ -99,7 +98,6 @@ test("empty assistant offers starters once and never hides the approval controls
 
 for (const [label, control, page] of [
   ["ledger", "personal-ledger", "ledger-page"], ["followups", "personal-followups", "follow-page"],
-  ["reports", "personal-reports", "reports-dialog"],
 ]) {
   test("assistant opens existing " + label + " without replacing a user draft", async () => {
     const app = await start()
@@ -130,14 +128,14 @@ test("assistant never appears on a user project with a lookalike name", async ()
   noWrite(app)
 })
 test("assistant exposes only capabilities proven for this account and a custom title survives", async () => {
-  const app = await start({ caps: [feature], session: { title: "Studio $&", title_version: 2 } })
+  const app = await start({ caps: [assistant], session: { title: "Studio $&", title_version: 2 } })
   await app.waitFor("text:Studio $&")
   expect(app.accessibility(menu)?.label?.startsWith("Studio $&快捷操作")).toBe(true)
   await open(app)
   expect(app.count("id:personal-ledger")).toBe(0)
   expect(app.count("id:personal-followups")).toBe(0)
-  expect(app.count("id:personal-project")).toBe(0)
-  expect(app.count("id:personal-reports")).toBe(1)
+  expect(app.count("id:personal-project")).toBe(1)
+  expect(app.count("id:personal-reports")).toBe(0)
   noWrite(app)
 })
 for (const [cause, fields] of Object.entries({
@@ -171,7 +169,7 @@ for (const [locale, title] of [
     expect(app.accessibility("id:personal-today")?.label).toBe(title)
     const frame = app.layout(dialog)!
     expect(frame.width > 0 && frame.x >= 0 && frame.x + frame.width <= 360).toBe(true)
-    for (const name of ["today", "reminder", "follow_up", "project", "followups", "ledger", "reports"]) {
+    for (const name of ["today", "reminder", "follow_up", "project", "followups", "ledger"]) {
       const box = app.layout("id:personal-" + name)!
       expect(box.width > 0 && box.x >= frame.x && box.x + box.width <= frame.x + frame.width).toBe(true)
     }
@@ -203,10 +201,11 @@ test("a personal request never becomes an Ultra ticket on send", async () => {
   await app.waitUntil(() => !!app.value(editor)?.includes("今天到期"))
   expect(app.requests().some(r => r.url.endsWith("/tickets/scope"))).toBe(false)
   await app.press("id:send")
-  await app.waitFor("text:无法确认为普通对话。请切换为标准模式或使用其他会话。草稿已保留。")
-  expect(app.value(editor)?.includes("今天到期")).toBe(true)
-  expect(app.requests().some(r => r.url.endsWith("/tickets/scope"))).toBe(true)
-  noWrite(app)
+  await app.waitUntil(() => app.requests().some(r => r.url === api + "chat"))
+  const writes = app.requests().filter(r => r.url === api + "chat")
+  expect(writes.length).toBe(1)
+  expect(JSON.parse(writes[0].body!).thread_id).toBe(undefined)
+  expect(app.requests().some(r => r.url.endsWith("/tickets/scope"))).toBe(false)
 })
 
 test("reviewed file survives an attempted shortcut", async () => {
@@ -268,22 +267,4 @@ test("sending an edited starter explicitly posts once with the existing Root ide
   expect(sent.session_id).toBe(id)
   expect(sent.expected_root_mode.birth_token).toBe(goalSession(id).root_mode_birth_token)
   expect(Object.values(sent).includes(edited)).toBe(true)
-})
-
-test("unread project count has one visible and accessible entry across widths and split view", async () => {
-  const app = await start({ width: 360, network: { [inbox + "/status"]: { body: { unread: 123 } } } })
-  const badge = "id:personal-unread", separate = "id:project-reports-unread"
-  await app.waitFor(badge)
-  expect(app.count(separate)).toBe(0)
-  expect(app.accessibility(menu)?.label).toBe("个人助手快捷操作 · 项目报告 · 123 份未读报告")
-  expect(app.shows("text:99+")).toBe(true)
-  await app.setViewport(1280, 750)
-  await app.waitFor(separate)
-  expect(app.count(badge)).toBe(0)
-  await chooseSplit(app)
-  await app.waitFor(badge)
-  expect(app.count(separate)).toBe(0)
-  expect(app.requests().filter(r => r.url === inbox + "/status").length).toBe(1)
-  expect(app.requests().some(r => r.url === inbox)).toBe(false)
-  noWrite(app)
 })

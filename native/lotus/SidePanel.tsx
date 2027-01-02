@@ -10,8 +10,6 @@ import { BrowserPanel } from "./BrowserPanel"
 import { ChangeReview } from "./ChangeReview"
 import { taskStatus } from "./WorkbenchLabels"
 import { TaskGraph } from "./TaskGraph"
-import type { ManagerGoals } from "./ProjectGoalController"
-import { ProjectWorkbench } from "./ProjectWorkbench"
 const panes = (): { value: InspectorTab; label: string }[] => [
   {
     value: "details",
@@ -25,7 +23,6 @@ const panes = (): { value: InspectorTab; label: string }[] => [
   },
   { value: "actors", label: tr("org_child") },
   { value: "tasks", label: tr("session_task_dag_dependencies") },
-  { value: "work", label: tr("org_tickets") },
   { value: "browser", label: tr("browser_e19c3b9e") },
   { value: "workflows", label: tr("workflow_c71d0bca") },
 ]
@@ -107,14 +104,12 @@ function WorkbenchMenu(p: { chat: Conversation; items: ReturnType<typeof panes>;
   )
 }
 
-export function SidePanel(props: { chat: Conversation; goals: ManagerGoals; width: number; floating?: boolean }) {
+export function SidePanel(props: { chat: Conversation; width: number; floating?: boolean }) {
   const c = props.chat
-  const work = () =>
-    c.owner() && !!c.selected() && (c.selected() === "bamboo-default-supervisor" || !!c.info()?.projectId)
   effect(() => {
-    if (c.info() && !work() && c.dock.state().tabs.includes("work")) c.dock.remove("work")
+    if (c.dock.state().tabs.includes("work")) c.dock.remove("work")
   })
-  const available = () => panes().filter((t) => t.value !== "work" || work())
+  const available = panes
   const choose = (id: string) => {
     const item = available().find((t) => t.value === id)
     if (item) c.inspect(item.value)
@@ -274,21 +269,6 @@ export function SidePanel(props: { chat: Conversation; goals: ManagerGoals; widt
                     </If>
                     <If when={c.inspectorTab() === "tasks"}>
                       <TaskGraph chat={c} />
-                    </If>
-                    <If when={c.inspectorTab() === "work"}>
-                      <If when={!work()}>
-                        <Text class="text-sm text-muted-foreground">
-                          {l(
-                            "等待确认工单权限",
-                            "Checking work access",
-                            "檢查工單權限",
-                            "権限を確認中",
-                            "Vérification des droits",
-                            "अनुमति की जाँच",
-                          )}
-                        </Text>
-                      </If>
-                      <ProjectWorkbench chat={c} goals={props.goals} available={work()} />
                     </If>
                     <If when={c.inspectorTab() === "actors"}>
                       <Actors chat={c} />

@@ -1,14 +1,13 @@
 import { shell } from "./locales/shell"
 import { Floating, hint, Icon, IconButton } from "../lotus-kit"
 import { Text, View, signal, effect, cleanup, windowSize } from "nsh"
-import { projectClient, supervisorId } from "./ProjectService"
+import { projectClient } from "./ProjectService"
 import { canDream, dreamRunning, runProjectDream } from "./ProjectDream"
 import { text } from "./preferences"
 import type { Conversation } from "./conversation"
 export function WorkspaceHeader(props: { chat: Conversation; welcome?: boolean }) {
   const c = props.chat,
     projectName = signal(""),
-    manager = signal(""),
     menu = signal(false)
   const project = () => c.info()?.projectId || c.projectId() || ""
   const path = () => c.info()?.workspace || c.workspacePath() || ""
@@ -24,7 +23,6 @@ export function WorkspaceHeader(props: { chat: Conversation; welcome?: boolean }
       read = ++current
     menu.set(false)
     projectName.set("")
-    manager.set("")
     if (!owner || !id || !origin) return
     const live = () => current === read && c.base() === origin && project() === id && c.owner()
     void projectClient(origin, live)
@@ -33,7 +31,6 @@ export function WorkspaceHeader(props: { chat: Conversation; welcome?: boolean }
         if (!live()) return
         const row = rows.find((p) => p.id === id)
         projectName.set(row?.name ?? "")
-        if (row?.status === "active" && row.project_manager_session_id) manager.set(row.project_manager_session_id)
       })
       .catch(() => {})
   })
@@ -124,9 +121,6 @@ export function WorkspaceHeader(props: { chat: Conversation; welcome?: boolean }
           </Each>
         </View>
       </Floating>
-      <If when={c.owner() && !!c.selected() && (c.selected() === supervisorId || c.selected() === manager())}>
-        <IconButton id="session-work" label={text("project_work_title")} icon="board" onPress={() => c.openWork()} />
-      </If>
       <If when={!!c.selected()}>
         <IconButton id="side-chat" label={text("side_chat_open")} icon="chat" onPress={() => c.inspect("side")} />
       </If>

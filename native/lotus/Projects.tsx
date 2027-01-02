@@ -7,9 +7,7 @@ import { ProjectRoots } from "./ProjectRoots"
 import { Scroll, Text, View, signal, computed, cleanup, untracked, windowSize } from "nsh"
 import { text } from "./preferences"
 import { ProjectDialog, type ProjectPrompt } from "./ProjectDialog"
-import { ProjectWork } from "./ProjectWork"
 import { ProjectAccount } from "./ProjectAccount"
-import { patrolAccess } from "./ProjectPatrol"
 import { sameAuthorization } from "./Transport"
 import {
   hostPath,
@@ -17,9 +15,6 @@ import {
   projectErrorKey,
   ensure,
   type ProjectSummary,
-  type ProjectTicketLink,
-  verifyTicketActor,
-  verifyTicketProject,
   type ProjectManifest,
   type Inventory,
   type ProjectSessions,
@@ -34,7 +29,6 @@ interface ProjectHost {
   selected(): string
   features(): string[]
   projectTab?(): string
-  takeProjectLink?(): ProjectTicketLink | undefined
   refreshList?(): unknown
   projectId(): string
   workspacePath(): string
@@ -51,12 +45,6 @@ const tabs = [
     value: "sessions",
     get label() {
       return text("sessions_c980de33")
-    },
-  },
-  {
-    value: "work",
-    get label() {
-      return text("project_work_title")
     },
   },
   {
@@ -128,14 +116,13 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
   })
   const current = () => alive && account() && c.base() === base && !c.connecting()
   const api = projectClient(base, current)
-  let link = c.takeProjectLink?.()
   const id = signal(
-      link ? link.project.id : c.projectTab?.() === "supervisor" ||
+      c.projectTab?.() === "supervisor" ||
         (c.selected() === "bamboo-default-supervisor" && c.projectTab?.() !== "sections")
         ? "@supervisor"
         : c.list().find((s) => s.id === c.selected())?.project_id || c.info?.()?.projectId || c.projectId(),
     ),
-    tab = signal(c.projectTab?.() === "supervisor" ? "sessions" : (c.projectTab?.() ?? "sessions"))
+    tab = signal(["supervisor", "work", "goals"].includes(c.projectTab?.() ?? "") ? "sessions" : (c.projectTab?.() ?? "sessions"))
   const projects = signal<ProjectSummary[]>([]),
     project = signal<ProjectManifest | null>(null),
     dialog = signal<ProjectPrompt | null>(null)
@@ -191,10 +178,6 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
       project.set(null)
       projects.set([])
       const list = await api.list()
-      if (link) {
-        verifyTicketProject(link.project, list.find((p) => p.id === next))
-        verifyTicketActor(link, await api.session(c.selected(), null, link.created))
-      }
       projects.set(list)
       admitted.set(true)
       const choice =
@@ -204,7 +187,6 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
       id.set(choice)
       if (choice && choice !== "@supervisor") {
         const fresh = await api.manifest(choice)
-        if (link) verifyTicketProject(link.project, fresh)
         project.set(fresh)
       }
       reset()
@@ -213,7 +195,6 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
   }
   function select(next: string) {
     if (sessionBusy() || !next) return
-    link = undefined
     return task(async () => {
       project.set(null)
       id.set(next)
@@ -230,10 +211,9 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
     c.select(sid)
     c.panel.set(null)
   }
-  const manager = (p?: ProjectManifest) =>
+  const openAssistant = () =>
     void task(async () => {
-      const sid = await api.manager(p?.id)
-      ensure(!p?.project_manager_session_id || p.project_manager_session_id === sid)
+      const sid = await api.openAssistant()
       jump(sid)
     }, true)
   function open(row: ProjectSession) {
@@ -309,7 +289,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
   async function content() {
     const key = id(),
       currentTab = tab()
-    if (!project() || currentTab === "work") return
+    if (!project()) return
     await task(async () => {
       if (currentTab === "sessions") {
         categories.set([])
@@ -339,7 +319,6 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
   }
   const choose = (value: string) => {
     if (sessionBusy() || tab() === value) return
-    link = undefined
     tab.set(value)
     reset()
     void content()
@@ -505,22 +484,13 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                       label={projectText("openSupervisor")}
                       variant="primary"
                       disabled={sessionBusy()}
-                      onPress={() => manager()}
+                      onPress={openAssistant}
                     />
                   </Card>
                   <SupervisorDirectory
                     base={base}
                     projects={projects()}
                     sessions={c.list().map((s) => ({ ...s, title: s.title ?? s.id }))}
-                    locked={sessionBusy()}
-                    lock={busy.set}
-                  />
-                  <ProjectWork
-                    pending={(sid, birth) => void task(async () => jump(await api.pending(sid, birth)))}
-                    origin={base}
-                    allowBind={c.features().includes("work_session_binding")}
-                    api={api}
-                    sessionId={c.selected()}
                     locked={sessionBusy()}
                     lock={busy.set}
                   />
@@ -561,12 +531,6 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                         onPress={() =>
                           project()?.new_chat_worktree ? newTreeDraft() : start(project()!.project_path!)
                         }
-                      />
-                      <Button
-                        id="project-manager"
-                        label={text("project_manager_chat")}
-                        disabled={sessionBusy()}
-                        onPress={() => manager(project()!)}
                       />
                     </View>
                   </If>
@@ -860,24 +824,6 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                       )}
                     </Each>
                   </Card>
-                </If>
-                <If when={tab() === "work"}>
-                  <Each of={[id() + ":" + epoch()]} key={(key) => key}>
-                    {() => (
-                      <ProjectWork
-                        delivery={{ select: jump }}
-                        origin={base}
-                        patrolScope={() => patrolAccess(c)}
-                        allowBind={c.features().includes("work_session_binding")}
-                        api={api}
-                        project={project()!}
-                        initialTicketId={link?.ticket}
-                        sessionId={c.selected()}
-                        locked={sessionBusy()}
-                        lock={busy.set}
-                      />
-                    )}
-                  </Each>
                 </If>
               </If>
             </View>

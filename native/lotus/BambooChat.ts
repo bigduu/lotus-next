@@ -43,7 +43,6 @@ export interface SessionItem {
 }
 export interface SendOptions {
   expectedRootMode?: SessionSnapshot["expectedRootMode"]
-  reference?: { work_id: string; id: string }
   localText?: boolean
   model?: PickerModelRef
   effort: OrdinaryEffort
@@ -198,9 +197,6 @@ export function chatRequest(
     expected_root_mode: session ? options.expectedRootMode : undefined,
     message,
     message_id: id,
-    ...(session && options.reference
-      ? { thread_id: options.reference.work_id, in_reply_to: options.reference.id, correlation_id: id }
-      : {}),
     ...profile,
     selected_skill_ids: options.skillIds?.length ? options.skillIds : undefined,
     system_prompt: options.prompt || undefined,
@@ -252,31 +248,13 @@ export async function submit(
         },
   )
   if (!response.ok) {
-    if (response.status === 400 && session && options.images?.length && !options.reference) {
+    if (response.status === 400 && session && options.images?.length) {
       const failure = await response.json().catch(() => undefined)
       if (failure?.error?.code === "local_chat_unsupported_input") throw new TextOnlyPhotoError(400)
     }
     throw new BambooResponseError(response.status)
   }
   const receipt = await response.json()
-  if (
-    options.reference &&
-    (!session ||
-      receipt?.session_id !== session ||
-      receipt?.message_id !== id ||
-      !Number.isSafeInteger(receipt.ingress_seq) ||
-      receipt.ingress_seq < 1)
-  )
-    throw Error(
-      l(
-        "工单回复尚未确认，请核对会话后使用同一草稿重试",
-        "The work item reply is unconfirmed. Check the session and retry with the same draft.",
-        "尚未確認工單回覆，請核對工作階段後使用同一份草稿重試。",
-        "チケットへの返信を確認できません。セッションを確認し、同じ下書きで再試行してください。",
-        "La réponse au ticket reste à confirmer. Vérifiez la session et réessayez avec le même brouillon.",
-        "वर्क आइटम के जवाब की पुष्टि नहीं हुई। सत्र जाँचें और उसी ड्राफ़्ट के साथ फिर कोशिश करें।",
-      ),
-    )
   if (
     options.localText &&
     (session ||

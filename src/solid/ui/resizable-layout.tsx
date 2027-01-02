@@ -31,7 +31,7 @@ interface ResizableLayoutProps {
   children: JSX.Element
   workbench: JSX.Element
   desktopSidebar: boolean
-  projectWork: JSX.Element
+  projectWork?: JSX.Element
   dock: "workbench" | "project-work" | null
   sidebarWidth: WidthPreference
   dockWidth: WidthPreference & { reset: () => void }

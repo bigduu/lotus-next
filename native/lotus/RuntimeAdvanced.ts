@@ -3,7 +3,6 @@ import { get } from "./CatalogService"
 import { ensure, object, safeEndpoint, conflict } from "./ProviderAPI"
 import { parseState } from "../../src/services/plugin/localModelValidation"
 import { text } from "./preferences"
-import { ORDINARY_EFFORTS, effortLabels } from "./modelEffort"
 import type { RuntimeCommand } from "./RuntimeFabric"
 import type { Snapshot } from "./RuntimeService"
 
@@ -64,65 +63,19 @@ export function advancedCommands(base: string, view: Snapshot, active: () => boo
   const flags = source.features
   const strategy = view.effectiveStrategy ?? view.context?.strategy ?? "retrieval_window"
   const fields: Field[] = []
-  const work = flags.work_execution
-  const supportsWork = typeof flags.ticket_mutation === "boolean" && typeof flags.ticket_dispatch === "boolean"
-  const supportsExec =
-    supportsWork && work && (work.reasoning_effort == null || ORDINARY_EFFORTS.some((e) => e === work.reasoning_effort))
-  if (supportsWork) {
-    fields.push(
-      {
-        ...bool("ticket_mutation", text("work_settings_mutation"), flags.ticket_mutation),
-        hint: text("work_settings_mutation_description"),
-      },
-      {
-        ...bool("ticket_dispatch", text("work_settings_dispatch"), flags.ticket_dispatch),
-        hint: text("work_settings_dispatch_description"),
-      },
-    )
-    if (supportsExec)
-      fields.push(
-        {
-          key: "effort",
-          label: "工作推理强度",
-          value: flags.work_ultra_by_default ? "ultra" : (work!.reasoning_effort ?? "auto"),
-          options: [
-            ...ORDINARY_EFFORTS.map((value) => ({ value, label: text(effortLabels[value]) })),
-            ...(typeof flags.work_ultra_by_default === "boolean"
-              ? [{ value: "ultra", label: text("ultra_orchestration_5857fcd7") }]
-              : []),
-          ],
-        },
-        {
-          key: "parallel",
-          label: "最大并行数",
-          value: String(work!.max_parallel ?? ""),
-          placeholder: "留空使用默认值",
-        },
-      )
-  }
   if (strategy === "message_summary" && typeof flags.async_message_summary === "boolean")
     fields.push(bool("async_message_summary", "异步消息摘要", flags.async_message_summary))
   if (fields.length) {
     function changes(v: Values) {
       const patch: Features = {}
-      for (const key of ["ticket_mutation", "ticket_dispatch", "async_message_summary"] as const)
+      for (const key of ["async_message_summary"] as const)
         if (v[key] !== undefined && flags[key] !== (v[key] === "yes")) patch[key] = v[key] === "yes"
-      if (supportsExec && work) {
-        const limit = v.parallel.trim() ? numberIn(v.parallel.trim(), 1, 4294967295, "最大并行数") : null
-        const effort = v.effort === "ultra" ? work.reasoning_effort : v.effort === "auto" ? null : v.effort
-        if (typeof flags.work_ultra_by_default === "boolean" && flags.work_ultra_by_default !== (v.effort === "ultra"))
-          patch.work_ultra_by_default = v.effort === "ultra"
-        const next: NonNullable<Features["work_execution"]> = {}
-        if (limit !== (work.max_parallel ?? null)) next.max_parallel = limit
-        if (effort !== (work.reasoning_effort ?? null)) next.reasoning_effort = effort
-        if (Object.keys(next).length) patch.work_execution = next
-      }
       ensure(Object.keys(patch).length, "请先修改设置。")
       return patch
     }
     list.push({
       id: "work",
-      title: supportsWork ? "工作与执行" : "消息摘要",
+      title: "消息摘要",
       fields,
       danger: true,
       review(v) {

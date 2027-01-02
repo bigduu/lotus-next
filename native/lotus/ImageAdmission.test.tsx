@@ -171,13 +171,11 @@ for (const change of ["chat-url", "fallback-url", "type", "target"]) {
   })
 }
 
-for (const ticket of [false, true]) {
-  test((ticket ? "ticket" : "legacy") + " photo preserves the original wire contract", async () => {
+  test("legacy photo preserves the original wire contract", async () => {
     const a = await composerApp("one", {
-      [session]: { headers: { etag: '"1"' }, body: { session: ticket ? root : { ...root, root_tool_authority_revision: null } } },
+      [session]: { headers: { etag: '"1"' }, body: { session:  { ...root, root_tool_authority_revision: null } } },
     })
     await a.waitFor("text:First session")
-    if (ticket) await a.press("id:ticket")
     await picture(a)
     await a.waitUntil(() => a.enabled("id:send"))
     await a.press("id:send")
@@ -185,9 +183,8 @@ for (const ticket of [false, true]) {
     expect(writes(a).length).toBe(1)
     const body = JSON.parse(writes(a)[0].body!)
     expect(body.expected_root_mode).toBe(undefined)
-    expect(body.thread_id).toBe(ticket ? "t" : undefined)
+    expect(body.thread_id).toBe(undefined)
   })
-}
 
 for (const ultra of [false, true]) {
   test((ultra ? "Ultra" : "Standard") + " Supervisor uses the corresponding photo admission contract", async () => {
@@ -196,8 +193,6 @@ for (const ultra of [false, true]) {
       ...root, id, title: "Supervisor", root_orchestration_only: ultra, thinking_mode: ultra ? "ultra" : "standard",
     }
     const a = await composerApp(id, {
-      // This host predates semantic work. A failed scope read, unlike a
-      // confirmed absent endpoint, must not authorize an ordinary upload.
       [api + "tickets/scope"]: { status: 404 },
       [api + "sessions?kind=root&limit=60&offset=0"]: { body: { sessions: [supervisor], total: 1 } },
       [api + "sessions/" + id]: { headers: { etag: '"1"' }, body: { session: supervisor } },
@@ -211,7 +206,7 @@ for (const ultra of [false, true]) {
     const body = JSON.parse(writes(a)[0].body!)
     expect(body.session_id).toBe(id)
     expect(body.correlation_id).toBe(undefined)
-    expect(body.expected_root_mode?.birth_token).toBe(ultra ? undefined : root.root_mode_birth_token)
+    expect(body.expected_root_mode?.birth_token).toBe(root.root_mode_birth_token)
   })
 }
 

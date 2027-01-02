@@ -124,7 +124,6 @@ export const BUNDLE_BUDGET = Object.freeze({
 export const CODE_HIGHLIGHTING_BUDGET = Object.freeze({ rawBytes: 200_000, gzipBytes: 64_000 })
 
 const optionalFeatureEntries = Object.freeze([
-  { label: "ProjectWorkBoard", source: "src/solid/project-work/ProjectWorkBoard.tsx" },
   { label: "ReviewPane", source: "src/solid/workbench/ReviewPane.tsx" },
   { label: "ProjectManagerModal", source: "src/solid/shell/ProjectManagerModal.tsx" },
   { label: "BackgroundCommandDetails", source: "src/solid/chat/status/BackgroundCommandDetails.tsx" },
@@ -134,8 +133,6 @@ const optionalFeatureEntries = Object.freeze([
   { label: "NewChatWorktreeControl", source: "src/solid/workspace/NewChatWorktreeControl.tsx" },
   { label: "ScheduleRuns", source: "src/solid/schedules/ScheduleRuns.tsx" },
   { label: "QuickTaskEntry", source: "src/solid/chat/QuickTaskEntry.tsx" },
-  { label: "ChatTicketWork", source: "src/solid/workbench/work/ChatTicketWork.tsx" },
-  { label: "SupervisorOverview", source: "src/solid/workbench/work/SupervisorOverview.tsx" },
   { label: "BrowserPane", source: "src/solid/workbench/browser/BrowserPane.tsx" },
   { label: "ComposerEditor", source: "src/solid/composer/ComposerEditor.tsx" },
   { label: "Settings", source: "src/solid/settings/SettingsPage.tsx" },
@@ -158,15 +155,6 @@ const forbiddenStartupModulePaths = Object.freeze([
   "src/solid/chat/QuickTaskEntry.tsx?quick-task-retry",
   "src/solid/workbench/browser/createBrowserSession.ts",
   "src/services/browser/BrowserService.ts",
-  "src/services/tickets/projectBoard.ts",
-  "src/services/tickets/client.ts",
-  "src/services/tickets/availability.ts",
-  "src/services/tickets/state.ts",
-  "src/services/tickets/workTimeline.ts",
-  "src/solid/workbench/work/createTicketWork.ts",
-  "src/solid/workbench/work/conversationTicket.ts",
-  "src/solid/workbench/work/ChatTicketWork.tsx",
-  "src/solid/workbench/work/TicketWorkAvailability.tsx",
   "src/components/app/ProjectWorkBoard.tsx",
   "src/components/app/BrowserPane.tsx",
   "src/components/chat/ComposerEditor.tsx",
@@ -184,6 +172,9 @@ const forbiddenStartupModulePaths = Object.freeze([
 ])
 
 const forbiddenStartupModulePrefixes = Object.freeze([
+  "src/services/tickets/",
+  "src/solid/workbench/work/",
+  "src/solid/project-work/",
   "src/components/app/project-work/",
   "src/components/chat/settings/",
   "src/lib/export/",
@@ -528,7 +519,7 @@ export function findBundleBudgetViolations(report) {
       violations.push(`${feature.label} must remain a dynamic feature entry.`)
     }
     // Changing the entry URL cannot retry a failed static dependency.
-    if ((feature.label === "ChatTicketWork" || feature.label === "ScheduleRuns") && feature.additionalImports.length) {
+    if (feature.label === "ScheduleRuns" && feature.additionalImports.length) {
       violations.push(`${feature.label} retry depends on unloaded chunks: ${feature.additionalImports.join(", ")}.`)
     }
     if (feature.inStartupClosure) {

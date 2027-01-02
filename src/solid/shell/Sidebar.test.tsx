@@ -30,7 +30,7 @@ vi.mock("@lucide/solid", () => {
   const Icon = () => <svg aria-hidden="true" />
   const glyphs = [
     "Activity", "Clock3", "Moon", "Sun", "ListChecks", "GripVertical", "AlertCircle", "Archive", "ArchiveRestore", "CalendarDays", "CheckCheck", "ChevronDown", "ChevronRight", "Circle", "CircleHelp", "ShieldQuestionMark", "CircleDot", "Bot", "Cog",
-    "FolderClosed", "FolderOpen", "GitBranch", "Hash", "Kanban", "List", "LoaderCircle", "MessageSquare", "MessageSquarePlus", "MoreHorizontal", "PanelLeftClose", "Pencil", "Pin",
+    "FolderClosed", "FolderOpen", "GitBranch", "Hash", "ArrowUpRight", "Kanban", "List", "LoaderCircle", "MessageSquare", "MessageSquarePlus", "MoreHorizontal", "PanelLeftClose", "Pencil", "Pin",
     "PinOff", "Plus", "RotateCcw", "Search", "SquarePen", "Trash2", "X",
   ]
   return Object.fromEntries(glyphs.map((name) => [name, Icon]))
@@ -209,7 +209,7 @@ function defaultProps(): Props {
     booted: true, currentSessionId: "day-0", viewingSessionId: "day-0",
     onNewChat: vi.fn(), onNewProjectChat: vi.fn(), onSelect: vi.fn(),
     onRename: vi.fn(), onDelete: vi.fn(), onTogglePin: vi.fn(), onCopySessionId: vi.fn(), onOpenSettings: vi.fn(),
-    onOpenProjectManager: vi.fn(), onOpenProjectManagerChat: vi.fn(), onOpenProjectWork: vi.fn(), onClear: vi.fn(), onRegenerateTitle: vi.fn(),
+    onOpenProjectManager: vi.fn(), onClear: vi.fn(), onRegenerateTitle: vi.fn(),
     onError: vi.fn(), ownerAccess: true, isRunning: (chat) => chat.isRunning === true,
   }
 }
@@ -730,27 +730,22 @@ describe("Sidebar project grouping", () => {
     localStorage.removeItem(PINNED_PROJECTS_STORAGE_KEY)
   })
 
-  it("keeps the bound manager in its Project and finds it by session ID", async () => {
-    const manager = projectChat("bound-manager", "p1", { title: "Planning conversation", isRunning: true, pinned: true })
+  it("renders historical project conversations as sessions and opens tickets independently", async () => {
+    const manager = projectChat("bound-manager", "p1", { title: "Planning conversation", isRunning: false, pinned: false })
     const ordinary = projectChat("ordinary", "p1", { title: "Project Manager" })
     const active = { ...project("p1", "Zenith"), project_manager_session_id: manager.id }
     const archive = { ...project("p2", "Archive"), status: "archived" as const }
     installProjectBackend({ p1: active, p2: archive })
     render({ chats: [manager, ordinary, projectChat("archived", "p2")], currentSessionId: manager.id })
     run(() => buttonByLabel("切换为项目视图").click())
-    const managerEntry = container.querySelector<HTMLButtonElement>('[data-sidebar-project-manager="p1"] button')!
-    expect(managerEntry.closest('[data-sidebar-project="p1"]')).not.toBeNull()
-    expect(managerEntry.getAttribute("aria-current")).toBe("page")
-    expect(row(manager.id)).toBeNull()
-    expect(container.querySelector(`[data-sidebar-session-shortcut="${manager.id}"]`)).toBeNull()
+    expect(container.querySelector("[data-sidebar-project-manager]")).toBeNull()
+    expect(row(manager.id)).not.toBeNull()
     expect(row(ordinary.id)).not.toBeNull()
-    expect(container.querySelector('[data-sidebar-project-manager="p2"]')).toBeNull()
-    await settle()
-    expect(managerEntry.disabled).toBe(false)
-    await settle(() => managerEntry.click())
-    expect(props.onOpenProjectManagerChat).toHaveBeenCalledWith("p1")
+    const link = container.querySelector<HTMLAnchorElement>('[data-testid="dubhive-board"]')!
+    expect(link.href).toBe("http://127.0.0.1:4317/")
+    expect(link.rel).toContain("noreferrer")
     search(manager.id)
-    expect(container.querySelector('[data-sidebar-project-manager="p1"]')).not.toBeNull()
+    expect(row(manager.id)).not.toBeNull()
     expect(row(ordinary.id)).toBeNull()
   })
 
@@ -824,7 +819,7 @@ describe("Sidebar project grouping", () => {
     run(() => buttonByLabel("切换为项目视图").click())
     expect(button("Zenith").textContent).toBe("Zenith3 个会话")
     expect(button("Empty project").textContent).toBe("Empty project0 个会话")
-    expect(button("Manager only").textContent).toBe("Manager only1 个会话")
+    expect(button("Manager only").textContent).toBe("Manager only0 个会话")
 
     render({ discussions: { ...discussionNavigation, bindings: [room] } })
     expect(button("Zenith").textContent).toBe("Zenith3 个会话，1 个讨论组")

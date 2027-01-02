@@ -53,7 +53,6 @@ export interface SessionCandidate {
   readonly model: string
   readonly is_running: boolean
   readonly last_run_status?: string
-  readonly worker?: true
   /** Display metadata is bound to the observed identity and never grants access. */
   readonly observedTarget?: CurrentUserSessionTarget
 }

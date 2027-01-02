@@ -42,14 +42,13 @@ async function fill(app: App) {
   await app.press("id:exchange-fill")
 }
 
-test("a delayed automatic draft cannot be replaced by typing, picking, history or a ticket", async () => {
+test("a delayed automatic draft cannot be replaced by typing, picking or history", async () => {
   const app = await delayedRecovery()
   const controls = ["message-input", "attach-photo", "attach-file", "sent"]
   const enabled = () => controls.map(id => app.enabled("id:" + id))
   if (app.enabled("id:message-input")) await app.type("id:message-input", "early edit")
   expect(enabled()).toEqual([false, false, false, false])
   // This fixture invokes the handler directly, independently of the disabled editor.
-  await app.press("id:ticket")
   await app.press("id:defer-recovery")
   await app.waitUntil(() => app.value("id:message-input") === previous)
   expect(app.shows("id:clear-ticket-reference")).toBe(false)

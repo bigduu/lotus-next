@@ -97,50 +97,6 @@ function start(
   })
 }
 
-for (const recovery of ["same", "denied", "missing", "changed workspace"]) {
-  test("a review note waits for confirmed session details after a background refresh · " + recovery, async () => {
-    let status = 200, current = session
-    const app = await start(undefined, false, {
-      [api + "sessions/root"]: () => status === 200
-        ? { headers: { etag: '"1"' }, body: { session: current } }
-        : { status },
-    }, "./ProjectGoalRefreshFixture.tsx")
-    await app.waitFor("text:Updated")
-    await app.press("id:inspector")
-    await app.waitFor("id:workbench-tab")
-    await app.press("id:workbench-tab")
-    await app.press("text:审查更改")
-    await app.waitFor(change)
-    await app.press(change)
-    await app.press("id:mark-reviewed")
-    await app.press("id:review-discuss")
-    await app.type("id:review-note", "Verify spacing")
-    for (const failure of [503, recovery === "denied" ? 403 : recovery === "missing" ? 404 : 429]) {
-      status = failure
-      await app.keyboard.press("mod+u")
-      await app.waitUntil(() => app.texts().some(label => label.includes("HTTP " + failure)))
-      await app.waitFor("id:review-unavailable")
-      expect(app.count("id:review-note") + app.count(change) + app.count("id:review-comment")).toBe(0)
-    }
-    if (recovery === "changed workspace") current = { ...session, workspace_path: "/elsewhere" }
-    status = 200
-    await app.keyboard.press("mod+u")
-    await app.waitFor(change)
-    const same = recovery === "same"
-    expect(app.texts().join("").includes(same ? "已看 1 / 1" : "已看 0 / 1")).toBe(true)
-    if (same) {
-      await app.waitFor("id:review-note")
-      expect(app.value("id:review-note")).toBe("Verify spacing")
-    } else {
-      expect(app.count("id:review-note")).toBe(0)
-      await app.press(change)
-      await app.press("id:review-discuss")
-      expect(app.value("id:review-note")).toBe("")
-    }
-    expect(app.requests().every(r => r.method === "GET")).toBe(true)
-  })
-}
-
 test("workbench layout keeps the focused review editor while floating, docking and maximizing", async () => {
   const app = await start()
   const note = "id:review-note", panel = "id:right-panel"

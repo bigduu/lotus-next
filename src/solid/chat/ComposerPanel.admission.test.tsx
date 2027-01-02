@@ -11,7 +11,6 @@ import { readComposerDraft } from "@/lib/composer/recoverableDrafts"
 import { ComposerPanel, type ComposerDraftEditor } from "./ComposerPanel"
 import { createGuidanceQueue } from "./guidance/createGuidanceQueue"
 import { createRootModeAuthority } from "./model/createRootModeAuthority"
-import { createTicketIngress } from "./createTicketIngress"
 import { createDesktopDrafts } from "./createDesktopDrafts"
 import type { SendSubmissionResult } from "./createChat"
 // Transform lazy chunks with the fixture. The tests still await the
@@ -96,18 +95,17 @@ function mountComposer(observeResize?: (element: Element, deliver: () => void) =
     const rootAuthority = createRootModeAuthority(() => null, () => undefined)
     if (session) Object.defineProperty(rootAuthority, "authority", { get: () => ({ sessionId: selected(), birthToken: birth() }) })
     if (local) Object.defineProperty(rootAuthority, "confirmed", { value: false })
-    const ingress = createTicketIngress(() => null, () => false)
     const guidanceQueue = createGuidanceQueue(() => null, () => false)
     if (local) storageOwner = createDesktopDrafts(() => scope.origin, () => {})
     return <ComposerPanel chat={port as Chat} running={false} guidanceQueue={guidanceQueue} desktopDrafts={storageOwner}
       onEditorChange={next => {
         editor = next
         if (next) editorMounted()
-      }} rootAuthority={rootAuthority} ingress={ingress}
+      }} rootAuthority={rootAuthority}
       workspacePath={null} projectId={null} selectedWorktreePath={null} draftEpoch={0}
-      navigationVersion={() => 0} semantic={false} draftRecoveryMode="ordinary" reference={null} canSendIngress={false}
+      navigationVersion={() => 0} draftRecoveryMode="ordinary"
       onSelectProject={() => {}} captureSessionCreated={() => () => {}} onOpenWorkspacePicker={() => {}}
-      onOpenGoal={() => {}} onOpenUsage={() => {}} onOpenWorkflowRuns={() => {}} onClearReference={() => {}} onPreviewImage={() => {}} />
+      onOpenGoal={() => {}} onOpenUsage={() => {}} onOpenWorkflowRuns={() => {}} onPreviewImage={() => {}} />
   }, host)
   flush()
   const finish = async (result: SendSubmissionResult) => {

@@ -29,7 +29,6 @@ import { createSideChatSources } from "./history/SideChatSourceActions"
 import { createHistoryReveal, type HistoryRevealRequest } from "./history/createHistoryReveal"
 import { createStickyHistoryFollow } from "./history/createStickyHistoryFollow"
 import { buildDisplayItems, buildHistoryEntries, buildLiveItems, buildRenderItems, collectSideChatSourceKeys, liveInterjectionMessage, renderItemKey } from "./history/historyProjection"
-import type { TicketOutgoingMessage } from "./createTicketOutbox"
 import type { createChat } from "./createChat"
 import type { createGuidanceQueue } from "./guidance/createGuidanceQueue"
 import { createMessageActions, type MessageNotice } from "./message-actions/createMessageActions"
@@ -50,7 +49,6 @@ const savedHistoryContentReady = (viewport: HTMLDivElement) =>
 
 export function ChatViewport(props: {
   chat: Chat
-  outgoing?: readonly TicketOutgoingMessage[]
   emptyContent?: JSX.Element
   activityUnconfirmed?: boolean
   activityMount?: HTMLDivElement
@@ -198,11 +196,6 @@ export function ChatViewport(props: {
       message: {
         id: `pending-${entry.operationId}`, role: "user", content: entry.text, createdAt: "", images: [...entry.images],
       } satisfies UserMessage,
-    })),
-    ...(props.outgoing ?? []).map(row => ({
-      operationId: row.message.id, message: row.message,
-      status: text(row.state === "sending" ? "sending_364970d8" : row.state === "saved" ? "saved_1bd91a7d"
-        : row.state === "rejected" ? "desktop_not_admitted" : "sending_is_unconfirmed_your_content_is_preserved_4f66238c"),
     })),
   ])
   const emptyTranscript = () => Boolean(props.chat.currentChat?.config.syncCursor)

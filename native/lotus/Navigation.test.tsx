@@ -14,7 +14,7 @@ for (const width of [208, 252, 289]) {
     expect(title.width >= (width === 208 ? 56 : 64)).toBe(true)
     expect(title.y >= 0 && title.height <= 24 && !title.clipped).toBe(true)
     let right = title.x + title.width
-    for (const id of ["projects", "project-board", "project-trees", "collapse"]) {
+    for (const id of ["projects", "open-dubhive-sidebar", "project-trees", "collapse"]) {
       const button = app.layout("id:" + id)!
       expect([button.width, button.height]).toEqual([32, 32])
       expect(!button.clipped && button.x >= right && button.x + button.width <= width).toBe(true)

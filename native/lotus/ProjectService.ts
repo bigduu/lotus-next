@@ -10,22 +10,6 @@ import type {
 import type { BrowseFolderResponse, Workspace } from "../../src/services/workspace/types"
 import { checkOwner } from "./settingsCatalog"
 export type { ProjectManifest, ProjectSummary }
-export type ProjectTicketLink = {
-  project: Pick<ProjectSummary, "id" | "created_at" | "project_path">
-  ticket: string
-  session: string
-  created: string
-  birth?: string
-}
-export function verifyTicketActor(link: ProjectTicketLink, actor: ProjectSession) {
-  if (actor.id !== link.session || actor.created_at !== link.created || actor.parent_session_id ||
-      actor.root_mode_birth_token !== link.birth) throw Error("forbidden")
-}
-export function verifyTicketProject(expected: ProjectTicketLink["project"], fresh?: ProjectSummary) {
-  if (!fresh || fresh.status !== "active" || fresh.id !== expected.id ||
-      fresh.id === "@supervisor" || fresh.created_at !== expected.created_at || fresh.project_path !== expected.project_path)
-    throw Error("forbidden")
-}
 export const supervisorId = "bamboo-default-supervisor"
 export type ProjectSession = {
   id: string
@@ -186,28 +170,10 @@ export function projectClient(base: string, alive: () => boolean, capability?: s
       // A late denial still fails its own request, but cannot revoke a
       // subsequent owner check completed by an explicit board refresh.
       if (verified === admission) revoke()
-      // Bamboo also uses 403 for a valid owner planning a Sprint before the
-      // first verified project link. Never echo a server-provided diagnostic.
-      if (response.status === 403 && path === "tickets/sprints/command") {
-        const denial = await response.json().catch(() => null)
-        valid()
-        if (denial?.error?.message === "scope_denied: Project has no verified link in this scope")
-          throw Error("sprint-unlinked")
-      }
       throw Error("forbidden")
     }
-    if (response.status === 404 && ["tickets/scope", "tickets/project-board"].includes(path)) throw Error("unsupported")
     if ([409, 412].includes(response.status)) throw Error("conflict")
-    if (response.status === 423 && path === "tickets/codex-handoff") throw Error("handoff-blocked")
-    if (response.status === 422 && path === "tickets/inspect") {
-      const denial = await response.json().catch(() => null)
-      valid()
-      if (denial?.error?.message === "context_budget_exceeded" || denial?.message === "context_budget_exceeded")
-        throw Error("context_budget_exceeded")
-    }
     if ([400, 422].includes(response.status)) throw Error("rejected")
-    if (path === "tickets/project-run" && response.status >= 400 && response.status < 500 && response.status !== 408)
-      throw Error([404, 405].includes(response.status) ? "unsupported" : "rejected")
     if (!response.ok) throw Error("request")
     const result: T = await response.json()
     valid()
@@ -303,15 +269,10 @@ export function projectClient(base: string, alive: () => boolean, capability?: s
     }
     throw Error("invalid")
   }
-  async function manager(id?: string) {
+  async function openAssistant() {
     await owner()
-    if (!id) {
-      const result = await call<{ session_id: string; incarnation_id: string }>("supervisor/default", "POST", {})
-      ensure(result.session_id === supervisorId && safeId(result.incarnation_id))
-      return result.session_id
-    }
-    const result = await call<{ project_id: string; session_id: string }>(projectPath(id) + "/manager", "POST", {})
-    ensure(result.project_id === id && safeId(result.session_id) && result.session_id !== supervisorId)
+    const result = await call<{ session_id: string; incarnation_id: string }>("supervisor/default", "POST", {})
+    ensure(result.session_id === supervisorId && safeId(result.incarnation_id))
     return result.session_id
   }
   async function sessions(id: string, offset = 0, category = "") {
@@ -434,7 +395,7 @@ export function projectClient(base: string, alive: () => boolean, capability?: s
     folder,
     validate,
     mutate,
-    manager,
+    openAssistant,
     sessions,
     categories,
     session,

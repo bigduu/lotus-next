@@ -117,7 +117,6 @@ export const projectShared = {
     "मुख्य प्रोजेक्ट फ़ोल्डर",
   ],
   org_plan_group: ["分組", "グループ", "Groupe", "समूह"],
-  project_manager_chat: ["專案經理", "プロジェクトマネージャー", "Responsable du projet", "प्रोजेक्ट मैनेजर"],
   attach_directory_66c84cb7: ["綁定目錄", "ディレクトリを関連付け", "Associer un dossier", "फ़ोल्डर जोड़ें"],
   worktrees_folder_home: ["主目錄", "ホームディレクトリ", "Dossier personnel", "होम फ़ोल्डर"],
   worktrees_detached: ["分離的 HEAD", "分離された HEAD", "HEAD détachée", "अलग HEAD"],

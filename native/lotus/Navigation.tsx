@@ -1,3 +1,4 @@
+import { openDubhive } from "./Dubhive"
 import { isBamboo } from "./Product"
 import { shell } from "./locales/shell"
 import { Icon, IconButton, Menu, Modal, TextField } from "../lotus-kit"
@@ -42,7 +43,7 @@ export function Navigation(props: { chat: Conversation; ledger: Ledger; followup
     const base = c.base()
     c.busy.set(true)
     try {
-      const id = await projectClient(base, () => c.base() === base).manager()
+      const id = await projectClient(base, () => c.base() === base).openAssistant()
       if (base === c.base()) {
         props.close()
         c.busy.set(false)
@@ -90,11 +91,11 @@ export function Navigation(props: { chat: Conversation; ledger: Ledger; followup
           onPress={() => projects()}
         />
         <IconButton
-          id="project-board"
-          label={tr("project_work_choose_board")}
+          id="open-dubhive-sidebar"
+          label={tr("owner_ticket_title")}
           icon="board"
-          disabled={blocked()}
-          onPress={() => projects("work")}
+          disabled={blocked() || !c.owner()}
+          onPress={() => void openDubhive(c)}
         />
         <IconButton
           id="project-trees"
@@ -149,14 +150,7 @@ export function Navigation(props: { chat: Conversation; ledger: Ledger; followup
             options={[
               {
                 id: "manage",
-                label: l(
-                  "管理范围与工单",
-                  "Manage scope and work items",
-                  "管理範圍與工單",
-                  "範囲とチケットを管理",
-                  "Gérer le périmètre et les tickets",
-                  "दायरा और वर्क आइटम प्रबंधित करें",
-                ),
+                label: tr("manage_projects_302f96cf"),
                 disabled: !c.owner(),
               },
               { id: "copy", label: tr("copy_session_id_7df96a6b") },

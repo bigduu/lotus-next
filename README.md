@@ -8,23 +8,17 @@ Lotus Next is the interface for [Bamboo](https://github.com/bigduu/Bamboo-agent)
 
 ## Personal Bot
 
-Open **Personal Bot → Briefs & follow-ups**. In a conversation with history, open the menu beside the title. You can schedule a morning or evening agenda, set quiet hours or ask “Watch the Windows acceptance ticket and tell me when it’s ready for review.” Review the source and choose **Allow and start** to activate a proposal.
+Open **Personal Bot → Briefs & follow-ups**. In a conversation with history, open the menu beside the title. You can schedule a morning or evening agenda, set quiet hours or ask “Tell me when a personal item is overdue.” Review the source and choose **Allow and start** to activate a proposal.
 
-Each check uses a summary of your open personal items, a single Work ticket or updates you provide. Your configured model can wait, report a change or finish monitoring. Reports stay in this panel. The assistant cannot read your email, send a message or approve a release through these checks.
+Each check uses a summary of your open personal items or updates you provide. Your configured model can wait, report a change or finish monitoring. Reports stay in this panel. The assistant cannot read your email, send a message or approve a release through these checks.
 
 Quitting Bamboo stops checks. After you reopen it, choose **Resume checks**. Missed briefs are skipped. Closing a browser tab leaves a separately running server active. This feature requires owner access and a compatible Bamboo server.
 
-## Project Manager
+## Dubhive
 
-With owner access on a compatible server, open **Project goal** in a Project Manager conversation or on the project's board. Set an objective and acceptance criteria. Enter ticket IDs, one per line, to limit the scope. A blank field covers current and future board tickets and includes read-only checks of Worker status. You can also review a proposal made in chat.
+Open **Dubhive · My tickets** in Lotus to create tickets, set dependencies and assign an Agent. The Hub and Client run separately. Pair a Dubhive Client with the project and select Bamboo ACP as the executor. The Client starts Bamboo in an isolated session. Check the result in Dubhive to accept it or request another revision.
 
-Start with monitoring only. If the host supports ticket dispatch, select **Allow automatic dispatch** to authorize it. During the grant of up to 30 days, Bamboo may start eligible Ready tickets in scope, including rework, under normal Work rules. It cannot approve or accept tickets for you. Accept each ticket and review current progress before confirming that the goal is complete.
-
-Check the blocker and next review first. Compare the manager’s plan with the acceptance criteria and Bamboo’s snapshot. The bar shows the share of accepted tickets in that snapshot. An empty board has no bar. While waiting for a ticket or run to change, Bamboo keeps the grant and makes no model calls.
-
-Open **Personal Bot → Project reports** to see updates across projects. Choose **Unread** to work through new reports. Marking a report as read leaves the filter in place. Choose **All** to see it again. Only the unread count is fetched before you open the list.
-
-Quitting Bamboo stops project checks. Choose **Resume project** after restarting to resume eligible goals, previously enabled scans and automatic Worker wake-ups. Individually paused goals and scans stay paused. Pausing the project or ending a goal leaves Workers already running in place.
+The default address is `http://127.0.0.1:4317/`. For a remote browser or phone, set `VITE_DUBHIVE_URL` to the Hub address reachable from that device when building Lotus Web. The native app opens the local Hub. Each service handles its own login. Existing Bamboo ticket files stay on disk and are not imported.
 
 ## Kanban
 
@@ -49,13 +43,6 @@ In **Inspector**, expand **Agent structure**. With more than four subagents you 
 **Compare contributions.** Expand **Team usage & contributions** to see current board entries such as findings and evidence beside the corresponding titles. A completed session alone does not confirm a result. The usage summary covers matching sessions among the latest 256 metrics records and excludes missing records from coverage.
 
 *Recorded in the Lotus Next web interface with simulated Bamboo events. The sample results and animation speed are illustrative.*
-
-<details>
-<summary>Switch between board and list, then open the mobile layout ticket to check the evidence at 390 and 768 px</summary>
-
-![Switch between board and list, then open the mobile layout ticket to check the evidence at 390 and 768 px](docs/demos/project-en.gif)
-
-</details>
 
 <details>
 <summary>Review npm test and allow it once</summary>
@@ -159,7 +146,6 @@ Why is the website launch on hold? The copy is ready, but **Prepare images** sho
 - **Follow a task as it happens.** Read streaming responses, reasoning and tool activity, and respond to approval or question dialogs.
 - **Keep project conversations organized.** Switch sessions, preserve drafts and export a conversation as Markdown or PDF. A desktop split view supports a second interactive chat pane.
 - **Transfer one draft between Web and Native (development builds).** In an authorized local chat, choose **Transfer draft → Export JSON**. Save the unencrypted file privately (Native uses Downloads). In an empty chat draft on the other client, choose **Transfer draft → Choose draft file**, review it and select **Fill empty draft**. This never sends. Unconfirmed deliveries are read-only. Web shows text attachments as editable `[File]` blocks. The file limit is 2 MiB. Each PNG or JPEG is limited to 1 MiB and 4096 pixels per side, with 8 megapixels across all images. Keep secrets out and delete the file when finished. In older desktop builds, check the conversation first, copy only text you know is unsent and reselect attachments manually.
-- **Resize the ticket board** by dragging the divider between chat and the board. Lotus remembers the width on this device. Double-click the divider to restore automatic sizing.
 - **Configure the tools behind the conversation.** Open settings for providers, MCP servers, plugins, skills and permissions, plus runtime features such as workflows and schedules where supported by the connected Bamboo version.
 - **Work at different screen sizes.** Use responsive desktop/mobile layouts, light/dark/system themes and a graphics-safe mode for constrained environments.
 
@@ -306,15 +292,11 @@ After an assistant reply finishes, Native can render up to four top-level `lotus
 
 Each JSON block can use up to 32,768 UTF-16 code units and each JSX block up to 12,000. Native also bounds nesting, the number of controls and chart count. Unsupported or oversized content stays as source code. This includes arbitrary JavaScript, HTML, tool evidence, approvals and command controls. Regular Markdown links and images retain their existing confirmation steps.
 
-The preview includes streamed conversations, native menus and dialogs, image attachments, existing-session Ultra switching, tool activity and approvals, side chat, search, split views, projects, worktrees, discussions and a workbench. The project board and list support Sprint and backlog views. On compatible hosts, choose a sort order, priority or overdue filter across all pages. Text search and the status selector apply to loaded tickets. The seven settings groups contain the same 18 destinations as Lotus. Changes to providers, permissions, MCP, plugins or configuration sharing can modify the connected server. Enabling draft prediction lets Bamboo send draft text and session context to its Fast model.
-
-When Bamboo offers a ticket plan, open **Project goal** and review **Proposed tickets** in dependency order. Check each objective and its acceptance criteria before you confirm creation or choose **Decline and pause**. Ready tickets may start under an existing dispatch grant. If a decision is unconfirmed, refresh to check the result. **Created tickets** opens existing cards on the project board.
+The preview includes streamed conversations, native menus and dialogs, image attachments, existing-session Ultra switching, tool activity and approvals, side chat, search, split views, projects, worktrees, discussions and a workbench. Open Dubhive from the sidebar for project tickets. The seven settings groups contain the same 18 destinations as Lotus. Changes to providers, permissions, MCP, plugins or configuration sharing can modify the connected server. Enabling draft prediction lets Bamboo send draft text and session context to its Fast model.
 
 Run `nsh check`, `nsh test` and `nsh test --target macos --headless -j 1` in the same directory. From the repository root use `python3 native/package-macos.py "/tmp/Lotus Native.app"` for the complete local preview. Use a new output path, Rust with Cargo, NSH and Xcode Command Line Tools. This adds a PDFKit page renderer and a Rust Mermaid renderer. Bare NSH runs retain file saving and diagram source when these helpers are missing. The `--managed` option produces an input for [Bodhi's separate native development assembly](https://github.com/bigduu/Bodhi-AI/blob/dev/docs/development.md). Assemble it with the pinned engine before use. Neither option changes your installed Bodhi or its updater. The npm package continues to ship the web client.
 
-Availability depends on Bamboo and your access. Discussion rooms support owner controls and separate guest access. Open Work from Supervisor or a project manager to inspect the appropriate tickets, approvals, delivery and budget. The workbench also supports task graphs, descendant files, streamed child messages and workflow runs. Reopen a session to restore its tool tabs. Switching sessions restores your place in the current window. Eligible local text drafts and discussion read markers can survive restarts. Do not rely on draft recovery for attachments, private messages or remote sessions. Explicitly disconnecting clears local drafts for that origin. Remote access requires authentication and a fresh sign-in. Pinned plugin versions may include prerelease or build suffixes. Archive sources require HTTPS and a digest. Configuration exports exclude sensitive data by default. Including credentials requires selecting individual entries, setting a passphrase and reviewing the export before copying. The client rechecks identity and status before deleting a session, but the host API cannot prevent concurrent changes.
-
-When you send a Supervisor work message, you can keep writing while the receipt is pending. If delivery is unclear, check the conversation before retrying. Retry uses the same message and ID. In the desktop preview, reconnect to the original local profile after a service interruption. Check drafts and delivery status before quitting. The quit warning appears even if the editor was empty. Quitting clears the in-memory retry record.
+Availability depends on Bamboo and your access. Discussion rooms support owner controls and separate guest access. The workbench also supports task graphs, descendant files, streamed child messages and workflow runs. Reopen a session to restore its tool tabs. Switching sessions restores your place in the current window. Eligible local text drafts and discussion read markers can survive restarts. Do not rely on draft recovery for attachments, private messages or remote sessions. Explicitly disconnecting clears local drafts for that origin. Remote access requires authentication and a fresh sign-in. Pinned plugin versions may include prerelease or build suffixes. Archive sources require HTTPS and a digest. Configuration exports exclude sensitive data by default. Including credentials requires selecting individual entries, setting a passphrase and reviewing the export before copying. The client rechecks identity and status before deleting a session, but the host API cannot prevent concurrent changes.
 
 When connected to a browser-enabled Bamboo server, the standalone client can use an isolated or shared browser profile. The panel scales the stream locally by default. **Fit the page to this panel** resizes the host viewport for everyone using that page, including the agent. If the stream stalls at the first frame, the client requests one more image of the current page. The external service can require Node and Chromium. The bundled preview omits that service. Cookie and extension management requires the managed desktop host.
 

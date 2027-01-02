@@ -71,18 +71,6 @@ export class ProjectService {
     });
   }
 
-  async openProjectManager(projectId: string): Promise<string> {
-    const result = await apiClient.post<{ project_id: string; session_id: string }>(
-      `projects/${encodeURIComponent(projectId)}/manager`,
-      {},
-      { signal: this.signal() },
-    );
-    if (result?.project_id !== projectId || typeof result.session_id !== "string" || !result.session_id.trim()) {
-      throw new Error("Invalid Project Manager response");
-    }
-    return result.session_id;
-  }
-
   async patchProject(
     projectId: string,
     revision: number,

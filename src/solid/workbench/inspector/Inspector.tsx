@@ -17,7 +17,7 @@ import { ActorSnapshotPanel } from "./ActorSnapshotPanel"
 import { createManagedNavigation } from "./createManagedNavigation"
 import { GoalSection } from "./GoalSection"
 import type { SessionFeaturePage, SessionFeatureTools } from "../../chat/status/sessionFeatures"
-import { Organization, type OrganizationActions } from "./Organization"
+import { Organization } from "./Organization"
 import { InspectorScene } from "./InspectorScene"
 import { LazySupervisorManagedSessionsPanel } from "./LazySupervisorManagedSessionsPanel"
 import { CompactionHistoryPanel } from "./CompactionHistoryPanel"
@@ -28,7 +28,7 @@ import { SessionRuntime } from "./SessionRuntime"
 import "./inspector.css"
 import { ContextUsageDetails, InspectorRow, PrefixCacheDetails } from "./UsageDetails"
 
-export interface InspectorProps extends OrganizationActions {
+export interface InspectorProps {
   sessionId: string | null
   open: boolean
   featureTools?: SessionFeatureTools
@@ -155,8 +155,7 @@ function InspectorContent(props: InspectorProps) {
     <div class="inspector-content min-h-0 min-w-0 flex-1 overflow-y-auto [overflow-wrap:anywhere]">
       <Show when={chat()}>{(current) => (
         <div class="inspector-identity">
-          <Organization session={current()} managerProjectId={props.managerProjectId} onProjectBoard={props.onProjectBoard}
-            onProjectSession={props.onProjectSession} supervisorTickets={props.supervisorTickets} onSupervisorTicket={props.onSupervisorTicket}
+          <Organization session={current()}
             header={(role, activity) => <header data-inspector-session>
               <InspectorScene />
               <div class="inspector-title">

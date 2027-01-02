@@ -70,8 +70,9 @@ describe("English UI localization", () => {
     expect(uiText("supervisor_work_tab")).toBe(tickets)
     expect(uiText("project_work_title")).toBe(tickets)
     expect(uiText("project_work_open_board", { project: "Zenith" })).toContain("Zenith")
-    expect(uiText("assignment_health_executor")).toBe("Worker")
-    expect(uiText("work_execution_worker_session")).toContain("Worker")
+    expect(uiText("assignment_health_executor")).not.toContain("Worker")
+    expect(uiText("work_execution_worker_session")).not.toContain("Worker")
+    expect(uiText("owner_ticket_title")).not.toBe(tickets)
     expect(uiText("work_execution_session")).not.toContain("Worker")
   })
 

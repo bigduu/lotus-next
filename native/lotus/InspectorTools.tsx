@@ -1,4 +1,3 @@
-import { ManagerInspector } from "./ProjectWorkbench"
 import { ProjectAccount } from "./ProjectAccount"
 import { sameAuthorization } from "./Transport"
 import { Button, Icon, IconButton, Modal, SelectField } from "../lotus-kit"
@@ -612,9 +611,6 @@ function Inspector(props: { chat: InspectorHost }) {
   ]
   return (
     <View class="gap-1 border-t border-border pt-2">
-      <If when={!!c.info()?.projectId && !!c.openWork && !!c.select}>
-        <ManagerInspector chat={c} />
-      </If>
       <Each of={panels()} key={(p) => p.key}>
         {(p) => (
           <View class="gap-1">

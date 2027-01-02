@@ -8,8 +8,6 @@ import { text as tr, localize as l } from "./preferences"
 import { Text, View, mount, signal, windowSize, effect, token, type ViewRef } from "nsh"
 import { PersonalTitle, createPersonalAssistant, type PersonalActions } from "./PersonalAssistant"
 import { Commands } from "./CommandPalette"
-import { createManagerGoals, type ManagerGoals } from "./ProjectGoalController"
-import { ProjectGoalPanel } from "./ProjectGoalPanel"
 import { Projects } from "./Projects"
 import { GuestDiscussion } from "./GuestDiscussion"
 import { Discussions } from "./Discussions"
@@ -105,7 +103,7 @@ function App() {
     </>
   )
 }
-function SecondPane(p: { primary: Conversation; chat: Conversation; goals: ManagerGoals; close: () => void }) {
+function SecondPane(p: { primary: Conversation; chat: Conversation; close: () => void }) {
   const c = p.chat,
     width = signal(412)
   return (
@@ -222,7 +220,7 @@ function SecondPane(p: { primary: Conversation; chat: Conversation; goals: Manag
       </If>
       <If when={c.panel() === "session" && !!c.selected() && c.selected() !== p.primary.selected()}>
         <View class="absolute inset-0 bg-background">
-          <SidePanel chat={c} goals={p.goals} width={width()} />
+          <SidePanel chat={c} width={width()} />
         </View>
       </If>
     </View>
@@ -239,14 +237,10 @@ function Chat(props: {
 }) {
   const c = props.chat,
     personal = props.personal,
-    goals = createManagerGoals(c),
     nav = signal(false),
     introHeight = signal(0),
     prefs = props.preferences,
     collapsed = prefs.collapsed
-  // Width changes may hide a pane, but must never dispose its open editor or pending write.
-  const secondGoals = createManagerGoals(props.secondary, () => !!props.split() &&
-    props.secondary.base() === c.base() && props.secondary.selected() !== c.selected())
   const split = () => !!props.split() && windowSize().width >= 900 && c.panel() !== "session"
   const welcome = () =>
     !!c.base() && !c.selected() && !c.localText() && !split() && c.panel() !== "session" && windowSize().height >= 580
@@ -270,12 +264,7 @@ function Chat(props: {
   const left = () => clampWidth(prefs.left(), 208, leftMax())
   const available = () => windowSize().width - (docked() ? left() + 4 : 0)
   const canDock = () => available() >= 800 && !expanded()
-  const preferred = () =>
-    c.inspectorTab() === "work"
-      ? Math.min(820, Math.round(windowSize().width / 2))
-      : c.inspectorTab() === "details"
-        ? 402
-        : 474
+  const preferred = () => (c.inspectorTab() === "details" ? 402 : 474)
   const rightMax = () => (canDock() ? available() - 412 : windowSize().width)
   const paneWidth = () => (expanded() ? windowSize().width : clampWidth(prefs.right() || preferred(), 340, rightMax()))
   let launcher: ViewRef | undefined
@@ -398,7 +387,7 @@ function Chat(props: {
           <If when={desktop() && !!c.selected() && !c.localText() && c.panel() !== "session" && !split()}>
             <IconButton id="actors" label={tr("org_child")} icon="cpu" onPress={() => c.inspect("actors")} />
           </If>
-          <Commands chat={c} goals={goals} secondaryGoals={secondGoals} reports={personal.reports} split={split()} toggleSplit={toggleSplit} />
+          <Commands chat={c} split={split()} toggleSplit={toggleSplit} />
           <IconButton
             id="inspector"
             disabled={c.localText()}
@@ -485,7 +474,7 @@ function Chat(props: {
         </If>
       </View>
       <If when={split()}>
-        <SecondPane primary={c} chat={props.secondary} goals={secondGoals} close={() => props.split.set(false)} />
+        <SecondPane primary={c} chat={props.secondary} close={() => props.split.set(false)} />
       </If>
       <If when={c.panel() === "session" && canDock()}>
         <ResizeHandle
@@ -524,7 +513,7 @@ function Chat(props: {
               class="absolute inset-0 bg-black/25"
             />
           </If>
-          <SidePanel chat={c} goals={goals} width={paneWidth()} floating={!canDock()} />
+          <SidePanel chat={c} width={paneWidth()} floating={!canDock()} />
         </View>
       </If>
       <If when={!canDockNav() && nav()}>
@@ -533,9 +522,6 @@ function Chat(props: {
           <Navigation chat={c} ledger={personal.ledger} followups={personal.followups} close={closeNav}
             width={Math.min(289, windowSize().width)} collapse={dismiss} />
         </SideSheet>
-      </If>
-      <If when={secondGoals.opened() && !!secondGoals.entry()}>
-        <ProjectGoalPanel scope={secondGoals.entry()!} close={secondGoals.close} />
       </If>
     </View>
   )

@@ -31,7 +31,6 @@ import { isSessionExecutionBlocked } from "@services/chat/sessionExecutionCompat
 import type { createGuidanceQueue } from "./guidance/createGuidanceQueue"
 import { GuidanceQueueControls, GuidanceTimingControl } from "./guidance/GuidanceQueueControls"
 import type { createRootModeAuthority } from "./model/createRootModeAuthority"
-import type { createTicketIngress } from "./createTicketIngress"
 import { createComposerModelControls } from "./model/createComposerModelControls"
 import { RunInteractions } from "./RunInteractions"
 import { ComposerModelControls } from "./model/ComposerModelControls"
@@ -133,12 +132,7 @@ export function ComposerPanel(props: {
   onOpenWorkflowRuns: (sessionId: string) => void
   onOpenSideChat?: (intent?: SideChatIntent) => void
   rootAuthority: ReturnType<typeof createRootModeAuthority>
-  ingress: ReturnType<typeof createTicketIngress>
-  semantic: boolean
   draftRecoveryMode: ComposerDraftMode
-  reference: { work_id: string; id: string; title: string } | null
-  onClearReference: () => void
-  canSendIngress: boolean
   captureSessionCreated: () => (sessionId: string, keepDraft?: boolean, preparedPath?: string) => void
   onPreviewImage: (url: string) => void
   onAttachmentsChange?: (attachments: readonly ChatImageAttachment[]) => void
@@ -187,7 +181,7 @@ export function ComposerPanel(props: {
     draftOrigin,
     () => props.chat.currentSessionId,
     () => props.rootAuthority.isRoot && !props.rootAuthority.unsafe ? props.rootAuthority.authority?.birthToken : undefined,
-    () => props.reference ? "work" : props.draftRecoveryMode,
+    () => props.draftRecoveryMode,
     (id, revision) => {
       const saved = ownedRecall(id, revision)
       return saved?.protectedDraft ? "" : saved?.text
@@ -272,7 +266,7 @@ export function ComposerPanel(props: {
     return Boolean(props.chat.currentSessionId && (localText() ||
       last && props.chat.currentSessionId === last.id && props.chat.currentChat?.createdAtExact === last.birth))
   }
-  const queuedSend = () => !props.semantic && Boolean(queue.sessionId && (running() || queue.hasUnconfirmed))
+  const queuedSend = () => Boolean(queue.sessionId && (running() || queue.hasUnconfirmed))
   const awaitingInteraction = () => Boolean(props.chat.pendingQuestion || props.chat.pendingApproval)
   const incompatible = () => props.chat.executionCompatibility.blocked || isSessionExecutionBlocked(props.chat.currentSessionId)
   const interactionBlocked = () => awaitingInteraction() || incompatible()
@@ -309,7 +303,7 @@ export function ComposerPanel(props: {
   const imageBlocked = () => textOnly() && Boolean(imageDraft()?.length)
   const hasDraft = () => Boolean(value().trim() || attachments().length)
   const desktopScope = () => {
-    if (props.draftRecoveryMode !== "ordinary" || props.semantic || props.reference || props.quick) return
+    if (props.draftRecoveryMode !== "ordinary" || props.quick) return
     const session = props.chat.currentSessionId
     const birth = props.rootAuthority.authority?.birthToken ?? (localText() ? props.chat.currentChat?.createdAtExact : undefined)
     return desktop?.scopeFor(handoff()?.source ?? session ?? "", handoff()?.birth ?? birth)
@@ -324,8 +318,6 @@ export function ComposerPanel(props: {
     return pendingEdit(draftKey()) || desktop?.needsReview(desktopScope() ?? "") ||
       entry && (entry.row.attempt || (!entry.input && !props.chat.currentSessionId && attachments().length))
   }
-  createEffect(() => props.reference || props.draftRecoveryMode === "work" ? draftKey() : null,
-    key => { if (key !== null) desktop?.detach(key) })
   const temporary = () => !props.chat.currentSessionId || textOnly() || attachments().length || inputs()[draftKey()]?.protectedDraft
     || ownedRecall(draftKey(), inputs()[draftKey()]?.contentRevision ?? 0)?.protectedDraft
   const canSave = () => Boolean(hasDraft() && temporary()
@@ -359,7 +351,7 @@ export function ComposerPanel(props: {
   }
   const transientDraft = createMemo(() => temporary() && unsaved(draftKey()) ? draftKey() : null)
   protectTransientDrafts(transientDraft, unsaved)
-  const showResume = () => !hasDraft() && !props.semantic && !queuedSend() && props.chat.canResumeInterrupted
+  const showResume = () => !hasDraft() && !queuedSend() && props.chat.canResumeInterrupted
   createEffect(attachments, (current) => { props.onAttachmentsChange?.(current) })
   const [commandNotice, setCommandNotice] = createSignal<{ key: string; message: string } | null>(null)
   const restoreDesktop = (target: string) => {
@@ -390,20 +382,19 @@ export function ComposerPanel(props: {
     root: props.rootAuthority,
     running: () => running() || awaitingInteraction(),
     disabled: () => incompatible() || submitting() || props.chat.submissionPending || props.chat.questionSubmitting || props.chat.approvalSubmitting ||
-      queue.busy || queue.hasUnconfirmed || props.ingress.busy || props.ingress.pending || commands.busy,
+      queue.busy || queue.hasUnconfirmed || commands.busy,
   })
   createEffect(() => models.pendingSessionId,
     (id) => { props.chat.setModelSelectionSession?.(id) })
   createEffect(() => [draftKey(), props.pageVisible !== false && models.modelError !== null] as const,
     ([, active]) => { props.onModelFailureChange?.(active) })
   const imageReview = createImageReview(draftKey, imageDraft, () => inputs()[draftKey()]?.contentRevision)
-  const imageRoute = createMemo(() => imageDraft()?.length && !textOnly() && !props.semantic && !queuedSend()
+  const imageRoute = createMemo(() => imageDraft()?.length && !textOnly() && !queuedSend()
     ? models.imageRoute : undefined)
   const fallbackModel = () => { const route = imageRoute(); return typeof route === "object" ? route : undefined }
   const imageUnavailable = () => imageReview.busy() || imageReview.large() || imageRoute() === "unsupported"
   const submissionUnavailable = () => props.setupNeedsModel || interactionBlocked() || models.busy ||
-    (!props.semantic && running() && !queue.sessionId) ||
-    (props.semantic && (!props.canSendIngress || props.ingress.busy || props.ingress.activationPending || !!props.ingress.outbox.recovery()))
+    (running() && !queue.sessionId)
   const blocked = () => submissionUnavailable() || models.rootAdmissionBlocked
   const inputId = untrack(() => props.inputId) ?? createUniqueId()
   const mentionWorkspace = () => worktree.preparedPath ?? props.workspacePath
@@ -422,8 +413,8 @@ export function ComposerPanel(props: {
     hasAttachments: () => attachments().length > 0,
     queueBusy: () => queue.busy || queue.hasUnconfirmed,
     queuePending: () => queue.pending.length > 0,
-    compactionWait: () => active || submitting() || models.busy || props.ingress.busy || props.ingress.pending,
-    extraSessionRestricted: () => models.root.child || props.semantic,
+    compactionWait: () => active || submitting() || models.busy,
+    extraSessionRestricted: () => models.root.child,
     onLoopStatus: (status) => { loopStatus.accept(status) },
     openGoal: props.onOpenGoal,
     openLoop: props.onOpenFeature ? id => props.onOpenFeature?.(id, "loop") : undefined,
@@ -459,7 +450,7 @@ export function ComposerPanel(props: {
     const currentSkill = () => {
       const chat = props.chat
       if (handle !== input || !chat.booted || appStore.getState().currentSessionId !== chat.currentSessionId
-        || chat.selectionHistoryPending || props.quick || handoff() || props.semantic || textOnly()
+        || chat.selectionHistoryPending || props.quick || handoff() || textOnly()
         || (chat.currentSessionId && !commands.ordinarySessionId) || running() || chat.sending
         || queuedSend() || submissionPending() || blocked()) return undefined
       return commands.selectedSkill
@@ -502,7 +493,7 @@ export function ComposerPanel(props: {
   const sendLabels = createMemo(() => queuedSend() && !sideChatCommand() && !loopDraft()
     ? composerLabels[queue.mode] : composerLabels.direct)
   const submissionPending = () => imageReview.busy() || readingImages() || submitting() || props.chat.submissionPending || queue.busy || commands.busy
-    || models.busy || (props.semantic && props.ingress.busy)
+    || models.busy
   let filePicker!: HTMLInputElement
   const focusSnapshots = new Map<string, { current: ComposerFocusSnapshot; lifetime: number }>()
   const [picking, setPicking] = createSignal(false)
@@ -543,7 +534,7 @@ export function ComposerPanel(props: {
     const scope = desktopScope()
     const key = draftKey()
     if (!scope || handoff() || desktop?.unavailable() || desktop?.checking() || props.pageVisible === false ||
-      props.chat.selectionHistoryPending || submissionPending() || props.ingress.pending || props.ingress.busy ||
+      props.chat.selectionHistoryPending || submissionPending() ||
       commands.selectedSkill || awaitingInteraction() || ownedRecall(key, inputs()[key]?.contentRevision ?? 0)) return
     return JSON.stringify([scope, key, props.navigationVersion(), props.draftEpoch, props.projectId, mentionWorkspace(),
       models.modelProvider, models.model, uncertain(), Boolean(desktopEntry())])
@@ -569,7 +560,7 @@ export function ComposerPanel(props: {
   const [analyzing, setAnalyzing] = createSignal(false)
   const [keepAsText, setKeepAsText] = createSignal(false)
   const hasPath = createMemo(() => containsFilePath(value()))
-  const allowAnalysis = () => !handoff() && !props.semantic && !props.quick && !props.reference && !!props.onMoveImages
+  const allowAnalysis = () => !handoff() && !props.quick && !!props.onMoveImages
   createEffect(() => hasPath() && pickerScope(), () => { setKeepAsText(false) })
   createEffect(pickerScope, () => { setPicking(false); setAnalyzing(false) })
   const closeAnalysis = () => { setAnalyzing(false); queueMicrotask(focusEditor) }
@@ -724,17 +715,6 @@ export function ComposerPanel(props: {
     return () => register(null)
   })
 
-  const canRetryIngress = () => props.semantic && props.canSendIngress && !props.setupNeedsModel &&
-    !interactionBlocked() && !models.busy && !models.rootAdmissionBlocked &&
-    !(props.ingress.outbox.recovery()?.request.images?.length && textOnly())
-  const retryIngress = async () => {
-    if (!canRetryIngress() || props.ingress.busy || active) return
-    const origin = worktree.capture()
-    const reference = props.ingress.outbox.recovery()?.request.in_reply_to
-    const result = await props.ingress.outbox.retry(() => origin.isCurrent() && canRetryIngress())
-    if (result?.kind === "accepted" && reference && origin.isCurrent() && props.reference?.id === reference)
-      props.onClearReference()
-  }
   const send = async () => {
     const key = draftKey()
     const draft = appStore.getState().getInputState(key)
@@ -758,9 +738,8 @@ export function ComposerPanel(props: {
     const images = attachments()
     const submittedAttachments = draft.attachments
     const useQueue = queuedSend()
-    const semantic = props.semantic
     const payload = images.length ? images.map(({ base64, name, size, type }) => ({ base64, name, size, type })) : undefined
-    if ((!draft.content.trim() && !images.length) || (!semantic && !useQueue && props.chat.sending) ||
+    if ((!draft.content.trim() && !images.length) || (!useQueue && props.chat.sending) ||
       props.chat.submissionPending || active || submissionUnavailable() || queue.busy || commands.busy) return
     if (models.rootAdmissionBlocked) {
       setCommandNotice({ key, message: text("the_root_permission_change_is_unconfirmed_sending_and_e_a75a6b4f") })
@@ -771,9 +750,6 @@ export function ComposerPanel(props: {
     setSubmitting(true)
     setCommandNotice(null)
     setImageFailure(undefined)
-    const reference = props.reference
-    const recalled = semantic ? ownedRecall(key, draft.contentRevision) : undefined
-    const editor = recalled && draftIdentity()
     const sessionCreated = props.captureSessionCreated()
     const origin = worktree.capture()
     const submission = {
@@ -803,14 +779,10 @@ export function ComposerPanel(props: {
       const verdict = commands.handleSubmit(draft)
       if (verdict !== "pass") {
         if (await verdict !== "pass" || !origin.isCurrent() || blocked() ||
-          semantic !== props.semantic || useQueue !== queuedSend() || draft.contentRevision !== appStore.getState().getInputState(key).contentRevision ||
+          useQueue !== queuedSend() || draft.contentRevision !== appStore.getState().getInputState(key).contentRevision ||
           appStore.getState().getInputState(key).attachments !== submittedAttachments) return
       }
       const selectedSkill = commands.selectedSkill
-      if (semantic && selectedSkill) {
-        setCommandNotice({ key, message: text("ticket_enter_ticket_instructions_directly_in_the_mes_2bddd839") })
-        return
-      }
       if (origin.prepare) {
         try { submission.workspacePath = await origin.prepare() }
         catch {
@@ -830,7 +802,7 @@ export function ComposerPanel(props: {
         if (!origin.isCurrent()) return
       }
       let liveBootstrapResume = false
-      if (!(semantic && key) && !useQueue) {
+      if (!useQueue) {
         const negotiated = liveRetry.prepareInitial()
         if (typeof negotiated === "boolean") liveBootstrapResume = negotiated
         else {
@@ -839,7 +811,7 @@ export function ComposerPanel(props: {
             appStore.getState().getInputState(key).attachments !== submittedAttachments
           // Worktree preparation already committed to a frozen request. New
           // edits stay in the composer while that request proceeds.
-          if (!origin.isCurrent() || blocked() || semantic !== props.semantic || useQueue !== queuedSend() ||
+          if (!origin.isCurrent() || blocked() || useQueue !== queuedSend() ||
             (!origin.prepare && draftChanged)) return
         }
       }
@@ -862,7 +834,7 @@ export function ComposerPanel(props: {
         }
         const latest = appStore.getState().getInputState(key)
         if (!origin.isCurrent() || pickerScope() !== visit || submissionScope() !== scope || draftKey() !== key ||
-          quick !== (!key && props.quick) || blocked() || semantic !== props.semantic || useQueue !== queuedSend() ||
+          quick !== (!key && props.quick) || blocked() || useQueue !== queuedSend() ||
           readingImages() || imageUnavailable() ||
           imageBlocked() || latest.contentRevision !== draft.contentRevision || latest.attachments !== submittedAttachments) {
           saved.finish("rejected")
@@ -871,21 +843,7 @@ export function ComposerPanel(props: {
       }
       if (origin.isCurrent()) props.onSubmitMessage?.()
       const finishDraftSubmission = suppressDraftSubmission(draft.contentRevision)
-      const result = semantic && key
-        ? await props.ingress.outbox.submit({
-            session_id: key,
-            message: draft.content.trim(),
-            model: props.chat.currentChat?.config?.model ?? "",
-            model_ref: props.chat.currentChat?.config?.model_ref ?? undefined,
-            images: payload,
-            ...(reference ? { thread_id: reference.work_id, in_reply_to: reference.id } : {}),
-          }, draft, () => origin.isCurrent() && props.semantic && props.canSendIngress &&
-            !interactionBlocked() && !models.busy && !models.rootAdmissionBlocked, revision => {
-            // Reattach the hidden original only when this editor got the recalled text back.
-            if (recalled && origin.isCurrent() && draftIdentity() === editor)
-              rememberDraft(key, { ...recalled, revision })
-          })
-        : useQueue ? await queue.send(draft.content, payload) : await props.chat.send(draft.content, {
+      const result = useQueue ? await queue.send(draft.content, payload) : await props.chat.send(draft.content, {
         ...submission,
         prepareFirstImage: firstImage,
         skillIds: selectedSkill ? [selectedSkill.id] : undefined,
@@ -917,9 +875,7 @@ export function ComposerPanel(props: {
       // Quick drafts stay in the sidebar after navigation. Clear acknowledged revisions
       // even if the originating prepared worktree is no longer the active view.
       if (!quick && origin.prepare && (!origin.viewerIsCurrent() || (!result.navigated && !origin.isCurrent()))) return
-      if (reference && origin.isCurrent() && props.reference?.id === reference.id) props.onClearReference()
       if (selectedSkill) commands.clearSkill(selectedSkill)
-      if (semantic && key) return
       const latest = appStore.getState()
       const current = latest.getInputState(key)
       if (saved && images.length && (current.contentRevision !== draft.contentRevision || current.attachments !== submittedAttachments)) return
@@ -1068,7 +1024,7 @@ export function ComposerPanel(props: {
         <ChatRunStatus chat={props.chat} rootUnsafe={props.rootAuthority.unsafe}
           retryNoticeStatus={liveRetry.offer?.status}
           unassignedWorkspace={!draftKey() && !props.projectId ? props.workspacePath : null}
-          retryDisabled={models.busy || submitting() || queue.busy || commands.busy || props.ingress.busy}
+          retryDisabled={models.busy || submitting() || queue.busy || commands.busy}
           localDraftBusy={Boolean(value() || imageDraft()?.length || interactionBlocked())}
           onEditLocal={(id, content) => {
             const identity = draftIdentity()
@@ -1086,41 +1042,9 @@ export function ComposerPanel(props: {
           onStop={() => { void liveRetry.stop() }}
           onRefresh={() => { if (!rootControlsBlocked()) void liveRetry.refresh() }} />
       </Show>
-      <Show when={!props.semantic && queue.error}>
+      <Show when={queue.error}>
         <div role="alert" class="mx-auto mb-1 w-[calc(100%-1.5rem)] max-w-full rounded-lg border border-destructive/40 px-3 py-2 text-xs text-destructive">
           {queue.error}
-        </div>
-      </Show>
-      <Show when={props.semantic && props.reference}>
-        {(reference) => <div class="mx-2 mb-2 flex items-center gap-2 text-xs" data-testid="ticket-reference">
-          <span>{text("ticket_reference", { title: reference().title })}</span>
-          <button type="button" class="underline" disabled={props.ingress.pending} onClick={props.onClearReference}>
-            {text("ticket_clear_reference_b2e538a2")}
-          </button>
-        </div>}
-      </Show>
-      <Show when={props.semantic && props.ingress.starting}>
-        <p role="status" class="mx-2 mb-2 text-xs text-muted-foreground">{text("ticket_starting")}</p>
-      </Show>
-      <Show when={props.semantic && !props.ingress.starting &&
-        (props.ingress.error || (props.ingress.pending || props.ingress.outbox.recovery()) && !props.ingress.busy)}>
-        <div role="alert" class="mx-2 mb-2 text-xs text-destructive">
-          {props.ingress.error ?? text(props.ingress.outbox.recovery()?.state === "rejected" ? "desktop_not_admitted"
-            : "ticket_the_previous_message_is_not_confirmed_retry_w_7369504e")}
-          <Show when={props.ingress.outbox.recovery()}>{row => <>
-            <button type="button" class="ml-2 underline" disabled={!canRetryIngress() || props.ingress.busy}
-              onClick={() => void retryIngress()}>{text("discussion_retry_send")}</button>
-            <Show when={row().state === "rejected"}>
-              <button type="button" class="ml-2 underline" onClick={props.ingress.outbox.dismissRejected}>
-                {text("remove_6135d415")}
-              </button>
-            </Show>
-          </>}</Show>
-          <Show when={props.ingress.canRetryStart}>
-            <button type="button" class="ml-2 underline" onClick={() => void props.ingress.retryExecute()}>
-              {text("ticket_retry_start_47d5cd3e")}
-            </button>
-          </Show>
         </div>
       </Show>
       <Show when={commandNotice()?.key === draftKey()}><p role="alert" class="mx-2 mb-2 text-xs text-destructive">
@@ -1388,9 +1312,7 @@ export function ComposerPanel(props: {
             <Show when={draftKey()}>
               <Show when={compactToolbar()} fallback={secondaryControls()}>{toolsMenu()}</Show>
             </Show>
-            <Show when={!props.semantic}>
-              <GuidanceQueueControls sessionId={queue.sessionId} queue={queue} onPreview={props.onPreviewImage} />
-            </Show>
+            <GuidanceQueueControls sessionId={queue.sessionId} queue={queue} onPreview={props.onPreviewImage} />
             <Show when={typeof props.chat.outputRate === "number"}>
               <span data-output-rate="" class="ml-auto max-w-full text-xs tabular-nums text-muted-foreground [overflow-wrap:anywhere]"
                 title={text("estimated_from_streamed_text_not_used_for_billing_1de5fc8d")}>
@@ -1423,7 +1345,7 @@ export function ComposerPanel(props: {
                 </Show>
               </Button>
             }>
-              <Show when={!props.chat.sending || queuedSend() || props.semantic || sideChatCommand() || loopDraft()}>
+              <Show when={!props.chat.sending || queuedSend() || sideChatCommand() || loopDraft()}>
                 <Button size="icon" class="composer-touch composer-primary size-8 rounded-full" type="button"
                   aria-label={text(showResume() ? "resume_interrupted_chat" : sendLabels().action)}
                   title={showResume() ? text("resume_interrupted_chat") : undefined}

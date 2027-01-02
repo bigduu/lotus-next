@@ -17,7 +17,6 @@ import { SettingError } from "./ProviderAPI"
 import { advancedCommands } from "./RuntimeAdvanced"
 import type { Conversation } from "./conversation"
 import { CurrentSession } from "./RuntimeMaintenance"
-import { ProjectScan } from "./RuntimeScan"
 import { RuntimeAccess } from "./RuntimeAccess"
 import { channelCommands } from "./RuntimeChannels"
 import { PoolScheduling, poolRefreshInterval } from "./PoolScheduling"
@@ -637,14 +636,6 @@ function Remote(props: Props) {
             )}
           </Each>
         </View>
-        <If
-          when={
-            typeof snapshot().advanced?.features.ticket_mutation === "boolean" &&
-            typeof snapshot().advanced?.features.ticket_dispatch === "boolean"
-          }
-        >
-          <ProjectScan base={base} disabled={busy()} writing={maintenanceWriting} />
-        </If>
         <If when={!!props.chat}>
           <CurrentSession chat={props.chat!} base={base} disabled={busy()} writing={maintenanceWriting} />
         </If>

@@ -5,7 +5,6 @@ import type { Conversation } from "./conversation"
 import { createLedger } from "./ledger/Controller"
 import { createFollowups, type Followups } from "./followups/Controller"
 import { connectionAuthorization } from "./Transport"
-import { createPersonalReports, showReportButton, reportTitle } from "./ProjectReportsController"
 import { text as t } from "./preferences"
 
 type Starter = typeof PERSONAL_STARTERS[number]
@@ -24,10 +23,9 @@ export function createPersonalAssistant(chat: Conversation) {
   const authorized = personalAccount(chat)
   const ledger = createLedger(chat, authorized)
   const followups = createFollowups(chat, authorized)
-  const reports = createPersonalReports(chat)
   const editor = chat.editor
   const drafting = () => chat.capabilities().includes(PERSONAL_ASSISTANT_FEATURE)
-  const identity = computed(() => authorized() && (drafting() || followups.enabled() || reports.entry())
+  const identity = computed(() => authorized() && (drafting() || followups.enabled())
     ? chat.personalTarget() : "")
   const opened = signal("")
   const close = () => opened.set("")
@@ -49,17 +47,16 @@ export function createPersonalAssistant(chat: Conversation) {
     // Restore focus after the native modal has released its focus scope.
     editor.focusAfterLayout(target, () => current(key) && !opened() && !locked() && chat.draft() === text)
   }
-  function go(key: string, page: "ledger" | "followups" | "reports") {
+  function go(key: string, page: "ledger" | "followups") {
     if (!current(key) || locked()) return
     close()
     if (page === "ledger" && drafting() && ledger.enabled()) ledger.open()
     if (page === "followups" && followups.enabled()) followups.open()
-    if (page === "reports" && reports.entry()?.current()) reports.open()
   }
   const home = () => !!identity() && !chat.loading() && !chat.running() && !chat.info()?.waiting &&
     !chat.truncated() && !chat.rows().length && !chat.lines().live.length
   return {
-    identity, ledger, followups, reports, home, opened, close, label, blocked, drafting, locked, fill, go,
+    identity, ledger, followups, home, opened, close, label, blocked, drafting, locked, fill, go,
     open: () => { if (!locked() && identity()) opened.set(identity()) },
   }
 }
@@ -99,8 +96,6 @@ function Actions(p: { state: PersonalActions; scope: string; home?: boolean }) {
   const prefix = p.home ? "personal-home-" : "personal-"
   const prompt = () => t(c.blocked() === "busy" ? "personal_bot_busy" :
     c.blocked() === "draft" ? "personal_bot_keep_draft" : "personal_bot_hint")
-  const reportHint = () => c.reports.unread()
-    ? t("followups_unread").replace("{{count}}", String(c.reports.unread())) : t("goals_reports_hint")
   return (
     <View class="gap-3">
       <If when={c.drafting()}>
@@ -125,10 +120,6 @@ function Actions(p: { state: PersonalActions; scope: string; home?: boolean }) {
         <PageLink id={prefix + "followups"} icon="bell" label={t("followups_title")} detail={status(c.followups)}
           disabled={c.locked()} onPress={() => c.go(scope, "followups")} />
       </If>
-      <If when={!!c.reports.entry()}>
-        <PageLink id={prefix + "reports"} icon="chart" label={t("goals_reports")} detail={reportHint()}
-          disabled={c.locked()} onPress={() => c.go(scope, "reports")} />
-      </If>
       <If when={c.drafting() && c.ledger.enabled()}>
         <PageLink id={prefix + "ledger"} icon="list" label={t("personal_bot_ledger")} disabled={c.locked()}
           onPress={() => c.go(scope, "ledger")} />
@@ -150,22 +141,13 @@ export function PersonalHome(p: { state: PersonalActions }) {
 
 export function PersonalTitle(p: { state: PersonalActions; split: boolean }) {
   const c = p.state
-  const count = () => showReportButton(p.split) ? 0 : c.reports.unread() ?? 0
-  const label = () => t("personal_bot_actions").replace("{{name}}", () => c.label()) +
-    (count() ? " · " + reportTitle(count()) : "")
+  const label = () => t("personal_bot_actions").replace("{{name}}", () => c.label())
   return (
     <View class="min-w-0 flex-1 flex-row">
       <View testID="personal-actions" role="button" accessible focusable accessibilityLabel={label()}
         focusStyle={focusRing()} disabled={c.locked()} onPress={c.open}
         class="h-9 min-w-0 shrink flex-row items-center gap-2 rounded-lg px-2 hover:bg-accent">
         <Text testID="chat-title" class="min-w-0 shrink truncate text-base font-semibold text-foreground">{c.label()}</Text>
-        <If when={!!count()}>
-          <View class="shrink-0 rounded-full bg-primary px-1.5">
-            <Text testID="personal-unread" class="text-xs font-medium text-primary-foreground">
-              {count() > 99 ? "99+" : String(count())}
-            </Text>
-          </View>
-        </If>
         <Icon name="down" size={14} />
       </View>
       <If when={!!c.opened() && c.opened() === c.identity()}>

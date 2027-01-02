@@ -174,7 +174,6 @@ function Fixture() {
         <Button id="session-two" label="Two" onPress={() => c.select("two")} />
         <Button id="new-chat" label="New" onPress={() => c.select("")} />
         <Button id="local-chat" label="Quick" onPress={c.startLocalChat} />
-        <Button id="ticket" label="Ticket" onPress={() => c.referenceWork({ work_id: "t", id: "r", title: "Ticket" })} />
         <Button id="disconnect" label="Leave" onPress={c.disconnect} />
         <Button id="switch-origin" label="Switch" onPress={() => {
           const prefix = "http://127.0.0.1:"

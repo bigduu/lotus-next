@@ -48,9 +48,9 @@ test("a long Project list scrolls independently of the chat shell", async ({ pag
   }))
   await page.goto(standaloneScenario.entryUrl)
   const sidebar = page.locator('[data-slot="sidebar"]')
-  const managers = sidebar.locator("[data-sidebar-project-manager] button")
+  const projectButtons = sidebar.locator("[data-sidebar-project]")
   const composer = page.locator("[data-composer-editor]")
-  await expect(managers).toHaveCount(projects.length)
+  await expect(projectButtons).toHaveCount(projects.length)
   await expect(page.getByRole("banner")).toContainText("All-surface acceptance")
   await expect(composer).toBeVisible()
   const shell = page.locator('[data-slot="chat-shell"]')
@@ -69,8 +69,8 @@ test("a long Project list scrolls independently of the chat shell", async ({ pag
   await expectComposerText(composer, "")
   expect(await composer.evaluate(node => node.clientHeight)).toBeLessThan(expandedHeight)
   await expectPinned()
-  await managers.last().focus()
-  await expect(managers.last()).toBeInViewport()
+  await projectButtons.last().locator(".sidebar-disclosure").first().focus()
+  await expect(projectButtons.last().locator(".sidebar-disclosure").first()).toBeInViewport()
   // Exercise programmatic scrolling even on engines with native scroll anchoring.
   await composer.evaluate(editor => editor.scrollIntoView({ block: "center" }))
   await expectPinned()
@@ -157,7 +157,7 @@ test("a dense Project bucket reveals one bounded step at a time", async ({ page 
   expect(observation.pageErrors).toEqual([])
 })
 
-test("small touch screens keep project names readable alongside board and session actions", async ({ page, hasTouch, isMobile }) => {
+test("small touch screens keep project names readable alongside session actions", async ({ page, hasTouch, isMobile }) => {
   test.skip(!hasTouch, "Touch sidebar")
   if (isMobile) await page.setViewportSize({ width: 320, height: 740 })
   await installArtifactRuntime(page, standaloneScenario)

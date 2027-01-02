@@ -41,35 +41,6 @@ async function quit(app: App) {
   expect(app.shows("id:modal")).toBe(false)
 }
 
-for (const next of [false, true]) {
-  test("quit reviews a photo still in the editor after a work reply · new draft=" + next, async () => {
-    const app = await start(supervisor, {
-      ["POST " + api + "chat"]: req => next
-        ? { headers: { "x-hold": "1" }, body: { session_id: supervisor, ingress_seq: 3,
-          message_id: JSON.parse(req.body!).message_id, status: "accepted" } }
-        : { status: 400 },
-    })
-    await paste(app)
-    await app.type(input, "sent first")
-    await ready(app, "id:send")
-    await app.press("id:send")
-    if (next) {
-      await app.waitFor("text:held")
-      await app.waitFor("id:supervisor-sending")
-      await paste(app)
-      await app.type(input, text)
-      await app.press("id:release")
-      await app.waitFor("id:supervisor-saved")
-    } else await app.waitFor("text:工单消息未被接受。草稿已恢复。")
-    await warn(app)
-    await app.keyboard.press("escape")
-    await app.waitUntil(() => !app.shows("id:modal"))
-    expect(app.value(input)).toBe(next ? text : "sent first")
-    expect(app.shows(photo)).toBe(true)
-    expect(sent(app).length).toBe(1)
-  })
-}
-
 for (const where of ["new", "quick", "hidden", "split", "split text", "file"]) {
   test("quit protects temporary input · " + where, async () => {
     const app = await start(where === "new" ? "" : where === "quick" ? quick : "one")
@@ -168,7 +139,6 @@ test("a quit confirmation cannot cover an edit in another pane or a replacement 
   let marks = [first, second]
   let accepted: ExitReview | undefined
   const review = createExitReview({
-    work: { pending: () => undefined, stopCheck: () => { throw Error("no pending send") } },
     interruptions: () => [],
     drafts: () => marks,
   })

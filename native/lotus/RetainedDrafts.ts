@@ -254,7 +254,7 @@ export function createRetention(input: Input) {
   async function begin(id: string, options?: SendOptions, guidance?: Timing) {
     const saved = current(), ref = scope()
     if (blocksSend(guidance) || (saved && saved.at + lifetime <= Date.now())) throw Error(stale())
-    if (!ref || options?.reference) return
+    if (!ref) return
     if (!input.matchesContext(options)) throw Error(stale())
     if (saved) {
       const destination = input.target(), seen = input.snapshot()

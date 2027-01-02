@@ -12,7 +12,6 @@ import { DraftExchange } from "./DraftExchange"
 import { fileLimit } from "./attachments"
 import { dropHint } from "./DropImages"
 import { createDraftCompletion } from "./draftCompletion"
-import { SupervisorReview } from "./SupervisorDelivery"
 import { text as tr, localize as l } from "./preferences"
 import { Scroll, Text, View, cleanup, effect, signal, windowSize } from "nsh"
 import { permissionScope } from "./ComposerPermission"
@@ -269,32 +268,6 @@ function editorSurface(
         <If when={!!c.detachedDraft?.()}>
           <DetachedNotice chat={c} />
         </If>
-        <If when={!!c.supervisor}>
-          <SupervisorReview outbox={c.supervisor} canSend={c.canSendWork} send={c.sendWork} />
-        </If>
-        <If when={!!c.workReference?.()}>
-          <View class="flex-row items-center gap-2 px-2 py-1">
-            <Text testID="ticket-reference" class="min-w-0 flex-1 truncate text-sm text-foreground">
-              {l(
-                "回复工单",
-                "Reply to work item",
-                "回覆工單",
-                "チケットに返信",
-                "Répondre au ticket",
-                "वर्क आइटम का जवाब दें",
-              ) +
-                " · " +
-                c.workReference()?.title}
-            </Text>
-            <IconButton
-              id="clear-ticket-reference"
-              icon="close"
-              label={l("取消引用", "Remove reference", "取消引用", "参照を外す", "Retirer la référence", "संदर्भ हटाएँ")}
-              disabled={c.busy()}
-              onPress={() => c.workReference.set(undefined)}
-            />
-          </View>
-        </If>
         {/* Long attachment and draft notices scroll independently of file confirmation and the editor. */}
         <Scroll testID="composer-details" class="min-h-0 shrink">
           <PhotoMove chat={c} />
@@ -407,7 +380,7 @@ function editorSurface(
               id="attach-file"
               icon="clip"
               label={tr("analysis_choose")}
-              disabled={c.files.locked() || c.files.pending() || !!c.workReference()}
+              disabled={c.files.locked() || c.files.pending()}
               onPress={c.pickFile}
             />
             <DraftExchange chat={c} />
