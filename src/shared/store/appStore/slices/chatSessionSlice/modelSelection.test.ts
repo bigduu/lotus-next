@@ -118,6 +118,29 @@ describe("session model selection", () => {
   });
   afterEach(() => providerStore.setState(initialProviderState, true));
 
+  it.each([false, true])("drops obsolete model effort even after switching back (session override=%s)", async (override) => {
+    const id = "roundtrip-" + override;
+    const ref = { provider: "easycli", model: "gpt-6-sol" };
+    const child = { ...summary(id), kind: "child" as const, root_session_id: "parent", parent_session_id: "parent", spawn_depth: 1,
+      model_ref: { ...ref, reasoning_effort: "max" as const }, ...(override ? { reasoning_effort: "low" as const } : {}) };
+    const detail = { session: child };
+    let finish!: (value: typeof detail) => void;
+    const pending = new Promise<typeof detail>((resolve) => { finish = resolve; });
+    vi.spyOn(agentClient, "patchSession").mockResolvedValue(undefined);
+    vi.spyOn(agentClient, "getSession").mockResolvedValueOnce(detail).mockReturnValueOnce(pending);
+    const store = storeWithSessions(child);
+    await readSessionExecutionDetail(id);
+    expect(getSessionCompatibilitySnapshot(id).childReasoning?.effort).toBe(override ? "low" : "max");
+    const stale = readSessionExecutionDetail(id);
+    await store.getState().changeSessionModel(id, nextModel);
+    await store.getState().changeSessionModel(id, ref);
+    expect(getSessionCompatibilitySnapshot(id).childReasoning?.effort).toBe(override ? "low" : undefined);
+    finish(detail);
+    await stale;
+    expect(getSessionCompatibilitySnapshot(id).childReasoning?.effort).toBe(override ? "low" : undefined);
+    expect(store.getState().chats[0].config.model_ref).toEqual(ref);
+  });
+
   it("persists the provider-qualified model before changing the displayed session", async () => {
     let resolvePatch!: () => void;
     const pendingPatch = new Promise<void>((resolve) => { resolvePatch = resolve; });

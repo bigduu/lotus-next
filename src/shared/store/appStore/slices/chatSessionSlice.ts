@@ -12,7 +12,7 @@ import {
   type HistoryResponse,
   type SessionSummary,
 } from "@services/chat/AgentService";
-import { readSessionExecutionDetail } from "@services/chat/sessionExecutionCompatibility";
+import { forgetChildModelReasoning, readSessionExecutionDetail } from "@services/chat/sessionExecutionCompatibility";
 import { ApiError, getBackendStorageScope } from "@services/api";
 import { getApiErrorCode } from "@services/api/errors";
 import { ConversationClearError, readClearedConversation, requestConversationClear } from "@services/chat/conversationClear";
@@ -423,6 +423,7 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
       provider: nextRef.provider,
       model_ref: nextRef,
     });
+    if (chat.kind === "child") forgetChildModelReasoning(sessionId);
     const committedAt = new Date().toISOString();
     set((state) => ({
       ...state,

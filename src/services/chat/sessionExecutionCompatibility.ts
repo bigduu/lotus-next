@@ -62,7 +62,7 @@ export function decodeSessionExecutionCompatibility(value: unknown): SessionExec
 
 const empty: SessionCompatibilitySnapshot = { report: null, observed: false, legacy: false, loading: false, readError: false }
 const snapshots = new Map<string, SessionCompatibilitySnapshot>()
-const generations = new Map<string, number>()
+const generations = new Map<string, { generation: number; modelChanged?: boolean }>()
 const listeners = new Set<() => void>()
 let sequence = 0
 export const getSessionCompatibilitySnapshot = (id: string | null): SessionCompatibilitySnapshot => id ? snapshots.get(id) ?? empty : empty
@@ -72,27 +72,37 @@ function publish(id: string, value: SessionCompatibilitySnapshot) {
   snapshots.set(id, value)
   for (const listener of listeners) listener()
 }
+// A model PATCH replaces model_ref, including any effort stored on it. Preserve
+// explicit session overrides and compatibility evidence from a concurrent GET.
+export function forgetChildModelReasoning(id: string) {
+  const read = generations.get(id)
+  if (read) read.modelChanged = true
+  const snapshot = getSessionCompatibilitySnapshot(id)
+  if (snapshot.childReasoning?.fromModel) publish(id, { ...snapshot, childReasoning: undefined })
+}
 export function beginSessionCompatibilityRead(id: string): number {
   const generation = ++sequence
-  generations.set(id, generation)
+  generations.set(id, { generation })
   publish(id, { ...getSessionCompatibilitySnapshot(id), loading: true, readError: false })
   return generation
 }
 export function completeSessionCompatibilityRead(id: string, generation: number, value: unknown): boolean {
-  if (generations.get(id) !== generation) return false
+  const read = generations.get(id)
+  if (read?.generation !== generation) return false
   const session = record(record(value)?.session)
   if (session?.id !== id) { failSessionCompatibilityRead(id, generation); return false }
   const previous = getSessionCompatibilitySnapshot(id)
   const report = decodeSessionExecutionCompatibility(session.execution_compatibility)
+  const reasoning = readChildReasoning(session)
   const invalid = session.execution_compatibility != null && !report
   publish(id, { report: report ?? (previous.report?.status === "conflict" ? previous.report : null), observed: true,
     legacy: !report && session.session_version == null, loading: false, readError: invalid,
-    childReasoning: readChildReasoning(session),
+    childReasoning: read.modelChanged && reasoning?.fromModel ? undefined : reasoning,
   })
   return !invalid
 }
 export function failSessionCompatibilityRead(id: string, generation: number) {
-  if (generations.get(id) === generation) publish(id, { ...getSessionCompatibilitySnapshot(id), loading: false, readError: true })
+  if (generations.get(id)?.generation === generation) publish(id, { ...getSessionCompatibilitySnapshot(id), loading: false, readError: true })
 }
 
 export async function readSessionExecutionDetail(id: string, options?: { shareObservation?: boolean }) {
@@ -116,7 +126,7 @@ export function observeSessionExecutionConflict(id: string | null | undefined, e
     if (body?.session_id !== id || detail?.code !== "session_execution_incompatible") return false
     const report = decodeSessionExecutionCompatibility(body.compatibility)
     if (report?.status !== "conflict") return false
-    generations.set(id, ++sequence)
+    generations.set(id, { generation: ++sequence })
     publish(id, { ...getSessionCompatibilitySnapshot(id), report, observed: true, legacy: false, loading: false, readError: false })
     return true
   } catch { return false }
