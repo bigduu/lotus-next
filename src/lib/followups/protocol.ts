@@ -51,6 +51,11 @@ const unique = (items: { id: string }[]) => Array.isArray(items)
   && items.every(item => string(item?.id) && !!item.id)
   && new Set(items.map(item => item.id)).size === items.length
 
+// Old Hosts may return a retired source alongside supported watches.
+// Validate the complete revision before excluding it from the editable view.
+const retiredSource = (source: unknown) => typeof source === "object" && source !== null
+  && "kind" in source && source.kind === "ticket" && "ticket_id" in source && string(source.ticket_id)
+
 // Never admit an unknown shape as writable or use a partial revision for a decision.
 export function checked(snapshot: FollowupSnapshot) {
   const settings = snapshot?.settings
@@ -62,13 +67,14 @@ export function checked(snapshot: FollowupSnapshot) {
       string(item.goal) && ["proposed", "active", "paused", "completed", "expired", "failed"].includes(item.status)
       && [item.next_check_at, item.last_check_at, item.expires_at].every(timestamp)
       && (item.reason === null || ["source", "model", "budget", "quiet", "waiting", "owner", "busy"].includes(item.reason))
-      && (item.source?.kind === "agenda" || item.source?.kind === "inbox"))
+      && (item.source?.kind === "agenda" || item.source?.kind === "inbox" || retiredSource(item.source)))
     || !unique(snapshot.reports) || !snapshot.reports.every(item =>
       string(item.text) && typeof item.read === "boolean" && !!item.created_at && timestamp(item.created_at)
       && ["morning", "evening", "update", "completed", "blocked"].includes(item.kind))) {
     throw new Error("Invalid follow-up snapshot")
   }
-  return snapshot
+  const watches = snapshot.watches.filter(item => !retiredSource(item.source))
+  return watches.length === snapshot.watches.length ? snapshot : { ...snapshot, watches }
 }
 
 export function checkedStatus(status: FollowupStatus): FollowupStatus {
