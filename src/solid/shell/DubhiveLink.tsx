@@ -10,13 +10,18 @@ import { openExternalLink } from "@shared/utils/openExternalLink"
 import { isTauriEnvironment } from "@/utils/environment"
 import { createUiText } from "./uiText"
 
-export function DubhiveLink(props: { onClose: () => void }) {
+export function DubhiveLink(props: { onClose: () => void; workspace?: { active: boolean; open: () => void } }) {
   const text = createUiText()
   const href = dubhiveUrl()
   const [open, setOpen] = createSignal(false)
   return <div class="flex items-center gap-1">
-    <a href={href} target="_blank" rel="noopener noreferrer" data-testid="dubhive-board"
-      class="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-sm font-medium hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring"
+    <button type="button" data-testid="dubhive-workspace-open" aria-current={props.workspace?.active ? "page" : undefined}
+      class="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-sm font-medium hover:bg-sidebar-accent aria-[current=page]:bg-sidebar-accent"
+      onClick={() => props.workspace?.open()}>
+      <Kanban aria-hidden="true" class="size-4" /><span class="truncate">{text("owner_ticket_title")}</span>
+    </button>
+    <a href={href} aria-label={text("dubhive_external")} target="_blank" rel="noopener noreferrer" data-testid="dubhive-board"
+      class="rounded-lg p-2 hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring"
       onClick={event => {
         if (isTauriEnvironment()) {
           event.preventDefault()
@@ -24,7 +29,7 @@ export function DubhiveLink(props: { onClose: () => void }) {
         }
         props.onClose()
       }}>
-      <Kanban aria-hidden="true" class="size-4" />{text("owner_ticket_title")}
+      <span class="sr-only">{text("dubhive_external")}</span>
       <ArrowUpRight aria-hidden="true" class="ml-auto size-3.5 text-muted-foreground" />
     </a>
     <Button type="button" size="icon" variant="ghost" class="shrink-0" data-testid="dubhive-settings"

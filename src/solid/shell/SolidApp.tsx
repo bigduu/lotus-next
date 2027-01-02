@@ -1,3 +1,4 @@
+import { DubhiveWorkspace } from "./DubhiveWorkspace"
 import { LEDGER_FEATURE } from "@services/ledger"
 import { ChartColumn, BookText, Bot, ChevronLeft, Container, Download, FileDown, FolderClosed, Loader2, Maximize, MessageSquarePlus, Minimize, Monitor, MoreHorizontal, PanelLeftOpen, PanelRightClose, PanelRightOpen, RotateCcw, Server, Sparkles, WifiOff, Workflow } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, Errored, lazy, Loading, onSettled, Show, untrack } from "solid-js"
@@ -231,7 +232,16 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const [containerWidth, setContainerWidth] = createSignal(window.innerWidth)
   const sidebarWidth = createStoredPanelWidth("lotus_next_sidebar_w", 288, () => ({ min: 220, max: 420 }))
   const mobileSidebar = () => containerWidth() < 768
-  const [ledgerOpen, setLedgerOpen] = createSignal(false)
+  const [workspacePage, setWorkspacePage] = createSignal<"chat" | "dubhive" | "ledger">("chat")
+  const ledgerOpen = () => workspacePage() === "ledger"
+  const dubhiveOpen = () => workspacePage() === "dubhive" && props.ownerAccess
+  const openBoard = () => {
+    if (!props.ownerAccess) return
+    navigationVersion += 1
+    setDiscussionId(null)
+    setSidebarOpen(false)
+    setWorkspacePage("dubhive")
+  }
   const [ledgerPending, setLedgerPending] = createSignal(0)
   const ledgerEnabled = () => props.ownerAccess && capabilities.includes(LEDGER_FEATURE)
   const personalBotEnabled = () => props.ownerAccess && capabilities.includes(PERSONAL_ASSISTANT_FEATURE)
@@ -239,9 +249,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     navigationVersion += 1
     setDiscussionId(null)
     setSidebarOpen(false)
-    setLedgerOpen(true)
+    setWorkspacePage("ledger")
   }
-  const chatPage = () => !ledgerOpen() && !activeDiscussion()
+  const chatPage = () => !ledgerOpen() && !dubhiveOpen() && !activeDiscussion()
   const chatPageVisible = () => !settingsOpen() && chatPage()
   const tabDrag = { current: null as WorkbenchTabDrag | null }
   let paletteReturnFocus = () => null as HTMLElement | null
@@ -659,7 +669,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       ;(target ?? sessionHeading).focus({ preventScroll: true })
     })
   }
-  const workbenchAvailable = () => !ledgerOpen() && !activeDiscussion() && !environmentFromWorkbench() && !focused()
+  const workbenchAvailable = () => !ledgerOpen() && !dubhiveOpen() && !activeDiscussion() && !environmentFromWorkbench() && !focused()
   const paneOpen = () => workbenchState().open || !!currentPreview()
   const workbenchVisible = () => workbenchAvailable() && paneOpen()
   const setPaneOpen = (open: boolean) => {
@@ -692,7 +702,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   let chatLauncher: HTMLButtonElement | undefined
   let discussionLauncher: HTMLButtonElement | undefined
   let ledgerLauncher: HTMLButtonElement | undefined
-  const sidebarLauncher = () => ledgerOpen() ? ledgerLauncher : activeDiscussion() ? discussionLauncher : chatLauncher
+  let boardLauncher: HTMLButtonElement | undefined
+  const sidebarLauncher = () => dubhiveOpen() ? boardLauncher : ledgerOpen() ? ledgerLauncher : activeDiscussion() ? discussionLauncher : chatLauncher
   let projectManagerLauncher: HTMLButtonElement | undefined
   const openProjects = (opener: HTMLButtonElement) => {
     projectManagerLauncher = opener
@@ -1084,7 +1095,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   const showSettings = (trigger?: HTMLElement) => {
     if (settingsOpen()) return
-    if (ledgerOpen()) navigationVersion += 1
+    if (ledgerOpen() || dubhiveOpen()) navigationVersion += 1
     const element = trigger ?? document.activeElement
     const opener = element instanceof HTMLElement ? element : null
     settingsReturnFocus = mobileSidebar() && sidebarOpen()
@@ -1467,7 +1478,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     }
     setDiscussionId(null)
     if (!retainDraft()) setNewSession(null)
-    setLedgerOpen(false)
+    setWorkspacePage("chat")
     const loaded = chat.select(id, { followingLatest: !readingAnchors.has(id) })
     if (!messageId) return
     const ready = await loaded
@@ -1479,7 +1490,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   const openDiscussion = (binding: DiscussionBinding) => {
     if (!supportsDiscussions() || retiredDiscussions.has(binding.group_id)) return
-    setLedgerOpen(false)
+    setWorkspacePage("chat")
     setMemberRequest(null)
     navigationVersion += 1
     dismissSidebar()
@@ -1606,7 +1617,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const beginNewDraft = () => {
     const handoff = imageHandoff()
     if (handoff && !chat.submissionPending) returnImages(handoff, false)
-    setLedgerOpen(false)
+    setWorkspacePage("chat")
     navigationVersion += 1
     setDiscussionId(null)
     setPaletteOpen(false)
@@ -1805,8 +1816,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             dismissSidebar()
             requestAnimationFrame(() => document.getElementById("lotus-message-input")?.focus())
           }}
-          chats={chat.chats} currentSessionId={ledgerOpen() || activeDiscussion() ? null : currentSession()}
-          viewingSessionId={ledgerOpen() || activeDiscussion() ? null : viewingSession()}
+          chats={chat.chats} currentSessionId={!chatPage() ? null : currentSession()}
+          viewingSessionId={!chatPage() ? null : viewingSession()}
           discussions={supportsDiscussions() ? {
             bindings: sidebarDiscussions(), selected: discussionId(), onSelect: openDiscussion,
             actions: supportsManagement() ? discussionActions : undefined,
@@ -1833,6 +1844,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             showOnboardingStep("composer")
           } : undefined}
           personalBotEnabled={personalBotEnabled()}
+          dubhive={{ active: dubhiveOpen(), open: openBoard }}
           ledger={ledgerEnabled() ? {active: ledgerOpen(), pending: ledgerPending(), open: showLedger} : undefined}
           onOpenSettings={openSettings} onOpenPalette={openPalette}
           onMoveToSection={(projectId, sessionId, sectionId) => {
@@ -2009,11 +2021,16 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             )}</Show>
           )}</Show>}
         </Show>
+        <Show when={dubhiveOpen()}>
+          <DubhiveWorkspace menu={!desktopSidebar()} menuRef={button => { boardLauncher = button }}
+            onMenu={() => focusSessionNavigation("sidebar-navigation")}
+            onClose={() => { navigationVersion += 1; setWorkspacePage("chat") }} />
+        </Show>
         <Show when={ledgerEnabled() && chat.booted}>
           <Loading fallback={null}><LedgerPage open={ledgerOpen()} projects={projects()}
             menu={!desktopSidebar()} menuRef={button => { ledgerLauncher = button }}
             onMenu={() => focusSessionNavigation("sidebar-navigation")} onPending={setLedgerPending}
-            onOpen={showLedger} onClose={() => { navigationVersion += 1; setLedgerOpen(false) }}
+            onOpen={showLedger} onClose={() => { navigationVersion += 1; setWorkspacePage("chat") }}
             sessionTitle={id => displayTitle(chat.chats.find(c => c.id === id))}
             onSession={async id => {
               const initial = appStore.getState()
@@ -2027,8 +2044,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               await select(id)
             }} /></Loading>
         </Show>
-        <main class={`relative min-h-0 min-w-0 flex-col ${ledgerOpen() || activeDiscussion() ? "hidden" : "flex flex-1"}`}
-          inert={ledgerOpen() || !!activeDiscussion()} data-conversation-focus={focused() ? "" : undefined}
+        <main class={`relative min-h-0 min-w-0 flex-col ${!chatPage() ? "hidden" : "flex flex-1"}`}
+          inert={!chatPage()} data-conversation-focus={focused() ? "" : undefined}
           onDragOver={(event) => {
             const transfer = event.dataTransfer
             if (!transfer?.types.includes("Files")) return

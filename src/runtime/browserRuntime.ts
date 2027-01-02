@@ -487,7 +487,9 @@ export const resolveBrowserRuntimeConfig = (input: BrowserRuntimeInput = {}): Ru
 
 /** Public Hub origin. Lotus never forwards Bamboo session data. */
 export function dubhiveUrl(configured = import.meta.env.VITE_DUBHIVE_URL): string {
-  const local = "http://127.0.0.1:4317/"
+  const local = !configured && typeof location !== "undefined" && location.hostname === "localhost"
+    ? "http://localhost:4317/"
+    : "http://127.0.0.1:4317/"
   try {
     const target = new URL(configured || local)
     if (!["https:", "http:"].includes(target.protocol) || target.username || target.password || target.pathname !== "/" || /[?#@\\]/.test(configured || "")) return local

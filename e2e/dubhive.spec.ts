@@ -86,3 +86,35 @@ test("Dubhive bindings isolate two targets on one Client and require a refresh a
   await save.click()
   await expect.poll(() => clients.map(c => c.projects[0].key)).toEqual([null, "key-b"])
 })
+
+test("the Dubhive workspace only trusts the embedded board and preserves the open chat", async ({ page, context }, info) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_next_last_session", "all-surface-session")
+  })
+  await installArtifactRuntime(page, standaloneScenario, [], { bootstrapRequestState: "local_bypass" })
+  await context.route("http://127.0.0.1:4317/**", route => route.fulfill({
+    contentType: "text/html",
+    body: "<title>Dubhive</title><p>Board</p>",
+  }))
+  await page.goto(standaloneScenario.entryUrl)
+  const banner = page.getByRole("banner")
+  await expect(banner).toContainText("All-surface acceptance")
+  if (info.project.name === "phone-chromium") await page.getByRole("button", { name: "菜单", exact: true }).click()
+  await page.getByTestId("dubhive-workspace-open").click()
+  const sign = page.getByTestId("dubhive-login")
+  await expect(sign).toBeVisible()
+  const frame = page.getByTestId("dubhive-frame")
+  await expect(frame).toHaveAttribute("src", /layout=board&lotusEmbed=1/)
+  await page.evaluate(() => window.dispatchEvent(new MessageEvent("message", {
+    origin: "http://127.0.0.1:4317", source: window, data: { type: "dubhive:workspace", status: "ready" },
+  })))
+  await expect(frame).toBeHidden()
+  await frame.contentFrame().locator("body").evaluate(() => {
+    window.parent.postMessage({ type: "dubhive:workspace", status: "ready" }, new URLSearchParams(location.search).get("lotusOrigin")!)
+  })
+  await expect(frame).toBeVisible()
+  await expect(sign).toBeHidden()
+  await page.getByTestId("dubhive-back").click()
+  await expect(banner).toContainText("All-surface acceptance")
+})

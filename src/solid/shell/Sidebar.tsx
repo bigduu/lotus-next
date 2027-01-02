@@ -117,6 +117,7 @@ type Props = {
   onOpenProjectManager: (opener: HTMLButtonElement) => void
   onEditProject?: (projectId: string) => void
   onOpenOnboarding?: () => void
+  dubhive?: { active: boolean; open: () => void }
   ledger?: { active: boolean; pending: number; open: () => void }
   personalBotEnabled?: boolean
   onOpenSettings: (opener: HTMLButtonElement) => void
@@ -1377,7 +1378,7 @@ export function Sidebar(props: Props) {
         </div>
         <div class="sidebar-status mx-3" data-activity={priorityChats().length > 0 ? "" : undefined}>
           <Show when={props.ownerAccess}>
-            <DubhiveLink onClose={props.onClose} />
+            <DubhiveLink onClose={props.onClose} workspace={props.dubhive} />
           </Show>
           <SupervisorEntry chat={supervisor()} active={props.currentSessionId === DEFAULT_SUPERVISOR_SESSION_ID}
             personalBotEnabled={props.personalBotEnabled}
