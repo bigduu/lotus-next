@@ -5667,7 +5667,7 @@ export const uiEnUs = {
   "ticket_approval_count_one": "{{count}} action awaiting approval",
   "ticket_approval_count_other": "{{count}} actions awaiting approval",
   "ticket_acceptance_count": "{{count}} awaiting acceptance",
-  "team_mode_conflict": "Another window changed the session mode. Settings refreshed and draft preserved. Check your choices before sending again.",
+  "team_mode_conflict": "The session mode changed. Your draft is preserved. Check your choices before sending again.",
   "chat_team_restore_effort": "Turning off Team restores your saved reasoning level ({{level}}).",
   "chat_team": "Team",
   "chat_team_on": "Prioritize parallel work. May increase usage.",

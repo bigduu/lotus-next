@@ -3075,6 +3075,12 @@ export function createChat(
           delete attempts[slot]
           return { kind: "blocked", reason: imageRefused }
         }
+        if (opts?.quickTask && rejectionCode === "root_chat_mode_conflict") {
+          // A definite rejection permits a new message key and proof while
+          // retaining the already-created Quick session and its identity.
+          allowQuickRevision()
+          delete attempts.first
+        }
         if (opts?.prepareFirstImage && (conflict || rejectionCode || compatibilityConflict)) {
           delete attempts[slot]
           return { kind: "blocked" }

@@ -5665,7 +5665,7 @@ export const uiZhCn = {
   "ticket_approval_count_one": "{{count}} 个待批准动作",
   "ticket_approval_count_other": "{{count}} 个待批准动作",
   "ticket_acceptance_count": "{{count}} 项待验收",
-  "team_mode_conflict": "另一窗口已更改会话模式，已刷新设置并保留草稿。请核对后再发送。",
+  "team_mode_conflict": "会话模式已更改，草稿已保留。请核对设置后再发送。",
   "chat_team_restore_effort": "关闭小队后恢复已保存的推理强度（{{level}}）。",
   "chat_team": "小队",
   "chat_team_on": "优先并行分工，可能增加用量",

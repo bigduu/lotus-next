@@ -978,6 +978,29 @@ describe("quick task creation and first message", () => {
     expect(send.mock.calls[1][0].idempotencyKey).not.toBe(send.mock.calls[0][0].idempotencyKey)
   })
 
+  it("refreshes the Quick proof and message key after an explicit Root mode conflict", async () => {
+    const session = { ...details("a", "*"), root_tool_authority_revision: 1, root_orchestration_prompt: false }
+    const create = vi.spyOn(agentClient, "createSession").mockResolvedValue({ session })
+    vi.spyOn(apiClient, "getOnce").mockResolvedValue({ status: "succeeded", session })
+    vi.mocked(agentClient.getSession).mockResolvedValue({ session })
+    const send = vi.mocked(agentClient.sendMessage)
+      .mockRejectedValueOnce(new ApiError("Conflict", 409, "Conflict", JSON.stringify({ error: { code: "root_chat_mode_conflict" } })))
+      .mockResolvedValueOnce(acknowledge("a"))
+    const { chat } = await mount(null)
+    const options = { projectId: "a", quickTask: { kind: "fixed", category: "*" }, team: { enabled: true } } as const
+    await settleChat(async () => {
+      await expect(chat.send("task", options)).resolves.toMatchObject({ rejectionCode: "root_chat_mode_conflict" })
+      session.root_tool_authority_revision = 2
+      session.root_orchestration_prompt = true
+      await expect(chat.send("task", options)).resolves.toMatchObject({ kind: "accepted", sessionId: "a" })
+    })
+    expect(create).toHaveBeenCalledTimes(1)
+    const [[first], [retry]] = send.mock.calls
+    expect(first).toMatchObject({ session_id: "a", expected_root_mode: { tool_authority_revision: 1, root_orchestration_prompt: false } })
+    expect(retry).toMatchObject({ session_id: "a", expected_root_mode: { tool_authority_revision: 2, root_orchestration_prompt: true } })
+    expect(retry.idempotencyKey).not.toBe(first.idempotencyKey)
+  })
+
   it.each([true, false])("retries the exact Quick message after a lost response (Team %s)", async (team) => {
     const session = { ...details("a", "*"), root_tool_authority_revision: 1, root_orchestration_prompt: false }
     const create = vi.spyOn(agentClient, "createSession").mockResolvedValue({ session })
