@@ -20,6 +20,18 @@ export const setTaskEnhancementEnabled = (enabled: boolean): void => {
   localStorage.setItem(TASK_ENHANCEMENT_KEY, enabled.toString());
 };
 
+// Bamboo decides delegation from the session mode and permissions.
 export const getTaskEnhancementPrompt = (): string => {
-  return `\n\n## Task Management Rules\n\nUse the Task tool for non-trivial or multi-step tasks.\nTask updates are shared across the current root session and all child sessions.\nKeep exactly one item in \`in_progress\` state whenever possible.\nUpdate Task immediately when a step starts or completes; do not batch status updates.\nWhen marking a task as completed, always fill in the \`summary\` field with a concise description of what was accomplished.\nDo not use Markdown checkbox lists as a substitute for Task.\nSkip Task only for simple one-step requests.\nUse SubAgent only when the user explicitly requests delegated/parallel sub-agent work.\n`;
+  return `
+
+## Task Management Rules
+
+Use the Task tool for non-trivial or multi-step tasks.
+Task updates are shared across the current root session and all child sessions.
+Keep exactly one item in \`in_progress\` state whenever possible.
+Update Task immediately when a step starts or completes; do not batch status updates.
+When marking a task as completed, always fill in the \`summary\` field with a concise description of what was accomplished.
+Do not use Markdown checkbox lists as a substitute for Task.
+Skip Task only for simple one-step requests.
+`;
 };
