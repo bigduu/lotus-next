@@ -108,7 +108,7 @@ export function DubhiveWorkspace(props: {
         </div>
       </Show>
       <Show when={board()} keyed>{url =>
-        <iframe ref={element => { frame = element }} data-testid="dubhive-frame" title={text("owner_ticket_title")}
+        <iframe ref={element => { frame = element }} data-testid="dubhive-frame" title={text("dubhive_board_title")}
           class={["absolute inset-0 size-full border-0", { invisible: !ready() }]}
           referrerpolicy="no-referrer" src={url.href} />
       }</Show>

@@ -9,7 +9,7 @@ import type { ProjectManifest } from "@services/project"
 import { Organization } from "./Organization"
 
 const original = appStore.getState()
-const project = { id: "p", project_manager_session_id: "manager", name: "Lotus", status: "active" } as ProjectManifest
+const project = { id: "p", name: "Lotus", status: "active" } as ProjectManifest
 const session = (id: string, projectId = "p"): ChatItem => ({
   id, kind: "root", title: id, createdAt: 1, messages: [],
   config: { projectId, systemPromptId: "", baseSystemPrompt: "", lastUsedEnhancedPrompt: null },

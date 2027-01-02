@@ -13,7 +13,6 @@ export const workbenchShared = {
   ],
   working_directory_3db7b06b: ["工作目錄", "作業ディレクトリ", "Répertoire de travail", "कार्य निर्देशिका"],
   org_child: ["子代理", "サブエージェント", "Sous-agent", "उप-एजेंट"],
-  org_tickets: ["工單", "チケット", "Tickets", "टिकट"],
   browser_clean_badge: ["乾淨", "クリーン", "Vierge", "साफ़"],
   browser_shared_badge: ["共用", "共有", "Partagé", "साझा"],
   browser_profile_current: [
@@ -91,7 +90,7 @@ export const workbenchShared = {
   ],
   session_task_dag_pending: ["未開始", "未着手", "À faire", "शुरू होना बाकी"],
   session_task_dag_blocked: ["受阻", "ブロック中", "Bloquée", "अवरुद्ध"],
-  ticket_in_progress_5026a63b: ["進行中", "進行中", "En cours", "जारी"],
+  status_in_progress: ["進行中", "進行中", "En cours", "जारी"],
   completed_f28461bb: ["已完成", "完了", "Terminée", "पूरा हुआ"],
   session_task_dag_cycle: [
     "部分任務互相等待，暫時改用清單顯示。",
@@ -112,7 +111,7 @@ export const workbenchShared = {
     "À terminer au préalable · {{tasks}}",
     "पहले ये कार्य पूरे करें · {{tasks}}",
   ],
-  project_work_close_details: ["關閉詳細資料", "詳細を閉じる", "Fermer les détails", "विवरण बंद करें"],
+  action_close_details: ["關閉詳細資料", "詳細を閉じる", "Fermer les détails", "विवरण बंद करें"],
   file_changes_4d016b2f: ["檔案變更", "ファイルの変更", "Modifications des fichiers", "फ़ाइलों में बदलाव"],
   review_subagent_changes_truncated: [
     "子代理的訊息記錄過長，部分較早的變更可能未顯示。",

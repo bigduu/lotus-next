@@ -83,7 +83,7 @@ describe("session compatibility report and explicit refusal", () => {
     completeSessionCompatibilityRead("session-a", earlier, { session: { id: "session-a", execution_compatibility: report("compatible") } })
     expect(isSessionExecutionBlocked("session-a")).toBe(true)
   })
-  it("keeps the saved Work effort from the latest matching detail read", () => {
+  it("does not derive execution roles from legacy session IDs", () => {
     const id = `ticket-${"a".repeat(32)}`
     const at = "2026-11-19T00:00:00Z"
     const session = { id, kind: "child", parent_session_id: "bamboo-default-supervisor", created_at: at, updated_at: at }
@@ -91,8 +91,6 @@ describe("session compatibility report and explicit refusal", () => {
     const latest = beginSessionCompatibilityRead(id)
     completeSessionCompatibilityRead(id, latest, { session: { ...session, reasoning_effort: "max" } })
     completeSessionCompatibilityRead(id, earlier, { session: { ...session, reasoning_effort: "low" } })
-    expect(getSessionCompatibilitySnapshot(id).workReasoning).toEqual({
-      createdAt: at, effort: "max",
-    })
+    expect(getSessionCompatibilitySnapshot(id)).not.toHaveProperty("workReasoning")
   })
 })

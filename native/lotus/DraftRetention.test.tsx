@@ -247,9 +247,8 @@ test("losing ownership before sending a local copy never uploads its contents or
   expect(a.shows("id:file-0")).toBe(true)
 })
 
-const ticketScope = { available: true, readable: true, mutation_enabled: true, binding: { supervisor_session_id: supervisor } }
-test("imported drafts preserve the Root binding across restore despite legacy ticket capabilities", async () => {
-  const a = await composerApp(supervisor, supervisorRoutes(true, ticketScope))
+test("imported drafts preserve the Root binding across restore without ticket negotiation", async () => {
+  const a = await composerApp(supervisor, supervisorRoutes(true))
   await a.waitFor("text:Supervisor")
   await a.press("id:capture")
   await a.press("id:import")
@@ -260,7 +259,7 @@ test("imported drafts preserve the Root binding across restore despite legacy ti
   expect(a.shows("text:transferable")).toBe(true)
   await keep(a)
   expect(stored(a)[0].value.delivery).toBe(undefined)
-  const b = await composerApp(supervisor, supervisorRoutes(false, ticketScope), a.storage())
+  const b = await composerApp(supervisor, supervisorRoutes(false), a.storage())
   await b.waitFor("id:restore-draft")
   await b.press("id:restore-draft")
   await b.waitUntil(() => b.enabled("id:send"))
@@ -272,8 +271,8 @@ test("imported drafts preserve the Root binding across restore despite legacy ti
   expect(body.expected_root_mode.birth_token).toBe(root.root_mode_birth_token)
 })
 
-test("a saved image is sent once as guarded chat even with legacy ticket capabilities", async () => {
-  const a = await composerApp(supervisor, supervisorRoutes(true, ticketScope))
+test("a saved image is sent once as guarded chat without ticket negotiation", async () => {
+  const a = await composerApp(supervisor, supervisorRoutes(true))
   await a.waitFor("text:Supervisor")
   await a.paste("id:message-input", { files: ["./fixtures/icon.png"] })
   await a.waitFor("id:photo-0")

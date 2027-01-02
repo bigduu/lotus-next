@@ -2,28 +2,27 @@ import { open, type OpenOptions } from "nsh/test"
 
 export const origin = "http://127.0.0.1:19367", api = origin + "/api/v1/"
 export const now = "2026-12-19T12:00:00Z"
-export const feature = "projects.manager_goals.v1"
-export const manager = "manager"
+export const primary = "primary"
 export const project = {
   id: "alpha", name: "桌面发布", status: "active", revision: 2, created_at: now,
-  project_path: "/alpha", project_manager_session_id: manager,
+  project_path: "/alpha",
 }
 export const bootstrap = {
   schema_version: 1, api: { canonical_base_path: "/api/v1" }, server: { product: "bamboo" },
   auth: { password_enabled: false, device_auth_enabled: false, policy: "open", request_state: "local_bypass" },
-  capabilities: [feature],
+  capabilities: [],
 }
 export type Network = Exclude<NonNullable<OpenOptions["network"]>, string>
 export function goalSession(id: string) {
   return {
     id, title: "合成会话", kind: "root", created_at: now, activity: "idle", is_running: false,
-    project_id: id === manager ? "alpha" : null, root_mode_birth_token: "ab".repeat(32),
+    project_id: id === primary ? "alpha" : null, root_mode_birth_token: "ab".repeat(32),
     root_mode_transition_epoch: 0, thinking_mode: "standard", root_orchestration_only: false,
     execution_compatibility: { execution_allowed: true }, permission_mode: "default", has_pending_question: false,
     model: "offline", provider: "test",
   }
 }
-export function preview(extra: Network = {}, width = 1180, id = manager, language = "zh-CN", entry = "./App.tsx", seed: Record<string, string> = {}) {
+export function preview(extra: Network = {}, width = 1180, id = primary, language = "zh-CN", entry = "./App.tsx", seed: Record<string, string> = {}) {
   const session = goalSession(id)
   return open(entry, {
     platform: "macos", width, height: 750,

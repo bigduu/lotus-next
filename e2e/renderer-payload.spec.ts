@@ -43,7 +43,6 @@ for (const scenario of scenarios) {
       artifactFilesForModule("src/solid/shell/ImagePreviewDialog.tsx"),
       artifactFilesForModule("src/solid/chat/status/BackgroundCommandDetails.tsx"),
       artifactFilesForModule("src/lib/taskTemplates.ts"),
-      artifactFilesForModule("src/solid/workbench/work/SupervisorOverview.tsx"),
     ])
 
     await page.goto(origin, { waitUntil: "domcontentloaded" })

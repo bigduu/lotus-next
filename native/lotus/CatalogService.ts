@@ -201,7 +201,7 @@ function mcpObservation(item: Data, enabled: boolean) {
 function pluginStatus(state: string) {
   switch (state) {
     case "starting":
-      return tr("ticket_starting")
+      return tr("status_starting")
     case "running":
       return tr("workflow_run_status_running")
     case "degraded":
@@ -215,7 +215,7 @@ function pluginStatus(state: string) {
     case "stopped":
       return tr("stopped_f006455e")
     default:
-      return tr("assignment_health_unknown")
+      return tr("status_unknown")
   }
 }
 function restarts(value: number) {

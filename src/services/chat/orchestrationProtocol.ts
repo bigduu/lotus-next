@@ -1,12 +1,9 @@
-import { validActions, type ScopedAction } from "../scopedActions"
-
 export type Observation = { kind: string, target: string }
 interface Requirement {
   id: string
   revision: number
   background?: boolean
-  source: { provider: "host" } | { provider: "github" } | { provider: "gitlab", instance: string, project_id: number, environment_id?: number, artifact_sha256?: string, fork?: { project_id: number, repository: string } } |
-    { provider: "ticket", submission: string, sha256?: string, report?: { head: string } }
+  source: { provider: "host" } | { provider: "github" } | { provider: "gitlab", instance: string, project_id: number, environment_id?: number, artifact_sha256?: string, fork?: { project_id: number, repository: string } }
 }
 export interface Until { delivery_v3?: Requirement, checkout?: string, conditions: Observation[], head?: string, repository?: string, base?: string, delivery?: boolean, delivery_task?: string }
 export interface Receipt {
@@ -19,7 +16,6 @@ export interface Receipt {
     deployment?: { jobId?: number, finishedAt?: string }
   }>
   request: Until, observations: string[], timed_out: boolean, satisfied: boolean }
-export interface WaitRoute extends Observation { session_id?: string, ticket_id?: string }
 export interface ProcessStep {
   id: string, parent: string | null, depends_on: string[], held_by: string | null
   status: "pending" | "blocked" | "in_progress" | "completed"
@@ -32,11 +28,9 @@ export interface ProcessPlan {
 export interface Orchestration {
   process_v1?: ProcessPlan
   review_outline?: unknown
-  scoped_actions_v2?: { project_id: string, items: ScopedAction[] }
   delivery_targets?: Receipt[]
   pending_delivery_tasks?: string[]
   delivery_refresh_v3?: { reference: string, delivery_task: string, id: string }[]
-  wait_routes?: { project_id: string, items: WaitRoute[] }
   session_id: string
   created_at: string
   observed_at?: string
@@ -97,8 +91,6 @@ function requirementValid(plan: Until) {
   if (source.provider === "host") return plan.conditions.length === 1 && all(["process_succeeded"]) &&
     !plan.repository && !plan.head && !plan.base && !plan.checkout && plan.conditions[0].target !== "unbound" &&
     /^[A-Za-z0-9_.-]{1,128}$/.test(plan.conditions[0].target)
-  if (source.provider === "ticket") return typeof source.submission === "string" && !!source.submission &&
-    all(["artifact_verified", "report_passed", "ticket_accepted"])
   const gitlab = source.provider === "gitlab" && typeof source.instance === "string" && !!source.instance &&
     Number.isSafeInteger(source.project_id) && source.project_id > 0
   if (source.provider === "gitlab") {
@@ -125,9 +117,6 @@ export function sameDelivery(a: Until, b: Until) {
       a.delivery_v3.source.fork?.repository === b.delivery_v3.source.fork?.repository &&
       a.delivery_v3.source.environment_id === b.delivery_v3.source.environment_id &&
       a.delivery_v3.source.artifact_sha256 === b.delivery_v3.source.artifact_sha256)) &&
-    (a.delivery_v3?.source.provider !== "ticket" || (b.delivery_v3?.source.provider === "ticket" &&
-      a.delivery_v3.source.submission === b.delivery_v3.source.submission &&
-      a.delivery_v3.source.sha256 === b.delivery_v3.source.sha256)) &&
     a.conditions.length === b.conditions.length && a.conditions.every((c, i) =>
       c.kind === b.conditions[i].kind && c.target === b.conditions[i].target)
 }
@@ -143,8 +132,6 @@ function verified(row: Receipt) {
     row.observations.length === row.request.conditions.length && row.observations.every(result => result === "satisfied")
 }
 
-// Transport-independent response checks. A project view must additionally
-// verify the Manager, its creation time, and the Project's live binding.
 export function checkedOrchestration(id: string, value: unknown): Orchestration | undefined {
   const row = value as Orchestration | undefined
   if (row?.session_id !== id || typeof row.created_at !== "string" ||
@@ -152,8 +139,6 @@ export function checkedOrchestration(id: string, value: unknown): Orchestration 
       !strings(row.ready) || !Array.isArray(row.blocked) ||
       !row.blocked.every(b => typeof b?.id === "string" && typeof b.reason === "string" && strings(b.waiting_on)) ||
       (row.wait && (!strings(row.wait.waited_on) || !Number.isFinite(row.wait.elapsed_seconds) || !valid(row.wait.until))) ||
-      (row.scoped_actions_v2 !== undefined && (typeof row.scoped_actions_v2?.project_id !== "string" ||
-        !validActions(row.scoped_actions_v2.items))) ||
       (row.delivery_refresh_v3 !== undefined && (!Array.isArray(row.delivery_refresh_v3) ||
         row.delivery_refresh_v3.length > 16 || !row.delivery_refresh_v3.every(r =>
           [r?.reference, r?.delivery_task, r?.id].every(v => typeof v === "string" && !!v)))) ||

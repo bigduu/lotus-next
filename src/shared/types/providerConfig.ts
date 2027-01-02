@@ -15,7 +15,6 @@ export interface DefaultsConfig {
   planning?: ProviderModelRef;
   search?: ProviderModelRef;
   code_review?: ProviderModelRef;
-  work_review?: ProviderModelRef;
   sub_agent?: ProviderModelRef;
   subagent_models?: Record<string, ProviderModelRef>;
 }
@@ -29,7 +28,6 @@ export const PROVIDER_DEFAULT_MODEL_REF_KEYS = [
   "planning",
   "search",
   "code_review",
-  "work_review",
   "sub_agent",
 ] as const;
 
@@ -310,11 +308,13 @@ const assertDefaults = (value: unknown): DefaultsConfig | undefined => {
     throw new ProviderSnapshotValidationError("Provider defaults must contain a valid chat model reference");
   }
 
+  const defaults: DefaultsConfig = { chat: value.chat };
   for (const key of PROVIDER_DEFAULT_MODEL_REF_KEYS) {
     const modelRef = value[key];
     if (modelRef !== undefined && !isModelRef(modelRef)) {
       throw new ProviderSnapshotValidationError(`Provider defaults.${key} is invalid`);
     }
+    if (modelRef !== undefined) defaults[key] = modelRef;
   }
 
   const subagentModels = value.subagent_models;
@@ -329,7 +329,8 @@ const assertDefaults = (value: unknown): DefaultsConfig | undefined => {
     }
   }
 
-  return value as unknown as DefaultsConfig;
+  if (subagentModels) defaults.subagent_models = subagentModels as Record<string, ProviderModelRef>;
+  return defaults;
 };
 
 /** Validate and normalize the untrusted provider-instances API payload. */

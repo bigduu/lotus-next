@@ -93,7 +93,7 @@ const statusKeys: Record<string, LabelKey> = {
   awaiting_response: "org_wait_user",
 }
 const statusLabel = (state: string) =>
-  text(Object.prototype.hasOwnProperty.call(statusKeys, state) ? statusKeys[state] : "assignment_health_unknown")
+  text(Object.prototype.hasOwnProperty.call(statusKeys, state) ? statusKeys[state] : "status_unknown")
 const revision = (v: number) => {
   if (!Number.isSafeInteger(v) || v < 0) throw Error()
   return v

@@ -4,7 +4,7 @@ import { statusOf, statusLabel } from "./actor-status/actorStatusLabel"
 
 export const progressLabel = {
   ...statusLabel,
-  in_progress: "ticket_in_progress_5026a63b",
+  in_progress: "status_in_progress",
   blocked: "session_task_dag_blocked",
   pending: "session_task_dag_pending",
   skipped: "workflow_run_status_skipped",

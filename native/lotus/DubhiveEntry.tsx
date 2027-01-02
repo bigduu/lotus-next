@@ -14,9 +14,9 @@ export function DubhiveEntry(props: { chat: Conversation; disabled: boolean }) {
   return (
     <>
       <Menu id="dubhive-actions" open={menu()} setOpen={menu.set} width={226} align="end"
-        trigger={<IconButton id="open-dubhive-sidebar" menuOpen={menu()} label={text("owner_ticket_title")} icon="board" disabled={props.disabled} />}
+        trigger={<IconButton id="open-dubhive-sidebar" menuOpen={menu()} label={text("dubhive_board_title")} icon="board" disabled={props.disabled} />}
         options={[
-          { id: "board", label: text("owner_ticket_title"), disabled: props.disabled },
+          { id: "board", label: text("dubhive_board_title"), disabled: props.disabled },
           { id: "binding", label: text("dubhive_binding"), disabled: props.disabled },
         ]}
         choose={id => {
@@ -84,7 +84,7 @@ function Binding(props: { chat: Conversation; close: () => void }) {
   }
   void load()
   return (
-    <Modal title={text("dubhive_binding")} description={text("dubhive_hint")}
+    <Modal title={text("dubhive_binding")} description={text("dubhive_map_help")}
       action={error() ? text("retry_b8784c8d") : text(choice()?.key ? "dubhive_revoke" : "dubhive_grant")}
       cancel={props.close} confirm={() => void save()} busy={saving()}
       disabled={loading() || (!error() && !choice())}>

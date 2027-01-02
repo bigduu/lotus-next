@@ -713,22 +713,22 @@ test("the LiteLLM experiment saves per provider and reloads with its effective s
 })
 
 // Stateful HTTP fixtures verify the UI contract; backend admission has separate Rust coverage.
-test("Work review purpose survives unrelated edits and can be explicitly unset", async ({ page }, testInfo) => {
+test("Code review purpose survives unrelated edits and can be explicitly unset", async ({ page }, testInfo) => {
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
   })
   const observation = await installArtifactRuntime(page, standaloneScenario)
   const provider = "fixture-provider"
-  const review = { provider, model: "work-review", reasoning_effort: "none" }
+  const review = { provider, model: "code-review", reasoning_effort: "none" }
   const chat = { provider, model: "fixture-model" }
   const worker = { worker: { provider, model: "worker-model" } }
   let defaults: Record<string, unknown> = {
     chat, fast: { provider, model: "fixture-fast", reasoning_effort: "max" },
-    work_review: review, subagent_models: worker,
+    code_review: review, subagent_models: worker,
   }
   const writes: Array<Record<string, unknown>> = []
-  const models = ["fixture-model", "fixture-fast", "work-review", "worker-model"]
+  const models = ["fixture-model", "fixture-fast", "code-review", "worker-model"]
   await page.route("**/api/v1/bamboo/settings/provider-instances", (route) => route.fulfill({ json: {
     default_provider_instance_id: provider,
     instances: [{ id: provider, type: "openai", label: "Configured provider", enabled: true,
@@ -754,8 +754,8 @@ test("Work review purpose survives unrelated edits and can be explicitly unset",
   await page.goto(standaloneScenario.entryUrl)
   await openProviders(page)
   await expandPurposes()
-  await expect(page.getByRole("combobox", { name: "工单审查模型", exact: true })).toHaveValue("work-review")
-  await expect(page.getByRole("combobox", { name: "工单审查推理强度", exact: true })).toHaveText("关闭")
+  await expect(page.getByRole("combobox", { name: "代码审查模型", exact: true })).toHaveValue("code-review")
+  await expect(page.getByRole("combobox", { name: "代码审查推理强度", exact: true })).toHaveText("关闭")
   // Exercise pointer selection below the last row of the disclosure. A clipped
   // menu can still be present in the accessibility tree and accept key events.
   const workerModel = page.getByRole("combobox", { name: "子代理 worker 模型", exact: true })
@@ -767,27 +767,27 @@ test("Work review purpose survives unrelated edits and can be explicitly unset",
   await page.getByRole("button", { name: "保存偏好", exact: true }).click()
   await expect.poll(() => writes.length).toBe(1)
   expect(writes[0].defaults).toEqual({ fast: { provider, model: "fixture-fast", reasoning_effort: "low" } })
-  expect(defaults).toMatchObject({ chat, work_review: review, subagent_models: worker })
+  expect(defaults).toMatchObject({ chat, code_review: review, subagent_models: worker })
   await expect(page.getByText("已保存", { exact: true })).toBeVisible()
   await page.reload()
   await expect(page.locator("#settings-category")).toHaveValue("providers")
   await expandPurposes()
-  await expect(page.getByRole("combobox", { name: "工单审查模型", exact: true })).toHaveValue("work-review")
+  await expect(page.getByRole("combobox", { name: "代码审查模型", exact: true })).toHaveValue("code-review")
   await expect(page.getByRole("combobox", { name: "快速推理强度", exact: true })).toHaveText("低")
-  const screenshot = testInfo.outputPath(`work-review-purpose-${testInfo.project.name}.png`)
-  const reviewProvider = page.getByRole("combobox", { name: "工单审查提供方", exact: true })
+  const screenshot = testInfo.outputPath(`code-review-purpose-${testInfo.project.name}.png`)
+  const reviewProvider = page.getByRole("combobox", { name: "代码审查提供方", exact: true })
   const reviewPurpose = page.getByRole("group", { name: "高级模型用途", exact: true })
     .locator(":scope > *").filter({ has: reviewProvider })
   await reviewPurpose.screenshot({ path: screenshot, animations: "disabled" })
-  await testInfo.attach("work-review-purpose-controlled-ui", { path: screenshot, contentType: "image/png" })
+  await testInfo.attach("code-review-purpose-controlled-ui", { path: screenshot, contentType: "image/png" })
   await reviewProvider.click()
   await page.getByRole("option", { name: "未设置", exact: true }).click()
   await page.getByRole("button", { name: "保存偏好", exact: true }).click()
   await expect.poll(() => writes.length).toBe(2)
-  expect(writes[1].defaults).toEqual({ work_review: null })
+  expect(writes[1].defaults).toEqual({ code_review: null })
   expect(defaults).toMatchObject({ chat, fast: { provider, model: "fixture-fast", reasoning_effort: "low" }, subagent_models: worker })
   await expect(page.getByText("已保存", { exact: true })).toBeVisible()
-  expect(defaults.work_review).toBeUndefined()
+  expect(defaults.code_review).toBeUndefined()
   expect(observation.pageErrors).toEqual([])
 })
 

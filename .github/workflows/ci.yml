@@ -149,16 +149,6 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_NAME: browser-results.json
         run: npm run test:e2e:built -- --shard=${{ matrix.shard }}/4 --reporter=line,html,json
 
-      - name: Verify controlled Project Work component fixtures
-        if: ${{ matrix.shard == 1 }}
-        run: node node_modules/@playwright/test/cli.js test --config=playwright.planning-controls.config.ts
-
-      - name: Verify Sprint planning and fixed-snapshot browser contracts
-        if: ${{ matrix.shard == 1 }}
-        env:
-          LOTUS_SPRINT_REVIEW_DIR: ${{ github.workspace }}/test-results/sprints
-        run: node node_modules/@playwright/test/cli.js test --config=playwright.sprints.config.ts
-
       - name: Verify configuration sharing with the synthetic source harness
         if: ${{ matrix.shard == 1 }}
         run: npx playwright test --config=playwright.config-share.config.ts

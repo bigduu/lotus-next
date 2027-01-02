@@ -173,7 +173,7 @@ export function Commands(p: { chat: Conversation; split: boolean; toggleSplit: (
     { id: "projects", label: shell("projects"), disabled: !c.base() || locked() },
     ...(scheduledRoot(c) ? [{ id: "schedule-history", label: text("schedule_history"),
       disabled: locked() || c.loading() || c.peerLocked() }] : []),
-    ...(c.owner() ? [{ id: "dubhive", label: text("owner_ticket_title"), disabled: locked() }] : []),
+    ...(c.owner() ? [{ id: "dubhive", label: text("dubhive_board_title"), disabled: locked() }] : []),
     ...(c.owner() && c.features().includes(roomFeature)
       ? [{ id: "discussions", label: text("discussion_title") }]
       : []),
@@ -300,7 +300,7 @@ export function Commands(p: { chat: Conversation; split: boolean; toggleSplit: (
   return (
     <View class="flex-row items-center">
       <If when={c.owner() && !p.split && windowSize().width >= 1160}>
-        <IconButton id="open-dubhive" icon="target" label={text("owner_ticket_title")} disabled={locked()} onPress={() => void openDubhive(c)} />
+        <IconButton id="open-dubhive" icon="target" label={text("dubhive_board_title")} disabled={locked()} onPress={() => void openDubhive(c)} />
       </If>
       <Menu
         id="chat-menu"

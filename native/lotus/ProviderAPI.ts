@@ -67,9 +67,6 @@ export const purposes = {
   get code_review() {
     return text("code_review_1fa3244c")
   },
-  get work_review() {
-    return text("work_review_model_purpose")
-  },
 }
 export type Route = { provider: string; model: string; effort: OrdinaryEffort }
 export type Instance = {

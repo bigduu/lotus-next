@@ -11,7 +11,6 @@ interface RecoveryInput {
   session: () => string
   info: () => SessionSnapshot | null
   draft: TextSignal
-  hasWork: () => boolean
   copiesReady: () => Promise<boolean>
   pendingPhoto?: () => boolean
   transient: () => boolean
@@ -30,7 +29,6 @@ export function composerRecovery(input: RecoveryInput) {
   const status = signal<"pending" | "ready" | "failed" | "review">("pending")
   const earlier = signal<Saved<string> | undefined>(undefined)
   const removing = signal(false)
-  const blocked = new Set<string>()
   let checkpoint: TextCheckpoint = {}
   let scope: RecoveryScope | undefined
   let visit = 0,
@@ -40,10 +38,6 @@ export function composerRecovery(input: RecoveryInput) {
   let timer: ReturnType<typeof setTimeout> | undefined
   let pending: Promise<void> | undefined
   // Managed profiles can reuse both the loopback address and the Actor ID.
-  // Suppress persistence of a detached ticket only under its own profile.
-  const prefix = (origin: string) => JSON.stringify([input.profile(), origin]) + "\0"
-  const sessionKey = (origin: string, sid: string) => prefix(origin) + JSON.stringify(sid) + "\0"
-  const key = () => sessionKey(input.base(), input.session()) + JSON.stringify([scope?.actor, scope?.created])
   const canRestore = () => !!recall() && recall()?.recalled === input.draft()
   const original = () => (canRestore() ? recall()!.original : input.draft())
   // An identity replacement is not a normal session switch. Leave existing
@@ -60,7 +54,7 @@ export function composerRecovery(input: RecoveryInput) {
       input.draft.set(value ?? previous)
     })
   }
-  const eligibleText = () => input.transient() || blocked.has(key()) ? undefined : original() || undefined
+  const eligibleText = () => input.transient() ? undefined : original() || undefined
   function flush() {
     clearTimeout(timer)
     if (!scope || !dirty || suppressed || status() !== "ready") return pending
@@ -99,11 +93,6 @@ export function composerRecovery(input: RecoveryInput) {
       dirty = false
       leave()
     }
-    if (sid && exact) blocked.delete(sessionKey(origin, sid) + JSON.stringify([exact.actor, exact.created]))
-    else {
-      const current = sid ? sessionKey(origin, sid) : prefix(origin)
-      for (const entry of blocked) if (entry.startsWith(current)) blocked.delete(entry)
-    }
     if (!input.enabled()) return
     if (exact) void drafts.retain([{ scope: exact }], input.writeGuard?.())
     else void drafts.remove(origin, sid, forProfile(input.profile()))
@@ -117,7 +106,6 @@ export function composerRecovery(input: RecoveryInput) {
     suppressed = false
     if (success) {
       recall.set(undefined)
-      blocked.delete(key())
       dirty = false
     } else {
       dirty = true
@@ -126,27 +114,20 @@ export function composerRecovery(input: RecoveryInput) {
   }
   effect(() => {
     const text = input.draft(),
-      hasWork = input.hasWork(),
       transient = input.transient()
     untracked(() => {
       if (!canRestore() && recall()) recall.set(undefined)
       revision++
       if (!input.enabled() || !input.session()) return
-      if (hasWork) {
-        // An older lifetime can share both this session ID and the profile.
-        // A ticket hides only its own text backup. flush() clears that exact
-        // scope once the confirmed session has attached.
-        blocked.add(key())
-      } else if (!text) blocked.delete(key())
       dirty = true
       if (!scope || status() !== "ready" || suppressed) return
       clearTimeout(timer)
-      if (!text || transient || hasWork) flush()
+      if (!text || transient) flush()
       else timer = setTimeout(flush, 300)
     })
   })
   // Only the canonical Actor read supplies a lifetime witness. Never persist
-  // unbound text, credentials, attachments, or a detached ticket reply.
+  // unbound text, credentials, attachments, or a detached reply.
   function automaticScope() {
     const info = input.info()
     if (!input.enabled() || !input.session() || !info?.birth || info.localText || !/^[a-f0-9]{64}$/i.test(info.birth))
@@ -210,7 +191,6 @@ export function composerRecovery(input: RecoveryInput) {
     earlier.set(undefined)
     removing.set(false)
     status.set("pending")
-    if (input.hasWork()) blocked.add(key())
     // A missing row proves the editor is empty only after a successful read.
     const rows = await drafts.inspect(next.origin, actor => actor === next.actor)
     const row = rows?.find(entry => sameRecoveryScope(entry, next))
@@ -229,14 +209,13 @@ export function composerRecovery(input: RecoveryInput) {
     // A pending image occupies this editor for restoration. Do not count a
     // picker as an edit in flush(), where it could erase the saved text.
     const occupied = input.transient() || input.pendingPhoto?.()
-    const continued = !!row && sameText(row, checkpoint.saved) && !occupied && !blocked.has(key())
+    const continued = !!row && sameText(row, checkpoint.saved) && !occupied
     if (
       saved && !continued &&
       !suppressed &&
       revision === before &&
       !input.draft() &&
       !occupied &&
-      !blocked.has(key()) &&
       !recall()
     ) {
       dirty = false
@@ -247,7 +226,7 @@ export function composerRecovery(input: RecoveryInput) {
       earlier.set(row)
       status.set("review")
       return
-    } else dirty = continued || !!input.draft() || input.hasWork() || input.transient() || revision !== before
+    } else dirty = continued || !!input.draft() || input.transient() || revision !== before
     checkpoint.saved = row
     status.set("ready")
     if (dirty) flush()
@@ -257,7 +236,7 @@ export function composerRecovery(input: RecoveryInput) {
     // This is the intended save, not an acknowledgement. Keep the exact
     // original through a fast switch even if leave() resets the live status.
     expectedText() {
-      if (!scope || !automaticScope() || readStatus() !== "ready" || saveFailed() || input.hasWork() || suppressed) return
+      if (!scope || !automaticScope() || readStatus() !== "ready" || saveFailed() || suppressed) return
       const value = eligibleText()
       return value ? { scope, value } : undefined
     },

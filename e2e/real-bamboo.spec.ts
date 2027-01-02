@@ -10,7 +10,6 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { supportsAutomaticSessionLoopStatus } from "../src/services/chat/sessionLoop.ts";
-import { unexpectedFailedRequests } from "./support/failedRequestPolicy.ts";
 import { observePage, type PageObservation, type FrameObservation } from "./support/pageObservation.ts";
 import { restartRealBamboo } from "./support/restartRealBamboo.ts";
 import { closeSettings, selectSettingsCategory, settingsSurface } from "./support/settingsNavigation.ts";
@@ -512,16 +511,8 @@ const assertCleanPage = async (
   expect(errorResponses, `${observation.label}: HTTP error responses`).toEqual(
     [],
   );
-  // Only the deliberate `/api/v1/tickets/scope` cancellation is admitted; the
-  // observation keeps recording every failure, and any other failure still
-  // fails here. See `support/failedRequestPolicy.ts` for the exact boundary.
-  const failedRequests = unexpectedFailedRequests(
-    observation.failedRequests,
-    new URL(baseOrigin).origin,
-  );
-
   expect(
-    failedRequests,
+    observation.failedRequests,
     `${observation.label}: failed requests`,
   ).toEqual([]);
   expect(observation.pageErrors, `${observation.label}: page errors`).toEqual(

@@ -603,7 +603,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   let sideChatToken = 0
   let sideChatFocusToken = 0
   const visibleWorkbenchTools = () => workbenchState().tools.filter((tab) =>
-    (tab !== "side-chat" || sideChatScope() !== null) && tab !== "work",
+    (tab !== "side-chat" || sideChatScope() !== null),
   )
   // A preview belongs to one visit. Leave the persisted tabs and their drafts intact.
   const [preview, setPreview] = createSignal<{ visit: ReturnType<typeof sessionView>; request: PreviewRequest }>()
@@ -721,7 +721,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       restoreCommandFocus(opener?.isConnected ? opener : document.getElementById("lotus-message-input"))
     })
   }
-  const dialogPlaceholder = (failed: boolean, title: "project_work_title" | "manage_projects_302f96cf" | "image_preview_viewport" | "select_working_directory_18240aa3", dismiss: () => void) => (
+  const dialogPlaceholder = (failed: boolean, title: "manage_projects_302f96cf" | "image_preview_viewport" | "select_working_directory_18240aa3", dismiss: () => void) => (
     <Dialog open onOpenChange={(open) => { if (!open) dismiss() }}>
       <DialogContent closeLabel={text("close_3fd47edc")} onCloseAutoFocus={(event: Event) => event.preventDefault()}>
         <DialogTitle>{text(title)}</DialogTitle>
@@ -1205,9 +1205,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       // A restored session or a newly revealed tab requests no such focus.
       const scope = sideChatScope()
       if (scope) setSideChatFocus({ token: ++sideChatFocusToken, scope })
-    }
-    if (tab === "work") {
-      return
     }
     browserSelectionVersion += 1
     if (tab === null) {
@@ -1894,7 +1891,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               </Show>}
               activeTab={visibleWorkbenchTab()}
               openToolTabs={visibleWorkbenchTools()}
-              workEnabled={false}
               sideChatEnabled={sideChatScope() !== null}
               sideChat={<Show when={sideChatScope()} keyed>{(scope) =>
                 <SideChatPane sourceId={scope.sourceId} scope={scope.key}

@@ -26,11 +26,6 @@ async function openReport(page: Page) {
   const steps = Array.from({ length: 7 }, (_, i) => ({
     id: `step-${i}`, description: `检查 ${i}`, status: i < 3 ? "completed" : i === 3 ? "in_progress" : "pending",
   }))
-  const tickets = ["A", "B", "C"].map(id => ({ id, kind: "work", state: "accepted" }))
-  const snapshot = { seq: 10, authority_epoch: 1, commit: "fixture-10" }
-  const overview = { snapshot, index_seq: 10, coverage: "authoritative_scope", truncated: false,
-    omitted_count: 0, next_cursor: null, data: { ticket_count: 3, work_count: 3, states: { accepted: 3 },
-      open_questions: 0, open_approvals: 0, needs_acceptance: 0 } }
   const session = {
     id: sessionId, title: "实测记录", session_version: 2, subagent_count: children.length,
     kind: "root", root_session_id: sessionId, spawn_depth: 0, created_at: createdAt, updated_at: createdAt,
@@ -51,15 +46,6 @@ async function openReport(page: Page) {
   await page.route(`**/api/v1/task/${sessionId}`, route => route.fulfill({ json: {
     session_id: sessionId, title: "整理报告", items: steps, version: 1, progress: { completed: 3, total: 7, percentage: 43 },
   } }))
-  await page.route("**/api/v1/tickets/scope", route => route.fulfill({ json: {
-    available: true, readable: true, availability: { kind: "ready", reason_code: "scope_ready" },
-    binding: { scope_id: "scope", supervisor_session_id: sessionId, binding_revision: 1 },
-    overview, capabilities: { ticket_scope_v1: true },
-  } }))
-  await page.route("**/api/v1/tickets/search", route => route.fulfill({ json: { ...overview, data: tickets } }))
-  await page.route("**/api/v1/tickets/inspect", route => route.fulfill({ json: { ...overview,
-    data: tickets.map(ticket => ({ ticket: { ...ticket, generation: 1, record_revision: 2, contract_revision: 1,
-      accepted_submission: `submission-${ticket.id}` }, assignments: [], requests: [], submissions: [] })) } }))
   await page.route("**/api/v1/runs/active", route => route.fulfill({ json: {
     sessions: [{ session_id: sessionId, is_running: true, status: "running" }],
   } }))

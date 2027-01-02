@@ -1,7 +1,6 @@
 import { expect, test, type App } from "nsh/test"
 import { api, composerApp, knownImageRoute, origin, root, supervisor, supervisorRoutes, type Routes } from "./composerHarness"
 import { automaticTextLimit } from "./LocalRecovery"
-import { scope } from "./ProjectParityNetwork"
 import { createExitReview, type ExitReview } from "./DesktopExit"
 
 const warning = "还有草稿只保存在内存中，退出后将丢失。请先返回草稿，另存需要的内容。"
@@ -13,7 +12,7 @@ const quick = "local-chat-456a4efa-dc7c-42e2-b5ef-b9c1383a824a"
 async function start(id: string, routes: Routes = {}, storage: Record<string, string> = {}) {
   const session = { ...root, id: quick, title: "Quick", chat_transport: "local-jsonl" }
   const app = await composerApp(id, {
-    ...knownImageRoute, ...supervisorRoutes(true, scope),
+    ...knownImageRoute, ...supervisorRoutes(true),
     ...(id === supervisor ? {} : { [api + "sessions?kind=root&limit=60&offset=0"]: { body: { sessions: [root, session], total: 2 } } }),
     [api + "sessions/" + quick]: { body: { session } },
     [api + "history/" + quick]: { body: { session_id: quick, messages: [] } },

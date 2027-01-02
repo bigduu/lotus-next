@@ -1,4 +1,3 @@
-import type { ReasoningEffort } from "@services/chat/AgentService"
 import type { BambooConfig, BambooMemoryConfig } from "@services/common/ServiceFactory"
 
 /** One persisted model-limit override row (mirrors backend `ModelLimit`). */
@@ -27,17 +26,6 @@ export interface ContextManagementConfig {
   retrieval_window?: RetrievalWindowConfig
 }
 
-export interface WorkFeatureFlags {
-  ticket_mutation: boolean
-  ticket_dispatch: boolean
-  work_ultra_by_default?: boolean
-  work_execution?: WorkExecutionSettings
-}
-
-export interface WorkExecutionSettings {
-  reasoning_effort: ReasoningEffort | null
-  max_parallel: number | null
-}
 
 /**
  * BambooConfig with the extra sections this panel edits typed out
@@ -45,7 +33,7 @@ export interface WorkExecutionSettings {
  */
 export interface SystemBambooConfig extends BambooConfig {
   readonly effective_context_strategy?: ContextManagementStrategy
-  features?: Partial<WorkFeatureFlags> & { async_message_summary?: boolean }
+  features?: { async_message_summary?: boolean }
   memory?: BambooMemoryConfig & { auto_dream_interval_secs?: number }
   hooks?: { image_fallback?: { enabled?: boolean; mode?: string } }
   model_limits?: ModelLimitOverride[]

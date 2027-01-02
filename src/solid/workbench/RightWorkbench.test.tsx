@@ -185,24 +185,24 @@ it("keeps the subagent view mounted while another workbench tab is selected", ()
   expect(running()).toBeNull()
 })
 
-it("preserves a Work decision draft across tab switches and visibility changes", () => {
+it("preserves a side chat draft across tab switches and visibility changes", () => {
   const onMount = vi.fn()
-  function WorkDecision() {
+  function SideDraft() {
     const [answer, setAnswer] = createSignal("")
     onSettled(() => { onMount() })
-    return <input aria-label="Work answer" value={answer()} onInput={(event) => setAnswer(event.currentTarget.value)} />
+    return <input aria-label="Side answer" value={answer()} onInput={(event) => setAnswer(event.currentTarget.value)} />
   }
-  const [tab, setTab] = createSignal<"work" | "inspector">("work")
+  const [tab, setTab] = createSignal<"side-chat" | "inspector">("side-chat")
   const [visible, setVisible] = createSignal(true)
-  const { host } = mount({}, () => <RightWorkbench docked visible={visible()} activeTab={tab()} openToolTabs={["work", "inspector"]}
-    workEnabled work={<WorkDecision />} onTabChange={vi.fn()} onToolClose={vi.fn()} onClose={vi.fn()}
+  const { host } = mount({}, () => <RightWorkbench docked visible={visible()} activeTab={tab()} openToolTabs={["side-chat", "inspector"]}
+    sideChatEnabled sideChat={<SideDraft />} onTabChange={vi.fn()} onToolClose={vi.fn()} onClose={vi.fn()}
     inspector={<div>Inspector</div>} review={null} browser={null} subagents={null} />)
-  const input = host.querySelector<HTMLInputElement>('input[aria-label="Work answer"]')!
+  const input = host.querySelector<HTMLInputElement>('input[aria-label="Side answer"]')!
   dispatch(() => { input.value = "蓝色"; input.dispatchEvent(new Event("input", { bubbles: true })) })
   dispatch(() => setTab("inspector"))
-  expect(host.querySelector('input[aria-label="Work answer"]')).toBe(input)
+  expect(host.querySelector('input[aria-label="Side answer"]')).toBe(input)
   expect(input.closest('[role="tabpanel"]')?.className).toContain("hidden")
-  dispatch(() => setTab("work"))
+  dispatch(() => setTab("side-chat"))
   expect(input.value).toBe("蓝色")
   dispatch(() => setVisible(false))
   expect(input.closest("aside")?.hidden).toBe(true)
@@ -636,23 +636,23 @@ it("keeps the real model popover usable across workbench sizes and repeated focu
   expect(popover()).not.toBeNull()
 })
 
-it("keeps a nested Work popover and its draft inside the modal pointer boundary", () => {
+it("keeps a nested results popover and its draft inside the modal pointer boundary", () => {
   const close = vi.fn()
   const nested = vi.fn()
-  function Work() {
+  function Results() {
     const [all, setAll] = createSignal(false)
     return <><input aria-label="Portal draft" value="蓝色" hidden={!all()} />
-      <button data-all-work onClick={() => setAll(true)}>All work</button>
+      <button data-all-results onClick={() => setAll(true)}>All results</button>
       <Popover><PopoverTrigger>Portal menu</PopoverTrigger>
         <PopoverContent><button data-nested onClick={nested}>Nested portal action</button></PopoverContent></Popover></>
   }
-  const { host } = mount({}, () => <RightWorkbench activeTab="work" openToolTabs={["work"]} workEnabled work={<Work />}
+  const { host } = mount({}, () => <RightWorkbench activeTab="results" openToolTabs={["results"]} results={<Results />}
     onTabChange={() => {}} onToolClose={() => {}} onClose={close} inspector={null} review={null} subagents={null} browser={null} />)
   const pointer = (target: HTMLElement) => {
     target.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }))
     target.click()
   }
-  dispatch(() => pointer(host.querySelector<HTMLButtonElement>("[data-all-work]")!))
+  dispatch(() => pointer(host.querySelector<HTMLButtonElement>("[data-all-results]")!))
   const draft = host.querySelector<HTMLInputElement>('input[aria-label="Portal draft"]')!
   expect(draft.hidden).toBe(false)
   expect(draft.value).toBe("蓝色")
@@ -935,9 +935,8 @@ it.each(["initializing", "dragging", "move-key"])("cancels the drag sensor when 
 
 it("mounts a sortable tool tab with the shell's reactive page visibility", () => {
   const [settingsOpen, setSettingsOpen] = createSignal(false)
-  const [projectWork] = createSignal(false)
   const { host } = mount({}, () => <RightWorkbench docked visible activeTab="subagents" openToolTabs={["subagents"]}
-    pageVisible={!settingsOpen() && !projectWork()} onTabChange={vi.fn()} onToolClose={vi.fn()} onClose={vi.fn()}
+    pageVisible={!settingsOpen()} onTabChange={vi.fn()} onToolClose={vi.fn()} onClose={vi.fn()}
     inspector={null} review={null} browser={null} subagents={<div>Session tree</div>} />)
   const tab = exposedTabs(host)[0]!
   expect(tab.getAttribute("aria-selected")).toBe("true")

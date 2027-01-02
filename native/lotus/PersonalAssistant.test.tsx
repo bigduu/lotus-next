@@ -1,9 +1,9 @@
 import { expect, test, type App } from "nsh/test"
-import { api, bootstrap, feature, goalSession, now, origin, preview, type Network } from "./ProjectGoalFixture"
+import { api, bootstrap, goalSession, now, origin, preview, type Network } from "./ProjectGoalFixture"
 import { supervisorId as id } from "./ProjectService"
 
 const assistant = "supervisor.personal_ledger.v1"
-const all = [assistant, "ledger.todos.v1", "supervisor.personal_followups.v1", feature]
+const all = [assistant, "ledger.todos.v1", "supervisor.personal_followups.v1"]
 const detail = api + "sessions/" + id, inbox = api + "personal/project-reports"
 const start = (options: {
   entry?: string; seed?: Record<string, string>

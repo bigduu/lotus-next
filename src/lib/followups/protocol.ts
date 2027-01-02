@@ -1,4 +1,4 @@
-export type FollowupSource = { kind: "agenda" } | { kind: "ticket"; ticket_id: string } | { kind: "inbox" }
+export type FollowupSource = { kind: "agenda" } | { kind: "inbox" }
 export type BriefSettings = {
   timezone: string
   language: string
@@ -62,8 +62,7 @@ export function checked(snapshot: FollowupSnapshot) {
       string(item.goal) && ["proposed", "active", "paused", "completed", "expired", "failed"].includes(item.status)
       && [item.next_check_at, item.last_check_at, item.expires_at].every(timestamp)
       && (item.reason === null || ["source", "model", "budget", "quiet", "waiting", "owner", "busy"].includes(item.reason))
-      && (item.source?.kind === "agenda" || item.source?.kind === "inbox"
-        || (item.source?.kind === "ticket" && string(item.source.ticket_id))))
+      && (item.source?.kind === "agenda" || item.source?.kind === "inbox"))
     || !unique(snapshot.reports) || !snapshot.reports.every(item =>
       string(item.text) && typeof item.read === "boolean" && !!item.created_at && timestamp(item.created_at)
       && ["morning", "evening", "update", "completed", "blocked"].includes(item.kind))) {

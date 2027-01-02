@@ -336,7 +336,7 @@ test("Session DAG opens in the workbench, fits a large graph and shows live task
   const steps = card.getByRole("list", { name: f.copy("session_task_dag_steps"), exact: true })
   await expect(steps.getByRole("listitem")).toHaveCount(4)
   const lotus = steps.getByRole("listitem").filter({ hasText: "Check Lotus source" })
-  await expect(lotus).toContainText(f.copy("ticket_in_progress_5026a63b"))
+  await expect(lotus).toContainText(f.copy("status_in_progress"))
   const completion = { type: "task_list_item_progress", session_id: primary, item_id: "lotus",
     status: "completed", tool_calls_count: 1, version: 4 }
   f.emit(completion)
@@ -356,7 +356,7 @@ test("Session DAG opens in the workbench, fits a large graph and shows live task
     await expect(steps).toBeVisible()
     await capture(f, "session-task-dag-docked")
   }
-  await card.getByRole("button", { name: f.copy("project_work_close_details"), exact: true }).focus()
+  await card.getByRole("button", { name: f.copy("action_close_details"), exact: true }).focus()
   await page.keyboard.press("Enter")
   await expect(reviewNode).toBeFocused()
   await expect(steps).toHaveCount(0)
@@ -419,7 +419,7 @@ test("Session DAG keeps task states current on the idle feed and after reconnect
   const progress = { type: "task_list_item_progress", session_id: primary, item_id: task.id, tool_calls_count: 1 }
   const reviewCheck = review.locator("svg.lucide-check")
   await f.emitChange({ ...progress, status: "in_progress", version: 6 })
-  await expect(review).toContainText(f.copy("ticket_in_progress_5026a63b"))
+  await expect(review).toContainText(f.copy("status_in_progress"))
   expect(await review.locator(".activity-pulse").evaluate(dot => getComputedStyle(dot, "::after").animationName)).toBe("none")
   await f.emitChange({ ...progress, status: "blocked", version: 7 })
   await f.emitChange({ ...progress, status: "completed", version: 6 })

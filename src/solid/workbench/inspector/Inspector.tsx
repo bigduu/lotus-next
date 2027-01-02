@@ -52,7 +52,7 @@ export interface InspectorProps {
 
 const taskStatus = {
   pending: { icon: "", class: "text-muted-foreground", label: "session_task_dag_pending" },
-  in_progress: { icon: "", class: "activity-pulse", label: "ticket_in_progress_5026a63b" },
+  in_progress: { icon: "", class: "activity-pulse", label: "status_in_progress" },
   completed: { icon: "✓", class: "", label: "completed_f28461bb" },
   blocked: { icon: "!", class: "text-destructive", label: "session_task_dag_blocked" },
   skipped: { icon: "–", class: "text-muted-foreground", label: "skipped_71e95b28" },

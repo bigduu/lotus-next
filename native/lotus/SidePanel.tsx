@@ -107,7 +107,6 @@ function WorkbenchMenu(p: { chat: Conversation; items: ReturnType<typeof panes>;
 export function SidePanel(props: { chat: Conversation; width: number; floating?: boolean }) {
   const c = props.chat
   effect(() => {
-    if (c.dock.state().tabs.includes("work")) c.dock.remove("work")
   })
   const available = panes
   const choose = (id: string) => {

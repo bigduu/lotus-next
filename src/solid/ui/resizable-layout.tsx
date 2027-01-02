@@ -31,8 +31,7 @@ interface ResizableLayoutProps {
   children: JSX.Element
   workbench: JSX.Element
   desktopSidebar: boolean
-  projectWork?: JSX.Element
-  dock: "workbench" | "project-work" | null
+  dock: "workbench" | null
   sidebarWidth: WidthPreference
   dockWidth: WidthPreference & { reset: () => void }
   containerWidth: number
@@ -117,15 +116,15 @@ export function ResizableLayout(props: ResizableLayoutProps) {
   const widthAt = (active: ResizeGesture, x: number) =>
     clampPanelWidth(active.width + (x - active.from) * (active.side === "sidebar" ? 1 : -1), active.bounds)
 
-  const handle = (panel: "sidebar" | "workbench" | "project-work") => {
+  const handle = (panel: "sidebar" | "workbench") => {
     const side: Side = panel === "sidebar" ? "sidebar" : "dock"
-    const label = panel === "sidebar" ? "resize_sidebar" : panel === "project-work" ? "resize_project_work" : "resize_workbench"
+    const label = panel === "sidebar" ? "resize_sidebar" : "resize_workbench"
     return (
       <ResizeHandle
         id={`${panel}-resize`}
         data-resize-panel={panel}
         aria-label={uiText(label)}
-        aria-controls={panel === "project-work" ? "project-work-pane" : `${panel}-panel`}
+        aria-controls={`${panel}-panel`}
         aria-keyshortcuts={side === "dock" ? "Enter" : undefined}
         title={side === "dock" ? uiText("workbench_reset_width") : undefined}
         onDblClick={() => {
@@ -197,11 +196,6 @@ export function ResizableLayout(props: ResizableLayoutProps) {
       <Show when={props.desktopSidebar}>{handle("sidebar")}</Show>
       <div id="chat-panel" class="flex min-h-0 min-w-0 flex-1 overflow-hidden touch-auto">
         {props.children}
-        <div class={props.dock === "project-work" ? "flex min-h-0 min-w-0 shrink-0" : "contents"}
-          style={{ width: props.dock === "project-work" ? dockSpan() : undefined }}>
-          <Show when={props.dock === "project-work"}>{handle("project-work")}</Show>
-          {props.projectWork}
-        </div>
       </div>
       <div class="flex min-h-0 min-w-0 shrink-0" style={{ width: props.dock === "workbench" ? dockSpan() : "0px" }}>
         <Show when={props.dock === "workbench"}>{handle("workbench")}</Show>

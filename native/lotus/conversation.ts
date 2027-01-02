@@ -67,7 +67,7 @@ import {
 import * as api from "./BambooChat"
 
 export type InspectorTab =
-  "details" | "files" | "actors" | "side" | "browser" | "workflows" | "review" | "work" | "tasks"
+  "details" | "files" | "actors" | "side" | "browser" | "workflows" | "review" | "tasks"
 type Appearance = "system" | "light" | "dark"
 const backendKey = "lotus.backend"
 const sessionKey = (base: string) => "lotus.session." + base
@@ -383,7 +383,6 @@ export function createConversation(primary: Primary | false = false, restoreBack
     const review = vision.review(base(), () => valid(g) && !executionBlocked() && destination === fileTarget())
     if (!review) return
     try {
-      // Protected sends check both ticket scope and the Root after the image route.
       const snapshot = mode !== "protected" && selected() ? readSession(target()) : undefined
       const [fresh] = await Promise.all([snapshot, review.verify()])
       if (!review.current() || (fresh && (destination !== fileTarget(fresh) ||
@@ -532,7 +531,6 @@ export function createConversation(primary: Primary | false = false, restoreBack
     session: selected,
     info,
     draft,
-    hasWork: () => false,
     copiesReady: retention.copiesReady,
     pendingPhoto: images.loading,
     transient: () => !!firstDelivery() || protectedDraft() || !!retention.current() || !!images.items().length || !!files.items().length || !!skillIds().length || !!prompt(),
@@ -1793,7 +1791,7 @@ export function createConversation(primary: Primary | false = false, restoreBack
   function fillPersonalDraft(target: string, value: string) {
     if (!target || personalTarget() !== target || personalBlock() || !value.trim()) return false
     // Reuse protected admission so a change in routing cannot turn this
-    // personal request into a ticket when the user later sends the draft.
+    // personal request into a draft for another session.
     applyDraft({ text: value, images: [], files: [] })
     return true
   }
@@ -1905,8 +1903,6 @@ export function createConversation(primary: Primary | false = false, restoreBack
       !pickedPermission && draftPermission() === defaultPermission && defaultPermission !== "default"
     const guarded = !!(reviewed.length || protectedDraft() || (retention.current() && !retention.memoryOnly()))
     const destination = fileTarget()
-    // Bamboo treats a bound Ultra Supervisor as ticket ingress, even without
-    // a thread ID. That endpoint rejects the ordinary Root precondition.
     const ordinaryPhoto = images.items().length
     const options = {
       expectedRootMode: oldSid && (guarded || ordinaryPhoto) ? info()?.expectedRootMode : undefined,

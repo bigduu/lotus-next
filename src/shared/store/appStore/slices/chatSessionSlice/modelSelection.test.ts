@@ -62,7 +62,7 @@ describe("ordinary effort authority readback", () => {
     await olderRead;
 
     expect(store.getState().chats[0].config.reasoningEffort).toBe(effort);
-    expect(getSessionCompatibilitySnapshot(id).workReasoning).toEqual({ createdAt: work.created_at, effort });
+    expect(getSessionCompatibilitySnapshot(id)).not.toHaveProperty("workReasoning");
   });
   it.each([false, true])("retains actual GET value on mismatch (lost PATCH=%s)", async (lost) => {
     vi.spyOn(agentClient, "patchSession").mockImplementation(async () => { if (lost) throw new Error("response lost"); });

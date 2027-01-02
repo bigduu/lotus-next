@@ -462,7 +462,7 @@ export function sessionActions(target: Connection, active: () => boolean, accept
     return goalReview(sid, created, await call(path + "/orchestration"), updatedAt)
   }
   async function resumeGoal(current: Goal | undefined, { birth, created, observedAt, etag }: GoalResumeBinding) {
-    // A checkout or Ticket can change without a session metadata write.
+    // A checkout can change without a session metadata write.
     // Read delivery first, then recheck the saved checkpoint and all session gates.
     const complete = current?.status === "complete"
     let needsReverification: boolean | undefined

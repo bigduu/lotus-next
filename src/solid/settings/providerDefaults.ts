@@ -83,12 +83,6 @@ export const ADVANCED_ROLES = [
     description: "used_for_code_review_and_pr_analysis_falls_back_to_fast_5273eb65",
     required: false,
   },
-  {
-    key: "work_review",
-    label: "work_review_model_purpose",
-    description: "work_review_model_description",
-    required: false,
-  },
 ] as const satisfies readonly ModelRoleDefinition[]
 
 const ROLES: readonly ModelRoleDefinition[] = [...PRIMARY_ROLES, ...ADVANCED_ROLES]

@@ -1,7 +1,6 @@
 import { expect, test, type App } from "nsh/test"
 import { api, composerApp, knownImageRoute, supervisor, supervisorRoutes } from "./composerHarness"
 import { createExitReview, type ExitReview } from "./DesktopExit"
-import { scope } from "./ProjectParityNetwork"
 
 const input = "id:message-input"
 const draft = "private draft stays here"
@@ -12,7 +11,7 @@ const attempts = (app: App) => app.requests().filter(r => r.method === "POST" &&
 async function openManaged(first: "held" | "accepted" | "unknown" = "accepted") {
   let count = 0
   const app = await composerApp(supervisor, {
-    ...supervisorRoutes(true, scope), ...knownImageRoute,
+    ...supervisorRoutes(true), ...knownImageRoute,
     ["POST " + api + "chat"]: request => {
       if (++count === 1 && first !== "accepted")
         return { status: 503, headers: first === "held" ? { "x-hold": "yes" } : undefined }

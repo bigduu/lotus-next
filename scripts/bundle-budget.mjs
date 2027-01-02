@@ -155,7 +155,6 @@ const forbiddenStartupModulePaths = Object.freeze([
   "src/solid/chat/QuickTaskEntry.tsx?quick-task-retry",
   "src/solid/workbench/browser/createBrowserSession.ts",
   "src/services/browser/BrowserService.ts",
-  "src/components/app/ProjectWorkBoard.tsx",
   "src/components/app/BrowserPane.tsx",
   "src/components/chat/ComposerEditor.tsx",
   "src/components/chat/Settings.tsx",
@@ -172,10 +171,6 @@ const forbiddenStartupModulePaths = Object.freeze([
 ])
 
 const forbiddenStartupModulePrefixes = Object.freeze([
-  "src/services/tickets/",
-  "src/solid/workbench/work/",
-  "src/solid/project-work/",
-  "src/components/app/project-work/",
   "src/components/chat/settings/",
   "src/lib/export/",
   "src/lib/mermaid/",

@@ -127,7 +127,7 @@ function WatchCard(props: WatchProps & { item: Watch; full: boolean }) {
   return <article class="fu-card">
     <div class="fu-line">
       <span class="fu-tag">{text(`followups_status_${active && props.data.paused ? "queued" : status}`)}</span>
-      <small>{text(`followups_source_${source.kind}`)}{source.kind === "ticket" && ` · ${source.ticket_id}`}</small>
+      <small>{text(`followups_source_${source.kind}`)}</small>
     </div>
     <strong dir="auto">{goal}</strong>
     <Show when={approval}>

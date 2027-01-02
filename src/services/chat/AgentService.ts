@@ -1612,7 +1612,7 @@ export class AgentClient {
     return response;
   }
 
-  /** Open the canonical Supervisor without starting a run or enabling Tickets. */
+  /** Open the canonical Supervisor without starting a run. */
   async ensureDefaultSupervisor(): Promise<void> {
     const receipt = await apiClient.post<{ session_id: string; incarnation_id: string }>("supervisor/default", {});
     if (receipt?.session_id !== "bamboo-default-supervisor" || typeof receipt.incarnation_id !== "string" || !receipt.incarnation_id) {

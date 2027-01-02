@@ -17,7 +17,6 @@ export type ProjectSession = {
   kind: string
   project_id?: string
   root_mode_birth_token?: string | null
-  worker_origin?: string | null
   parent_session_id?: string | null
   created_at: string
   category?: string
@@ -92,11 +91,8 @@ export class ProjectAccessLost extends Error {
 export function projectErrorKey(e: unknown, write = false) {
   if (write && e instanceof ProjectAccessLost) return "unconfirmed"
   const code = e instanceof Error ? e.message : ""
-  if (code === "planning-unsupported") return "planningUnsupported"
-  if (code === "sprint-unlinked") return "sprintUnlinked"
   if (code === "forbidden") return "forbidden"
   if (code === "conflict") return "conflict"
-  if (code === "unsupported") return "unsupported"
   if (code === "handoff-blocked") return "handoffBlocked"
   if (code === "folder") return "folderUnavailable"
   if (code === "rejected") return "rejected"
@@ -312,7 +308,7 @@ export function projectClient(base: string, alive: () => boolean, capability?: s
         (!createdAt || createdAt === session.created_at),
     )
     // Legacy roots can omit the token or send null. Keep all project visits
-    // and linked tickets on the same representation as the chat snapshot.
+    // on the same representation as the chat snapshot.
     const birth = session.root_mode_birth_token ?? undefined
     ensure(birth === undefined || validSessionBirth(birth))
     return { ...session, root_mode_birth_token: birth }

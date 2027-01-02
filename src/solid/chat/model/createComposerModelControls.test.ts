@@ -70,7 +70,7 @@ function admit(instances: ProviderInstance[], chat?: NonNullable<ProviderInstanc
   } })
 }
 
-it("keeps saved Work effort after a title update and binds it to its recorded lifetime", async () => {
+it("ignores legacy work session IDs when reading ordinary reasoning effort", async () => {
   const id = `ticket-${"a".repeat(32)}`
   const createdAt = "2026-11-19T00:00:00Z"
   const chat: ChatItem = {
@@ -86,10 +86,10 @@ it("keeps saved Work effort after a title update and binds it to its recorded li
 
   await readSessionExecutionDetail(id)
   flush()
-  expect(pane.thinking.ordinaryValue).toBe("max")
+  expect(pane.thinking.ordinaryValue).toBe("low")
   setCurrent({ ...chat, title: "Renamed Work", updatedAt: "2026-11-19T00:01:00Z" })
   flush()
-  expect(pane.thinking.ordinaryValue).toBe("max")
+  expect(pane.thinking.ordinaryValue).toBe("low")
   expect(read).toHaveBeenCalledExactlyOnceWith(id)
 
   setCurrent({ ...chat, createdAtExact: "2026-11-19T00:02:00Z" })

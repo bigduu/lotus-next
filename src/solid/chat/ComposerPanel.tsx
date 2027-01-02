@@ -594,7 +594,6 @@ export function ComposerPanel(props: {
     const store = appStore.getState()
     const current = store.getInputState(key)
     const saved = ownedRecall(key, current.contentRevision)
-    draftRecovery.noteEditorInput(key, content)
     const privacy = protect || saved?.protectedDraft ? { protect: current }
       : protect === false ? { undoProtection: current } : undefined
     if (!store.setInputContentIfRevision(key, expectedRevision ?? current.contentRevision, content, privacy)) return false
@@ -620,7 +619,6 @@ export function ComposerPanel(props: {
     const content = selection ?? saved?.text
     if (content === undefined) return false
     if (content !== current.content) {
-      draftRecovery.noteEditorInput(key, content)
       if (!store.setInputContentIfRevision(key, current.contentRevision, content,
         saved?.protectedDraft ? { protect: current } : undefined)) return false
       if (selection !== undefined) rememberDraft(key, {

@@ -895,7 +895,7 @@ export const createBambooConfig = (
         },
       }
     : {}),
-  features: { provider_model_ref: true, ticket_mutation: true, ticket_dispatch: false },
+  features: { provider_model_ref: true },
   provider_instances: {
     [REAL_BAMBOO_PROVIDER]: {
       provider_type: "openai",

@@ -67,13 +67,8 @@ describe("English UI localization", () => {
     expect(uiText("sessions_c980de33")).toBe(sessions)
     expect(uiText("supervisor_sessions_title")).toBe(sessions)
     expect(uiText("new_session_58e21b87")).toBe(create)
-    expect(uiText("supervisor_work_tab")).toBe(tickets)
-    expect(uiText("project_work_title")).toBe(tickets)
-    expect(uiText("project_work_open_board", { project: "Zenith" })).toContain("Zenith")
-    expect(uiText("assignment_health_executor")).not.toContain("Worker")
-    expect(uiText("work_execution_worker_session")).not.toContain("Worker")
-    expect(uiText("owner_ticket_title")).not.toBe(tickets)
-    expect(uiText("work_execution_session")).not.toContain("Worker")
+    expect(uiText("dubhive_board_title")).toContain("Dubhive")
+    expect(uiText("dubhive_board_title")).not.toBe(tickets)
   })
 
   it.each([

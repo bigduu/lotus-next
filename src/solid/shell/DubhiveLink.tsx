@@ -17,7 +17,7 @@ export function DubhiveLink(props: { onClose: () => void; workspace?: { active: 
     <button type="button" data-testid="dubhive-workspace-open" aria-current={props.workspace?.active ? "page" : undefined}
       class="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-sm font-medium hover:bg-sidebar-accent aria-[current=page]:bg-sidebar-accent"
       onClick={() => props.workspace?.open()}>
-      <Kanban aria-hidden="true" class="size-4" /><span class="truncate">{text("owner_ticket_title")}</span>
+      <Kanban aria-hidden="true" class="size-4" /><span class="truncate">{text("dubhive_board_title")}</span>
     </button>
     <Button type="button" size="icon" variant="ghost" class="shrink-0" data-testid="dubhive-settings"
       aria-label={text("dubhive_binding")} title={text("dubhive_binding")} aria-haspopup="dialog"

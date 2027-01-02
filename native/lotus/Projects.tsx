@@ -650,7 +650,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                     <If when={offset() < recent().total}>
                       <Button
                         id="project-sessions-more"
-                        label={text("project_work_more")}
+                        label={text("action_load_more")}
                         disabled={sessionBusy()}
                         onPress={() => void task(() => fetchSessions(api, id(), true))}
                       />

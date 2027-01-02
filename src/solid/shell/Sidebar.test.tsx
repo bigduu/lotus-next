@@ -733,7 +733,7 @@ describe("Sidebar project grouping", () => {
   it("renders historical project conversations as sessions and opens tickets independently", async () => {
     const manager = projectChat("bound-manager", "p1", { title: "Planning conversation", isRunning: false, pinned: false })
     const ordinary = projectChat("ordinary", "p1", { title: "Project Manager" })
-    const active = { ...project("p1", "Zenith"), project_manager_session_id: manager.id }
+    const active = { ...project("p1", "Zenith") }
     const archive = { ...project("p2", "Archive"), status: "archived" as const }
     installProjectBackend({ p1: active, p2: archive })
     render({ chats: [manager, ordinary, projectChat("archived", "p2")], currentSessionId: manager.id })
@@ -806,9 +806,9 @@ describe("Sidebar project grouping", () => {
     const room = { group_id: "room", title: "Documentation sync", member: { id: "member", name: "Owner", role: "Lead" },
       local_members: [{ member_id: "member", session_id: ordinary.id, session_birth: birth }], can_add_members: false }
     installProjectBackend({
-      p1: { ...project("p1", "Zenith"), project_manager_session_id: manager.id },
+      p1: { ...project("p1", "Zenith") },
       p2: project("p2", "Empty project"),
-      p3: { ...project("p3", "Manager only"), project_manager_session_id: "cold-manager" },
+      p3: { ...project("p3", "Manager only") },
     })
     const discussionNavigation = {
       bindings: [], selected: null, sending: false, onSelect: vi.fn(), onCreate: vi.fn(),
@@ -837,7 +837,7 @@ describe("Sidebar project grouping", () => {
   it("preserves the group order of a Project whose only conversation is its manager", () => {
     installProjectBackend({
       older: project("older", "Older"),
-      newer: { ...project("newer", "Newer"), project_manager_session_id: "new-manager" },
+      newer: { ...project("newer", "Newer") },
     })
     render({ chats: [
       projectChat("older-session", "older"),

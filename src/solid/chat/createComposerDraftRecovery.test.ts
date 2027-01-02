@@ -31,7 +31,6 @@ function mount(initialMode: ComposerDraftMode = "ordinary") {
       },
       type(content: string) {
         const id = scope().sessionId
-        recovery.noteEditorInput(id, content)
         appStore.getState().setInputContent(id, content)
       },
       submit() {
@@ -83,7 +82,7 @@ it.each([null, a.origin])("isolates an actor replacement with and without automa
   expect(store.getInputState(b.sessionId).content).toBe("unrelated draft")
 })
 
-it("waits for ordinary admission and discards a receipt when the composer starts a Work reply", () => {
+it("waits for ordinary admission and preserves other sessions", () => {
   saveComposerDraft(a, "ordinary draft")
   saveComposerDraft(b, "other session")
   const draft = mount("unresolved")
@@ -92,17 +91,7 @@ it("waits for ordinary admission and discards a receipt when the composer starts
 
   draft.move(a)
   expect(appStore.getState().getInputState(a.sessionId).content).toBe("ordinary draft")
-  draft.move(a, "work")
-  expect(readComposerDraft(a)).toBeUndefined()
   expect(readComposerDraft(b)).toBe("other session")
-  draft.type("answer to a Work question")
-  hidePage()
-  expect(readComposerDraft(a)).toBeUndefined()
-
-  draft.move(a)
-  hidePage()
-  expect(appStore.getState().getInputState(a.sessionId).content).toBe("answer to a Work question")
-  expect(readComposerDraft(a)).toBeUndefined()
   draft.type("new ordinary edit")
   hidePage()
   expect(readComposerDraft(a)).toBe("new ordinary edit")
@@ -171,16 +160,6 @@ it("restores a definitively rejected unchanged revision after navigation", () =>
   draft.move(b)
   finish(true)
   expect(readComposerDraft(a)).toBe("ordinary draft")
-})
-
-it("does not re-save a rejected revision after its composer became semantically referenced", () => {
-  const draft = mount()
-  draft.type("ordinary draft")
-  const finish = draft.submit()
-  draft.move(a, "work")
-  draft.move(b)
-  finish(true)
-  expect(readComposerDraft(a)).toBeUndefined()
 })
 
 it("protects multiple in-memory drafts until the last one clears and removes the guard on disposal", () => {

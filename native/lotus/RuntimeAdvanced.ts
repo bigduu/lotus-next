@@ -1,17 +1,13 @@
 import { bool, numberIn, post, same, type Field, type Values } from "./CatalogActions"
 import { get } from "./CatalogService"
-import { ensure, object, safeEndpoint, conflict } from "./ProviderAPI"
+import { ensure, safeEndpoint, conflict } from "./ProviderAPI"
 import { parseState } from "../../src/services/plugin/localModelValidation"
 import { text } from "./preferences"
 import type { RuntimeCommand } from "./RuntimeFabric"
 import type { Snapshot } from "./RuntimeService"
 
 type Features = {
-  ticket_mutation?: boolean
-  ticket_dispatch?: boolean
-  work_ultra_by_default?: boolean
   async_message_summary?: boolean
-  work_execution?: { reasoning_effort?: string | null; max_parallel?: number | null }
 }
 type ToolConfig = { disabled?: string[] }
 export interface AdvancedSource {
@@ -23,13 +19,8 @@ export interface AdvancedSource {
 }
 export function advancedSource(source: AdvancedSource, available: { tools?: unknown } | null) {
   const flags = source.features
-  const work = flags?.work_execution
   const features: Features = {
-    ticket_mutation: flags?.ticket_mutation,
-    ticket_dispatch: flags?.ticket_dispatch,
-    work_ultra_by_default: flags?.work_ultra_by_default,
     async_message_summary: flags?.async_message_summary,
-    work_execution: work ? { reasoning_effort: work.reasoning_effort, max_parallel: work.max_parallel } : undefined,
   }
   const names = (v: unknown): v is string[] =>
     Array.isArray(v) && v.every((name) => typeof name === "string" && name.trim())
@@ -94,11 +85,7 @@ export function advancedCommands(base: string, view: Snapshot, active: () => boo
           return (
             !!actual &&
             Object.entries(patch.features).every(([key, value]) =>
-              key === "work_execution" && object(value)
-                ? Object.entries(value).every(
-                    ([k, v]) => actual.work_execution?.[k as "max_parallel" | "reasoning_effort"] === v,
-                  )
-                : actual[key as keyof Features] === value,
+              actual[key as keyof Features] === value,
             )
           )
         }

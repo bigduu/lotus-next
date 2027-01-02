@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, onSettled, Show, untrack, useContext } from "solid-js"
 import {
-  Bot, BrainCircuit, Check, ChevronDown, ChevronRight, ClipboardCheck, ClipboardList, CodeXml, Image,
+  Bot, BrainCircuit, Check, ChevronDown, ChevronRight, ClipboardList, CodeXml, Image,
   MessageCircle, Plus, Search, Split, Workflow, Zap,
 } from "@lucide/solid"
 import type { ReasoningEffort } from "@services/chat/AgentService"
@@ -58,7 +58,7 @@ const taskPurposes = [...secondary, ...ADVANCED_ROLES]
 
 const taskIcons = {
   fast: Zap, vision: Image, sub_agent: Bot, task_summary: ClipboardList, memory_background: BrainCircuit,
-  planning: Workflow, search: Search, code_review: CodeXml, work_review: ClipboardCheck,
+  planning: Workflow, search: Search, code_review: CodeXml,
 }
 type Task = typeof taskPurposes[number]
 const taskGroups = [

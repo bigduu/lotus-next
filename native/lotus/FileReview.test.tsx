@@ -359,16 +359,8 @@ test("a missing actor precondition disables access and a slash command cannot co
   await a.waitUntil(() => !a.shows("id:attach-file"))
 })
 
-const bound = { available: true, readable: true, mutation_enabled: true, binding: { supervisor_session_id: supervisor } }
-for (const [state, scope] of [
-  ["bound", bound], ["unknown", {}],
-  ["inconsistent", { ...bound, available: false, readable: false, mutation_enabled: false,
-    availability: { kind: "disabled", reason_code: "ticket_mutation_disabled" } }],
-] as const) {
-  test("an Ultra Supervisor with " + state + " legacy scope sends a guarded chat without dispatch", async () => {
-    const a = await composerApp(supervisor, {
-      ...supervisorRoutes(true, scope),
-    })
+test("an Ultra Supervisor sends a guarded chat without dispatch", async () => {
+    const a = await composerApp(supervisor, supervisorRoutes(true))
     await a.waitFor("text:Supervisor")
     await attach(a)
     await a.type("id:message-input", "Read this")
@@ -380,16 +372,11 @@ for (const [state, scope] of [
     expect(sent.thread_id).toBe(undefined)
     expect(a.requests().some(r => r.url === api + "tickets/scope")).toBe(false)
   })
-}
 
-for (const state of ["standard", "disabled", "uninitialized"]) {
+for (const state of ["standard", "ultra"]) {
   test("a Supervisor with " + state + " ordinary input sends files with the Root precondition", async () => {
     const ultra = state !== "standard"
-    const scope = ultra ? {
-      available: false, readable: false, mutation_enabled: state !== "disabled",
-      availability: { kind: state, reason_code: state === "disabled" ? "ticket_mutation_disabled" : "scope_uninitialized" },
-    } : bound
-    const a = await composerApp(supervisor, supervisorRoutes(ultra, scope))
+    const a = await composerApp(supervisor, supervisorRoutes(ultra))
     await a.waitFor("text:Supervisor")
     await attach(a)
     await a.press("id:send")

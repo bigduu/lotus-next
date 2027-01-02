@@ -5,7 +5,7 @@ import { Dynamic, type JSX } from "@solidjs/web"
 import { DragDropManager } from "@dnd-kit/dom"
 import { isSortable, Sortable } from "@dnd-kit/dom/sortable"
 import { hideOthers } from "aria-hidden"
-import { ArrowLeft, Bot, ChartLine, ChevronDown, Columns2, FileDiff, Globe2, GripVertical, ListChecks, Maximize2, MessageSquare, Minimize2, PanelRight, Plus, SlidersHorizontal, Workflow, X } from "@lucide/solid"
+import { ArrowLeft, Bot, ChartLine, ChevronDown, Columns2, FileDiff, Globe2, GripVertical, Maximize2, MessageSquare, Minimize2, PanelRight, Plus, SlidersHorizontal, Workflow, X } from "@lucide/solid"
 
 import { workbenchDragCancellation } from "@/lib/workbench/workbenchDragCancellation"
 import { workbenchSensors } from "@/lib/workbench/workbenchSensors"
@@ -71,8 +71,6 @@ export interface RightWorkbenchProps extends Omit<WorkbenchSurfaceProps, "childr
   sideChatEnabled?: boolean
   // Checking availability in the tool menu must not instantiate a graph.
   taskDag?: () => JSX.Element
-  work?: JSX.Element
-  workEnabled?: boolean
   browserEnabled?: boolean
   browserSessionAvailable?: boolean
   browserEntryOpen?: boolean
@@ -85,7 +83,6 @@ export interface RightWorkbenchProps extends Omit<WorkbenchSurfaceProps, "childr
 
 const toolEntries = [
   { id: "side-chat", label: "side_chat_title", description: "side_chat_description", icon: MessageSquare },
-  { id: "work", label: "supervisor_work_tab", description: "supervisor_work_description", icon: ListChecks },
   { id: "inspector", label: "inspector_fc48a7f2", description: "view_current_session_ea4cbea5", icon: SlidersHorizontal },
   { id: "review", label: "workbench_review", description: "view_file_changes_93cce2ed", icon: FileDiff },
   { id: "results", label: "workbench_results", description: "workbench_results_description", icon: ChartLine },
@@ -393,7 +390,6 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
   const canListTabs = () => visibleTabIds().length > 1 || browserTabs().length > 0
   const enabledEntries = createMemo(() => toolEntries.filter((entry) =>
     (browserEnabled() || entry.id !== "browser") &&
-    (props.workEnabled || entry.id !== "work") &&
     (props.sideChatEnabled || entry.id !== "side-chat") &&
     (entry.id !== "results" || "results" in props) &&
     (entry.id !== "task-dag" || props.taskDag != null),
@@ -699,9 +695,6 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
         <TabsContent value="results" class="flex min-h-0 min-w-0 overflow-hidden">
           <Loading fallback={<span role="status" class="sr-only">{text("loading_4927a53b")}</span>}>{props.results}</Loading>
         </TabsContent>
-      </Show>
-      <Show when={props.workEnabled && props.openToolTabs.includes("work")}>
-        <TabsContent value="work" forceMount class={cn("min-h-0 overflow-hidden", props.activeTab === "work" ? "flex" : "hidden")}>{props.work}</TabsContent>
       </Show>
       <Show when={visible() && browserEnabled() && props.activeTab === "browser"}>
         <TabsContent value={browserValue()} forceMount class="flex min-h-0 min-w-0 overflow-hidden">{props.browser}</TabsContent>

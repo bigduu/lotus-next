@@ -918,7 +918,7 @@ function GenericCatalog(props: CatalogProps) {
               )}
             </Each>
             <If when={filtered().length > limit()}>
-              <Button id="catalog-more" label={text("project_work_more")} onPress={() => limit.set(limit() + 20)} />
+              <Button id="catalog-more" label={text("action_load_more")} onPress={() => limit.set(limit() + 20)} />
             </If>
           </View>
         </If>

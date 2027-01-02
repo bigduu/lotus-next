@@ -22,7 +22,6 @@ export interface InspectorHost {
   busy(): boolean
   connecting(): boolean
   running(): boolean
-  openWork?(ticketId?: string): void
   select?(sessionId: string): void
   info(): {
     projectId?: string

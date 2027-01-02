@@ -105,7 +105,7 @@ export function MessageBody(props: {
         return (
           <>
             <Show when={reference()}>
-              <div class="mb-1 text-xs" data-testid="message-request-reference">{text("ticket_referenced_request__7209ca36")}{reference()}</div>
+              <div class="mb-1 text-xs" data-testid="message-request-reference">{text("message_referenced_request")}{reference()}</div>
             </Show>
             <div class="whitespace-pre-wrap break-words" data-user-file-reference={fileReference() ? "" : undefined}>
               {content()}
