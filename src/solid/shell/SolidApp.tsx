@@ -7,7 +7,6 @@ import { agentClient } from "@services/chat/AgentService"
 import { feedConnectionIdentity } from "@services/chat/v2Stream"
 import { getBackendStorageScope } from "@services/api"
 import { getErrorMessage } from "@services/api/errors"
-import { SESSION_CONTENT_SEARCH_FEATURE } from "@services/chat/sessionContentSearch"
 import { SIDE_CHAT_FEATURE } from "@services/chat/sideChat"
 import { appendSideAnswer } from "@services/chat/sideChatProtocol"
 import { DISCUSSION_GUESTS_FEATURE } from "@services/discussionGuests"
@@ -170,7 +169,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const categoryBrowsing = capabilities.includes("sessions.manual_categories.v1") && capabilities.includes("sessions.project_category_list.v1")
   const quickSupported = categoryBrowsing && capabilities.includes("sessions.create_category.v1")
     && capabilities.includes("projects.session_category_suggestion.v1") && props.ownerAccess
-  const messageSearchEnabled = capabilities.includes(SESSION_CONTENT_SEARCH_FEATURE)
+  const messageSearchEnabled = capabilities.includes("sessions.content_search.v1")
   const settingsLeave = createSettingsLeave()
   const settingsHistory = window.top === window && getRuntimeConfig().host.kind !== "bodhi-desktop"
     ? createSettingsHistory(props.ownerAccess, (tab) => {

@@ -48,7 +48,7 @@ import "./sidebar-motion.css"
 import "./sidebar-navigation.css"
 import { SessionRow, SidebarUnreadDot } from "./SessionRow"
 import { failedSchedule, quietSchedule, scheduleSidebar } from "./scheduleSidebar"
-import { SessionContentSearch } from "./SessionContentSearch"
+import { LazySessionContentSearch } from "./LazySessionContentSearch"
 import { SupervisorEntry } from "./SupervisorEntry"
 import { createUiLocale, createUiText } from "./uiText"
 import type { SessionDeletion } from "./createSessionDeletion"
@@ -1472,7 +1472,7 @@ export function Sidebar(props: Props) {
         {/* Keep absolutely positioned status labels inside the list's scroll range. */}
         <div class="sidebar-list relative min-h-28 flex-1 overflow-y-auto px-2 pb-3">
           <Show when={props.messageSearchEnabled && searchActive()} fallback={emptySearch()}>
-            <SessionContentSearch query={searchText()} emptySessions={emptySearch()}
+            <LazySessionContentSearch query={searchText()} emptySessions={emptySearch()}
               onSelect={(match) => { void select(match.session_id, match.message_id) }} />
           </Show>
           <Show when={shownDiscussions(null).length > 0}>

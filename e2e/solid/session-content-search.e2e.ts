@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test"
 import type { HistoryResponse } from "../../src/services/chat/AgentService"
-import { installArtifactRuntime, standaloneScenario } from "../support/artifactRuntime.js"
+import { artifactFileForSource, installArtifactRuntime, standaloneScenario } from "../support/artifactRuntime.js"
 import { expectComposerText } from "../support/composer.js"
 
 const recentId = "operations-log"
@@ -285,6 +285,66 @@ test("sidebar search keeps title filtering immediate and focuses a message in ea
     firstHistory.resolve()
     earlierPage.resolve()
   }
+})
+
+test("message search retries a failed download without interrupting title search or the draft", async ({ page, baseURL }, info) => {
+  const entryUrl = new URL("/", baseURL).href
+  const asset = await artifactFileForSource("src/solid/shell/SessionContentSearch.tsx")
+  const downloads: string[] = []
+  const queries: string[] = []
+  const retry = Promise.withResolvers<void>()
+  let navigations = 0
+  page.on("framenavigated", frame => { if (frame === page.mainFrame()) navigations++ })
+  await page.addInitScript((initial) => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "en-US")
+    localStorage.setItem("lotus_next_last_session", initial)
+  }, recentId)
+  const observed = await installArtifactRuntime(page, {
+    ...standaloneScenario, entryUrl, origin: new URL(entryUrl).origin,
+  }, [], { sessionId: recentId, bootstrapCapabilities: ["sessions.content_search.v1"], serveStaticFromLocalServer: true })
+  await page.route(url => url.pathname === "/" + asset, async route => {
+    downloads.push(new URL(route.request().url()).search)
+    if (downloads.length === 1) return route.abort("failed")
+    await retry.promise
+    return route.fallback()
+  })
+  await page.route(`**${searchPath}`, route => {
+    queries.push(route.request().postDataJSON().query)
+    return route.fulfill({ json: { matches: [], limit: 20 } })
+  })
+
+  await page.goto(entryUrl)
+  const draft = page.locator("#lotus-message-input")
+  await draft.fill("Keep my draft")
+  if ((page.viewportSize()?.width ?? 0) < 768) await page.getByRole("button", { name: "Menu", exact: true }).click()
+  const input = page.getByPlaceholder("Search sessions")
+  const row = page.locator(`[data-sidebar-session="${recentId}"]`)
+  await expect(row).toBeVisible()
+  await input.fill("   ")
+  expect(downloads).toEqual([])
+  try {
+    await input.fill("All-surface")
+    await expect(page.getByText("Message search is unavailable.", { exact: true })).toBeVisible()
+    await expect(row).toBeVisible()
+    const button = page.getByRole("button", { name: "Retry", exact: true })
+    await info.attach("message-search-retry", { body: await page.screenshot(), contentType: "image/png" })
+    await button.click()
+    await expect(page.getByText("Searching messages…", { exact: true })).toBeVisible()
+    await input.fill("unmatched")
+    await expect(row).toBeHidden()
+    await input.fill("acceptance")
+    await expect(row).toBeVisible()
+    expect(queries).toEqual([])
+  } finally {
+    retry.resolve()
+  }
+  await expect(page.getByText("No matching messages.", { exact: true })).toBeVisible()
+  expect(queries).toEqual(["acceptance"])
+  expect(downloads).toEqual(["", "?message-search-retry=1"])
+  await expectComposerText(draft, "Keep my draft")
+  expect(navigations).toBe(1)
+  expect(observed.pageErrors).toEqual([])
 })
 
 test("broad title search bounds mounted rows across dates and resets on input", async ({ page, baseURL }, testInfo) => {
