@@ -42,6 +42,7 @@ export function ModelEffortPicker(props: {
   onChange: (effort: ThinkingPickerSelection) => void
   disabled?: boolean
   allowUltra?: boolean
+  independentTeam?: boolean
   thinkingMode?: ThinkingMode | null
   menuPlacement?: "up" | "down"
   menuAlign?: "left" | "right"
@@ -69,7 +70,8 @@ export function ModelEffortPicker(props: {
   const index = () => Math.max(0, efforts().indexOf(selected()))
   const displayIndex = () => effortDisabled() ? index() : preview() ?? index()
   const displayed = () => efforts()[displayIndex()] ?? selected()
-  const currentLabel = () => unconfirmed() ? text("unconfirmed_c098e854") : text(labels[selected()])
+  const currentLabel = () => unconfirmed() ? text("unconfirmed_c098e854")
+    : props.independentTeam && selected() === "none" ? text("chat_reasoning_off") : text(labels[selected()])
   const effortDescription = () => props.allowUltra && !unconfirmed()
     ? text(displayed() === "ultra" ? "ultra_reasoning_description" : "standard_reasoning_description")
     : undefined

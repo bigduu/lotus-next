@@ -70,6 +70,138 @@ function admit(instances: ProviderInstance[], chat?: NonNullable<ProviderInstanc
   } })
 }
 
+it.each([false, true])("keeps a one-shot Team override independent from draft reasoning (%s)", async (enabled) => {
+  const ref = { provider: "test", model: "low-cost" }
+  admit([provider("test", ["low-cost"])], ref)
+  providerStore.setState((state) => ({ providerSnapshot: {
+    ...state.providerSnapshot!, features: { chat_team_by_default: enabled, provider_model_ref: true },
+  } }))
+  const { controls: { thinking } } = mountModels()
+  expect(thinking).toMatchObject({ teamAvailable: true, teamEnabled: enabled, teamPending: false, allowUltra: false })
+  await thinking.choose("low")
+  flush()
+  await thinking.toggleTeam()
+  flush()
+  const submitted = appStore.getState().inputStates[""].team!
+  expect(thinking).toMatchObject({ teamEnabled: !enabled, ordinaryValue: "low", teamRequest: { enabled: !enabled } })
+  await thinking.choose("none")
+  await thinking.choose("ultra")
+  flush()
+  expect(thinking).toMatchObject({ teamEnabled: !enabled, ordinaryValue: "none", thinkingMode: "standard" })
+  await thinking.toggleTeam()
+  flush()
+  await thinking.toggleTeam()
+  flush()
+  appStore.getState().clearInputTeamIfCurrent("", submitted)
+  flush()
+  expect(thinking.teamEnabled).toBe(!enabled)
+  appStore.getState().clearInputTeamIfCurrent("", appStore.getState().inputStates[""].team!)
+  flush()
+  expect(thinking.teamEnabled).toBe(enabled)
+})
+
+it.each(["team", "effort"])("keeps a draft %s override across a legacy default refresh", async (choice) => {
+  admit([provider("test", ["model"])], { provider: "test", model: "model" })
+  const updateDefault = (legacy: boolean) => {
+    providerStore.setState((state) => ({ providerSnapshot: {
+      ...state.providerSnapshot!, features: { provider_model_ref: true, chat_team_by_default: false, chat_ultra_by_default: legacy },
+    } }))
+    flush()
+  }
+  updateDefault(false)
+  const { controls: { thinking } } = mountModels()
+  if (choice === "team") await thinking.toggleTeam()
+  else await thinking.choose("low")
+  flush()
+  updateDefault(true)
+  expect(thinking).toMatchObject({
+    thinkingMode: "standard", ordinaryValue: choice === "effort" ? "low" : "auto",
+    teamRequest: { enabled: choice === "team" },
+  })
+})
+
+it("projects a legacy Ultra draft to its supported effort and leaves it intact until a selection", async () => {
+  const ref = { provider: "test", model: "legacy" }
+  admit([provider("test", ["legacy"])], ref)
+  providerStore.setState((state) => ({ providerSnapshot: {
+    ...state.providerSnapshot!, features: {
+      chat_ultra_by_default: true, chat_team_by_default: false, chat_ultra_effort: "high", provider_model_ref: true,
+    },
+  } }))
+  const { controls: { thinking } } = mountModels()
+  expect(thinking).toMatchObject({ teamEnabled: true, allowUltra: false, ordinaryValue: "high", thinkingMode: "ultra" })
+  expect(thinking.teamRequest).toBeUndefined()
+  try {
+    await thinking.toggleTeam()
+    flush()
+    expect(thinking).toMatchObject({ teamEnabled: false, ordinaryValue: "high", thinkingMode: "standard", teamRequest: { enabled: false } })
+  } finally {
+    const revision = appStore.getState().inputStates[""]?.thinkingModeRevision
+    if (revision) appStore.getState().clearInputThinkingModeIfRevision("", revision)
+  }
+})
+
+it("keeps Ultra visible on an alternate model until the user chooses an ordinary tier", async () => {
+  admit([provider("test", ["legacy", "alternate"])], { provider: "test", model: "legacy" })
+  providerStore.setState((state) => ({ providerSnapshot: {
+    ...state.providerSnapshot!, features: {
+      chat_ultra_by_default: true, chat_team_by_default: false, chat_ultra_effort: "high", provider_model_ref: true,
+    },
+  } }))
+  const { controls } = mountModels()
+  await controls.chooseModel({ provider: "test", model: "alternate" })
+  flush()
+  const { thinking } = controls
+  expect(thinking).toMatchObject({ teamAvailable: false, allowUltra: true, thinkingMode: "ultra" })
+  try {
+    await thinking.choose("low")
+    flush()
+    expect(thinking).toMatchObject({ teamEnabled: true, ordinaryValue: "low", thinkingMode: "standard" })
+    await thinking.toggleTeam()
+    flush()
+    expect(thinking).toMatchObject({ teamEnabled: false, ordinaryValue: "low" })
+  } finally {
+    const revision = appStore.getState().inputStates[""]?.thinkingModeRevision
+    if (revision) appStore.getState().clearInputThinkingModeIfRevision("", revision)
+  }
+})
+
+it("stages an existing Root choice until the exact session confirms it", async () => {
+  const chat = savedChat()
+  const { controls: { root, thinking } } = mountModels(chat, true)
+  const birth = "a".repeat(64)
+  const readback = async (team: boolean, token = birth, running = false) => {
+    vi.mocked(agentClient.getSession).mockResolvedValue({ session: {
+      id: chat.id, kind: "root", live_model_selection: true, root_orchestration_only: false, thinking_mode: "standard",
+      root_mode_transition_epoch: 3, root_mode_birth_token: token, root_tool_authority_revision: 5,
+      root_orchestration_prompt: team, reasoning_effort: "none", is_running: running,
+    } } as Awaited<ReturnType<typeof agentClient.getSession>>)
+    await root.refresh(chat.id)
+    flush()
+  }
+  await readback(false)
+  await thinking.toggleTeam()
+  flush()
+  expect(thinking).toMatchObject({
+    teamPending: true, teamEnabled: true, ordinaryValue: "none", allowUltra: false,
+    teamRequest: { sessionId: chat.id, enabled: true, expected: {
+      birth_token: birth, epoch: 3, tool_authority_revision: 5, root_orchestration_prompt: false,
+    } },
+  })
+  await readback(false, "b".repeat(64))
+  expect(thinking.teamEnabled).toBe(false)
+  expect(thinking.teamRequest).toBeUndefined()
+  await readback(true, birth, true)
+  expect(thinking.teamPending).toBe(false)
+  expect(thinking.teamDisabled).toBe(true)
+  expect(appStore.getState().inputStates[chat.id]?.team).toBeUndefined()
+  await thinking.toggleTeam()
+  flush()
+  expect(thinking.teamEnabled).toBe(true)
+  await readback(false)
+  expect(thinking.teamEnabled).toBe(false)
+})
+
 it("ignores legacy work session IDs when reading ordinary reasoning effort", async () => {
   const id = `ticket-${"a".repeat(32)}`
   const createdAt = "2026-11-19T00:00:00Z"

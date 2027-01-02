@@ -15,6 +15,7 @@ export function isLocalTextChat(session: SessionSummary): boolean {
 export function canStartLocalTextChat(request: ChatRequest): boolean {
   if (request.session_id || request.message_id) return false
   return request.thinking_mode !== "ultra" && request.root_orchestration_only !== true
+    && request.root_orchestration_prompt !== true && !request.expected_root_mode
     && !!request.model_ref && !request.project_id && !request.workspace_path
     && !request.images?.length && !request.selected_skill_ids?.length
     && !request.message.trimStart().startsWith("/")

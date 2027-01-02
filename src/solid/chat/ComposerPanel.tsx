@@ -750,7 +750,9 @@ export function ComposerPanel(props: {
     setImageFailure(undefined)
     const sessionCreated = props.captureSessionCreated()
     const origin = worktree.capture()
+    const team = useQueue ? undefined : models.thinking.teamRequest
     const submission = {
+      team,
       projectId: props.projectId,
       workspacePath: props.workspacePath,
       images: payload,
@@ -759,7 +761,7 @@ export function ComposerPanel(props: {
       rootOrchestrationOnly: newSession
         ? (draft.thinkingMode !== undefined ? draft.thinkingMode === "ultra" : models.requestValue)
         : undefined,
-      thinkingMode: newSession ? draft.thinkingMode : undefined,
+      thinkingMode: newSession ? team ? "standard" as const : draft.thinkingMode : undefined,
       reasoningSelection: newSession ? (handoff() ? models.thinking.ordinaryValue : draft.reasoningEffort) : undefined,
     }
     try {
@@ -849,6 +851,12 @@ export function ComposerPanel(props: {
         ...(intent ? { quickTask: intent } : {}),
         ...(liveBootstrapResume ? { liveBootstrapResume: true } : {}),
       })
+      if (team?.sessionId && draft.team) {
+        const conflict = result.kind === "unconfirmed" && "rejectionCode" in result && result.rejectionCode === "root_chat_mode_conflict"
+        if (conflict) appStore.getState().clearInputTeamIfCurrent(key, draft.team)
+        if ((conflict || result.kind === "accepted") && props.chat.currentSessionId === team.sessionId)
+          void props.rootAuthority.refresh(team.sessionId)
+      }
       if (saved) {
         const failure = props.chat.sendFailure
         const ambiguous = result.kind === "unconfirmed" && !("rejectionCode" in result && result.rejectionCode) &&
@@ -888,6 +896,7 @@ export function ComposerPanel(props: {
         sessionCreated(result.sessionId, !!remaining.content || remaining.attachments.length > 0, preparedPath)
       }
       if (result.navigated && key !== result.sessionId) {
+        if (draft.team) latest.clearInputTeamIfCurrent(key, draft.team)
         if (draft.thinkingModeRevision !== undefined) latest.clearInputThinkingModeIfRevision(key, draft.thinkingModeRevision)
         if (latest.inputStates[key]?.reasoningEffort === draft.reasoningEffort) latest.clearInputReasoningEffort(key)
       }
@@ -1318,12 +1327,13 @@ export function ComposerPanel(props: {
               </span>
             </Show>
           </div>
-          <div class="composer-delivery ml-auto flex min-w-0 max-w-full items-center justify-end gap-1">
+          <div class={cn("composer-delivery ml-auto flex min-w-0 max-w-full items-center justify-end gap-1",
+            columnWidth() < 440 && queuedSend() && !loopDraft() && models.thinking.ordinaryTeam && "team-rows")}>
             <ContextUsageRing compact={queuedSend() ? compactDelivery() : columnWidth() < 460} usage={usage()} onClick={() => {
               const id = props.chat.currentSessionId
               if (id) props.onOpenUsage(id)
             }} />
-            <ComposerModelControls controls={models} onRestoreFocus={focusEditor} />
+            <ComposerModelControls controls={models} compact={compactToolbar()} onRestoreFocus={focusEditor} />
             <Show when={queuedSend() && !loopDraft()}><GuidanceTimingControl queue={queue} compact={compactDelivery()} disabled={blocked() || submitting()} /></Show>
             <Show when={running() || (props.chat.sending && !props.chat.submissionPending)}>
               <Button size="icon" class="composer-touch composer-primary size-8 rounded-full" type="button"

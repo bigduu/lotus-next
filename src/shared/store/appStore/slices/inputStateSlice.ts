@@ -16,6 +16,10 @@ export interface Attachment {
   type: string;
 }
 
+// A one-shot choice follows its own draft. A restored session id with a
+// different birth token must never inherit the previous session's override.
+export type DraftTeam = { enabled: boolean; birthToken?: string };
+
 // Input state for a single chat session
 export interface InputState {
   content: string;
@@ -30,6 +34,7 @@ export interface InputState {
   /** Unsubmitted Root choice; existing-session mode authority comes from Bamboo. */
   thinkingMode?: ThinkingMode;
   thinkingModeRevision?: number;
+  team?: DraftTeam;
 }
 
 export interface InputStateSliceState {
@@ -72,6 +77,8 @@ export interface InputStateSliceActions {
   ) => void;
   // Remove a draft/session-local picker override.
   clearInputReasoningEffort: (sessionId: string) => void;
+  setInputTeam: (key: string, choice: DraftTeam) => void;
+  clearInputTeamIfCurrent: (key: string, choice: DraftTeam) => void;
   setInputThinkingMode: (draftKey: string, mode: ThinkingMode) => boolean;
   clearInputThinkingModeIfRevision: (draftKey: string, revision: number) => boolean;
   // Clear all input state for a chat
@@ -355,6 +362,20 @@ export const createInputStateSlice: StateCreator<AppState, [], [], InputStateSli
     }
     StorageManager.getInstance().saveInputReasoning(sessionId, null).catch(() => {});
   },
+
+  setInputTeam: (key, team) => set((state) => ({
+    inputStates: {
+      ...state.inputStates,
+      [key]: { ...(state.inputStates[key] ?? defaultInputStateForSession(key)), team },
+    },
+  })),
+
+  clearInputTeamIfCurrent: (key, choice) => set((state) => {
+    const current = state.inputStates[key];
+    if (current?.team !== choice) return state;
+    const { team: _team, ...rest } = current;
+    return { inputStates: { ...state.inputStates, [key]: rest } };
+  }),
 
   setInputThinkingMode: (draftKey, mode) => {
     if (!isThinkingMode(mode)) return false;

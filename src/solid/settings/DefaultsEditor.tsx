@@ -15,6 +15,7 @@ import { watchProviderDraft } from "../shell/settingsLeave"
 import { createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
 import { Select, type SelectOption } from "../ui/select"
+import { Switch } from "../ui/switch"
 import { SubagentEffortHelp } from "./SubagentEffortHelp"
 import { SettingsTasks, TaskLink } from "./SettingsTasks"
 import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogTitle } from "../ui/responsive-dialog"
@@ -38,6 +39,7 @@ import {
   saveDefaults,
   validateDefaults,
   withChat,
+  type DefaultsDraft,
   type DraftRef,
 } from "./providerDefaults"
 
@@ -403,8 +405,8 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
   const state = createStoreSelector(providerStore, (value) => value)
   const snapshot = createMemo(() => state().providerSnapshot ?? state().providerRepairSnapshot)
   const canManage = () => state().providerStatus === "ready" || state().providerStatus === "degraded"
-  const [baseline, setBaseline] = createSignal(draftFromDefaults(undefined, false))
-  const [draft, setDraft] = createSignal(draftFromDefaults(undefined, false))
+  const [baseline, setBaseline] = createSignal(draftFromDefaults())
+  const [draft, setDraft] = createSignal(draftFromDefaults())
   const [saving, setSaving] = createSignal(false)
   const [error, setError] = createSignal<string | null>(null)
   const [chatConflict, setChatConflict] = createSignal(false)
@@ -427,19 +429,23 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
     return !!current?.defaults?.chat.provider &&
       current.defaults.chat.provider !== (current.default_provider_instance_id ?? "")
   })
-  const adoptChat = (chat: DraftRef) => {
-    setBaseline((current) => withChat(current, chat))
-    setDraft((current) => withChat(current, chat))
+  const adoptChat = (next: DefaultsDraft, replaceFeatures = false) => {
+    const replace = (current: DefaultsDraft) => ({
+      ...withChat(current, next.roles.chat),
+      ...(replaceFeatures ? { chatUltra: next.chatUltra, chatTeam: next.chatTeam } : {}),
+    })
+    setBaseline(replace)
+    setDraft(replace)
     setChatConflict(false)
     setError(null)
   }
   createEffect(() => [snapshot(), firstSetup()] as const, ([value, setup]) => {
     if (!value || untrack(saving)) return
-    const next = draftFromDefaults(value.defaults, value.features?.chat_ultra_by_default === true)
+    const next = draftFromDefaults(value)
     if (untrack(dirty)) {
       const original = untrack(baseline).roles.chat
       if (sameRef(untrack(draft).roles.chat, original) && !sameRef(next.roles.chat, original)) {
-        adoptChat(next.roles.chat)
+        adoptChat(next)
       }
       return
     }
@@ -473,6 +479,9 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
     setDraft((current) => {
       const value = current.roles[role]
       const next = applyPatch(value, patch)
+      if (role === "chat" && patch.reasoningEffort !== undefined && current.chatTeam !== undefined && current.chatUltra) {
+        return { ...withChat(current, next), chatUltra: false, chatTeam: true }
+      }
       return next === value ? current : { ...current, roles: { ...current.roles, [role]: next } }
     })
   const setSubagent = (name: string, patch: Partial<DraftRef>) =>
@@ -497,7 +506,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
     setSaving(true)
     try {
       const latest = await providerStore.getState().loadProviderInstances(true)
-      if (!disposed) adoptChat(draftFromDefaults(latest.defaults, false).roles.chat)
+      if (!disposed) adoptChat(draftFromDefaults(latest), true)
     } catch (caught) {
       if (!disposed) setError(getErrorMessage(caught))
     } finally {
@@ -509,7 +518,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
     if (!current || saving()) return
     const selected = draft()
     const previous = baseline()
-    const existing = draftFromDefaults(current.defaults, false).roles.chat
+    const existing = draftFromDefaults(current).roles.chat
     const movedEdit = !sameRef(selected.roles.chat, previous.roles.chat) && !sameRef(existing, previous.roles.chat)
     if (movedEdit && !(firstSetup() && canReconcileChat(current, selected, previous))) {
       setChatConflict(true)
@@ -537,7 +546,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
       if (attempt && (!confirmsModel(confirmed.roles.chat, selected.roles.chat) || !isActiveChat(selected.roles.chat, result.convergedChat))) {
         const { providerSnapshot, providerRepairSnapshot } = providerStore.getState()
         const active = providerSnapshot ?? providerRepairSnapshot
-        displayed = draftFromDefaults(active?.defaults, active?.features?.chat_ultra_by_default === true)
+        displayed = draftFromDefaults(active)
         setDraft(displayed)
         setBaseline(displayed)
         setError(text("model_probe_unconfirmed"))
@@ -570,6 +579,15 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
     const value = () => draft().roles[role.key]
     const invalid = () => hasRoleIssue(state().providerRepairIssues, role.key)
     const isChat = role.key === "chat"
+    const teamSupported = () => isChat && draft().chatTeam !== undefined
+    // Keep the ordinary preference intact under a legacy Ultra default.
+    const effectiveValue = (): DraftRef => {
+      if (!teamSupported() || !draft().chatUltra) return value()
+      const chat = snapshot()?.defaults?.chat
+      const tier = chat && confirmsModel(chat, value()) ? snapshot()?.features?.chat_ultra_effort : undefined
+      return { ...value(), reasoningEffort: tier ?? "" }
+    }
+    const teamId = createUniqueId()
     const Icon = isChat ? MessageCircle : taskIcons[role.key]
     return (
       <div class={cn(!isChat && "py-3", invalid() && "rounded-md border border-amber-500/50 bg-amber-500/5 p-2")}>
@@ -582,7 +600,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
           </div>
         </Show>
         <ModelFields primary={isChat} choices={isChat ? choices() : undefined}
-          value={value()}
+          value={effectiveValue()}
           instances={snapshot()?.instances ?? []}
           models={modelsFor(value().provider)}
           providerLabel={text("provider_a386a8dd", { v0: label() })}
@@ -591,12 +609,31 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
           subagent={role.key === "sub_agent"}
           canUnset={!role.required && !invalid()}
           disabled={saving()}
-          ultra={isChat && draft().chatUltra}
-          onUltra={isChat ? (chatUltra) => setDraft((value) => chatUltra === value.chatUltra ? value : { ...value, chatUltra }) : undefined}
+          ultra={isChat && !teamSupported() && draft().chatUltra}
+          onUltra={isChat && !teamSupported() ? (chatUltra) => setDraft((value) => chatUltra === value.chatUltra ? value : { ...value, chatUltra }) : undefined}
           update={(patch) => setRole(role.key, patch)}
         />
-        <Show when={isChat && draft().chatUltra}>
-          <p class="mt-2 text-[11px] text-muted-foreground">{text("chat_ultra_default_description")}</p>
+        <Show when={isChat}>
+          <Show when={teamSupported()} fallback={
+            <div class="mt-2 text-xs text-muted-foreground">
+              <Show when={draft().chatUltra}><p>{text("chat_ultra_default_description")}</p></Show>
+              <p>{text("chat_legacy_team_help")}</p>
+            </div>
+          }>
+            <div class="mt-2 flex items-center gap-3">
+              <Switch id={teamId} checked={draft().chatUltra || draft().chatTeam === true} disabled={saving()}
+                aria-label={text("chat_team_default")} aria-describedby={teamId + "-help"}
+                onCheckedChange={chatTeam => setDraft(current => ({ ...current, chatUltra: false, chatTeam }))} />
+              <div>
+                <label for={teamId} class="cursor-pointer text-[13px] font-medium">{text("chat_team_default")}</label>
+                <p id={teamId + "-help"} class="text-xs text-muted-foreground">
+                  {draft().chatUltra
+                    ? text("chat_team_restore_effort", { level: text(EFFORTS.find(item => item.value === value().reasoningEffort)?.label ?? "auto_7eb336e4") })
+                    : text("chat_team_default_help")}
+                </p>
+              </div>
+            </div>
+          </Show>
         </Show>
       </div>
     )

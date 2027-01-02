@@ -306,6 +306,44 @@ describe("Solid send admission and Root mode", () => {
     expect(submit()).not.toHaveBeenCalled()
   })
 
+  it.each(["none", "low", "medium", "high", "xhigh", "max", "auto"] as const)(
+    "sends Team through the Actor with the chosen %s effort", async (level) => {
+      const pane = await mount(null)
+      submit().mockResolvedValueOnce(ack("root-session"))
+      await settleChat(async () => {
+        await pane.chat.send("parallel", { thinkingMode: "standard", reasoningSelection: level, team: { enabled: true } })
+      })
+      const request = submit().mock.calls[0][0]
+      const effort = level === "auto" ? undefined : level
+      expect(request).toMatchObject({
+        root_orchestration_prompt: true, root_orchestration_only: false, thinking_mode: "standard",
+        reasoning_effort: effort, execution: { reasoning_effort: effort },
+      })
+      expect(request.localMessageId).toBeUndefined()
+      expect(request.expected_root_mode).toBeUndefined()
+    })
+
+  it("requires a matching existing Root and submits a fenced Team change without an Ultra operation", async () => {
+    const sessionId = "root-session"
+    const expected = { birth_token: "a".repeat(64), epoch: 3, tool_authority_revision: 8, root_orchestration_prompt: true }
+    feedSessions([session(sessionId)])
+    const pane = await mount(sessionId)
+    submit().mockRejectedValueOnce(new ApiError("conflict", 409, "Conflict",
+      JSON.stringify({ error: { code: "root_chat_mode_conflict" } })))
+    await settleChat(async () => {
+      expect(await pane.chat.send("local", { team: { enabled: false } })).toEqual({ kind: "blocked" })
+      expect(await pane.chat.send("wrong", { team: { enabled: false, sessionId: "other", expected } })).toEqual({ kind: "blocked" })
+      expect(await pane.chat.send("switch", { team: { enabled: false, sessionId, expected } }))
+        .toMatchObject({ kind: "unconfirmed", rejectionCode: "root_chat_mode_conflict" })
+    })
+    expect(submit()).toHaveBeenCalledTimes(1)
+    expect(submit().mock.calls[0][0]).toMatchObject({
+      session_id: sessionId, root_orchestration_prompt: false, expected_root_mode: expected,
+      thinking_mode: undefined, root_orchestration_only: undefined,
+    })
+    expect(pane.chat.sendFailure).toMatchObject({ rootModeSelectionSubmitted: true })
+  })
+
   it("classifies a typed new-Root creation rejection without a mode-operation fence", async () => {
     submit().mockRejectedValueOnce(new ApiError(
       "Root orchestration-only mode conflicts with an active PlanMode",

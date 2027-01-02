@@ -471,6 +471,14 @@ export interface AccountStreamHandlers {
   onError?: () => void;
 }
 
+/** Optimistic concurrency proof captured from a single Root detail read. */
+export interface RootChatModeExpectation {
+  birth_token: string;
+  epoch: number;
+  tool_authority_revision: number;
+  root_orchestration_prompt: boolean;
+}
+
 export interface ChatRequest {
   execution?: ExecuteRequest;
   message: string;
@@ -486,6 +494,9 @@ export interface ChatRequest {
   selected_skill_ids?: string[];
   /** Durable Root tool boundary. Omit on follow-up to keep the saved choice. */
   root_orchestration_only?: boolean;
+  /** Proactive delegation, independent from reasoning and the Root tool boundary. */
+  root_orchestration_prompt?: boolean;
+  expected_root_mode?: RootChatModeExpectation;
   /** Initial Root product mode. Existing Roots use a separate mode operation. */
   thinking_mode?: ThinkingMode;
   images?: Array<{
@@ -905,6 +916,10 @@ export interface SessionSummary {
   root_orchestration_only?: boolean | null;
   /** Authoritative only on session detail, paired with the durable Root bool. */
   thinking_mode?: ThinkingMode | null;
+  /** Omitted on old servers and ineligible Roots. */
+  root_orchestration_prompt?: boolean | null;
+  ultra_reasoning_effort?: ReasoningEffort | null;
+  root_tool_authority_revision?: number | null;
   /** Root mode operation CAS fields; authoritative only on session detail. */
   root_mode_transition_epoch?: number | null;
   root_mode_birth_token?: string | null;

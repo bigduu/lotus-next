@@ -17,6 +17,7 @@ export function createComposerModelControls(input: {
   draftKey: Accessor<string>
   disabled: Accessor<boolean>
   running?: Accessor<boolean>
+  independentTeam?: Accessor<boolean>
   root: ReturnType<typeof createRootModeAuthority>
 }) {
   const sessionId = () => input.chat.currentSessionId
@@ -58,6 +59,14 @@ export function createComposerModelControls(input: {
   const thinking = createThinkingMode({
     sessionId, draftKey: input.draftKey, ordinarySelection, root, disabled, running,
     defaultChatUltra: () => providerSnapshot()?.features?.chat_ultra_by_default === true,
+    independentTeam: input.independentTeam,
+    defaultTeam: () => providerSnapshot()?.features?.chat_team_by_default,
+    defaultUltraEffort: () => {
+      const snapshot = providerSnapshot()
+      const ref = resolveNewChatModelRef(snapshot, selectedModel())
+      return ref && ref.provider === snapshot?.defaults?.chat?.provider && ref.model === snapshot.defaults.chat.model
+        ? snapshot.features?.chat_ultra_effort : undefined
+    },
   })
   const busy = () => modelSaving() || modelSaveActive || thinking.busy
   const modelDisabled = () => root.localText || disabled() || thinking.busy || root.unsafe
@@ -109,6 +118,7 @@ export function createComposerModelControls(input: {
     setModelError(null)
     try {
       await appStore.getState().changeSessionModel(id, admitted, root.liveModelSelection)
+      if (sessionScope() === scope && root.authority?.teamProof && root.authority.enabled) await root.refresh(id)
     } catch (error) {
       if (sessionScope() === scope) setModelError({ scope, details: getErrorMessage(error) })
     } finally {
