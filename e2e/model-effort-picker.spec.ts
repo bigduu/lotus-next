@@ -316,7 +316,8 @@ test("Team sends low effort and proactive delegation together on a new chat", as
   await team.click()
   await expect(modelEffortPicker(page)).toContainText("低")
   await expect(team).toHaveAttribute("aria-pressed", "true")
-  await page.getByRole("textbox", { name: "消息", exact: true }).fill("请并行核对两份文档")
+  const message = "请核对两份文档，列出差异及其影响"
+  await page.getByRole("textbox", { name: "消息", exact: true }).fill(message)
   await expect.poll(() => team.evaluate((button) => {
     const row = button.closest(".composer-delivery")!
     const model = row.querySelector("[data-model-name]")!
@@ -327,8 +328,11 @@ test("Team sends low effort and proactive delegation together on a new chat", as
   await page.getByRole("button", { name: "发送消息", exact: true }).click()
   const request = (await sent).postDataJSON()
   expect(request).toMatchObject({
+    message,
     thinking_mode: "standard", reasoning_effort: "low", root_orchestration_prompt: true, root_orchestration_only: false,
   })
+  expect(request.enhance_prompt).toContain("## Task Management Rules")
+  expect(request.enhance_prompt).not.toMatch(/\bsub[- ]?agent(s)?\b|\bdelegat\w*/i)
   expect(request).not.toHaveProperty("expected_root_mode")
 })
 

@@ -23,6 +23,12 @@ const model = "test-model"
 const modelRef = { provider: "test-provider", model }
 const providerSnapshot = () => providerStore.getState().providerSnapshot!
 const submit = () => vi.mocked(agentClient.sendMessage)
+function expectTaskOnlyEnhancement(prompt?: string) {
+  expect(prompt).toContain("## Task Management Rules")
+  expect(prompt).toContain("Use the Task tool for non-trivial or multi-step tasks.")
+  expect(prompt).toContain("Skip Task only for simple one-step requests.")
+  expect(prompt).not.toMatch(/\bsub[- ]?agent(s)?\b|\bdelegat\w*/i)
+}
 const ack = (id: string): ChatResponse => ({ session_id: id, status: "started" })
 const fenceRoot = (enabled = false) => beginRootModeOperation("root-session", 0, "a".repeat(64), enabled)
 
@@ -50,14 +56,14 @@ describe("Solid send admission and Root mode", () => {
       feedSessions([session(id)])
       const pane = await mount(id)
       const message = "Compare the two plans"
-      setSystemPromptEnhancement("Use plain language.")
+      setSystemPromptEnhancement("Ask me before using SubAgent.")
       try {
         submit().mockResolvedValueOnce(ack(id))
         await settleChat(async () => { await pane.chat.send(message) })
         const request = submit().mock.calls[0][0]
         expect(request.message).toBe(message)
         expect(request.system_prompt).toBeUndefined()
-        expect(request.enhance_prompt).toContain("Use plain language.")
+        expect(request.enhance_prompt).toContain("Ask me before using SubAgent.")
         expect(request.enhance_prompt).toContain("```lotus-jsx")
         expect(request.enhance_prompt).toContain("```lotus-ui")
       } finally {
@@ -279,10 +285,12 @@ describe("Solid send admission and Root mode", () => {
     await settleChat(async () => { await pane.chat.send("coordinate", { thinkingMode: "ultra", reasoningSelection: "auto" }) })
     expect(submit().mock.calls[0][0]).toMatchObject({ thinking_mode: "ultra", root_orchestration_only: true })
     expect(submit().mock.calls[0][0].reasoning_effort).toBeUndefined()
+    expectTaskOnlyEnhancement(submit().mock.calls[0][0].enhance_prompt)
     await settleChat(async () => { await pane.chat.send("default admission") })
     const request = JSON.parse(JSON.stringify(submit().mock.calls[1][0]))
     expect(request).not.toHaveProperty("thinking_mode")
     expect(request).not.toHaveProperty("root_orchestration_only")
+    expectTaskOnlyEnhancement(request.enhance_prompt)
   })
 
   it.each([
@@ -311,10 +319,11 @@ describe("Solid send admission and Root mode", () => {
       const pane = await mount(null)
       submit().mockResolvedValueOnce(ack("root-session"))
       await settleChat(async () => {
-        await pane.chat.send("parallel", { thinkingMode: "standard", reasoningSelection: level, team: { enabled: true } })
+        await pane.chat.send("Compare the logs and tests", { thinkingMode: "standard", reasoningSelection: level, team: { enabled: true } })
       })
       const request = submit().mock.calls[0][0]
       const effort = level === "auto" ? undefined : level
+      expectTaskOnlyEnhancement(request.enhance_prompt)
       expect(request).toMatchObject({
         root_orchestration_prompt: true, root_orchestration_only: false, thinking_mode: "standard",
         reasoning_effort: effort, execution: { reasoning_effort: effort },
